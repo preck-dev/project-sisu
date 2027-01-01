@@ -129,6 +129,16 @@ impl Paint {
         }
     }
 
+    /// The circle round the letter of a search engine, which has no logo here.
+    pub fn letter_circle(self) -> impl Fn(&Theme) -> container::Style {
+        move |_| container::Style {
+            text_color: Some(self.colour(Role::Text)),
+            background: Some(Background::Color(self.colour(Role::Panel))),
+            border: self.edge(Role::Outline, look::LETTER_CIRCLE / 2.0),
+            ..container::Style::default()
+        }
+    }
+
     /// Iced's theme, made of the same colours.
     pub fn theme(&self) -> Theme {
         Theme::custom(

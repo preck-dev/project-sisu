@@ -243,9 +243,12 @@ fn parse(text: &str, context: &Context) -> Result<Profile, String> {
     let mut own = BTreeMap::new();
     if let Some(values) = object.get("values") {
         for (name, value) in values.as_object().ok_or("values is not an object")? {
-            // A damaged palette or light-or-dark choice falls back to the usual one by itself,
-            // and takes nothing else with it.
-            if matches!(name.as_str(), "appearance.palette" | "appearance.theme") {
+            // A damaged palette, light-or-dark choice or search engine falls back to the usual
+            // one by itself, and takes nothing else with it.
+            if matches!(
+                name.as_str(),
+                "appearance.palette" | "appearance.theme" | "search.engine"
+            ) {
                 let known = value.as_str().filter(|value| {
                     let values = context.values_of(super::tree::thing(name));
                     values.iter().any(|(stored, _)| stored == value)

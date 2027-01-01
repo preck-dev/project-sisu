@@ -7,7 +7,7 @@
 //! The address bar: what is shown in it, what is typed into it, and the suggestions under it.
 
 use super::*;
-use crate::address::{Typed, read_typed, search_address};
+use crate::address::{Typed, read_typed};
 
 /// How long typing must have paused before a screen reader is told (rule A5).
 const ANNOUNCE_AFTER: Duration = Duration::from_millis(500);
@@ -207,7 +207,8 @@ impl App {
             history::now(),
         );
         rows.truncate(suggest_view::rows_that_fit(self.window_height));
-        self.suggestions = Suggestions::new(typed, rows);
+        let engine = self.search_engine();
+        self.suggestions = Suggestions::new(typed, rows).map(|panel| panel.searching_with(engine));
         if self.suggestions.is_none() {
             self.close_panel_of_field();
         }
@@ -331,13 +332,14 @@ impl App {
             self.show_settings(OpenAt::Menu);
             return self.set_focus(Focus::Page);
         }
+        let engine = self.search_engine();
         let tab = self.tabs.active_mut();
         let (typed, url) = match read_typed(&tab.address) {
             // Enter does nothing with nothing (rule S1).
             Typed::Nothing => return Task::none(),
             Typed::Address { url, .. } => (tab.address.trim().to_owned(), url),
             Typed::Search(text) => {
-                let url = search_address(&text);
+                let url = engine.search_address(&text);
                 (url.to_string(), url)
             },
             Typed::Refused(error) => {
