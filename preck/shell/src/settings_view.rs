@@ -148,7 +148,7 @@ fn open_field(page: &Page) -> Option<&'static str> {
 }
 
 /// The letter of a search engine in a circle.
-fn letter<'a, M: 'a>(paint: Paint, letter: char) -> Element<'a, M> {
+pub(crate) fn letter<'a, M: 'a>(paint: Paint, letter: char) -> Element<'a, M> {
     container(text(letter.to_string()).size(look::TEXT).font(fonts::BOLD))
         .center_x(look::LETTER_CIRCLE)
         .center_y(look::LETTER_CIRCLE)
@@ -158,7 +158,7 @@ fn letter<'a, M: 'a>(paint: Paint, letter: char) -> Element<'a, M> {
 
 /// The shape of a privacy level: three bars, of which as many are filled as the level is high.
 /// The word stands beside it, so that neither colour nor shape is the only sign.
-fn level_shape<'a, M: 'a>(paint: Paint, level: Level) -> Element<'a, M> {
+pub(crate) fn level_shape<'a, M: 'a>(paint: Paint, level: Level) -> Element<'a, M> {
     row((0..3).map(|at| {
         container(Space::new())
             .width(look::LEVEL_BAR_WIDTH)

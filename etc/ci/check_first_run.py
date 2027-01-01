@@ -7,12 +7,12 @@
 """Counts the requests of the browser window before and after the first-run screen.
 
 Usage, in a display: check_first_run.py <preck-shell>
+It needs `strace` and `xdotool`.
 
 A server of this program's own, on the loopback address, counts the connections made to it. The
-window is started with that address in four ways:
+window is started with that address in six ways:
 
-0. on a new profile as a person starts it: the screen is off by default, so none is shown and
-   the page is asked for;
+0. on a new profile that the command line names: no screen is shown and the page is asked for;
 1. on a new profile with --first-run, and left with the screen open: not one connection, and no profile folder.
    A second start on that profile shows no screen, asks the first one to the front and ends;
 2. on a new profile with --check-first-run, which goes through the screen and on to the window:
@@ -20,11 +20,22 @@ window is started with that address in four ways:
 3. with --first-run on a profile with a record of the screen: the page is asked for. This is the
    control of the first: the same start does connect where nothing stands before the window.
 
+4. as a person starts it, with no option, on an account with no profile (issue #2667): the
+   screen asks for the search engine alone. Under `strace`, while it is open: not one connection,
+   no internet socket and no profile folder. Then the keys go on with one press of "Start
+   browsing": the page is asked for, and the next start shows no screen.
+5. the same, and the screen is closed: the default is kept, the page is asked for, and the next
+   start shows no screen.
+
 The computer's other connections are not counted here.
 """
 
+import ctypes
 import http.server
+import json
+import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -66,11 +77,13 @@ class Page(http.server.BaseHTTPRequestHandler):
 class Window:
     """The program, with what it prints read as it comes."""
 
-    def __init__(self, server: Server, arguments: list[str]) -> None:
+    def __init__(self, server: Server, arguments: list[str], environment: dict[str, str] | None = None) -> None:
         self.server = server
         # The connections counted when each line was printed.
         self.seen: dict[str, int] = {}
-        self.process = subprocess.Popen(arguments, stderr=subprocess.PIPE, text=True)
+        self.process = subprocess.Popen(
+            arguments, stderr=subprocess.PIPE, text=True, env=environment, start_new_session=True
+        )
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
 
@@ -92,10 +105,71 @@ class Window:
         return False
 
     def end(self) -> None:
-        # The screen is a program that this one started.
-        subprocess.run(["pkill", "-KILL", "-P", str(self.process.pid)], check=False)
-        self.process.kill()
+        # The screen is a program that this one started, and under `strace` so is the window.
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         self.process.wait()
+
+
+def screen_window() -> int:
+    """The window of the screen, by its title."""
+    found = subprocess.run(
+        ["xdotool", "search", "--sync", "--onlyvisible", "--name", "^Before you start"],
+        capture_output=True,
+        text=True,
+        timeout=WAIT,
+        check=True,
+    )
+    return int(found.stdout.split()[0])
+
+
+def go_on() -> None:
+    """From the heading, Shift+Tab goes to the last stop, "Start browsing"."""
+    window = str(screen_window())
+    subprocess.run(["xdotool", "windowfocus", "--sync", window], check=True)
+    for key in ["shift+Tab", "Return"]:
+        subprocess.run(["xdotool", "key", key], check=True)
+        time.sleep(1)
+
+
+class ClientMessage(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("window", ctypes.c_ulong),
+        ("message_type", ctypes.c_ulong),
+        ("format", ctypes.c_int),
+        ("data", ctypes.c_long * 5),
+    ]
+
+
+class Event(ctypes.Union):
+    _fields_ = [("message", ClientMessage), ("pad", ctypes.c_long * 24)]
+
+
+def close_screen() -> None:
+    """What the close button of a window does: WM_DELETE_WINDOW. There is no window manager here
+    to do it, and `xdotool` only destroys a window."""
+    window = screen_window()
+    x11 = ctypes.CDLL("libX11.so.6")
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XInternAtom.restype = ctypes.c_ulong
+    x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    x11.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    display = x11.XOpenDisplay(None)
+    event = Event()
+    event.message.type = 33  # ClientMessage
+    event.message.window = window
+    event.message.message_type = x11.XInternAtom(display, b"WM_PROTOCOLS", 0)
+    event.message.format = 32
+    event.message.data[0] = x11.XInternAtom(display, b"WM_DELETE_WINDOW", 0)
+    x11.XSendEvent(display, window, 0, 0, ctypes.byref(event))
+    x11.XCloseDisplay(display)
 
 
 def main(shell: str) -> int:
@@ -117,9 +191,9 @@ def main(shell: str) -> int:
     # 0. A normal start.
     counting, address = server()
     window = Window(counting, [shell, "--profile", str(directory / "normal"), address])
-    check(window.until(lambda: counting.connections > 0), "a normal start asks for the page")
+    check(window.until(lambda: counting.connections > 0), "a start with a named profile asks for the page")
     time.sleep(LEFT_OPEN)
-    check(OPEN not in window.seen, "a normal start shows no screen")
+    check(OPEN not in window.seen, "a start with a named profile shows no screen")
     window.end()
 
     # 1. The screen is left open.
@@ -166,6 +240,40 @@ def main(shell: str) -> int:
     check(window.until(lambda: counting.connections > 0), "with a record the page is asked for")
     check(OPEN not in window.seen, "and no screen is shown")
     window.end()
+
+    # 4 and 5. A start as a person's, on an account with no profile.
+    for name, leave in [("go on", go_on), ("close", close_screen)]:
+        counting, address = server()
+        home = directory / name.replace(" ", "-")
+        home.mkdir()
+        environment = os.environ | {"HOME": str(home), "XDG_DATA_HOME": str(home)}
+        profile = home / "web-browser"
+        trace = directory / f"{home.name}.trace"
+        traced = ["strace", "-f", "-qq", "-e", "trace=network", "-o", str(trace)]
+        window = Window(counting, [*traced, shell, address], environment)
+        check(window.until(lambda: OPEN in window.seen), f"{name}: the screen opens at a first start")
+        time.sleep(LEFT_OPEN)
+        check(window.process.poll() is None, f"{name}: the screen stays open")
+        check(counting.connections == 0, f"{name}: no request while it is open ({counting.connections})")
+        check("AF_INET" not in trace.read_text(), f"{name}: no internet socket while it is open")
+        check(not profile.exists(), f"{name}: nothing is written while it is open")
+        leave()
+        check(window.until(lambda: counting.connections > 0), f"{name}: the given address opens after it")
+        check(window.seen.get(FINISHED) == 0, f"{name}: no request before it ({window.seen.get(FINISHED)})")
+        check(not (profile / "first-run.json").exists(), f"{name}: no record of any acceptance")
+        window.end()
+        try:
+            settings = (profile / "settings.json").read_text()
+        except FileNotFoundError:
+            settings = ""
+        check(bool(settings) and json.loads(settings) is not None, f"{name}: the settings are written")
+        check("search.engine" not in settings or "qwant" in settings, f"{name}: Qwant is kept")
+
+        counting, address = server()
+        window = Window(counting, [shell, address], environment)
+        check(window.until(lambda: counting.connections > 0), f"{name}: the next start asks for the page")
+        check(OPEN not in window.seen, f"{name}: and does not ask again")
+        window.end()
 
     shutil.rmtree(directory, ignore_errors=True)
     return 1 if failed else 0

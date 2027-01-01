@@ -6,10 +6,11 @@
 
 //! The program of the first-run screen: a window of its own (rule FL1), with no engine. It ends
 //! with the exit code of the mode (`first_run::exit_code`) once the screen is finished and
-//! written, and with 0 when the person quits.
+//! written, and with 0 when the person quits. A screen that asks for the search engine alone
+//! ends with `first_run::SEARCH_ONLY_CODE`, also when it is closed.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -22,14 +23,15 @@ use iced::widget::scrollable::{AbsoluteOffset, RelativeOffset};
 use iced::window::{self, Screenshot};
 use iced::{Element, Size, Subscription, Task, event, keyboard, system, theme};
 
+use crate::app::reveal::Reveal;
 use crate::bridge::{self, FromPlatform};
 use crate::cli::Options;
-use crate::first_run::{self, Arrow, Key, Outcome, Screen, Stop};
+use crate::first_run::{self, Arrow, Due, Key, Outcome, Screen, Stop};
 use crate::first_run_view::{self, Press};
 use crate::paint::Paint;
 use crate::settings::tree::Mode;
 use crate::settings::window as settings_window;
-use crate::{appearance, fonts, look, one_screen, pointer_place, strings};
+use crate::{appearance, fonts, look, one_screen, pointer_place, search_engines, strings};
 
 /// The exit code that the program ends with.
 static CODE: AtomicU8 = AtomicU8::new(0);
@@ -70,10 +72,10 @@ enum Step {
     Picture(&'static str),
 }
 
-fn check_steps() -> VecDeque<Step> {
+fn check_steps(due: Due) -> VecDeque<Step> {
     use Key::{Enter, Escape, Next, ShiftTab, Tab};
     use Step::{Picture, Send};
-    VecDeque::from([
+    let mut steps = VecDeque::from([
         Picture("step1"),
         Send(Tab),
         Send(Enter),
@@ -96,7 +98,16 @@ fn check_steps() -> VecDeque<Step> {
         Picture("chosen"),
         Send(ShiftTab),
         Send(Enter),
-    ])
+    ]);
+    if due.search {
+        steps.extend([
+            Picture("search"),
+            // "Start browsing" is the last stop: nothing is changed on the way to it.
+            Send(ShiftTab),
+            Send(Enter),
+        ]);
+    }
+    steps
 }
 
 struct FirstRun {
@@ -116,7 +127,7 @@ struct FirstRun {
 }
 
 /// Opens the screen and runs until it is finished or closed. The exit code says which.
-pub fn run(options: Options) -> Result<u8, iced::Error> {
+pub fn run(options: Options, due: Due) -> Result<u8, iced::Error> {
     if let Some(folder) = options.profile.as_deref().filter(|_| !options.no_profile) {
         let Some(claim) = one_screen::claim(folder) else {
             note!("preck-shell: first-run: the screen is already open for this profile");
@@ -131,8 +142,9 @@ pub fn run(options: Options) -> Result<u8, iced::Error> {
     } else {
         (options.size.0 as f32, options.size.1 as f32)
     };
+    let folder = options.profile.clone().filter(|_| !options.no_profile);
     iced::application(
-        move || FirstRun::boot(options.clone()),
+        move || FirstRun::boot(options.clone(), due),
         FirstRun::update,
         FirstRun::view,
     )
@@ -152,22 +164,44 @@ pub fn run(options: Options) -> Result<u8, iced::Error> {
         ..window::Settings::default()
     })
     .run()?;
-    Ok(CODE.load(Ordering::Relaxed))
+    let code = CODE.load(Ordering::Relaxed);
+    // Closed without going on: where only the engine was asked, the default is kept, it is not
+    // asked again, and the browser opens.
+    if code == 0 && !due.legal {
+        if let Some(folder) = &folder &&
+            let Err(error) = write(folder, None, Some(search_engines::DEFAULT))
+        {
+            note!("preck-shell: first-run: not written: {error}");
+        }
+        note!("preck-shell: first-run: finished");
+        allow_the_next_window_to_the_front();
+        return Ok(first_run::SEARCH_ONLY_CODE);
+    }
+    Ok(code)
+}
+
+fn write(folder: &Path, mode: Option<Mode>, engine: Option<&str>) -> std::io::Result<()> {
+    let zone = jiff::tz::TimeZone::system();
+    let date = jiff::Timestamp::now()
+        .to_zoned_datetime(zone)
+        .date()
+        .to_string();
+    first_run::finish(folder, mode, engine, &settings_window::context(), &date)
 }
 
 impl FirstRun {
-    fn boot(options: Options) -> (FirstRun, Task<Message>) {
+    fn boot(options: Options, due: Due) -> (FirstRun, Task<Message>) {
         let system = look::System {
             dark: false,
             contrast: appearance::contrast(),
         };
         let check = if options.check_first_run {
-            check_steps()
+            check_steps(due)
         } else {
             VecDeque::new()
         };
         let mut app = FirstRun {
-            screen: Screen::default(),
+            screen: Screen::new(due),
             folder: (!options.no_profile)
                 .then(|| options.profile.clone())
                 .flatten(),
@@ -204,12 +238,13 @@ impl FirstRun {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
-        let before = (self.screen.view, self.screen.focus, self.screen.clone());
+        let before = self.screen.clone();
         let task = self.act(message);
-        if (self.screen.view, self.screen.focus) != (before.0, before.1) {
+        let place = |screen: &Screen| (screen.view, screen.focus, screen.engine);
+        if place(&self.screen) != place(&before) {
             return Task::batch([task, self.show_focus()]);
         }
-        if self.screen != before.2 {
+        if self.screen != before {
             self.publish();
         }
         task
@@ -222,6 +257,15 @@ impl FirstRun {
             Stop::Heading | Stop::ShowPrivacy | Stop::Region => 0.0,
             Stop::ShowTerms | Stop::Modes => 0.5,
             Stop::Compare => 1.0,
+            // The list is long: the chosen engine is measured, and brought into view.
+            Stop::Engines => {
+                let id = first_run_view::engine_id(self.screen.engine);
+                return iced::advanced::widget::operate(Reveal::new(
+                    id.clone(),
+                    id,
+                    first_run_view::scroll_id(),
+                ));
+            },
             // The buttons under the column are always in view.
             Stop::Quit | Stop::Accept | Stop::Back | Stop::Start => return Task::none(),
         };
@@ -258,30 +302,24 @@ impl FirstRun {
         }
     }
 
-    fn finish(&mut self, mode: Mode) -> Task<Message> {
+    fn finish(&mut self, mode: Option<Mode>) -> Task<Message> {
         // A check ends by itself and writes nothing: no start of a person's skips the screen.
         if !self.options.check_first_run &&
-            let Some(folder) = &self.folder
+            let Some(folder) = &self.folder &&
+            let Err(error) = write(folder, mode, self.screen.engine_id())
         {
-            let zone = jiff::tz::TimeZone::system();
-            let date = jiff::Timestamp::now()
-                .to_zoned_datetime(zone)
-                .date()
-                .to_string();
-            let context = settings_window::context();
-            if let Err(error) = first_run::finish(folder, mode, &context, &date) {
-                note!("preck-shell: first-run: not written: {error}");
-                // The screen stays and says so (rule FM10).
-                self.screen.line = Some(format!(
-                    "{}{}",
-                    strings::first_run::NOT_WRITTEN,
-                    folder.display()
-                ));
-                return Task::none();
-            }
+            note!("preck-shell: first-run: not written: {error}");
+            // The screen stays and says so (rule FM10).
+            self.screen.line = Some(format!(
+                "{}{}",
+                strings::first_run::NOT_WRITTEN,
+                folder.display()
+            ));
+            return Task::none();
         }
         note!("preck-shell: first-run: finished");
-        CODE.store(first_run::exit_code(mode), Ordering::Relaxed);
+        let code = mode.map_or(first_run::SEARCH_ONLY_CODE, first_run::exit_code);
+        CODE.store(code, Ordering::Relaxed);
         allow_the_next_window_to_the_front();
         iced::exit()
     }
@@ -296,6 +334,10 @@ impl FirstRun {
                 self.screen.press_mode(mode);
                 Task::none()
             },
+            Message::Press(Press::Engine(engine)) => {
+                self.screen.press_engine(engine);
+                Task::none()
+            },
             Message::Key(key) => self.key(key),
             Message::Arrow(down) => match self.screen.arrow(down) {
                 Arrow::Key(key) => self.key(key),
@@ -307,7 +349,7 @@ impl FirstRun {
                 },
             },
             Message::Scroll(by, to_end) => {
-                if !self.screen.scrolls() {
+                if !self.screen.pages() {
                     return Task::none();
                 }
                 match by {
@@ -364,25 +406,35 @@ impl FirstRun {
                     return Task::none();
                 };
                 match (request.action, target) {
-                    (AccessAction::Click, Ok(stop)) => {
+                    (AccessAction::Click, Press::Stop(stop)) => {
                         let outcome = self.screen.press(stop);
                         self.end(outcome)
                     },
-                    (AccessAction::Click, Err(mode)) => {
+                    (AccessAction::Click, Press::Mode(mode)) => {
                         self.screen.press_mode(mode);
                         Task::none()
                     },
-                    (AccessAction::Focus, Ok(stop)) => {
+                    (AccessAction::Click, Press::Engine(engine)) => {
+                        self.screen.press_engine(engine);
+                        Task::none()
+                    },
+                    (AccessAction::Focus, Press::Stop(stop)) => {
                         self.by_keyboard = true;
                         self.restyle();
                         self.screen.focus = stop;
                         Task::none()
                     },
                     // Focus moves to a mode and chooses nothing (rule FK7).
-                    (AccessAction::Focus, Err(_)) => {
+                    (AccessAction::Focus, Press::Mode(_)) => {
                         self.by_keyboard = true;
                         self.restyle();
                         self.screen.focus = Stop::Modes;
+                        Task::none()
+                    },
+                    (AccessAction::Focus, Press::Engine(_)) => {
+                        self.by_keyboard = true;
+                        self.restyle();
+                        self.screen.focus = Stop::Engines;
                         Task::none()
                     },
                     _ => Task::none(),

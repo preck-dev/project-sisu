@@ -10,6 +10,7 @@
 use Key::{Enter, Escape, Next, ShiftTab, Space, Tab};
 
 use super::*;
+use crate::cli::PrivateCheck;
 
 /// Feeds the keys to a screen just opened, until it ends.
 fn run(keys: &[Key]) -> (Screen, Outcome) {
@@ -50,17 +51,17 @@ fn the_runs_from_the_keyboard_end_as_the_table_says() {
     // Rows 9, 10 and 11.
     assert_eq!(
         run(&with(&[Tab, Space, Tab, Tab, Tab, Tab, Enter])).1,
-        Outcome::Finish(Mode::UserFriendly)
+        Outcome::Finish(Some(Mode::UserFriendly))
     );
     assert_eq!(
         run(&with(&[Tab, Next, ShiftTab, Enter])).1,
-        Outcome::Finish(Mode::PrivacyFirst)
+        Outcome::Finish(Some(Mode::PrivacyFirst))
     );
     let again = with(&[Tab, Next, Tab, Tab, Tab, Enter]);
     assert_eq!(run(&again).0.view, View::Terms1);
     assert_eq!(
         run(&[&again[..], &accept, &[ShiftTab, Enter]].concat()).1,
-        Outcome::Finish(Mode::PrivacyFirst),
+        Outcome::Finish(Some(Mode::PrivacyFirst)),
         "Back keeps the choice"
     );
 }
@@ -117,7 +118,7 @@ fn a_finished_screen_writes_the_mode_and_the_record_and_nothing_before() {
     assert!(!folder.exists(), "looking writes nothing");
     let context = settings_window::context();
     for mode in Mode::ALL {
-        finish(&folder, mode, &context, "2026-12-10").expect("written");
+        finish(&folder, Some(mode), None, &context, "2026-12-10").expect("written");
         assert!(is_finished(&folder));
         assert_eq!(Store::new(&folder).open(&context).profile.mode, mode);
         let record = std::fs::read_to_string(folder.join(RECORD_FILE)).expect("there");
@@ -207,7 +208,10 @@ fn a_screen_reader_is_given_each_control_by_name_and_where_the_keyboard_is() {
     let update = tree(&screen, false);
     assert_eq!(named(&update, Role::Alert).len(), 1);
     assert_eq!(update.focus, MODE[0]);
-    assert_eq!(target_of(&screen, MODE[1]), Some(Err(Mode::PrivacyFirst)));
+    assert_eq!(
+        target_of(&screen, MODE[1]),
+        Some(Target::Mode(Mode::PrivacyFirst))
+    );
     screen.press_mode(Mode::PrivacyFirst);
     assert_eq!(tree(&screen, false).focus, MODE[1]);
     // Every node that is named as a child is there, and each id once.
@@ -230,4 +234,186 @@ fn a_screen_reader_is_given_each_control_by_name_and_where_the_keyboard_is() {
             assert!(node.children().iter().all(|child| ids.contains(child)));
         }
     }
+}
+
+const ALONE: Due = Due {
+    legal: false,
+    search: true,
+};
+const ALL_THREE: Due = Due {
+    legal: true,
+    search: true,
+};
+
+fn qwant() -> usize {
+    ENGINES
+        .iter()
+        .position(|e| e.id == "qwant")
+        .expect("listed")
+}
+
+#[test]
+fn the_step_of_the_search_engine_alone_goes_on_with_one_press() {
+    let mut screen = Screen::new(ALONE);
+    assert_eq!((screen.view, screen.focus), (View::Search, Stop::Heading));
+    assert_eq!(screen.engine, qwant());
+    assert_eq!(screen.engine_id(), Some("qwant"));
+    assert_eq!(screen.step(), None);
+    assert_eq!(screen.order(), [Stop::Engines, Stop::Start]);
+    assert_eq!(screen.press(Stop::Quit), Outcome::Stay);
+    assert_eq!(screen.press(Stop::Back), Outcome::Stay);
+    assert_eq!(screen.key(Escape), Outcome::Stay);
+    assert_eq!(screen.press(Stop::Start), Outcome::Finish(None));
+}
+
+#[test]
+fn the_arrows_choose_an_engine_while_the_list_has_the_keyboard_and_else_scroll() {
+    let mut screen = Screen::new(ALONE);
+    assert_eq!(screen.arrow(true), Arrow::Scroll(1));
+    assert!(screen.pages());
+    screen.key(Tab);
+    assert_eq!(screen.focus, Stop::Engines);
+    assert_eq!(screen.arrow(true), Arrow::Key(Next));
+    screen.key(Next);
+    assert_eq!(screen.engine, qwant() + 1);
+    screen.key(Key::Previous);
+    screen.key(Space);
+    assert_eq!(screen.engine, qwant());
+    // Round both ends of the list.
+    screen.engine = 0;
+    screen.key(Key::Previous);
+    assert_eq!(screen.engine, ENGINES.len() - 1);
+    screen.key(Next);
+    assert_eq!(screen.engine, 0);
+    screen.press_engine(ENGINES.len());
+    assert_eq!(screen.engine, 0);
+}
+
+#[test]
+fn the_search_engine_is_the_third_step_after_the_two() {
+    let mut screen = Screen::new(ALL_THREE);
+    assert_eq!(screen.step(), Some(words::STEP_1_OF_3));
+    screen.press_engine(0);
+    assert_eq!(screen.engine, qwant(), "not on this step");
+    screen.press(Stop::Accept);
+    assert_eq!(screen.step(), Some(words::STEP_2_OF_3));
+    assert_eq!(screen.start_words(), words::CONTINUE);
+    screen.press_mode(Mode::PrivacyFirst);
+    assert_eq!(screen.press(Stop::Start), Outcome::Stay);
+    assert_eq!((screen.view, screen.focus), (View::Search, Stop::Heading));
+    assert_eq!(screen.step(), Some(words::STEP_3_OF_3));
+    assert_eq!(screen.start_words(), words::START);
+    assert_eq!(
+        screen.order(),
+        [Stop::Engines, Stop::Quit, Stop::Back, Stop::Start]
+    );
+    screen.press(Stop::Back);
+    assert_eq!(screen.view, View::Protection);
+    screen.press(Stop::Start);
+    assert_eq!(
+        screen.press(Stop::Start),
+        Outcome::Finish(Some(Mode::PrivacyFirst))
+    );
+}
+
+#[test]
+fn the_engine_alone_is_written_without_a_record_of_any_acceptance() {
+    let directory = tempfile::tempdir().expect("a folder");
+    let folder = directory.path().join("profile");
+    let context = settings_window::context();
+    assert!(is_new_profile(&folder));
+    finish(&folder, None, Some("mojeek"), &context, "2027-01-01").expect("written");
+    assert!(!is_new_profile(&folder));
+    assert!(!is_finished(&folder));
+    assert!(!folder.join(RECORD_FILE).exists());
+    let profile = Store::new(&folder).open(&context).profile;
+    assert_eq!(profile.in_force(&context, "search.engine"), "mojeek");
+}
+
+#[test]
+fn the_engine_is_asked_only_of_a_new_profile_at_a_start_of_a_person() {
+    let directory = tempfile::tempdir().expect("a folder");
+    let new = directory.path().join("new");
+    let empty = directory.path().join("empty");
+    std::fs::create_dir(&empty).expect("made");
+    let older = directory.path().join("older");
+    std::fs::create_dir(&older).expect("made");
+    std::fs::write(older.join("lock"), "").expect("written");
+
+    let person = Options {
+        address: Some("https://example.org/".to_owned()),
+        ..Options::default()
+    };
+    assert_eq!(due(&person, Some(&new), false), Some(ALONE));
+    assert_eq!(due(&person, Some(&empty), false), Some(ALONE));
+    assert_eq!(due(&person, Some(&older), false), None);
+    assert_eq!(due(&person, None, false), None);
+    assert_eq!(due(&person, Some(&new), true), None, "the engine is fixed");
+
+    let not_asked: [fn(&mut Options); 7] = [
+        |o| o.profile = Some("folder".into()),
+        |o| o.no_profile = true,
+        |o| o.screenshot = Some("picture.png".into()),
+        |o| o.check = true,
+        |o| o.welcome = true,
+        |o| o.check_location = true,
+        |o| o.check_private = Some(PrivateCheck::Look),
+    ];
+    for (at, set) in not_asked.into_iter().enumerate() {
+        let mut options = person.clone();
+        set(&mut options);
+        assert_eq!(due(&options, Some(&new), false), None, "{at}");
+    }
+
+    // With the two steps before it, also in a named folder, but never for an older profile.
+    let first_run = Options {
+        first_run: true,
+        profile: Some(new.clone()),
+        ..Options::default()
+    };
+    assert_eq!(due(&first_run, Some(&new), false), Some(ALL_THREE));
+    let two = Due {
+        legal: true,
+        search: false,
+    };
+    assert_eq!(due(&first_run, Some(&older), false), Some(two));
+}
+
+#[test]
+fn a_screen_reader_is_given_the_engines_as_in_the_settings() {
+    let mut screen = Screen::new(ALONE);
+    let update = tree(&screen, false);
+    let radios = named(&update, Role::RadioButton);
+    assert_eq!(radios.len(), ENGINES.len());
+    for (radio, engine) in radios.iter().zip(&ENGINES) {
+        let chosen = if engine.id == "qwant" {
+            Toggled::True
+        } else {
+            Toggled::False
+        };
+        assert_eq!(radio, &(engine.name.to_owned(), Some(chosen)));
+    }
+    for (_, node) in &update.nodes {
+        if node.role() == Role::RadioButton {
+            let engine = ENGINES.iter().find(|e| Some(e.name) == node.label());
+            let says = engine.expect("listed").lines().join(" ");
+            assert_eq!(node.description(), Some(says.as_str()));
+        }
+    }
+    let names: Vec<String> = named(&update, Role::Button)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, [words::START]);
+    screen.key(Tab);
+    let update = tree(&screen, false);
+    assert_eq!(
+        target_of(&screen, update.focus),
+        Some(Target::Engine(qwant()))
+    );
+    let ids: Vec<NodeId> = update.nodes.iter().map(|(id, _)| *id).collect();
+    let mut once = ids.clone();
+    once.sort_by_key(|id| id.0);
+    once.dedup();
+    assert_eq!(once.len(), ids.len());
 }

@@ -55,22 +55,16 @@ fn content_processes_turned_off(options: &Options) -> bool {
     !window::runs_pages_apart(&loaded.profile, &window::context())
 }
 
-/// Whether the first-run screen comes before the window: it was asked for (or is on by default,
-/// [`first_run::SHOWN_BY_DEFAULT`]), the folder has no record of it, and the run opens a window
-/// that a person is left with. A run that ends by itself, a check or a picture, goes without,
-/// except the check of the screen.
-fn first_run_is_due(options: &Options) -> bool {
-    if options.first_run_screen ||
-        options.check_location ||
-        options.check_system_location ||
-        options.write_licences.is_some()
-    {
-        return false;
-    }
-    options.check_first_run ||
-        ((options.first_run || first_run::SHOWN_BY_DEFAULT) &&
-            !options.has_time_limit() &&
-            !folder_of(options).is_ok_and(|folder| first_run::is_finished(&folder)))
+/// What the first-run screen asks before the window, if anything (`first_run::due`).
+fn first_run_due(options: &Options) -> Option<first_run::Due> {
+    use preck_shell::settings::window;
+    let folder = folder_of(options).ok();
+    let fixed = window::fixed_file_beside_the_program();
+    let engine_fixed = window::load(None, fixed.as_deref(), &Default::default())
+        .profile
+        .fixed
+        .contains_key("search.engine");
+    first_run::due(options, folder.as_deref(), engine_fixed)
 }
 
 /// Runs the screen as a program of its own, with the same command line, and waits for it. Until
@@ -187,21 +181,30 @@ fn run() -> ExitCode {
 
     // Before anything else is done, written or started (`first_run.rs`).
     let mut finished = None;
-    if first_run_is_due(&options) {
+    if !options.first_run_screen &&
+        let Some(due) = first_run_due(&options)
+    {
+        // Without the screen's terms nothing may start. A screen that only asks for the search
+        // engine keeps nobody from the browser when it fails.
         match show_first_run() {
             Ok(status) => match status.code().and_then(first_run::mode_of_exit) {
                 Some(mode) => finished = Some(mode),
+                None if status.code() == Some(first_run::SEARCH_ONLY_CODE.into()) => {},
                 // The person quit: an address that was given is dropped (rule FN10). Or the
                 // screen is another start's, which was asked to the front (rule FR12).
                 None if status.success() => return ExitCode::SUCCESS,
                 None => {
                     eprintln!("preck-shell: the first-run screen ended with {status}");
-                    return ExitCode::from(2);
+                    if due.legal {
+                        return ExitCode::from(2);
+                    }
                 },
             },
             Err(error) => {
                 eprintln!("preck-shell: the first-run screen could not be started: {error}");
-                return ExitCode::from(2);
+                if due.legal {
+                    return ExitCode::from(2);
+                }
             },
         }
     }
@@ -358,9 +361,14 @@ fn run() -> ExitCode {
     }
 
     if options.first_run_screen {
+        // Asked before the folder is put into the options. Nothing due: it was dealt with
+        // since this program was started.
+        let Some(due) = first_run_due(&options) else {
+            return ExitCode::from(first_run::SEARCH_ONLY_CODE);
+        };
         options.profile = folder_of(&options).ok();
         options.no_profile = options.profile.is_none();
-        return match preck_shell::first_run_window::run(options) {
+        return match preck_shell::first_run_window::run(options, due) {
             Ok(code) => ExitCode::from(code),
             Err(error) => {
                 eprintln!("preck-shell: the first-run screen could not be opened: {error}");

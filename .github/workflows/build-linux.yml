@@ -443,7 +443,9 @@ jobs:
       - name: Nothing is sent before the first-run screen is finished (check_first_run.py)
         if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'pages' }}
         timeout-minutes: 10
-        run: xvfb-run -a -s "-screen 0 1280x1024x24" python3 etc/ci/check_first_run.py target/debug/preck-shell
+        run: |
+          sudo apt-get install -y --no-install-recommends strace xdotool
+          xvfb-run -a -s "-screen 0 1280x1024x24" python3 etc/ci/check_first_run.py target/debug/preck-shell
 
       # The page test of the tabs (issue #344, docs/design/ux/tabs.md, docs/checks.md): in a real
       # window, three tabs are opened on three pages with the keys that Firefox and Chrome share

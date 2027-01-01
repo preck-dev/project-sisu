@@ -13,24 +13,26 @@ use iced::advanced::{Layout, Widget, layout, mouse, renderer};
 use iced::widget::{Space, Stack, button, column, container, row, scrollable, text};
 use iced::{Background, Border, Center, Element, Fill, Length, Padding, Rectangle, Size, Theme};
 
+pub use crate::first_run::Target as Press;
 use crate::first_run::{self, Screen, Stop, View};
 use crate::look::{self, Role};
 use crate::paint::Paint;
+use crate::search_engines::{self, ENGINES, Engine};
 use crate::settings::tree::Mode;
+use crate::settings_view::{letter, level_shape};
 use crate::strings::{first_run as words, legal};
 use crate::{animate, fonts};
-
-#[derive(Clone, Copy, Debug)]
-pub enum Press {
-    Stop(Stop),
-    Mode(Mode),
-}
 
 /// The room of a ring on each side of a stop.
 const RING: f32 = look::RING_WIDTH + look::RING_GAP;
 
 pub fn scroll_id() -> widget::Id {
     widget::Id::new("first-run")
+}
+
+/// The engine at this place in the list, to be scrolled to.
+pub fn engine_id(at: usize) -> widget::Id {
+    widget::Id::from(format!("first-run-engine-{at}"))
 }
 
 fn words_of<'a>(words: impl text::IntoFragment<'a>, size: f32) -> text::Text<'a> {
@@ -229,9 +231,8 @@ fn part<'a>(
     .into()
 }
 
-/// One of the two modes: a circle, filled when chosen, the name and what it does.
-fn choice<'a>(paint: Paint, screen: &Screen, mode: Mode, https_only: bool) -> Element<'a, Press> {
-    let chosen = screen.mode == Some(mode);
+/// The circle of a choice, filled when it is chosen.
+fn dot_circle<'a>(paint: Paint, chosen: bool) -> Element<'a, Press> {
     let dot = container(Space::new())
         .width(look::FIRST_RUN_DOT)
         .height(look::FIRST_RUN_DOT)
@@ -243,7 +244,7 @@ fn choice<'a>(paint: Paint, screen: &Screen, mode: Mode, https_only: bool) -> El
             },
             ..container::Style::default()
         });
-    let circle = container(dot)
+    container(dot)
         .center_x(look::RADIO_SIZE)
         .center_y(look::RADIO_SIZE)
         .style(move |_| container::Style {
@@ -254,7 +255,74 @@ fn choice<'a>(paint: Paint, screen: &Screen, mode: Mode, https_only: bool) -> El
                 radius: (look::RADIO_SIZE / 2.0).into(),
             },
             ..container::Style::default()
-        });
+        })
+        .into()
+}
+
+/// A row of a list of choices.
+fn option<'a>(
+    paint: Paint,
+    focused: bool,
+    body: impl Into<Element<'a, Press>>,
+    press: Press,
+) -> Element<'a, Press> {
+    ring(
+        paint,
+        focused,
+        button(body)
+            .width(Fill)
+            .padding([
+                look::FIRST_RUN_BOX_PAD - RING,
+                look::FIRST_RUN_BOX_SIDE - RING,
+            ])
+            .style(paint.link())
+            .on_press(press),
+    )
+}
+
+/// One of the search engines, with the level and the sentences of the settings. All are drawn
+/// alike: only the circle says which is chosen.
+fn engine<'a>(paint: Paint, screen: &Screen, at: usize, engine: &Engine) -> Element<'a, Press> {
+    let mut says = column![words_of(engine.name, look::TEXT).font(fonts::BOLD)]
+        .spacing(look::LINE_GAP)
+        .width(Fill);
+    for (number, line) in engine.lines().into_iter().enumerate() {
+        let words = words_of(line, look::SMALL_TEXT).width(Fill);
+        says = if number == 0 {
+            says.push(row![level_shape(paint, engine.level()), words].spacing(look::GAP))
+        } else {
+            says.push(words)
+        };
+    }
+    let body = row![
+        dot_circle(paint, screen.engine == at),
+        letter(paint, engine.letter()),
+        says
+    ]
+    .spacing(look::FIRST_RUN_MODE_GAP);
+    let focused = screen.focus == Stop::Engines && screen.engine == at;
+    container(option(paint, focused, body, Press::Engine(at)))
+        .id(engine_id(at))
+        .into()
+}
+
+/// The three questions and what follows from them, as in Settings.
+fn how_we_decide<'a>() -> Element<'a, Press> {
+    let mut body =
+        column![words_of(search_engines::HOW_HEADING, look::SUBHEADING).font(fonts::BOLD)]
+            .spacing(look::FIRST_RUN_PART_GAP);
+    for line in search_engines::QUESTIONS
+        .into_iter()
+        .chain([search_engines::HOW_LEVELS, search_engines::HOW_SOURCE])
+    {
+        body = body.push(words_of(line, look::SMALL_TEXT));
+    }
+    plain(body)
+}
+
+/// One of the two modes: a circle, filled when chosen, the name and what it does.
+fn choice<'a>(paint: Paint, screen: &Screen, mode: Mode, https_only: bool) -> Element<'a, Press> {
+    let circle = dot_circle(paint, screen.mode == Some(mode));
     let mut says = column![
         words_of(mode.name(), look::TEXT).font(fonts::BOLD),
         muted(
@@ -269,17 +337,11 @@ fn choice<'a>(paint: Paint, screen: &Screen, mode: Mode, https_only: bool) -> El
         says = says.push(words_of(words::PF_WARNING, look::SMALL_TEXT));
     }
     let on = screen.mode.unwrap_or(Mode::UserFriendly) == mode;
-    ring(
+    option(
         paint,
         screen.focus == Stop::Modes && on,
-        button(row![circle, says].spacing(look::FIRST_RUN_MODE_GAP))
-            .width(Fill)
-            .padding([
-                look::FIRST_RUN_BOX_PAD - RING,
-                look::FIRST_RUN_BOX_SIDE - RING,
-            ])
-            .style(paint.link())
-            .on_press(Press::Mode(mode)),
+        row![circle, says].spacing(look::FIRST_RUN_MODE_GAP),
+        Press::Mode(mode),
     )
 }
 
@@ -316,12 +378,8 @@ fn table<'a>(paint: Paint, https_only: bool) -> Element<'a, Press> {
 }
 
 pub fn view<'a>(paint: Paint, screen: &Screen, https_only: bool) -> Element<'a, Press> {
-    let step = match screen.view {
-        View::Terms1 => Some(words::STEP_1),
-        View::Protection => Some(words::STEP_2),
-        _ => None,
-    };
-    let mut body = column![heading(paint, screen, step)].spacing(look::FIRST_RUN_GAP - RING);
+    let mut body =
+        column![heading(paint, screen, screen.step())].spacing(look::FIRST_RUN_GAP - RING);
     let buttons = match screen.view {
         View::Terms1 => {
             body = body
@@ -381,8 +439,31 @@ pub fn view<'a>(paint: Paint, screen: &Screen, https_only: bool) -> Element<'a, 
             row![
                 large(paint, screen, Stop::Quit, words::QUIT),
                 large(paint, screen, Stop::Back, words::BACK),
-                large(paint, screen, Stop::Start, words::START),
+                large(paint, screen, Stop::Start, screen.start_words()),
             ]
+        },
+        View::Search => {
+            let mut list = column![];
+            for (at, one) in ENGINES.iter().enumerate() {
+                if at > 0 {
+                    list = list.push(line(paint));
+                }
+                list = list.push(engine(paint, screen, at, one));
+            }
+            body = body
+                .push(plain(words_of(words::SEARCH_NOTE, look::TEXT)))
+                .push(plain(container(list).width(Fill).style(paint.panel())))
+                .push(how_we_decide());
+            let start = large(paint, screen, Stop::Start, screen.start_words());
+            if screen.due.legal {
+                row![
+                    large(paint, screen, Stop::Quit, words::QUIT),
+                    large(paint, screen, Stop::Back, words::BACK),
+                    start,
+                ]
+            } else {
+                row![start]
+            }
         },
         View::Comparison => {
             body = body.push(ring(
