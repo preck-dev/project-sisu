@@ -2398,6 +2398,13 @@ where
                     );
                 }
             },
+            EmbedderToConstellationMessage::ActivationReaching(id) => {
+                // The rule of new tabs, for the page that holds the control.
+                let activation = self.last_activation_reaching(id.webview_id, id.pipeline_id);
+                self.constellation_to_embedder_proxy.send(
+                    ConstellationToEmbedderMsg::ActivationReaching(id, activation),
+                );
+            },
             EmbedderToConstellationMessage::EmbedderControlResponse(id, response, input) => {
                 self.handle_embedder_control_response(id, response, input);
             },
@@ -3876,11 +3883,8 @@ where
     /// for a shared worker is not that of the page the message names.
     fn refuse_port_transfer_result(&self, router_id: MessagePortRouterId, port_id: MessagePortId) {
         #[cfg(feature = "multiprocess")]
-        if let Some(record) = self
-            .process_records()
-            .find(|record| record.was_given_namespace(router_id.namespace_id))
-        {
-            return crate::port_transfer::refuse_answer(&record, port_id);
+        if crate::port_transfer::refuse_answer_of(self.process_records(), router_id, port_id) {
+            return;
         }
         warn!(
             "MessagePortTransferResult of {router_id:?} not taken for {port_id:?}, which it was \

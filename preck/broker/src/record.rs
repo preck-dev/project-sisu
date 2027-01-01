@@ -36,7 +36,7 @@ use servo_base::Epoch;
 use servo_base::generic_channel::{GenericSender, RouterGroup};
 use servo_base::id::{
     BrowsingContextId, CookieStoreId, HistoryStateId, Index, MessagePortId, PainterId, PipelineId,
-    PipelineNamespaceId, ScriptEventLoopId, WebViewId,
+    PipelineNamespaceId, ScriptEventLoopId, WebViewId, WorkerId,
 };
 use servo_constellation_traits::{LoadData, LoadOrigin};
 use servo_url::origin::Scheme;
@@ -45,11 +45,14 @@ use storage_traits::client_storage::ClientStorageThreadMessage;
 use uuid::Uuid;
 use webrender_api::{FontInstanceKey, FontKey};
 
+use crate::animation_providers::Providers;
 use crate::answers::{AnswerBounds, Answers};
 use crate::budget::{DescriptorBudget, Slot};
 use crate::compiler::MOST_COMPILES;
-use crate::handed_ports::HandedPorts;
-use crate::ids::{COOKIE_LISTENERS, HISTORY_STATES, Owner, SERVICE_WORKER_NAMESPACES};
+use crate::handed_ports::{HandedPorts, MOST_PORT_NUMBERS_OF_A_PROCESS};
+use crate::ids::{
+    ANIMATION_PROVIDERS, COOKIE_LISTENERS, HISTORY_STATES, Owner, SERVICE_WORKER_NAMESPACES,
+};
 use crate::media::{MEDIA_START_WINDOW, MOST_MEDIA_PROCESSES, MOST_MEDIA_STARTS};
 use crate::orb::SniffedMedia;
 use crate::page::PageAddress;
@@ -1004,6 +1007,9 @@ struct Held {
     /// The ports of the process's own namespaces that it has passed on in a message, and has not
     /// been handed back (check 65): that it made a port no longer lets it name the port.
     passed_on_ports: HashSet<MessagePortId>,
+    /// The ports of the process's own namespaces that it has made or passed on, and has not
+    /// disentangled since: what its room for port numbers counts (#1600).
+    port_numbers: HashSet<MessagePortId>,
     /// The ports that the constellation has handed to the process, and their other ends (check
     /// 65). Of those that it has passed on, only so many stay (`MOST_PASSED_ON_PORTS`).
     handed_ports: HandedPorts,
@@ -1095,6 +1101,8 @@ struct Held {
     /// page of this process opened, the opener's web view, the new web view and the first page of
     /// the new one, once, and only while the process still holds that page (check 22).
     session_copies: VecDeque<(WebViewId, WebViewId, PipelineId)>,
+    /// The animation frame providers of workers that the process registered (#1600).
+    animation_providers: Providers,
 }
 
 impl Held {
@@ -1962,6 +1970,9 @@ impl ProcessRecord {
             .map(|info| Self::own_origins(&held, pipeline, info))
             .unwrap_or_default();
         held.inputs.remove(&pipeline);
+        for worker in held.animation_providers.remove_page(pipeline) {
+            ANIMATION_PROVIDERS.release(&worker, self.owner);
+        }
         held.frames.forget_those_of(pipeline.into());
         self.frames_changed.notify_all();
         // The bodies kept for the page, and for its iframes, hold streams of their writers.
@@ -2463,6 +2474,33 @@ impl ProcessRecord {
             held.handed_ports.may_post_to(port)
     }
 
+    /// Whether the process has room for the port numbers that a message of it makes or carries
+    /// (#1600, [`MOST_PORT_NUMBERS_OF_A_PROCESS`](crate::MOST_PORT_NUMBERS_OF_A_PROCESS)). Only
+    /// its own that are not counted yet take room: a message that gives back or sends on what is
+    /// counted passes also when there is none.
+    pub(crate) fn has_room_for_ports(&self, ports: &HashSet<MessagePortId>) -> bool {
+        let own: Vec<&MessagePortId> = ports
+            .iter()
+            .filter(|port| self.may_name_as_its_own(port.namespace_id))
+            .collect();
+        let held = self.held();
+        let new = own
+            .into_iter()
+            .filter(|port| !held.port_numbers.contains(*port))
+            .count();
+        new == 0 || held.port_numbers.len() + new <= MOST_PORT_NUMBERS_OF_A_PROCESS
+    }
+
+    /// The process has made the port `port`, of its own numbers.
+    pub(crate) fn note_port_made(&self, port: MessagePortId) {
+        self.held().port_numbers.insert(port);
+    }
+
+    /// The process has disentangled the port `port`: its number takes no room any more.
+    pub(crate) fn forget_port_number(&self, port: MessagePortId) {
+        self.held().port_numbers.remove(&port);
+    }
+
     /// The process sends a message that carries the port `port`: the port is the receiver's from
     /// now on, and the process's again only if the constellation hands it back (check 65).
     pub(crate) fn pass_port_on(&self, port: MessagePortId) {
@@ -2471,6 +2509,7 @@ impl ProcessRecord {
         held.handed_ports.pass_on(port);
         if made_here {
             held.passed_on_ports.insert(port);
+            held.port_numbers.insert(port);
         }
     }
 
@@ -4110,6 +4149,10 @@ impl ProcessRecord {
         self.frames_changed.notify_all();
         self.answers.close();
         COOKIE_LISTENERS.release_all(self.owner);
+        // The record keeps its own list: messages of the process may still be read.
+        for worker in self.held().animation_providers.workers() {
+            ANIMATION_PROVIDERS.release(worker, self.owner);
+        }
         self.cancel_requests();
         // The gates of the canvas and WebGL threads end with the process, and let go
         // of what the process still held (checks 33 and 34).
@@ -4333,6 +4376,57 @@ impl ProcessRecord {
             .order
             .len()
             .max(held.kept_answers.in_the_network.len())
+    }
+
+    /// Whether the process may register an animation frame provider of `worker` for `page`
+    /// (#1600): no other process has one for that number, and the process's own list allows it
+    /// (`Providers::may_register`). `Err` says why not.
+    pub(crate) fn may_register_animation_provider(
+        &self,
+        worker: WorkerId,
+        page: PipelineId,
+    ) -> Result<(), &'static str> {
+        if ANIMATION_PROVIDERS.taken_by_another(&worker, self.owner) {
+            return Err("another process has registered that worker");
+        }
+        self.held().animation_providers.may_register(worker, page)
+    }
+
+    /// The registration was passed on. One of a process that has ended, or for a page that has
+    /// just gone, is not noted: nothing would take it away again.
+    pub(crate) fn note_animation_provider(&self, worker: WorkerId, page: PipelineId) {
+        let mut held = self.held();
+        if held.closed || Self::recently_released(&held).any(|(id, _)| id == page) {
+            return;
+        }
+        if ANIMATION_PROVIDERS.claim(worker, self.owner) {
+            held.animation_providers.note(worker, page);
+        }
+    }
+
+    /// Whether a message about the provider of `worker` for `page` is about one that the process
+    /// registered for that page. A closed record, and a page that has just gone, have let go of
+    /// their numbers and may still have messages to be read: these may name any that no process
+    /// holds for another page.
+    pub(crate) fn may_name_animation_provider(&self, worker: WorkerId, page: PipelineId) -> bool {
+        let held = self.held();
+        match held.animation_providers.page_of(worker) {
+            Some(noted) => noted == page,
+            None => {
+                (held.closed || Self::recently_released(&held).any(|(id, _)| id == page)) &&
+                    !ANIMATION_PROVIDERS.taken_by_another(&worker, self.owner)
+            },
+        }
+    }
+
+    /// The process has taken its provider of `worker` for `page` away. The constellation keeps
+    /// one that another page registered, and so does the record.
+    pub(crate) fn release_animation_provider(&self, worker: WorkerId, page: PipelineId) {
+        let mut held = self.held();
+        if held.animation_providers.page_of(worker) == Some(page) {
+            held.animation_providers.remove(worker);
+            ANIMATION_PROVIDERS.release(&worker, self.owner);
+        }
     }
 
     /// The process sets the history state `id`. Says whether it is the process's: it is not if

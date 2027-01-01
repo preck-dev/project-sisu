@@ -384,6 +384,9 @@ struct ServoInner {
     /// When accessed, `Servo` will be reponsible for cleaning up the invalid `Weak`
     /// references.
     webviews: RefCell<FxHashMap<WebViewId, Weak<RefCell<WebViewInner>>>>,
+    /// The requests for a file dialog that wait for the constellation's word on the user's
+    /// last press (`ConstellationToEmbedderMsg::ActivationReaching`).
+    pending_file_pickers: RefCell<Vec<FilePicker>>,
     servo_errors: ServoErrorChannel,
     /// For single-process Servo instances, this field controls the initialization
     /// and deinitialization of the JS Engine. Multiprocess Servo instances have their
@@ -610,16 +613,18 @@ impl ServoInner {
                     let _ = response_sender.send(Some(file_picker_request.current_paths));
                     return;
                 }
-                if let Some(webview) = self.get_webview_handle(control_id.webview_id) {
-                    webview.delegate().show_embedder_control(
-                        webview,
-                        EmbedderControl::FilePicker(FilePicker {
-                            id: control_id,
-                            file_picker_request,
-                            response_sender: Some(response_sender),
-                        }),
-                    );
-                }
+                // The embedder is shown the dialog's request once the constellation has said
+                // whether a press of the user counts for the page that makes it.
+                self.pending_file_pickers.borrow_mut().push(FilePicker {
+                    id: control_id,
+                    file_picker_request,
+                    response_sender: Some(response_sender),
+                    activation: None,
+                });
+                self.constellation_proxy
+                    .send(EmbedderToConstellationMessage::ActivationReaching(
+                        control_id,
+                    ));
             },
             NetToEmbedderMsg::WebResourceRequested(
                 webview_id,
@@ -1078,6 +1083,23 @@ impl ServoInner {
                     webview.delegate().request_navigation(webview, request);
                 }
             },
+            ConstellationToEmbedderMsg::ActivationReaching(control_id, activation) => {
+                let picker = {
+                    let mut pending = self.pending_file_pickers.borrow_mut();
+                    pending
+                        .iter()
+                        .position(|picker| picker.id == control_id)
+                        .map(|at| pending.remove(at))
+                };
+                if let Some(mut picker) = picker &&
+                    let Some(webview) = self.get_webview_handle(control_id.webview_id)
+                {
+                    picker.activation = activation;
+                    webview
+                        .delegate()
+                        .show_embedder_control(webview, EmbedderControl::FilePicker(picker));
+                }
+            },
             ConstellationToEmbedderMsg::AllowOpeningWebView(
                 webview_id,
                 activation,
@@ -1426,6 +1448,7 @@ impl Servo {
             constellation_embedder_receiver,
             shutdown_state,
             webviews: Default::default(),
+            pending_file_pickers: Default::default(),
             servo_errors: ServoErrorChannel::default(),
             _js_engine_setup: js_engine_setup,
             pending_handled_input_events: Default::default(),

@@ -16,6 +16,12 @@ use servo_base::id::MessagePortId;
 /// right is only there for what a page posted before it passed the port on, which goes out soon.
 pub const MOST_PASSED_ON_PORTS: usize = 16 * 1024;
 
+/// The most port numbers of its own that one process may have made or passed on, and not
+/// disentangled since. At it, a message of the process that makes another, or carries another for
+/// the first time, is refused. Ports of another's numbers that it was handed take no room, so that
+/// nobody can use up a process's room by posting ports to it (#1600).
+pub const MOST_PORT_NUMBERS_OF_A_PROCESS: usize = 1 << 20;
+
 struct Handed {
     /// When the process passed the port on, as a count of such; `None` while it holds it.
     passed_on: Option<u64>,

@@ -65,6 +65,7 @@ fn answer(mut stream: TcpStream) {
         let _ = stream.write_all(GIF);
         return;
     }
+    let port = stream.local_addr().expect("an address").port();
     // What the chosen files hold, as the title.
     let read = "document.querySelector('input').onchange = async e => {\
                 const all = [];\
@@ -88,6 +89,24 @@ fn answer(mut stream: TcpStream) {
             "document.querySelector('input').click(); document.title = 'tried';",
         ),
         "/child" => page("child", "", ""),
+        // A frame with a file field, of another site and of the page's own.
+        "/around" => framing_page(&format!("http://localhost:{port}/inside")),
+        "/own" => framing_page("/inside"),
+        "/inside" => inside_page(),
+        "/chooses" => page(
+            "chooses",
+            "<select style='position:fixed;inset:0;width:100%;height:100%'>\
+             <option>one</option><option>two</option></select><input type=file style='display:none'>",
+            "document.querySelector('select').onchange = () =>\
+             document.querySelector('input').click();",
+        ),
+        "/both" => page(
+            "both",
+            "<a href='#'>go</a><input type=file style='display:none'>",
+            "document.querySelector('a').onclick = e => { e.preventDefault(); \
+             document.querySelector('input').click(); window.open('/child'); \
+             document.title = 'asked'; };",
+        ),
         "/kinds" => page("kinds", "<input type=file accept='image/*,.pdf'>", ""),
         "/any" => page("any", "<input type=file accept='*/*'>", ""),
         // Where the event of a menu from the keyboard says it is, on a scrolled page.
@@ -134,6 +153,41 @@ fn picture_page(address: &str) -> String {
     )
 }
 
+/// A page with the frame `source` in its left half and a button of its own in the right half,
+/// which tells the frame to click its file field. The page's own field takes several files, so
+/// that its request is told from the frame's.
+fn framing_page(source: &str) -> String {
+    format!(
+        "<!doctype html><html><head><meta charset=utf-8><title>framing</title><style>\
+         iframe, button {{ position: fixed; top: 0; width: 50%; height: 100% }}\
+         iframe {{ left: 0; border: 0 }} button {{ right: 0 }}</style></head><body>\
+         <iframe src='{source}'></iframe><button>go</button><input type=file multiple hidden>\
+         <script>const frame = document.querySelector('iframe').contentWindow;\
+         const own = document.querySelector('input');\
+         document.querySelector('button').onclick = () => frame.postMessage('try', '*');\
+         onmessage = e => {{ if (e.data === 'up' || e.data === 'tried') own.click();\
+         if (e.data !== 'up') document.title = e.data; }};</script></body></html>"
+    )
+}
+
+/// The page in the frame, in three rows: a button that only takes the press, one after which the
+/// page around clicks its field, and the frame's own file field.
+fn inside_page() -> String {
+    "<!doctype html><html><head><meta charset=utf-8><style>\
+     button, input { position: fixed; left: 0; width: 100%; height: 33% }\
+     input::file-selector-button { width: 100%; height: 100% }</style></head><body>\
+     <button id=hold style='top:0'>hold</button><button id=up style='top:33%'>up</button>\
+     <input type=file style='top:66%'><script>\
+     const field = document.querySelector('input');\
+     const say = word => parent.postMessage(word, '*');\
+     document.querySelector('#hold').onclick = () => say('held');\
+     document.querySelector('#up').onclick = () => say('up');\
+     onmessage = () => { field.click(); say('tried'); };\
+     field.onchange = async () => say('got ' + await field.files[0].text());\
+     onload = () => say('ready');</script></body></html>"
+        .to_owned()
+}
+
 /// A page whose one control fills the whole of it, so that a press anywhere is on it.
 fn page(title: &str, body: &str, script: &str) -> String {
     format!(
@@ -175,19 +229,27 @@ fn titled(engine: &Engine, expected: &str) {
 }
 
 fn show(engine: &Engine, url: Url, expected: &str) {
+    // `load` only sends a message: the page before, which may have the same title, is still
+    // there until the count of finished loads has changed.
+    let loads = engine.page().loads;
     engine.load(url);
     wait_for(engine, expected, |engine| {
         let page = engine.page();
-        (page.title.as_deref() == Some(expected) && page.loaded).then_some(())
+        (page.loads != loads && page.title.as_deref() == Some(expected) && page.loaded)
+            .then_some(())
     });
     work(engine, Duration::from_secs(1));
 }
 
 /// A press and a release as the window passes them on.
 fn press(engine: &Engine, button: PageButton) {
-    let input = engine.mouse_button(true, button, 100.0, 100.0);
+    press_at(engine, button, 100.0, 100.0);
+}
+
+fn press_at(engine: &Engine, button: PageButton, x: f32, y: f32) {
+    let input = engine.mouse_button(true, button, x, y);
     engine.give_leave(input, false);
-    engine.mouse_button(false, button, 100.0, 100.0);
+    engine.mouse_button(false, button, x, y);
 }
 
 fn menu(engine: &Engine) -> MenuAsk {
@@ -300,6 +362,81 @@ fn save_picture_and_page(engine: &Engine, address: &impl Fn(&str) -> Url) {
         manager.list_of(WindowKind::Ordinary).all().count(),
         ordinary
     );
+}
+
+/// A press counts for the frame it was made in, the frames around it and the frames of the
+/// same origin below it (issue #2582, rule FF1): not for a frame of another site in the page.
+fn a_press_counts_for_the_frames_that_it_reaches(
+    engine: &Engine,
+    address: &impl Fn(&str) -> Url,
+    one: &std::path::Path,
+) {
+    let left = PageButton::Left;
+
+    // The frame's own field, in a frame of another site.
+    let request = |what| wait_for(engine, what, Engine::take_file_request);
+    show(engine, address("around"), "ready");
+    press_at(engine, left, 100.0, 500.0);
+    let asked = request("the field of the frame of another site");
+    assert!(!asked.multiple, "the frame's");
+    engine.answer_files(asked.number, Some(vec![one.to_owned()]));
+    titled(engine, "got 1");
+
+    // A press in a frame, and the page around it asks. The frame is of the page's own site:
+    // the engine gives a page no activation for a press in a frame of another one.
+    show(engine, address("own"), "ready");
+    press_at(engine, left, 100.0, 300.0);
+    let asked = request("the field of the page around");
+    assert!(asked.multiple, "the page around");
+    engine.answer_files(asked.number, None);
+
+    // The frame of another site has an activation of its own from a press in it. A press on
+    // the page around it is not for the frame: its request is refused, and leaves the press
+    // to the page, whose request comes after.
+    show(engine, address("around"), "ready");
+    press_at(engine, left, 100.0, 100.0);
+    titled(engine, "held");
+    press_at(engine, left, 600.0, 100.0);
+    titled(engine, "tried");
+    let asked = request("the page's field after the frame of another site");
+    assert!(asked.multiple, "a frame of another site used the press");
+    engine.answer_files(asked.number, None);
+
+    // A frame of the same origin below the page that was pressed.
+    show(engine, address("own"), "ready");
+    press_at(engine, left, 600.0, 100.0);
+    titled(engine, "tried");
+    let asked = request("the field of the frame of the same origin");
+    assert!(!asked.multiple, "the frame of the same origin");
+    engine.answer_files(asked.number, None);
+
+    // A choice in a list of the window is an act on the page that holds the list.
+    show(engine, address("chooses"), "chooses");
+    press(engine, left);
+    let list = wait_for(engine, "the list", Engine::select_number);
+    engine.answer_select(list, Some(vec![1]), false);
+    let asked = request("the field that the choice in the list clicks");
+    engine.answer_files(asked.number, None);
+}
+
+/// A press is one file dialog or one tab, not both (rule FF1): here one click asks for both.
+/// Which of the two requests reaches the window first is not fixed.
+fn a_press_is_a_dialog_or_a_tab(engine: &Engine, address: &impl Fn(&str) -> Url) {
+    show(engine, address("both"), "both");
+    press(engine, PageButton::Left);
+    titled(engine, "asked");
+    work(engine, Duration::from_secs(2));
+    let dialog = engine.take_file_request();
+    let tabs = engine.take_new_tabs().len();
+    assert_eq!(
+        usize::from(dialog.is_some()) + tabs,
+        1,
+        "a dialog: {}, tabs: {tabs}",
+        dialog.is_some()
+    );
+    if let Some(asked) = dialog {
+        engine.answer_files(asked.number, None);
+    }
 }
 
 /// A new document while the dialog is open: what is chosen there is for nobody, whichever
@@ -560,6 +697,8 @@ fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
     titled(&engine, "500 true");
 
     file_requests_and_tabs(&mut engine, &address, &one);
+    a_press_counts_for_the_frames_that_it_reaches(&engine, &address, &one);
+    a_press_is_a_dialog_or_a_tab(&engine, &address);
     a_new_document_ends_the_file_request(&engine, &address, &one);
     save_waits_when_asked(&engine, &address);
     save_picture_and_page(&engine, &address);

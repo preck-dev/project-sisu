@@ -168,6 +168,24 @@ pub(crate) enum TransferState {
     CompletionRequested(Asker, MessagePortRouterId, PortBacklog),
 }
 
+/// As [`refuse_answer`], against the one of `records` that was given the namespace of
+/// `router_id`, whatever page the message names. Says whether there is one.
+#[cfg(feature = "multiprocess")]
+pub(crate) fn refuse_answer_of(
+    records: impl IntoIterator<Item = std::sync::Arc<ProcessRecord>>,
+    router_id: MessagePortRouterId,
+    port_id: MessagePortId,
+) -> bool {
+    let Some(record) = records
+        .into_iter()
+        .find(|record| record.was_given_namespace(router_id.namespace_id))
+    else {
+        return false;
+    };
+    refuse_answer(&record, port_id);
+    true
+}
+
 /// Refuse an answer about `port_id` that [`TransferState::may_answer`] does not take. It is one
 /// of the refusals that end a process (check 50): every message that changes a port's record is
 /// held to its sender (check 65), so no other process can make an honest one's answer be refused.
@@ -401,6 +419,26 @@ mod tests {
             state.carried();
             assert_eq!(format!("{state:?}"), before);
         }
+    }
+
+    #[cfg(feature = "multiprocess")]
+    #[test]
+    fn a_refused_answer_counts_against_the_process_of_the_router() {
+        PipelineNamespace::install(PipelineNamespaceId(7));
+        let router = MessagePortRouterId::new();
+        let port = MessagePortId::new();
+        let (other, routers) = (ProcessRecord::new("other"), ProcessRecord::new("router's"));
+        other.set_own_namespace(PipelineNamespaceId(8));
+        routers.set_own_namespace(PipelineNamespaceId(7));
+
+        assert!(refuse_answer_of(
+            [other.clone(), routers.clone()],
+            router,
+            port
+        ));
+        assert_eq!((other.refused(), routers.refused()), (0, 1));
+        assert!(!refuse_answer_of([other.clone()], router, port));
+        assert_eq!(other.refused(), 0);
     }
 
     #[cfg(feature = "multiprocess")]

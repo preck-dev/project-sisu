@@ -284,7 +284,7 @@ struct Shared {
     files: file_picker::FilePickers,
     /// When the person last pressed a button or a key on the page: only then does the page get a
     /// file dialog or a menu, so that its own process cannot bring them up.
-    pressed: Cell<Option<Instant>>,
+    pressed: Cell<Option<(Instant, u64)>>,
     /// The `alert`, `confirm` or `prompt` that the page waits for (`engine/page_message.rs`).
     message: page_message::PageMessages,
     /// The notifications that pages were allowed to show and that the window has not taken yet,
@@ -912,13 +912,23 @@ impl WebViewDelegate for Delegate {
             .0
             .pressed
             .get()
-            .is_some_and(|at| at.elapsed() < new_tab::LEAVE_LASTS);
+            .is_some_and(|(at, _)| at.elapsed() < new_tab::LEAVE_LASTS);
         if let EmbedderControl::SelectElement(select) = control {
             self.0.select.show(select);
             self.0.changed();
         } else if let EmbedderControl::FilePicker(picker) = control {
-            // One dialog for each press (issue #2492).
-            if pressed_lately {
+            // One dialog for each press (issue #2492), and only for a page that the press
+            // reaches, as for a new tab (rule NT5): the engine says which input does, and it
+            // must be the very press that the window recorded (issue #2582). A request that
+            // it does not reach leaves the press to the page that was pressed. The press is
+            // one dialog or one tab, not both (rule FF1).
+            let reached = picker.activation_reaching_asker().map(u64::from);
+            let mut leave = self.0.leave.get();
+            if pressed_lately &&
+                reached == self.0.pressed.get().map(|(_, input)| input) &&
+                new_tab::take_for_dialog(&mut leave, reached)
+            {
+                self.0.leave.set(leave);
                 self.0.pressed.set(None);
                 self.0.files.show(picker);
                 self.0.changed();
@@ -2147,7 +2157,10 @@ impl Engine {
     /// The person pressed a button or a key on the shown page, which was the input `input`: it
     /// may open one tab, `behind` this one if Ctrl was held (rules NT2 and NT5).
     pub fn give_leave(&self, input: u64, behind: bool) {
-        self.view().shared.pressed.set(Some(Instant::now()));
+        self.view()
+            .shared
+            .pressed
+            .set(Some((Instant::now(), input)));
         self.view().shared.leave.set(Leave::Given {
             at: Instant::now(),
             behind,

@@ -88,6 +88,8 @@ fn manager() -> (Arc<ProcessRecord>, WebViewId, PipelineId) {
 fn worker_messages() -> Vec<(&'static str, M)> {
     let origin = url("http://www.own.example/").origin();
     let routers = BroadcastChannelRouterId::new();
+    // One worker: its provider is registered, set going and taken away, in that order.
+    let worker = WorkerId(uuid::Uuid::new_v4());
     vec![
         (
             "NewMessagePort",
@@ -178,18 +180,15 @@ fn worker_messages() -> Vec<(&'static str, M)> {
         ),
         (
             "RegisterWorkerAnimationFrameProvider",
-            M::RegisterWorkerAnimationFrameProvider(
-                WorkerId(uuid::Uuid::new_v4()),
-                channel().expect("a channel").0,
-            ),
+            M::RegisterWorkerAnimationFrameProvider(worker, channel().expect("a channel").0),
         ),
         (
             "ChangeWorkerAnimationFrameProviderState",
-            M::ChangeWorkerAnimationFrameProviderState(WorkerId(uuid::Uuid::new_v4()), true),
+            M::ChangeWorkerAnimationFrameProviderState(worker, true),
         ),
         (
             "UnregisterWorkerAnimationFrameProvider",
-            M::UnregisterWorkerAnimationFrameProvider(WorkerId(uuid::Uuid::new_v4())),
+            M::UnregisterWorkerAnimationFrameProvider(worker),
         ),
     ]
 }

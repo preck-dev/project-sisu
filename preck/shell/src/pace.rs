@@ -128,10 +128,15 @@ static PAGE_PICTURES: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "window")]
 static PAGES_SHOWN: Mutex<Vec<(isize, u64)>> = Mutex::new(Vec::new());
 
+/// When a picture of a page was last taken, of all windows.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+static PAGE_TAKEN: Mutex<Option<Instant>> = Mutex::new(None);
+
 /// A picture of a page was taken: the window has something new to show.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub(crate) fn page_picture_taken() {
     PAGE_PICTURES.fetch_add(1, Ordering::SeqCst);
+    *PAGE_TAKEN.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
 }
 
 /// Whether a picture of a page was taken since `window` last showed one. With `shown`, the
@@ -159,7 +164,7 @@ fn new_page(window: isize, shown: bool) -> bool {
 #[cfg(feature = "window")]
 pub fn take_picture(due: &mut Option<Instant>, window: isize) -> bool {
     let now = Instant::now();
-    let wait = held_window(due, window, now, new_page(window, false));
+    let wait = window_wait(due, window, now, new_page(window, false), page_taken());
     if let Ok(mut last) = DUE.lock() {
         *last = (window, *due);
     }
@@ -182,7 +187,37 @@ pub(crate) fn would_leave_out() -> bool {
     let Ok((window, mut due)) = DUE.lock().map(|last| *last) else {
         return false;
     };
-    !held_window(&mut due, window, Instant::now(), new_page(window, false)).is_zero()
+    let new_page = new_page(window, false);
+    !window_wait(&mut due, window, Instant::now(), new_page, page_taken()).is_zero()
+}
+
+#[cfg(feature = "window")]
+fn page_taken() -> Option<Instant> {
+    *PAGE_TAKEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How long the picture of `window` that is ready at `now` is held back: nothing if it may be
+/// shown, and is then counted in `due`.
+///
+/// While a page moves, one with nothing new of a page waits for the page's next picture, which
+/// shows what the window has changed too (issue #2357). Shown between two of the page's, it
+/// would reach the screen by itself at times, as a picture in which nothing moved. A page moves
+/// as long as its last picture, taken at `taken`, is no older than a picture and a half.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+fn window_wait(
+    due: &mut Option<Instant>,
+    window: isize,
+    now: Instant,
+    new_page: bool,
+    taken: Option<Instant>,
+) -> Duration {
+    if !new_page && let Some(taken) = taken {
+        let next = taken + period(held_to_rate(window)) * 3 / 2;
+        if next > now {
+            return next - now;
+        }
+    }
+    held_window(due, window, now, new_page)
 }
 
 /// The pictures of `window` are held to the rate of `screen` from now on: the window's own,
@@ -605,6 +640,27 @@ mod tests {
         assert_eq!(held_back(&mut due, ms(5), Some(60.0), true), Duration::ZERO);
         // No more than that: the next one waits, new page or not.
         assert!(!held_back(&mut due, ms(6), Some(60.0), true).is_zero());
+    }
+
+    #[test]
+    fn a_picture_with_nothing_new_waits_for_the_next_one_of_a_moving_page() {
+        // A window that no other test uses, with no screen of its own: 60 pictures a second.
+        let window = 902;
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        let mut due = None;
+        // The page's picture was taken at 0: until 25 ms the next one is on its way.
+        assert_eq!(
+            window_wait(&mut due, window, ms(10), false, Some(start)),
+            Duration::from_secs_f64(1.5 / 60.0) - Duration::from_millis(10)
+        );
+        assert_eq!(due, None, "One that is left out is not counted");
+        // The page's next picture is not held.
+        assert!(window_wait(&mut due, window, ms(10), true, Some(ms(10))).is_zero());
+        // The page has stopped: what the window changed is shown.
+        assert!(window_wait(&mut due, window, ms(36), false, Some(ms(10))).is_zero());
+        // With no page there is nothing to wait for.
+        assert!(window_wait(&mut None, window, start, false, None).is_zero());
     }
 
     #[test]

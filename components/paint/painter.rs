@@ -892,9 +892,6 @@ impl Painter {
             return;
         }
 
-        let refresh_driver = self.refresh_driver.clone();
-        let notified_refresh_driver_observers = refresh_driver.notify_will_paint(self);
-
         if let Err(error) = self.rendering_context.make_current() {
             error!("Failed to make the rendering context current: {error:?}");
         }
@@ -904,16 +901,23 @@ impl Painter {
 
         self.rendering_context.prepare_for_rendering();
 
+        // A renderer that panics, as it may on a lost device, ends the drawing.
+        if let Some(renderer) = self.webrender_renderer.as_mut() {
+            self.drawing.guard(|| renderer.update());
+        }
+
+        // Only now is the next step of what moves by itself begun. Its frame is built on
+        // another thread: asked for before the renderer takes in what is ready, it was in this
+        // picture or not by chance, and a picture could show the same as the one before it
+        // (issue #2357). It is in the next one.
+        let refresh_driver = self.refresh_driver.clone();
+        let notified_refresh_driver_observers = refresh_driver.notify_will_paint(self);
+
         time_profile!(
             ProfilerCategory::Painting,
             None,
             time_profiler_channel.clone(),
             || {
-                // A renderer that panics, as it may on a lost device, ends the drawing.
-                if let Some(renderer) = self.webrender_renderer.as_mut() {
-                    self.drawing.guard(|| renderer.update());
-                }
-
                 // Paint the scene.
                 // TODO(gw): Take notice of any errors the renderer returns!
                 self.clear_background();
