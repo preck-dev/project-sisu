@@ -409,6 +409,7 @@ fn a_box_lies_over_an_open_list_and_none_opens_over_it() {
             }],
             selected: vec![0],
             multiple: false,
+            menu: None,
             area: crate::engine::InputArea {
                 x: 0.0,
                 y: 0.0,

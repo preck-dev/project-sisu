@@ -120,6 +120,38 @@ impl Redraws {
     }
 }
 
+/// The pictures of pages that were taken, of all windows.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+static PAGE_PICTURES: AtomicU64 = AtomicU64::new(0);
+
+/// [`PAGE_PICTURES`] as it was when each window last showed a picture.
+#[cfg(feature = "window")]
+static PAGES_SHOWN: Mutex<Vec<(isize, u64)>> = Mutex::new(Vec::new());
+
+/// A picture of a page was taken: the window has something new to show.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+pub(crate) fn page_picture_taken() {
+    PAGE_PICTURES.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Whether a picture of a page was taken since `window` last showed one. With `shown`, the
+/// window shows it now. One of another window's page counts too, which costs only the chance
+/// to hand one picture over early.
+#[cfg(feature = "window")]
+fn new_page(window: isize, shown: bool) -> bool {
+    let taken = PAGE_PICTURES.load(Ordering::SeqCst);
+    let mut seen = PAGES_SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let at = seen.iter().position(|(other, _)| *other == window);
+    let new = at.map_or(0, |at| seen[at].1) != taken;
+    if shown {
+        match at {
+            Some(at) => seen[at].1 = taken,
+            None => seen.push((window, taken)),
+        }
+    }
+    new
+}
+
 /// Whether a window's picture that is ready now is to be shown, where showing one does not wait
 /// for the screen (issue #2152): no more are handed over than the screen shows. One that is too
 /// early is left out, and the window is asked to draw again when it is due. Waiting here for that
@@ -127,11 +159,12 @@ impl Redraws {
 #[cfg(feature = "window")]
 pub fn take_picture(due: &mut Option<Instant>, window: isize) -> bool {
     let now = Instant::now();
-    let wait = held_window(due, window, now);
+    let wait = held_window(due, window, now, new_page(window, false));
     if let Ok(mut last) = DUE.lock() {
         *last = (window, *due);
     }
     if wait.is_zero() {
+        new_page(window, true);
         crate::screen::shown(window);
         return true;
     }
@@ -149,7 +182,7 @@ pub(crate) fn would_leave_out() -> bool {
     let Ok((window, mut due)) = DUE.lock().map(|last| *last) else {
         return false;
     };
-    !held_window(&mut due, window, Instant::now()).is_zero()
+    !held_window(&mut due, window, Instant::now(), new_page(window, false)).is_zero()
 }
 
 /// The pictures of `window` are held to the rate of `screen` from now on: the window's own,
@@ -175,21 +208,29 @@ fn held_to_rate(window: isize) -> Option<f64> {
 
 /// [`held_back`] at the rate of the screen of `window`.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
-fn held_window(due: &mut Option<Instant>, window: isize, now: Instant) -> Duration {
-    held_back(due, now, held_to_rate(window))
+fn held_window(due: &mut Option<Instant>, window: isize, now: Instant, new_page: bool) -> Duration {
+    held_back(due, now, held_to_rate(window), new_page)
 }
 
 /// How long it is until a picture that is ready at `now` may be shown on a screen of `rate`
 /// pictures a second; nothing if it may be shown, and is then counted in `due`. One may come a
-/// whole picture early, so that the engine's picture does not wait behind one that the window
-/// drew just before; over any longer time there is one a picture.
+/// whole picture early, and one with a new picture of the page (`new_page`) two: after an input
+/// the window draws the page as it was, and may do so twice, before the engine's picture is
+/// there, which is not to wait behind those (issues #2152 and #2540). Over any longer time
+/// there is one a picture.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
-fn held_back(due: &mut Option<Instant>, now: Instant, rate: Option<f64>) -> Duration {
+fn held_back(
+    due: &mut Option<Instant>,
+    now: Instant,
+    rate: Option<f64>,
+    new_page: bool,
+) -> Duration {
     // A little more often than the rate says: the system gives 59.94 as 59, and a picture that
     // is held back for longer than the screen takes would be late.
     let period = period(rate).mul_f64(0.98);
     let at = due.map_or(now, |due| due.max(now));
-    let wait = at.saturating_duration_since(now).saturating_sub(period);
+    let early = if new_page { period * 2 } else { period };
+    let wait = at.saturating_duration_since(now).saturating_sub(early);
     if wait.is_zero() {
         *due = Some(at + period);
     }
@@ -521,7 +562,7 @@ mod tests {
         let (mut now, mut shown) = (start, 0);
         // A window that asks for picture after picture, for a second.
         while now < start + Duration::from_secs(1) {
-            if held_back(&mut due, now, Some(60.0)).is_zero() {
+            if held_back(&mut due, now, Some(60.0), false).is_zero() {
                 shown += 1;
             }
             now += Duration::from_millis(1);
@@ -536,16 +577,62 @@ mod tests {
         // One for each picture of a screen of 59.94 that the system calls 59.
         for picture in 0..600 {
             let now = start + Duration::from_secs_f64(f64::from(picture) / 59.94);
-            assert_eq!(held_back(&mut due, now, Some(59.0)), Duration::ZERO);
+            assert_eq!(held_back(&mut due, now, Some(59.0), false), Duration::ZERO);
         }
         // After a rest two may follow each other at once, and the third waits.
         let now = start + Duration::from_secs(20);
-        assert_eq!(held_back(&mut due, now, Some(60.0)), Duration::ZERO);
-        assert_eq!(held_back(&mut due, now, Some(60.0)), Duration::ZERO);
-        let wait = held_back(&mut due, now, Some(60.0));
+        assert_eq!(held_back(&mut due, now, Some(60.0), false), Duration::ZERO);
+        assert_eq!(held_back(&mut due, now, Some(60.0), false), Duration::ZERO);
+        let wait = held_back(&mut due, now, Some(60.0), false);
         assert!(wait > Duration::from_millis(15), "{wait:?}");
         // The one that was left out is not counted: it is shown when the window draws again.
-        assert_eq!(held_back(&mut due, now + wait, Some(60.0)), Duration::ZERO);
+        assert_eq!(
+            held_back(&mut due, now + wait, Some(60.0), false),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn a_new_page_does_not_wait_behind_two_pictures_of_the_old_one() {
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        let mut due = None;
+        // The window draws twice after an input, and then the page's new picture is there.
+        for now in [ms(0), ms(2)] {
+            assert_eq!(held_back(&mut due, now, Some(60.0), false), Duration::ZERO);
+        }
+        assert!(!held_back(&mut due, ms(5), Some(60.0), false).is_zero());
+        assert_eq!(held_back(&mut due, ms(5), Some(60.0), true), Duration::ZERO);
+        // No more than that: the next one waits, new page or not.
+        assert!(!held_back(&mut due, ms(6), Some(60.0), true).is_zero());
+    }
+
+    #[test]
+    fn new_pages_are_held_to_the_rate_of_the_screen_too() {
+        let start = Instant::now();
+        let mut due = None;
+        let (mut now, mut shown) = (start, 0);
+        while now < start + Duration::from_secs(1) {
+            if held_back(&mut due, now, Some(60.0), true).is_zero() {
+                shown += 1;
+            }
+            now += Duration::from_millis(1);
+        }
+        assert!((60..=65).contains(&shown), "{shown}");
+    }
+
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_page_picture_that_was_taken_is_new_until_the_window_shows_it() {
+        // A window that no other test uses, and far more than a picture's time in hand.
+        let window = 901;
+        let mut due = None;
+        assert!(take_picture(&mut due, window));
+        assert!(take_picture(&mut due, window));
+        page_picture_taken();
+        assert!(take_picture(&mut due, window));
+        // It has been shown: the next one waits.
+        assert!(!take_picture(&mut due, window));
     }
 
     /// The pictures that each of `windows` shows in a second in which all of them ask for
@@ -556,7 +643,7 @@ mod tests {
         let mut now = start;
         while now < start + Duration::from_secs(1) {
             for (index, window) in windows.into_iter().enumerate() {
-                if held_window(&mut due[index], window, now).is_zero() {
+                if held_window(&mut due[index], window, now, false).is_zero() {
                     shown[index] += 1;
                 }
             }

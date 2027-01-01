@@ -453,13 +453,28 @@ impl App {
                     mouse::Button::Forward => Some(PageButton::Forward),
                     mouse::Button::Other(_) => None,
                 };
+                // With Shift the person's menu comes on any page, also where the keyboard
+                // was not on the page when Shift went down.
+                let shift = (pressed && button == mouse::Button::Right && self.shift_held)
+                    .then(|| self.page_keys.shift_round_a_press())
+                    .flatten();
                 let id = match (&self.engine, page_button) {
-                    (Some(engine), Some(page_button)) => Some(engine.mouse_button(
-                        pressed,
-                        page_button,
-                        point.x * scale,
-                        point.y * scale,
-                    )),
+                    (Some(engine), Some(page_button)) => {
+                        let [down, up] = shift.map_or([None, None], |keys| keys.map(Some));
+                        if let Some(down) = down {
+                            engine.key(down);
+                        }
+                        let id = engine.mouse_button(
+                            pressed,
+                            page_button,
+                            point.x * scale,
+                            point.y * scale,
+                        );
+                        if let Some(up) = up {
+                            engine.key(up);
+                        }
+                        Some(id)
+                    },
                     _ => None,
                 };
                 if pressed &&

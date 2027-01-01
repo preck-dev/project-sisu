@@ -72,7 +72,10 @@ use up its room by posting ports to it.
 **What is left:**
 
 * A port that an honest page passes to another process, which closes it, stays counted against its
-  maker until the maker ends.
+  maker until the maker ends. The constellation has dropped such a port by then, so a page that hands
+  out a fresh port for each request uses up one number each time.
+* A port that no script closes stays counted after its page has gone, as no message says that it is
+  closed. The constellation keeps its entry as well, so the count agrees with what it holds.
 * The list of the ports that a process was handed and holds has no bound of its own. While their
   makers run, each is one of a maker's numbers. Once a maker has ended, its ports stay on the
   lists of who holds them until those end, and no longer count against anyone.

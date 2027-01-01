@@ -79,6 +79,29 @@ pub struct PageKeys {
 }
 
 impl PageKeys {
+    /// What the page is to be given round a press of the right button while Shift is held, if it
+    /// has not been given Shift itself (the keyboard was elsewhere): Shift down before the press
+    /// and up after it, so that the engine knows of it (rule PG2 of
+    /// `docs/design/ux/page-menu.md`).
+    pub fn shift_round_a_press(&self) -> Option<[KeyboardEvent; 2]> {
+        let held = [key::Code::ShiftLeft, key::Code::ShiftRight]
+            .iter()
+            .any(|code| self.down.contains(&key::Physical::Code(*code)));
+        (!held).then(|| {
+            [KeyState::Down, KeyState::Up].map(|state| {
+                KeyboardEvent::new_without_event(
+                    state,
+                    Key::Named(NamedKey::Shift),
+                    Code::ShiftLeft,
+                    Location::Left,
+                    Modifiers::SHIFT,
+                    false,
+                    false,
+                )
+            })
+        })
+    }
+
     /// Decides what a keyboard event of Iced is worth to the page. It is for an event that
     /// arrives while the keyboard is on the page; a release is passed on even after the keyboard
     /// has left, so that the page is not left with a key it thinks is down.
@@ -929,6 +952,23 @@ mod tests {
             assert!(delivered(decide(&mut keys, &event, false)).is_none());
             assert!(delivered(decide(&mut keys, &release_of(&event), false)).is_none());
         }
+    }
+
+    #[test]
+    fn shift_is_given_round_a_press_only_to_a_page_that_does_not_have_it() {
+        let mut keys = PageKeys::default();
+        let [down, up] = keys.shift_round_a_press().expect("the page has no Shift");
+        assert_eq!(down.event.state, KeyState::Down);
+        assert_eq!(up.event.state, KeyState::Up);
+        let shift = keyboard::Key::Named(keyboard::key::Named::Shift);
+        let event = press(
+            shift.clone(),
+            shift,
+            key::Code::ShiftRight,
+            keyboard::Modifiers::SHIFT,
+        );
+        assert!(delivered(decide(&mut keys, &event, false)).is_some());
+        assert!(keys.shift_round_a_press().is_none());
     }
 
     #[test]

@@ -225,7 +225,7 @@ impl WebViewRenderer {
         self.set_webrender(document, drawing);
         self.pinch_zoom_property_binding_key = pinch_zoom_property_binding_key;
         self.observing_scroll_glides = false;
-        self.observe_scroll_glides();
+        self.observe_scroll_glides(false);
     }
 
     /// Takes up the document and the watch of a new WebRender.
@@ -1122,8 +1122,9 @@ impl WebViewRenderer {
                 self.start_glide(render_api, step, now);
             }
             // The first picture moves already.
-            scroll_results.extend(self.advance_scroll_glides(now));
-            self.observe_scroll_glides();
+            let first = self.advance_scroll_glides(now);
+            self.observe_scroll_glides(!first.is_empty());
+            scroll_results.extend(first);
         }
 
         (pinch_zoom_result, scroll_results)
@@ -1201,7 +1202,7 @@ impl WebViewRenderer {
         let scale = self.device_pixels_per_page_pixel();
         let speed: LayoutVector2D = (speed / scale).cast_unit();
         self.scroll_glides.set_speed(speed, Instant::now());
-        self.observe_scroll_glides();
+        self.observe_scroll_glides(false);
     }
 
     pub(crate) fn stop_autoscroll(&mut self) {
@@ -1302,8 +1303,9 @@ impl WebViewRenderer {
             self.scroll_glides
                 .go_by_key(pipeline_id, node, offset, destination, repeat, now);
             // The first picture moves already.
-            scroll_results.extend(self.advance_scroll_glides(now));
-            self.observe_scroll_glides();
+            let first = self.advance_scroll_glides(now);
+            self.observe_scroll_glides(!first.is_empty());
+            scroll_results.extend(first);
             return scroll_results;
         }
 
@@ -1383,7 +1385,7 @@ impl WebViewRenderer {
         self.scroll_glides
             .go_for_script(pipeline_id, node, offset, destination, now);
         let scroll_results = self.advance_scroll_glides(now);
-        self.observe_scroll_glides();
+        self.observe_scroll_glides(false);
         scroll_results
     }
 
@@ -1429,15 +1431,21 @@ impl WebViewRenderer {
         }]
     }
 
-    fn observe_scroll_glides(&mut self) {
+    /// With `moved`, the glides have just moved something that is to be painted: from rest,
+    /// that paint does not wait for the clock.
+    fn observe_scroll_glides(&mut self, moved: bool) {
         if self.observing_scroll_glides || self.scroll_glides.is_empty() {
             return;
         }
         self.observing_scroll_glides = true;
-        self.refresh_driver
-            .add_observer(Rc::new(GlideRefreshDriverObserver {
-                webview_id: self.id,
-            }));
+        let observer = Rc::new(GlideRefreshDriverObserver {
+            webview_id: self.id,
+        });
+        if moved {
+            self.refresh_driver.add_observer_starting_now(observer);
+        } else {
+            self.refresh_driver.add_observer(observer);
+        }
     }
 
     /// Whether to go on moving glides at the next frame. Asked by the observer of the

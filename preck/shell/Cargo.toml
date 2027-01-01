@@ -184,6 +184,9 @@ windows = { workspace = true, features = [
     "Win32_UI_Controls",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
+    # The file window of a private window (`src/private_dialog.rs`, issue #2492).
+    "Win32_System_Com",
+    "Win32_UI_Shell_Common",
     "Win32_Graphics_Gdi",
     # Keeping the screen on while a page holds a wake lock (`src/keep_awake.rs`, issue #1152).
     "Win32_System_Power",
@@ -466,4 +469,9 @@ required-features = ["window"]
 # The test of the picture handed to the window as a shared texture (issue #1225, Windows).
 [[test]]
 name = "shared_picture"
+required-features = ["window"]
+
+# The page test of the menu of the right mouse button and of a page's file field (issue #2492).
+[[test]]
+name = "page_menu_page"
 required-features = ["window"]

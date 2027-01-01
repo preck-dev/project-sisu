@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::download::{
-    Action, Entry, Head, State, default_folder, file_name, part_path, unique_path,
+    Action, Entry, Head, State, data_ending, default_folder, file_name, part_path, unique_path,
 };
 use crate::download_list::{List, PRIVATE_IDS};
 use crate::download_transfer::{Job, Outcome, Transfer};
@@ -231,6 +231,53 @@ impl Manager {
         } else {
             let job = self.job_for(id, 0, false, false);
             self.start(id, job, offered.into_source());
+        }
+        id
+    }
+
+    /// "Save picture" and "Save page" (issue #2492): the person asked for the file at
+    /// `address`. It is fetched at once, or waits for "Save" as every download does if the
+    /// person asked to be asked (rule DL3). `ending` is given to a name that has none. Answers
+    /// the number of its row.
+    pub fn save(
+        &mut self,
+        engine: &Engine,
+        address: &url::Url,
+        page: Option<&url::Url>,
+        ending: Option<&str>,
+        private: Option<PrivateSession>,
+    ) -> u64 {
+        let name = file_name(None, address.as_str());
+        let disposition = ending
+            .or_else(|| data_ending(address))
+            .filter(|_| !name.contains('.'))
+            .map(|ending| format!("attachment; filename=\"{name}.{ending}\""));
+        let head = Head {
+            url: address.to_string(),
+            requested_url: address.to_string(),
+            disposition,
+            length: None,
+            accepts_ranges: false,
+            validator: None,
+            referrer: page.map(url::Url::to_string),
+            repeatable: true,
+        };
+        let kind = if private.is_some() {
+            WindowKind::Private
+        } else {
+            WindowKind::Ordinary
+        };
+        let state = if self.ask {
+            State::Waiting
+        } else {
+            State::Running
+        };
+        let id = self.add_row(kind, &head, state);
+        if let Some(session) = private {
+            self.sessions.insert(id, session);
+        }
+        if self.get(id).is_some_and(|entry| entry.is_running()) {
+            self.fetch(engine, id, 0);
         }
         id
     }
