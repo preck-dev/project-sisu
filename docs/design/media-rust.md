@@ -84,8 +84,7 @@ Every limit gets a test. The fuzz target takes bytes through the same readers an
 
 A proposal. Symphonia reads the container (MP4 or ADTS) and hands the raw AAC frames to the decoder that Windows has (Media Foundation's AAC transform). We ship no decoder and read no file with Windows' code.
 
-- It never runs in the first process of a published build. It runs in the content process, loaded before a lockdown is applied, as DirectWrite is. With one process, `canPlayType` says nothing for AAC.
-- If a locked-down content process cannot use it, it needs a media process on Windows, with its own design.
+- It never runs in the first process of a published build, and not in the content process either: it runs in a media process on Windows ([#2764](https://github.com/preck-dev/project-sisu/issues/2764)), as all of Windows' decoders do ([below](#windows-decoders)). Until then, and with one process, `canPlayType` says nothing for AAC.
 - It is new `unsafe` (COM), so the Senior reads it.
 
 ## What steps 2 and 3 need from step 1
@@ -158,7 +157,7 @@ A picture costs more processor time here than at full speed. Why `vp9dec` goes f
 
 ### The decoders
 
-`unsafe` counts the lines that hold the word in `src`.
+`unsafe` counts the lines that hold the whole word in `src`, comments included (the count [below](#why-a-build-without-assembly-changes-nothing) leaves them out).
 
 | Crate | Licence | `unsafe` | Assembly files | Upkeep, as seen on 1 January 2027 |
 | --- | --- | --- | --- | --- |
@@ -182,13 +181,68 @@ A picture costs more processor time here than at full speed. Why `vp9dec` goes f
 | H.264 | Windows' decoder only. Linux: does not play | No decoder of our own. |
 | VP9 | Windows: the system's decoder. Linux: does not play yet | The system's is far cheaper with a card. The decoders in Rust are young; `rusty_vp9` is the first to try (no late picture, and the least processor time, but one thread: little room above 1080p at 60), after the VP9 test vectors and a fuzz run. |
 
-**Linux, plainly:** with nothing shipped or installed beyond the program, AV1 could be decoded (not tried on Linux); H.264, AAC and VP9 could not. Under the proposal below, a published build plays AV1 there only once pages run in content processes under a lockdown.
+**Linux, plainly:** with nothing shipped or installed beyond the program, AV1 could be decoded (not tried on Linux); H.264, AAC and VP9 could not. Under the proposal below, a published build plays AV1 there only with several processes and a media process, and today's runs one process.
 
 ### Where the decoders run (a proposal, to be read by the Senior before it is built)
 
-- **`rav1d`: in the process of the page.** It opens nothing. The reason given above for sound (no `unsafe`) does not hold for it: it is assembly that reads hostile bytes. Only a lockdown of a content process would hold a fault in it, and **no published build has one on**: on Windows the window splits pages into content processes without a lockdown, and on Linux it runs the engine in one process.
-- **With one process** that is the first process, and nothing holds a fault there. So the proposal is that a published build plays AV1 only where pages run in content processes under a lockdown, and that `canPlayType` says nothing for it elsewhere, as for AAC. Builds for development and tests decode it in either case.
-- **Windows' decoders: never in the first process of a published build**, so with one process they do not play. First try: in the content process, loaded before the lockdown, on the processor. **Not tried:** whether Media Foundation works there, with or without the card. If it does not, it needs a media process on Windows with a design of its own. The lockdown is not loosened for it.
+**A published build makes a video decoder in the media process and nowhere else:** not in the first process and not in the process of a page. The media process has a lockdown of its own ([454-media-process.md, section 8.3](process-broker/454-media-process.md#83-what-the-media-process-may-open-and-call)). AV1 plays in a published build once that lockdown has been audited as a boundary ([#1595](https://github.com/preck-dev/project-sisu/issues/1595), or an issue beside it). A lockdown that is merely on is not enough.
+
+`rav1d` opens nothing, but the reason given above for decoding sound with the page (no `unsafe`) does not hold for it. It takes coded frames and gives pictures, so the reader of the file stays in the process of the page.
+
+| A published build | One process | Several processes |
+| --- | --- | --- |
+| **Linux** | **Does not play.** The first process would have to read the media process. Waits for the window to run several processes, which it does not today (nearest issue: [#700](https://github.com/preck-dev/project-sisu/issues/700)); then the cell to the right holds. | Plays in the media process once [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there, [#460](https://github.com/preck-dev/project-sisu/issues/460) is closed (the media process on by default; today it needs a preference and `--sandbox`) and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. |
+| **Windows** | **Does not play,** for the same reason. | Plays in the media process once [#2764](https://github.com/preck-dev/project-sisu/issues/2764) has made one, [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. |
+
+**With one process AV1 waits for several processes.** The player would sit in the first process and read the answers of the media process, and the media process's design rules that out: the first process reads nothing from it. No reader for those answers is built there.
+
+#### The gate
+
+- **How a published build is told apart:** when it is built. A Cargo feature, `media-video-in-page-process`, off by default, lets the process of a page (with one process, the only one) make a video decoder, for development and tests. The release never names it, so every build without it counts as published.
+- **Where it holds:** at the making of the decoder, the only way to one. Without the feature it takes a value that only the start of a media process makes, after its lockdown is on. So it also holds for a file without a type, for a type that was sniffed, and later for Media Source Extensions. `canPlayType`, `isTypeSupported` and `addSourceBuffer` answer by the same rule: no video where there is no media process to decode it.
+- **The test:** a page with a `<video>` whose source is an AV1 file with no `type`, in a build without the feature and with no media process: the element fires `error`, no `loadedmetadata`, and the count of decoders made stays zero.
+- **The release check:** the release runs the same page with the program from the download and fails on anything but that result. Its mutant: with the gate taken out, the element loads and the release check fails. The check and its mutant come with the change that first puts this media stack into a release; with `dummy` it could not fail.
+
+#### Why a build without assembly changes nothing
+
+Without assembly `rav1d` is still not fit for a process without a lockdown.
+
+| Lines of code with the word `unsafe` in `src` | All | Behind `feature = "asm"` | Left without assembly |
+| --- | --- | --- | --- |
+| `rav1d` 1.1.0 | 469 | 85 | 384 |
+| `rusty_av1d` 1.3.0 | 502 | 92 | 410 |
+
+- **Method:** `.rs` files under `src`; comments and string literals are not counted; a line counts as behind assembly if it is in an item under a `#[cfg(...)]` that asks for `feature = "asm"` outside any `not(...)`. `cfg_if!` is not followed, so read the split as approximate. The [table of decoders](#the-decoders) counts comments too (481 and 518), so its numbers are higher.
+- **The threads:** what keeps two of them from writing the same pixels is checked only in builds with debug assertions (`src/disjoint_mut.rs`). A release build has no such check, with or without assembly.
+- **Speed** ([At the pace of playing](#at-the-pace-of-playing), late pictures of two runs):
+
+| AV1 without assembly | Late at 30, of 902 | Late at 60, of 1800 |
+| --- | --- | --- |
+| `rav1d` | 9, 0 | 662, 821 |
+| `rusty_av1d` | 0, 0 | 0, 49 |
+
+#### Windows' decoders
+
+**A media process from the start** ([#2764](https://github.com/preck-dev/project-sisu/issues/2764)), with no try in the process of the page. The lockdown of content processes ([process-lockdown-windows.md, section 3.3](process-lockdown-windows.md#33-the-pieces)) is made of the pieces that Media Foundation is expected to need holes in (none of this is tried):
+
+- `no-win32k`: the path through the graphics card makes Win32k calls.
+- The lockdown token opens nothing by name, and Media Foundation finds and makes a decoder by name, for each new one.
+- `microsoft-only`: the card makers' decoders are not Microsoft's, and whether those from the Store load is not known.
+- `no-new-code`: not known whether every decoder keeps to it.
+
+It would not bring video sooner either: that lockdown is not yet a boundary. The media process on Windows can decode AV1 first, on the processor, under the pieces of that list (it is expected to need no hole in them; not tried), and Windows' decoders later under a lockdown of their own. With one process they do not play, as AV1 does not.
+
+**The probe, before that lockdown is designed:** the probe of [process-lockdown-windows.md, section 4](process-lockdown-windows.md#4-the-probe) with Media Foundation added. Each piece of section 3.3 alone, and all together (the columns), against these rows:
+
+| Row | GitHub's Windows | Windows 11 with a graphics card |
+| --- | --- | --- |
+| Start Media Foundation | Yes | Yes |
+| Find and make the H.264 decoder | Yes | Yes |
+| Decode 30 pictures on the processor | Yes | Yes |
+| Decode 30 pictures with the card | No (no card) | Yes |
+| The same for AV1 and VP9 | No (no decoders) | Yes |
+
+The lockdown for Windows' decoders is written from that table and read by the Senior before it is built.
 
 ## Media Source Extensions (step 3)
 
