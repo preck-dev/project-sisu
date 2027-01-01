@@ -8334,19 +8334,7 @@ where
             return;
         }
 
-        let is_top_level_pipeline = self.is_top_level_pipeline_in_webview(webview_id, pipeline_id);
-        if is_top_level_pipeline {
-            self.finish_webview_navigation_if_idle(webview_id, true /* aborted */);
-        } else {
-            // If the navigation is refused, and this concerns an iframe,
-            // we need to take it out of it's "delaying-load-events-mode".
-            // https://html.spec.whatwg.org/multipage/#delaying-load-events-mode
-            self.send_message_to_pipeline(
-                pipeline_id,
-                ScriptThreadMessage::StopDelayingLoadEventsMode(pipeline_id),
-                "Attempted to navigate after closure",
-            );
-        }
+        self.end_navigation_not_made(webview_id, pipeline_id);
     }
 
     #[servo_tracing::instrument(skip_all)]
@@ -8873,6 +8861,21 @@ where
             .asked_frame_loads
             .get(&frame)
             .is_some_and(|asked| !asked.overtaken);
+        // The question about a redirect of a load that no page asked for stays: its answer is
+        // what goes on with that load (issue #941).
+        #[cfg(feature = "multiprocess")]
+        let asked = asked && {
+            let redirected = self.asked_frame_loads[&frame]
+                .redirected
+                .as_ref()
+                .map(|(pending, _)| *pending);
+            !self.webviews.get(&webview_id).is_some_and(|webview| {
+                webview.pending_changes.iter().any(|change| {
+                    Some(change.new_pipeline_id) == redirected &&
+                        !matches!(change.asked_by, LoadAskedBy::Page(_))
+                })
+            })
+        };
         if asked {
             self.asked_frame_loads.remove(&frame);
         }
@@ -8910,6 +8913,32 @@ where
         }
         if asked {
             self.settle_frame_if_no_load_is_coming(webview_id, frame);
+        }
+
+        // What waits for the embedder's answer is not made either: the answer finds nothing.
+        if self
+            .pending_approval_navigations
+            .get(&pipeline_id)
+            .is_some_and(|navigation| matches!(navigation.asked_by, LoadAskedBy::Page(_)))
+        {
+            self.pending_approval_navigations.remove(&pipeline_id);
+            self.end_navigation_not_made(webview_id, pipeline_id);
+        }
+    }
+
+    /// Ends the wait for a navigation of `pipeline_id` that needed approval and is not made.
+    fn end_navigation_not_made(&mut self, webview_id: WebViewId, pipeline_id: PipelineId) {
+        if self.is_top_level_pipeline_in_webview(webview_id, pipeline_id) {
+            self.finish_webview_navigation_if_idle(webview_id, true /* aborted */);
+        } else {
+            // If the navigation is refused, and this concerns an iframe,
+            // we need to take it out of it's "delaying-load-events-mode".
+            // https://html.spec.whatwg.org/multipage/#delaying-load-events-mode
+            self.send_message_to_pipeline(
+                pipeline_id,
+                ScriptThreadMessage::StopDelayingLoadEventsMode(pipeline_id),
+                "Attempted to navigate after closure",
+            );
         }
     }
 
