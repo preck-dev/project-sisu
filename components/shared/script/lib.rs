@@ -455,6 +455,10 @@ pub enum ScriptThreadMessage {
     /// Drop what the script engine keeps of the scripts that it has read, in all of the process:
     /// the user clears the cache.
     ForgetReadScripts,
+    /// So many bytes this thread may keep of the scripts that it has read, beside what all threads of
+    /// the process share: the page in front is one of its pages. It comes again from time to time. 0
+    /// takes the room back.
+    SetRoomForReadScripts(u64),
     /// Inform the `ScriptThread` that the embedder has indicated that the network has gone
     /// online or offline.
     SetNetworkOnlineState(bool),
