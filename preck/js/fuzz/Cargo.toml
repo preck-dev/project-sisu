@@ -30,8 +30,8 @@ preck-wasm-compiler = { path = "../../wasm-compiler", default-features = false }
 workspace = true
 
 [dependencies]
-boa_engine = { git = "https://github.com/Preckster/boa", rev = "94d66595563316c9ca0ffb117d2d5257a119a84c", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
-boa_gc = { git = "https://github.com/Preckster/boa", rev = "94d66595563316c9ca0ffb117d2d5257a119a84c" }
+boa_engine = { git = "https://github.com/Preckster/boa", rev = "b28dcdbd0a3ef73db1f33195fca0521cac8d5058", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
+boa_gc = { git = "https://github.com/Preckster/boa", rev = "b28dcdbd0a3ef73db1f33195fca0521cac8d5058" }
 js = { workspace = true, features = ["boa", "intl", "libz-rs"] }
 libfuzzer-sys = "0.4"
 preck-wasm-compiler = { workspace = true, features = ["in-this-process"] }
