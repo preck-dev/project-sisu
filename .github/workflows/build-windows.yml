@@ -1246,6 +1246,24 @@ jobs:
               'expect-heading', 'inline: answered',
               'dump'
             )
+            # Under the box the page is read and no more (issue #2557): a press on a link of the
+            # page and a request for the keyboard are made through UI Automation and reach
+            # nothing. The keyboard stays in the box, and once it is answered the link has not
+            # written its mark. Then the control: the same press, with no box, writes it. The
+            # page asks late, so that its tree is read first.
+            Read-Window 'message-under' 'http://127.0.0.1:8736/message-under.html' @(
+              'expect', 'Hyperlink', 'Mark the page',
+              'expect', 'Edit', 'Your answer',
+              'invoke', 'Mark the page', 'sleep', '500',
+              'focus', 'Mark the page', 'sleep', '500',
+              'expect-focused', 'Edit', 'Your answer',
+              'invoke', 'OK', 'sleep', '1500',
+              'expect-heading', 'prompt: Ada',
+              'forbid', 'The link was pressed',
+              'invoke', 'Mark the page', 'sleep', '1500',
+              'expect-heading', 'The link was pressed',
+              'dump'
+            )
           } finally {
             Stop-PageServer $server 8736
           }

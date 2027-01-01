@@ -262,10 +262,12 @@ enum Area {
     SitePanel,
     Report,
     Select,
+    PageMessage,
 }
 
 impl Area {
-    const ALL: [Area; 7] = [
+    const ALL: [Area; 8] = [
+        Area::PageMessage,
         Area::Select,
         Area::DownloadsPanel,
         Area::Menu,
@@ -285,6 +287,7 @@ impl Area {
             Area::GroupMenu => widget::Id::new(crate::group_menu_view::SCROLL_ID),
             Area::SitePanel => widget::Id::new(site_view::SCROLL_ID),
             Area::Report => report_view::scroll_id(),
+            Area::PageMessage => widget::Id::new(page_message::SCROLL_ID),
         }
     }
 
@@ -299,6 +302,10 @@ impl Area {
             Part::PanelHeading | Part::PanelControl(_) => Some(Area::SitePanel),
             // The page of a failed load has the same parts, and does not scroll.
             Part::Ours | Part::OursButton(_) => Some(Area::Report),
+            // The buttons of the box do not scroll.
+            Part::PageMessageStop(
+                crate::page_message::Stop::Field | crate::page_message::Stop::Tick,
+            ) => Some(Area::PageMessage),
             _ => None,
         }
     }
@@ -615,6 +622,8 @@ enum Message {
     QuestionSeen(u64),
     /// A site's question has scrolled.
     QuestionScrolled,
+    /// A page's message box has scrolled, in a low window.
+    PageMessageScrolled,
     /// The label that stands beside the site button while a question is open was pressed: the
     /// keyboard goes into the question (rule PK2).
     QuestionLabel,
@@ -1410,8 +1419,10 @@ impl App {
                 self.permissions.seen(showing);
                 Task::none()
             },
-            Message::QuestionScrolled if self.access.attached => self.survey(),
-            Message::QuestionScrolled => Task::none(),
+            Message::QuestionScrolled | Message::PageMessageScrolled if self.access.attached => {
+                self.survey()
+            },
+            Message::QuestionScrolled | Message::PageMessageScrolled => Task::none(),
             Message::QuestionLabel => self.set_focus(Focus::Question(QuestionStop::Sentence)),
             Message::BlockedLabel => self.blocked_press(),
             Message::NotificationClose => {
