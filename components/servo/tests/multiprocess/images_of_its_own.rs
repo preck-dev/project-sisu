@@ -22,7 +22,7 @@ use servo::{Preferences, WebView, WebViewBuilder};
 use servo_config::opts;
 
 use crate::common::{ServoTest, WebViewDelegateImpl};
-use crate::{first_page_seen, page_limit, spin_for_at_most};
+use crate::{BUSY_MACHINE_LIMIT, first_page_seen, spin_for_at_most};
 
 tests![test_an_honest_page_keeps_its_pictures_in_several_processes];
 
@@ -168,13 +168,13 @@ fn test_an_honest_page_keeps_its_pictures_in_several_processes() {
             *response.body_mut() = make_body(body);
         },
     );
-    servo_test.set_deadline(Duration::from_secs(40));
+    servo_test.set_deadline(Duration::from_secs(120));
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .url(url.url().into_url())
         .delegate(Rc::new(WebViewDelegateImpl::default()))
         .build();
     webview.show();
-    spin_for_at_most(&servo_test, page_limit(Duration::from_secs(25)), || {
+    spin_for_at_most(&servo_test, BUSY_MACHINE_LIMIT, || {
         !webview
             .page_title()
             .is_some_and(|title| title.starts_with("done"))

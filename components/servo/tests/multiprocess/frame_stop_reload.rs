@@ -486,22 +486,35 @@ fn test_a_refused_javascript_src_keeps_the_reload_that_waits(multiprocess: bool)
 /// Issue #1322: the page around the frame gives it a new `src` before it answers the frame's
 /// reload. The new page gets its `load` event, and the page around it its own only after.
 fn test_a_new_src_outlasts_a_reload_that_waits(multiprocess: bool) {
-    assert_new_page_stays(multiprocess, "busy(1000); frame.src = `${there}/new`;", 200);
+    // The frame reloads when the page around it says that it is about to be busy, not after a
+    // time of its own, which a busy machine lets run out first (issue #1795).
+    let on_go = "frame.contentWindow.postMessage('busy', '*'); busy(1000); \
+                 frame.src = `${there}/new`;";
+    assert_new_page_stays(
+        multiprocess,
+        on_go,
+        "onmessage = () => location.reload()",
+        0,
+    );
 }
 
 /// Issue #1322: the frame reloads while the new `src` of the page around it is on its way.
 fn test_a_reload_leaves_the_new_src_that_is_on_its_way(multiprocess: bool) {
-    assert_new_page_stays(multiprocess, "frame.src = `${there}/new`;", 700);
+    assert_new_page_stays(multiprocess, "frame.src = `${there}/new`;", RELOAD, 700);
 }
 
-fn assert_new_page_stays(multiprocess: bool, on_go: &'static str, wait: u32) {
+fn assert_new_page_stays(multiprocess: bool, on_go: &'static str, then: &'static str, wait: u32) {
     let servo_test = browser(multiprocess);
-    let (_server, page, asked) = server(on_go, RELOAD, wait, true);
+    // The image holds back the `load` of the page until the new page is asked for: one that ends
+    // before the page has set the `src` gives the page its `load` too early.
+    let held = Held::new(&["/image"]);
+    let (_server, page, asked) = server_that_holds(on_go, then, wait, true, held.clone());
     let (webview, _navigations) = open(&servo_test, page);
 
-    spin_for_at_most(&servo_test, Duration::from_secs(7), || {
+    spin_for_at_most(&servo_test, page_limit(Duration::from_secs(7)), || {
         times(&asked, "/new") == 0
     });
+    held.let_go("/image");
     assert!(comes_true(
         &servo_test,
         &webview,
@@ -666,9 +679,16 @@ fn test_a_204_leaves_the_next_load_the_frame_asked_for(multiprocess: bool) {
                 setTimeout(() => location.href = '/slow-page', 500); }";
     // Busy from before the second question until after the 204.
     let on_go = "setTimeout(() => busy(2000), 300);";
-    let (_server, page, _asked) = server(on_go, then, 100, true);
+    // The image holds back the `load` of the page until the second page is asked for, so that a
+    // busy machine cannot end it before the frame has asked at all (issue #1795).
+    let held = Held::new(&["/image"]);
+    let (_server, page, asked) = server_that_holds(on_go, then, 100, true, held.clone());
     let (webview, _navigations) = open(&servo_test, page);
 
+    spin_for_at_most(&servo_test, page_limit(Duration::from_secs(10)), || {
+        times(&asked, "/slow-page") == 0
+    });
+    held.let_go("/image");
     assert!(comes_true(
         &servo_test,
         &webview,

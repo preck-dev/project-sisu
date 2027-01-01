@@ -85,9 +85,10 @@ fn answer(mut stream: TcpStream, seen: &Seen) {
             .to_owned(),
         "untitled" => "<!doctype html><p>page untitled</p>".to_owned(),
         // A page with a field, for what a person has typed in the tab beside the lost one.
-        "second" => {
-            "<!doctype html><title>second</title><p>page second</p><input autofocus>".to_owned()
-        },
+        "second" => "<!doctype html><title>second</title>\
+             <script>addEventListener('load', () => document.getElementById('f').focus())</script>\
+             <p>page second</p><input id='f'>"
+            .to_owned(),
         // The script in the head shows that scripts run: after a reload of the crash page too
         // (issue #1030).
         _ => format!(
