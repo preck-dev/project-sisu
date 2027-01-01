@@ -292,8 +292,15 @@ pub(super) fn page_nodes<I: PageItem>(
         if let Some(rect) = places[index] {
             node.set_bounds(rect);
         }
+        // A folder and the dots of a row offer the one of Expand and Collapse that changes them
+        // (issue #2706).
         if let Some(expanded) = item.expanded() {
             node.set_expanded(expanded);
+            node.add_action(if expanded {
+                Action::Collapse
+            } else {
+                Action::Expand
+            });
         }
         if item.has_stop() {
             node.add_action(Action::Focus);

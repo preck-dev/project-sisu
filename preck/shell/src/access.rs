@@ -305,7 +305,7 @@ const MESSAGE_TICK: NodeId = NodeId(7);
 const MESSAGE_CANCEL: NodeId = NodeId(8);
 const MESSAGE_ACCEPT: NodeId = NodeId(9);
 /// The first of the colours of the box for a colour field; the others follow it.
-const MESSAGE_SWATCH: u64 = 650_000;
+const MESSAGE_SWATCH: u64 = 500_000;
 const SELECT_GROUP: u64 = 2_000_000_000;
 const SELECT_OPTION: u64 = 3_000_000_000;
 const SELECT_SPAN: u64 = 1_000_000_000;
@@ -318,7 +318,7 @@ const DOWNLOADS_PAGE_TITLE: NodeId = NodeId(72);
 const DOWNLOADS_PAGE_SENTENCE: NodeId = NodeId(73);
 const DOWNLOADS_PANEL_NOTE: NodeId = NodeId(74);
 /// The headings of the page of downloads and the lists under them, by their number.
-const DOWNLOAD_PAGE_HEADING: u64 = 870_000;
+const DOWNLOAD_PAGE_HEADING: u64 = 890_000;
 const DOWNLOAD_PAGE_LIST: u64 = 880_000;
 const DOWNLOAD_PANEL_ROW: u64 = 800_000;
 const DOWNLOAD_PANEL_TEXT: u64 = 810_000;
