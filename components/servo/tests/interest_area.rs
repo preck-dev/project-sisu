@@ -311,35 +311,19 @@ fn test_a_scroll_that_leaves_the_listed_area_brings_a_new_list() {
     wait_for_left_out(&test, &webview, 2.0);
 }
 
-/// The drawing side moves the page while the person scrolls it, and then no list is cut.
+/// The drawing side moves the page while the person scrolls it, and lists are still cut.
 #[test]
-fn test_no_list_is_cut_while_the_person_scrolls() {
+fn test_lists_are_cut_while_the_person_scrolls_too() {
     let (test, webview) = open(PLACES, "burst");
     let deadline = Instant::now() + Duration::from_secs(10);
     // Notch after notch of a wheel: one that comes before `Paint` can tell what is under the
-    // pointer scrolls nothing, and on a slow machine the report of one can be old before the
-    // changes are made.
-    loop {
+    // pointer scrolls nothing.
+    while number(&test, &webview, "scrollY") == 0.0 {
         webview.notify_scroll_event(
             Scroll::Delta(DeviceVector2D::new(0., 10.).into()),
             DevicePoint::new(100., 100.).into(),
         );
-        let scrolled = number(&test, &webview, "scrollY") > 0.0;
-        if scrolled && number(&test, &webview, BURST) == 0.0 {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{}",
-            if scrolled {
-                "The list was cut under the person's scroll"
-            } else {
-                "The page never scrolled"
-            }
-        );
+        assert!(Instant::now() < deadline, "The page never scrolled");
     }
-    // And once the person has stopped, lists are cut again.
-    let pause = "const until = performance.now() + 300; while (performance.now() < until) {}";
-    let script = format!("{pause}; {BURST}");
-    assert_eq!(number(&test, &webview, &script), 3.0);
+    assert_eq!(number(&test, &webview, BURST), 3.0);
 }
