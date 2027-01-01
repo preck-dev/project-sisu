@@ -235,20 +235,24 @@ pub mod testing {
     }
 
     /// Whether the prototype object of the interface `proto_id` in the current world has the member `name` already.
-    /// The object is not asked for it, which would make its members (`js::dom::interface`).
-    ///
-    /// # Panics
-    /// If the current realm is not a world that has the interface.
+    /// The object is not asked for it, which would make its members (`js::dom::interface`). An interface that is not
+    /// made yet has none.
     pub fn member_is_made(
         cx: &mut impl crate::boa::dom::ContextAccess,
         proto_id: u16,
         name: &str,
     ) -> bool {
-        crate::boa::dom::world_prototype(cx, proto_id)
-            .expect("the world has the interface")
-            .borrow()
-            .properties()
-            .contains_key(&boa_engine::JsString::from(name).into())
+        crate::boa::dom::world_prototype(cx, proto_id).is_some_and(|prototype| {
+            prototype
+                .borrow()
+                .properties()
+                .contains_key(&boa_engine::JsString::from(name).into())
+        })
+    }
+
+    /// The prototype ids of the interfaces that the current world has made, in the order in which it made them.
+    pub fn made_interfaces(cx: &mut impl crate::boa::dom::ContextAccess) -> Vec<u16> {
+        crate::boa::dom::world::made_prototypes(cx)
     }
 
     /// The `WeakMap` in which the window of `global` keeps what it made for realms of other origins.

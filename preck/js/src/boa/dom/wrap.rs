@@ -353,6 +353,16 @@ pub(super) fn own_wrapper_realm(object: &JsObject) -> Option<Realm> {
     object.downcast_ref::<WrapperData>()?.realm.0.get().cloned()
 }
 
+/// Calls `read` with the realm of a wrapper itself, never of a proxy's target. It must not change `object`.
+pub(super) fn with_own_realm<R>(object: &JsObject, read: impl FnOnce(&Realm) -> R) -> Option<R> {
+    object
+        .downcast_ref::<WrapperData>()?
+        .realm
+        .0
+        .get()
+        .map(read)
+}
+
 /// A DOM object that has been put into the collector and may not have a wrapper yet. Servo's
 /// `MaybeUnreflectedDom`.
 ///

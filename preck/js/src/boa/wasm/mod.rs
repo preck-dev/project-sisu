@@ -408,34 +408,27 @@ pub fn define_namespace_errors(cx: &mut JSContext, constructor_id: u16) {
     }
 }
 
-/// `[LegacyNamespace]`: the interface object of `name`, which `create_interface` has made a
-/// property of the global, becomes one of the namespace object in its place, and the class string
-/// of the interface is `Namespace.Name`. The generated glue calls it right after, before any
-/// script of the realm runs.
+/// `[LegacyNamespace]`: the interface object of `name`, which `create_interface_in_namespace` has
+/// made, becomes a property of the namespace object, and the class string of the interface is
+/// `Namespace.Name`. The generated glue calls it right after. All interfaces of a namespace are
+/// made with the namespace object, before a script gets it.
 ///
 /// # Panics
-/// If the property cannot be moved.
+/// If the property cannot be defined.
 pub fn define_in_namespace(
     cx: &mut JSContext,
-    global: *mut JSObject,
     namespace: *mut JSObject,
     namespace_name: &str,
     objects: &InterfaceObjects,
     name: &str,
 ) {
-    let object = |pointer| {
-        let pointer = std::ptr::NonNull::new(pointer).expect("an object, not null");
-        // SAFETY: the glue holds both objects rooted.
-        unsafe { object_from_raw(pointer) }
-    };
-    let (global, namespace) = (object(global), object(namespace));
+    let namespace = std::ptr::NonNull::new(namespace).expect("an object, not null");
+    // SAFETY: the glue holds the object rooted.
+    let namespace = unsafe { object_from_raw(namespace) };
     let interface = objects
         .interface
         .clone()
         .expect("an interface in a namespace has an interface object");
-    global
-        .delete_property_or_throw(key(name), cx.boa_context())
-        .expect("the property of the global is configurable");
     define_value(
         cx,
         &namespace,

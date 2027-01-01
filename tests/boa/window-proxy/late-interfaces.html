@@ -1,0 +1,174 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+     The interfaces of a window are made when a script first names them, and the script cannot tell (issue #2679,
+     docs/design/boa-swap/late-interfaces.md). run.py loads this page. Every line "W2679 ..." that it logs must say
+     PASS, and the last one DONE. Each question but the last ones uses a name that nothing before it has used. -->
+<meta charset="utf-8">
+<title>late interfaces</title>
+<body>
+<script>
+"use strict";
+function say(name, ok) { console.log("W2679 " + (ok === true ? "PASS " : "FAIL ") + name + (ok === true ? "" : ": " + ok)); }
+function tried(name, f) {
+  let ok;
+  try { ok = f(); } catch (e) { ok = "threw " + e; }
+  say(name, ok);
+}
+const own = (object, name) => Object.getOwnPropertyDescriptor(object, name);
+const attributes = d => d && `${typeof d.value} ${d.writable} ${d.enumerable} ${d.configurable}`;
+const HIDDEN = "function true false true";
+const oldForEach = Array.prototype.forEach;
+
+// Before its first use
+tried("the descriptor", () => attributes(own(window, "AbortController")) === HIDDEN);
+tried("in", () => "AnalyserNode" in window);
+tried("hasOwn", () => Object.hasOwn(window, "AudioBuffer"));
+tried("typeof of a name", () => typeof Blob === "function");
+tried("window.X is X", () => window.CanvasGradient === CanvasGradient);
+tried("a computed name", () => typeof window["Canvas" + "Pattern"] === "function");
+tried("a name that is a piece of a wide text", () => typeof window["\u4e00DOMParser".slice(1)] === "function");
+tried("no such name", () => {
+  try { notThere; } catch (e) { return e instanceof ReferenceError && typeof notThere === "undefined" && !("notThere" in window); }
+});
+tried("an interface that a window does not have", () =>
+  typeof DedicatedWorkerGlobalScope === "undefined" && !("WorkerGlobalScope" in window));
+tried("delete", () =>
+  delete window.CloseEvent && !("CloseEvent" in window) && window.CloseEvent === undefined &&
+  !Object.getOwnPropertyNames(window).includes("CloseEvent"));
+tried("delete, then an object of it", () =>
+  delete window.Comment && document.createComment("x").nodeType === 8 && !("Comment" in window));
+tried("a write", () => {
+  window.DOMPoint = 5;
+  return DOMPoint === 5 && attributes(own(window, "DOMPoint")) === "number true false true";
+});
+tried("a write, then an object of it", () => {
+  window.DOMRect = 5;
+  return document.body.getBoundingClientRect().constructor.name === "DOMRect" && window.DOMRect === 5;
+});
+tried("defineProperty", () => {
+  Object.defineProperty(window, "DOMQuad", { value: 1 });
+  return attributes(own(window, "DOMQuad")) === "number true false true";
+});
+tried("var", () => (0, eval)("var MessagePort; typeof MessagePort") === "function");
+tried("a function", () =>
+  (0, eval)("function MouseEvent() {} MouseEvent.length") === 0 && Object.keys(window).includes("MouseEvent"));
+tried("let", () =>
+  (0, eval)("let FocusEvent = 1; FocusEvent") === 1 && typeof window.FocusEvent === "function");
+tried("instanceof", () => !({} instanceof FileReader));
+tried("class extends", () => { class A extends EventTarget {} return new A() instanceof EventTarget; });
+tried("indirect eval", () => (0, eval)("typeof MessageChannel") === "function");
+
+// What belongs together
+tried("the prototype object first, then the name", () => {
+  const prototype = Object.getPrototypeOf(document.createElement("dialog"));
+  return prototype === HTMLDialogElement.prototype && prototype.constructor === HTMLDialogElement;
+});
+tried("the parents", () =>
+  Object.getPrototypeOf(HTMLTableElement) === HTMLElement &&
+  Object.getPrototypeOf(HTMLTableElement.prototype) === HTMLElement.prototype &&
+  Object.getPrototypeOf(HTMLElement) === Element);
+tried("an alias", () => window.webkitURL === URL && webkitURL.name === "URL");
+tried("a factory function", () =>
+  new Image() instanceof HTMLImageElement && Image.prototype === HTMLImageElement.prototype);
+tried("a namespace", () => typeof CSS.escape === "function" && typeof console.log === "function");
+tried("a callback interface", () => NodeFilter.SHOW_ALL === 0xffffffff);
+tried("the functions of Array.prototype are those of a new realm", () => {
+  Array.prototype.forEach = function () {};
+  const same = DOMTokenList.prototype.forEach === oldForEach && NodeList.prototype.forEach === oldForEach;
+  Array.prototype.forEach = oldForEach;
+  return same && DOMTokenList.prototype[Symbol.iterator] === Array.prototype.values;
+});
+tried("WebAssembly has its interfaces, and a page its own Module", () => {
+  (0, eval)("var Module = { mine: 1 }, Table = 2;");
+  const names = ["Module", "Instance", "Memory", "Table", "Global", "Tag", "Exception", "CompileError"];
+  return names.every(name => typeof WebAssembly[name] === "function" && !Object.keys(WebAssembly).includes(name)) &&
+    Module.mine === 1 && Table === 2 && !("Instance" in window) &&
+    Object.prototype.toString.call(new WebAssembly.Memory({ initial: 1 })) === "[object WebAssembly.Memory]";
+});
+
+// A frame: another window, in which nothing was named yet
+const frame = document.createElement("iframe");
+document.body.append(frame);
+const inner = frame.contentWindow;
+tried("the prototype of an object of the frame", () =>
+  Object.getPrototypeOf(frame.contentDocument) === inner.Document.prototype);
+tried("a name of the frame", () => typeof inner.Range === "function" && inner.Range !== Range);
+tried("it is of the frame's realm", () =>
+  inner.Event instanceof inner.Function && !(inner.Event instanceof Function) &&
+  Object.getPrototypeOf(new inner.Event("x")) === inner.Event.prototype);
+tried("a name that the frame's own code uses", () => inner.eval("typeof Selection + ' ' + (Selection === window.Selection)") === "function true");
+
+// Listing
+const names = Object.getOwnPropertyNames(inner);
+tried("the names", () =>
+  ["Node", "Attr", "Image", "webkitURL", "CSS", "Range"].every(name => names.includes(name)) &&
+  !names.includes("DedicatedWorkerGlobalScope") && !names.includes("Module") && names.length > 500);
+tried("each name once", () => new Set(names).size === names.length);
+tried("each listed name is there", () => names.every(name => Object.hasOwn(inner, name)) &&
+  names.filter(name => /^[A-Z]/.test(name)).every(name => inner[name] !== undefined));
+tried("the same names afterwards", () =>
+  [...Object.getOwnPropertyNames(inner)].sort().join() === [...names].sort().join());
+tried("Reflect.ownKeys has the symbols last", () => {
+  inner[Symbol.for("late")] = 1;
+  const keys = Reflect.ownKeys(inner);
+  return typeof keys.at(-1) === "symbol" && keys.slice(0, names.length).every(key => typeof key === "string");
+});
+tried("keys and for-in have no interface", () => {
+  const other = document.createElement("iframe");
+  document.body.append(other);
+  const seen = [];
+  for (const name in other.contentWindow) seen.push(name);
+  const keys = Object.keys(other.contentWindow);
+  return !seen.includes("Node") && !keys.includes("Node") && seen.includes("document") && keys.includes("document") &&
+    keys.every(key => seen.includes(key)) && typeof other.contentWindow.Node === "function";
+});
+tried("for-in below a window", () => {
+  const other = document.createElement("iframe");
+  document.body.append(other);
+  const seen = [];
+  for (const name in { a: 1, __proto__: other.contentWindow }) seen.push(name);
+  return seen[0] === "a" && seen.includes("document") && !seen.includes("Node");
+});
+
+// A place in the code that has seen the name missing
+tried("read many times", () => {
+  const read = w => w.Text;
+  delete window.Text;
+  for (let i = 0; i < 50; i++) if (read(window) !== undefined) return "it came back";
+  const other = document.createElement("iframe");
+  document.body.append(other);
+  return typeof read(other.contentWindow) === "function" && read(window) === undefined;
+});
+
+// A worker has its own
+const code = `"use strict";
+  const answers = {};
+  const tried = (name, f) => { try { answers[name] = f(); } catch (e) { answers[name] = "threw " + e; } };
+  tried("a name", () => typeof Blob === "function" && self.Blob === Blob && !Object.keys(self).includes("Blob"));
+  tried("delete", () => delete self.Headers && typeof Headers === "undefined");
+  tried("no interface of a window", () => typeof Node === "undefined" && typeof Image === "undefined" &&
+    typeof webkitURL === "undefined");
+  tried("its own interface", () => self instanceof DedicatedWorkerGlobalScope && self instanceof WorkerGlobalScope);
+  tried("the names", () => {
+    const names = Object.getOwnPropertyNames(self);
+    return names.includes("URL") && names.includes("Request") && !names.includes("Headers") &&
+      !names.includes("webkitURL") && !names.includes("Node") && new Set(names).size === names.length &&
+      names.every(name => Object.hasOwn(self, name));
+  });
+  tried("preventExtensions", () => {
+    Object.preventExtensions(self);
+    return typeof TextDecoder === "function" && !Object.isExtensible(self);
+  });
+  postMessage(answers);`;
+const worker = new Worker(URL.createObjectURL(new Blob([code])));
+worker.onmessage = ({ data }) => {
+  for (const [name, answer] of Object.entries(data)) say("worker: " + name, answer);
+  console.log("W2679 DONE");
+};
+worker.onerror = e => { say("worker: " + e.message, false); console.log("W2679 DONE"); };
+</script>
