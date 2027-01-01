@@ -60,7 +60,9 @@ use net_traits::image_cache::{
     ImageCache, ImageCacheResponseCallback, ImageCacheResponseMessage, ImageLoadListener,
     ImageResponse, PendingImageId, PendingImageResponse, RasterizationCompleteResponse,
 };
-use net_traits::request::{Origin, Referrer, RequestClient, UpgradeInsecureNavigations};
+use net_traits::request::{
+    InternalRequest, Origin, Referrer, RequestClient, UpgradeInsecureNavigations,
+};
 use net_traits::{ResourceFetchTiming, ResourceThreads};
 use num_traits::ToPrimitive;
 use paint_api::display_list::scroll_range_for_scrolling_area_and_scrollport;
@@ -309,6 +311,9 @@ struct PendingLayoutImageAncillaryData {
     node: Dom<Node>,
     #[no_trace]
     destination: LayoutImageDestination,
+    /// Whether the engine made the picture itself, as that of an inline `<svg>`.
+    #[no_trace]
+    is_internal_request: InternalRequest,
 }
 
 #[dom_struct]
@@ -939,6 +944,18 @@ impl Window {
                 nodes.remove();
             },
         }
+    }
+
+    /// Whether layout has asked for a picture that will change the size of a box when it comes.
+    fn is_waiting_for_box_images(&self) -> bool {
+        self.pending_layout_images
+            .borrow()
+            .values()
+            .flatten()
+            .any(|data| {
+                data.destination == LayoutImageDestination::BoxTreeConstruction &&
+                    data.is_internal_request == InternalRequest::No
+            })
     }
 
     /// Whether layout has asked for an image for this node, or for the rasterization of one, that is
@@ -2764,6 +2781,14 @@ impl Window {
         self.scroll_offset_query_with_external_scroll_id(cx, self.pipeline_id().root_scroll_id())
     }
 
+    /// Where the viewport is scrolled to, as layout has it now: without a reflow, which a
+    /// `pushState` must not cost.
+    pub(crate) fn scroll_offset_without_reflow(&self) -> Vector2D<f32, LayoutPixel> {
+        self.scroll_offset_query_with_external_scroll_id_no_reflow(
+            self.pipeline_id().root_scroll_id(),
+        )
+    }
+
     // https://heycam.github.io/webidl/#named-properties-object
     /// <https://html.spec.whatwg.org/multipage/#named-access-on-the-window-object>
     pub(crate) fn create_named_properties_object(
@@ -3308,6 +3333,7 @@ impl Window {
             viewport_details: self.viewport_details.get(),
             origin: self.origin().immutable().clone(),
             reflow_goal,
+            box_images_outstanding: self.is_waiting_for_box_images(),
             // A box is not looked up in `gliding`: it stays there after its glide has ended,
             // and then no list would be cut again.
             gliding: self.glide_starts.get() ||
@@ -4604,6 +4630,7 @@ impl Window {
                 nodes.push(PendingLayoutImageAncillaryData {
                     node: Dom::from_ref(&*node),
                     destination: image.destination,
+                    is_internal_request: image.is_internal_request,
                 });
             }
         }
