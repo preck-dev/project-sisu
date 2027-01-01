@@ -158,7 +158,7 @@ pub fn describe(page: &Page) -> Vec<Item> {
 /// The items of one row: the row, the button that opens the page, its address and time, the
 /// dots (and the menu under them while it is open) and the cross.
 fn row(page: &Page, entry: &Entry, place: (usize, usize), items: &mut Vec<Item>) {
-    let name = entry.name().to_owned();
+    let name = entry.name().into_owned();
     let mut row = Item::new(2, Kind::Row, words::row_name(&name, &entry.url));
     row.place = Some(place);
     items.push(row);

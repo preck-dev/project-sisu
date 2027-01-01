@@ -1095,7 +1095,7 @@ impl App {
             // A page of ours gives the tab its heading as its title (NA5), if it has one to give.
             Content::Web => match self.ours().as_ref().and_then(notice::Screen::title) {
                 Some(title) => strings::window_title(Some(title)),
-                None => strings::window_title(tab.page.title.as_deref()),
+                None => strings::window_title(tab.web_name().as_deref()),
             },
         }
     }

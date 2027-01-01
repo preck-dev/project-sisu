@@ -621,4 +621,18 @@ mod tests {
         let page = a.settings.as_ref().expect("the page of settings");
         assert_eq!(page.profile, a.loaded.borrow().profile);
     }
+
+    /// A page with no title is named by its address in the window's title (issue #2555).
+    #[test]
+    fn the_window_of_a_page_without_a_title_is_named_by_its_address() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let (mut window, _) = two_windows(folder.path());
+        let tab = window.tabs.active_mut();
+        tab.content = crate::tab::Content::Web;
+        tab.page.url = Some("https://example.org/a/supported_browsers".to_owned());
+        assert_eq!(
+            window.title(),
+            crate::strings::window_title(Some("example.org/supported_browsers"))
+        );
+    }
 }

@@ -300,7 +300,8 @@ pub struct Measures {
     /// joins the toolbar.
     pub margin: f32,
     pub narrowest: f32,
-    pub widest: f32,
+    /// The width at which the longest entry is whole.
+    pub wanted: f32,
     /// The least height that is worth opening a list at one side of its control.
     pub least_height: f32,
 }
@@ -313,11 +314,11 @@ pub fn place(anchor: Place, height: f32, measures: Measures) -> Place {
         area_height,
         margin,
         narrowest,
-        widest,
+        wanted,
         least_height,
     } = measures;
     let room_across = (area_width - 2.0 * margin).max(0.0);
-    let width = anchor.width.max(narrowest).min(widest).min(room_across);
+    let width = anchor.width.max(narrowest).max(wanted).min(room_across);
     let x = anchor.x.min(area_width - margin - width).max(margin);
     let bottom = area_height - margin;
     let below = (bottom - (anchor.y + anchor.height).max(margin)).max(0.0);
