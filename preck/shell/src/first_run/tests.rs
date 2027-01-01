@@ -252,6 +252,33 @@ fn qwant() -> usize {
         .expect("listed")
 }
 
+/// The list, "Details" of each engine, and the buttons.
+fn with_details(buttons: &[Stop]) -> Vec<Stop> {
+    let mut order = vec![Stop::Engines];
+    order.extend((0..ENGINES.len()).map(Stop::Details));
+    order.extend(buttons);
+    order
+}
+
+#[test]
+fn details_opens_one_engine_at_a_time_and_chooses_nothing() {
+    let mut screen = Screen::new(ALONE);
+    screen.key(Tab);
+    screen.key(Tab);
+    assert_eq!(screen.focus, Stop::Details(0));
+    assert_eq!(screen.arrow(true), Arrow::Scroll(1), "no list here");
+    screen.key(Enter);
+    assert_eq!(screen.open, Some(0));
+    screen.key(Tab);
+    screen.key(Space);
+    assert_eq!(screen.open, Some(1), "the first has closed");
+    screen.key(Space);
+    assert_eq!(screen.open, None);
+    assert_eq!(screen.engine, qwant());
+    assert_eq!(screen.press(Stop::Details(ENGINES.len())), Outcome::Stay);
+    assert_eq!(screen.open, None);
+}
+
 #[test]
 fn the_step_of_the_search_engine_alone_goes_on_with_one_press() {
     let mut screen = Screen::new(ALONE);
@@ -259,7 +286,7 @@ fn the_step_of_the_search_engine_alone_goes_on_with_one_press() {
     assert_eq!(screen.engine, qwant());
     assert_eq!(screen.engine_id(), Some("qwant"));
     assert_eq!(screen.step(), None);
-    assert_eq!(screen.order(), [Stop::Engines, Stop::Start]);
+    assert_eq!(screen.order(), with_details(&[Stop::Start]));
     assert_eq!(screen.press(Stop::Quit), Outcome::Stay);
     assert_eq!(screen.press(Stop::Back), Outcome::Stay);
     assert_eq!(screen.key(Escape), Outcome::Stay);
@@ -305,7 +332,7 @@ fn the_search_engine_is_the_third_step_after_the_two() {
     assert_eq!(screen.start_words(), words::START);
     assert_eq!(
         screen.order(),
-        [Stop::Engines, Stop::Quit, Stop::Back, Stop::Start]
+        with_details(&[Stop::Quit, Stop::Back, Stop::Start])
     );
     screen.press(Stop::Back);
     assert_eq!(screen.view, View::Protection);
@@ -382,6 +409,8 @@ fn the_engine_is_asked_only_of_a_new_profile_at_a_start_of_a_person() {
 #[test]
 fn a_screen_reader_is_given_the_engines_as_in_the_settings() {
     let mut screen = Screen::new(ALONE);
+    screen.press(Stop::Details(1));
+    screen.focus = Stop::Heading;
     let update = tree(&screen, false);
     let radios = named(&update, Role::RadioButton);
     assert_eq!(radios.len(), ENGINES.len());
@@ -393,23 +422,44 @@ fn a_screen_reader_is_given_the_engines_as_in_the_settings() {
         };
         assert_eq!(radio, &(engine.name.to_owned(), Some(chosen)));
     }
-    for (_, node) in &update.nodes {
-        if node.role() == Role::RadioButton {
-            let engine = ENGINES.iter().find(|e| Some(e.name) == node.label());
-            let says = engine.expect("listed").lines().join(" ");
-            assert_eq!(node.description(), Some(says.as_str()));
+    let node = |name: &str, role: Role| {
+        let found = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == role && node.label() == Some(name));
+        &found.expect("named").1
+    };
+    for (at, engine) in ENGINES.iter().enumerate() {
+        let mut says = format!("{} {}", engine.level_line(), engine.short);
+        if at == 1 {
+            says = format!("{says} {}", engine.details().join(" "));
         }
+        let radio = node(engine.name, Role::RadioButton);
+        assert_eq!(radio.description(), Some(says.as_str()), "{}", engine.name);
+        let details = node(&format!("Details of {}", engine.name), Role::Button);
+        assert_eq!(details.is_expanded(), Some(at == 1), "{}", engine.name);
     }
-    let names: Vec<String> = named(&update, Role::Button)
-        .into_iter()
-        .map(|(name, _)| name)
-        .collect();
-    assert_eq!(names, [words::START]);
+    // The nine "Details" and the one button that goes on: none to a policy.
+    let buttons = named(&update, Role::Button);
+    assert_eq!(buttons.len(), ENGINES.len() + 1);
+    assert_eq!(buttons.last().expect("there").0, words::START);
+    assert!(
+        update
+            .nodes
+            .iter()
+            .any(|(_, node)| node.value() == Some(search_engines::SHORT_SOURCE))
+    );
     screen.key(Tab);
     let update = tree(&screen, false);
     assert_eq!(
         target_of(&screen, update.focus),
         Some(Target::Engine(qwant()))
+    );
+    screen.key(Tab);
+    let update = tree(&screen, false);
+    assert_eq!(
+        target_of(&screen, update.focus),
+        Some(Target::Stop(Stop::Details(0)))
     );
     let ids: Vec<NodeId> = update.nodes.iter().map(|(id, _)| *id).collect();
     let mut once = ids.clone();

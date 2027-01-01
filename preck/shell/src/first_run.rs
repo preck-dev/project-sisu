@@ -54,6 +54,25 @@ pub fn is_finished(folder: &Path) -> bool {
         })
 }
 
+/// The list and every "Details" after it, as in Settings, then the buttons.
+const fn search_order<const N: usize>(buttons: &[Stop]) -> [Stop; N] {
+    let mut order = [Stop::Engines; N];
+    let mut at = 0;
+    while at < ENGINES.len() {
+        order[at + 1] = Stop::Details(at);
+        at += 1;
+    }
+    let mut button = 0;
+    while button < buttons.len() {
+        order[at + 1 + button] = buttons[button];
+        button += 1;
+    }
+    order
+}
+
+const SEARCH_ALONE: [Stop; ENGINES.len() + 2] = search_order(&[Stop::Start]);
+const SEARCH_STEP: [Stop; ENGINES.len() + 4] = search_order(&[Stop::Quit, Stop::Back, Stop::Start]);
+
 /// What the screen asks at this start.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Due {
@@ -222,6 +241,8 @@ pub enum Stop {
     Compare,
     /// The group of the search engines: one stop.
     Engines,
+    /// "Details" of the engine at this place in the list.
+    Details(usize),
     Quit,
     Accept,
     Back,
@@ -276,6 +297,8 @@ pub struct Screen {
     pub due: Due,
     /// The chosen search engine, by its place in [`ENGINES`].
     pub engine: usize,
+    /// The engine whose details are shown: one at a time.
+    pub open: Option<usize>,
 }
 
 /// The two steps, without the search engine.
@@ -305,6 +328,7 @@ impl Screen {
                 .iter()
                 .position(|engine| engine.id == search_engines::DEFAULT)
                 .expect("the default engine is in the list"),
+            open: None,
         }
     }
 
@@ -347,8 +371,8 @@ impl Screen {
                 Stop::Start,
             ],
             // Alone, the step has no "Quit": closing it keeps the default and goes on.
-            View::Search if self.due.legal => &[Stop::Engines, Stop::Quit, Stop::Back, Stop::Start],
-            View::Search => &[Stop::Engines, Stop::Start],
+            View::Search if self.due.legal => &SEARCH_STEP,
+            View::Search => &SEARCH_ALONE,
         }
     }
 
@@ -402,6 +426,7 @@ impl Screen {
             Stop::Accept => self.go(View::Protection, Stop::Heading),
             Stop::Compare => self.go(View::Comparison, Stop::Heading),
             Stop::Back => self.back(),
+            Stop::Details(at) => self.open = (self.open != Some(at)).then_some(at),
             Stop::Start => match (self.view, self.mode) {
                 (View::Search, mode) => return Outcome::Finish(mode),
                 (_, Some(_)) if self.due.search => self.go(View::Search, Stop::Heading),
@@ -508,6 +533,8 @@ const LINE: NodeId = NodeId(7);
 const ENGINES_GROUP: NodeId = NodeId(8);
 /// The engines are this and the numbers after it.
 const FIRST_ENGINE: u64 = 200;
+/// Their "Details" likewise.
+const FIRST_DETAILS: u64 = 300;
 
 fn node_of(screen: &Screen, stop: Stop) -> NodeId {
     match stop {
@@ -523,6 +550,7 @@ fn node_of(screen: &Screen, stop: Stop) -> NodeId {
         Stop::Back => NodeId(15),
         Stop::Start => NodeId(16),
         Stop::Engines => NodeId(FIRST_ENGINE + screen.engine as u64),
+        Stop::Details(at) => NodeId(FIRST_DETAILS + at as u64),
     }
 }
 
@@ -653,17 +681,27 @@ pub fn tree(screen: &Screen, https_only: bool) -> TreeUpdate {
         },
         View::Search => {
             into.words(30, Role::Label, words::SEARCH_NOTE);
+            into.words(40, Role::Label, search_engines::SHORT_SOURCE);
             let mut group = Node::new(Role::RadioGroup);
             group.set_label(words::SEARCH_GROUP);
-            let ids: Vec<NodeId> = (0..ENGINES.len())
-                .map(|at| NodeId(FIRST_ENGINE + at as u64))
-                .collect();
-            group.set_children(ids.clone());
+            let ids = |at: usize| {
+                [
+                    NodeId(FIRST_ENGINE + at as u64),
+                    node_of(screen, Stop::Details(at)),
+                ]
+            };
+            group.set_children((0..ENGINES.len()).flat_map(ids).collect::<Vec<_>>());
             into.add(ENGINES_GROUP, group);
-            for (at, (id, engine)) in ids.into_iter().zip(&ENGINES).enumerate() {
+            for (at, engine) in ENGINES.iter().enumerate() {
+                let [id, details_id] = ids(at);
+                let open = screen.open == Some(at);
+                let mut says = vec![format!("{} {}", engine.level_line(), engine.short)];
+                if open {
+                    says.extend(engine.details());
+                }
                 let mut radio = Node::new(Role::RadioButton);
                 radio.set_label(engine.name);
-                radio.set_description(engine.lines().join(" "));
+                radio.set_description(says.join(" "));
                 radio.set_toggled(if screen.engine == at {
                     Toggled::True
                 } else {
@@ -672,6 +710,15 @@ pub fn tree(screen: &Screen, https_only: bool) -> TreeUpdate {
                 radio.add_action(Action::Click);
                 radio.add_action(Action::Focus);
                 into.nodes.push((id, radio));
+                let mut details = Node::new(Role::Button);
+                details.set_label(crate::strings::settings::fill(
+                    crate::strings::settings::DETAILS_NAME,
+                    &[("engine", engine.name)],
+                ));
+                details.set_expanded(open);
+                details.add_action(Action::Click);
+                details.add_action(Action::Focus);
+                into.nodes.push((details_id, details));
             }
             into.words(31, Role::Heading, search_engines::HOW_HEADING);
             let how = search_engines::QUESTIONS

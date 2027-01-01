@@ -240,7 +240,7 @@ impl FirstRun {
     fn update(&mut self, message: Message) -> Task<Message> {
         let before = self.screen.clone();
         let task = self.act(message);
-        let place = |screen: &Screen| (screen.view, screen.focus, screen.engine);
+        let place = |screen: &Screen| (screen.view, screen.focus, screen.engine, screen.open);
         if place(&self.screen) != place(&before) {
             return Task::batch([task, self.show_focus()]);
         }
@@ -258,8 +258,12 @@ impl FirstRun {
             Stop::ShowTerms | Stop::Modes => 0.5,
             Stop::Compare => 1.0,
             // The list is long: the chosen engine is measured, and brought into view.
-            Stop::Engines => {
-                let id = first_run_view::engine_id(self.screen.engine);
+            Stop::Engines | Stop::Details(_) => {
+                let at = match self.screen.focus {
+                    Stop::Details(at) => at,
+                    _ => self.screen.engine,
+                };
+                let id = first_run_view::engine_id(at);
                 return iced::advanced::widget::operate(Reveal::new(
                     id.clone(),
                     id,

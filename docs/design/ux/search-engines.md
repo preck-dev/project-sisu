@@ -44,6 +44,8 @@ Qwant, Ecosia and Mojeek: results not seen by us: asked for a check against robo
 
 By its own privacy policy, it keeps nothing that links a search to you, does not share your IP address and builds no profile of you.
 
+In its row: "Keeps nothing that links a search to you; no profile."
+
 Policy: <https://search.brave.com/help/privacy-policy>. Company: United States (<https://brave.com/terms-of-use/>, San Francisco).
 
 1. "We do not store any additional data associated with the search query that could link it with an individual user, their device, or IP address."
@@ -56,6 +58,8 @@ Keeps: "we collect and store de-identified search query data which includes the 
 
 By its own privacy policy, it keeps no IP address or other identifier with searches, shares nothing that ties a search to you and builds no profile of you.
 
+In its row: "Keeps no identifier with searches; builds no profile."
+
 Policy: <https://duckduckgo.com/privacy>. Company: United States (<https://duckduckgo.com/about>, Paoli, PA).
 
 1. "We don’t save your IP address alongside your searches, Duck.ai chats, or visits to our websites, and we never log IP addresses to disk that could be tied back to you."
@@ -67,6 +71,8 @@ A press on an advertisement, which is not the search, goes through Microsoft's n
 ## Mojeek
 
 By its own privacy policy, it records no IP address, sends no identifier to anyone and makes no profile.
+
+In its row: "Records no IP address and makes no profile."
 
 Policy: <https://www.mojeek.com/about/privacy/>. Company: United Kingdom (the policy: "registered in England").
 
@@ -82,6 +88,8 @@ Keeps: "Logs are deleted after 90 days." and "A search term is kept in those sta
 
 By its own privacy policy, it takes your IP address off a search before it passes it on, logs no searches and makes no profile.
 
+In its row: "Takes your IP address off searches and logs none."
+
 Policy: <https://www.startpage.com/en/privacy-policy>. Company: Netherlands.
 
 1. "We don’t record your IP address". "We don’t log your searches." The one exception it names is robots: "we register and block the offending IP address".
@@ -93,6 +101,8 @@ The window says the exception under what it keeps. Results: "We get our search r
 ## Ecosia
 
 By its own privacy policy, it makes no personal profile of you, but it keeps your IP address for a time and sends it with your search to Microsoft Bing or Google.
+
+In its row: "No profile, but keeps your IP address and passes it on."
 
 Policy: <https://www.ecosia.org/privacy>. Company: Germany.
 
@@ -108,6 +118,8 @@ Results: "Search results and related ads on Ecosia come from our partners Micros
 
 By its own privacy policy, it makes no advertising profile without your consent, but it keeps a scrambled form of your IP address and sends part of the address, and for security sometimes all of it, to Microsoft.
 
+In its row: "No profile unless you agree; your IP can go to Microsoft."
+
 Policy: <https://help.qwant.com/hc/en-us/articles/51727570783761-Privacy-policy>. Company: France.
 
 1. No: without consent it collects a "salted hash of the IP address (with a salt changing at the latest every three months)" with the date and the search fields.
@@ -119,6 +131,8 @@ Keeps: "By Qwant: This data is aggregated and retained by Qwant for 25 months." 
 ## Bing
 
 By its own privacy policy, it uses your searches with your IP address and cookie identifiers, and can personalise ads with what you searched for.
+
+In its row: "Uses your searches, IP and cookies; can personalise ads."
 
 Policy: <https://www.microsoft.com/en-us/privacy/privacystatement>. Company: United States (Redmond).
 
@@ -132,6 +146,8 @@ The part of the statement about Bing that was read names no time for which searc
 
 By its own privacy policy, it can show you ads based on your interests and activity, searches among them.
 
+In its row: "Can show ads based on your searches and activity."
+
 Policy: <https://policies.google.com/privacy>. Company: United States.
 
 1. No: "when you’re not signed in to a Google Account, we store the information we collect with unique identifiers tied to the browser, application, or device you’re using."
@@ -143,6 +159,8 @@ Keeps: "Terms you search for"; "we anonymize advertising data in server logs by 
 ## Yahoo
 
 By its own privacy policy, ads may be fitted to your searches, and your search and IP address may be shared with its search partners.
+
+In its row: "May fit ads to searches and share your IP with partners."
 
 Policy: <https://legal.yahoo.com/us/en/yahoo/privacy/products/searchservices/index.html>, the page about its search, which stands beside <https://legal.yahoo.com/us/en/yahoo/privacy/>. Company: United States.
 

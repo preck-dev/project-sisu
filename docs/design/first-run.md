@@ -107,6 +107,22 @@ The owner's design of the main window (21 December 2026) draws the two steps, an
 
 **Not built yet:** step 1 shown again (FR11), the files and pages of the full texts and the public address with "Copy address" (FN7), the list of versions (FN13) and the installer's hand-over (section 3.2). Ctrl+A and Ctrl+C in a full text (section 10.1): the text cannot be selected or copied.
 
+## Changed for the choice of the search engine
+
+The owner's wish of 1 January 2027 (issue [#2667](https://github.com/preck-dev/project-sisu/issues/2667)) changes his decision 2 in one point: the person chooses the search engine on the screen. The rules below are not rewritten; this list says what holds in addition, or in their place.
+
+| Where | What holds |
+| --- | --- |
+| The step | \"Choose your search engine\", after the two (FR3): with them it is \"Step 3 of 3\", and \"Start browsing\" of step 2 reads \"Continue\". **While the two wait for approved texts, an ordinary first start shows it alone**, with no step number, no \"Quit\" and no \"Back\". The check of a release for placeholders still guards the other two |
+| What it shows | \"You can change this in Settings.\", whose words the short sentences are, and the engines of [the list](ux/search-engines.md) as in Settings, each with its level, its short sentence and \"Details\", one open at a time. All are drawn alike. There is no button to a policy, since nothing may leave to a website from here (FR2). The three questions stand under the list |
+| What is chosen | Qwant, in advance: one press of \"Start browsing\" goes on. FM2 and FM8 are about the mode only |
+| When (FR1) | Only for a new profile (a data folder that is empty or not there yet), once. Not for a profile of an older version, a private window, a run that keeps nothing, an engine that the file beside the program sets, a run that ends by itself, or a start that names its folder (`--profile`), as tests and scripts do. With `--first-run` a named new folder is asked too |
+| Closing it (FN10) | Alone, closing the window keeps Qwant, writes it, and opens the browser; it is not asked again. After the two steps, closing quits and nothing is written, as before |
+| What is written (FR5, FR9) | The setting `search.engine`. Alone, no record of the screen is written, since nothing was accepted |
+| If the screen fails | Alone, the browser opens all the same |
+| Keys (10.1, 10.2) | Tab: the list (one stop), \"Details\" of each engine, then the buttons. Arrows choose an engine while the list has the keyboard, and else scroll, as do Page Up, Page Down, Home and End. Enter or Space on \"Details\" opens or closes. Escape does nothing |
+| A screen reader (11) | A `RadioGroup` \"Search engine\"; each engine a `RadioButton` described by its level and short sentence, and by its details while they are open; after each a `Button` \"Details of …\", expanded or not |
+
 ## 1. What issue #129 asks for, and where it is
 
 | Issue #129 and its ticket ask for | Where |
@@ -697,7 +713,7 @@ The welcome page is #78's. [Section 5.13 of the UX direction](ux-direction.md#51
 
 **FH3. An address the browser was started with opens in a second tab, in front.** The person asked for that page, so it is the one they see; the welcome page is the first tab, behind it. This is a judgement, and #78 may put it the other way round (run 12 of section 10.3).
 
-**FH4. The welcome page does not ask again.** The terms are accepted and the mode is chosen. The welcome page does not show the terms, does not offer the modes, has no choice of search engine (decision 2), and does not mention donations (decision 4). It may say in one sentence which mode is on and where it is changed; whether it does is #78's ([follow-up 2](#17-proposed-follow-ups)).
+**FH4. The welcome page does not ask again.** The terms are accepted and the mode is chosen. The welcome page does not show the terms, does not offer the modes, has no choice of search engine (decision 2; [the screen has one](#changed-for-the-choice-of-the-search-engine)), and does not mention donations (decision 4). It may say in one sentence which mode is on and where it is changed; whether it does is #78's ([follow-up 2](#17-proposed-follow-ups)).
 
 **FH5. The screen does not ask what the welcome page asks.** Bringing bookmarks in and becoming the default browser are not on the screen (FN12). The line between the two is: the screen holds what must be answered before the browser can be used at all; the welcome page holds what is offered once and can be ignored.
 

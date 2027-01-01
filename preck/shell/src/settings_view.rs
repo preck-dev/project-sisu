@@ -26,14 +26,14 @@ use crate::icons::{Icon, Picture};
 use crate::look::{Colours, Role, Scheme, System, Variant};
 use crate::paint::Paint;
 use crate::repaint::repainted;
-use crate::search_engines::{self, Level};
+use crate::search_engine_row::{EngineRow, RowIds, engine_row};
 use crate::settings::cards::{self, Block};
 use crate::settings::describe::{Act, Item, Kind, Region, has_keyboard};
 use crate::settings::page::{Page, ServerField, Stop};
 use crate::settings::{place, proxy};
 use crate::sidebar::{Entry, Sidebar};
 use crate::strings::{location as location_words, settings as words, sidebar as sidebar_words};
-use crate::{fonts, look, sidebar_view, tap};
+use crate::{fonts, look, search_engines, sidebar_view, tap};
 
 /// The id of the scrolling part, so that the window can bring the stop that has the keyboard
 /// into view.
@@ -147,33 +147,6 @@ fn open_field(page: &Page) -> Option<&'static str> {
     }
 }
 
-/// The letter of a search engine in a circle.
-pub(crate) fn letter<'a, M: 'a>(paint: Paint, letter: char) -> Element<'a, M> {
-    container(text(letter.to_string()).size(look::TEXT).font(fonts::BOLD))
-        .center_x(look::LETTER_CIRCLE)
-        .center_y(look::LETTER_CIRCLE)
-        .style(paint.letter_circle())
-        .into()
-}
-
-/// The shape of a privacy level: three bars, of which as many are filled as the level is high.
-/// The word stands beside it, so that neither colour nor shape is the only sign.
-pub(crate) fn level_shape<'a, M: 'a>(paint: Paint, level: Level) -> Element<'a, M> {
-    row((0..3).map(|at| {
-        container(Space::new())
-            .width(look::LEVEL_BAR_WIDTH)
-            .height(look::LEVEL_BAR_HEIGHT)
-            .style(paint.swatch(if at < level.bars() {
-                Role::Text
-            } else {
-                Role::Panel
-            }))
-            .into()
-    }))
-    .spacing(look::LINE_GAP)
-    .into()
-}
-
 /// The small sample of a palette: its background, surface, raised and accent colours, in the
 /// light or dark that the window would draw it in.
 fn sample<'a, M: 'a>(scheme: Scheme, variant: Variant) -> Element<'a, M> {
@@ -268,6 +241,9 @@ fn item<'a, M: Clone + 'static>(
                 .into()
         },
         Kind::Row => line(&item.name, look::TEXT),
+        // "Details" and the policy button are drawn with their engine's row.
+        Kind::Disclosure { .. } => return None,
+        Kind::Button if matches!(item.stop, Some(Stop::Policy(_))) => return None,
         // "Put back" beside the mark is a link: underlined words with no face (rule EE9).
         Kind::Button if matches!(item.act, Act::Press(Stop::PutBack(_))) => {
             let words = rich_text([span::<(), _>(item.label.clone()).underline(true)])
@@ -379,10 +355,48 @@ fn item<'a, M: Clone + 'static>(
             ),
             keyboard,
         ),
-        Kind::ModeGroup => text(item.name.clone())
-            .size(look::SUBHEADING)
-            .font(fonts::BOLD)
-            .into(),
+        Kind::ModeGroup => {
+            let name = text(item.name.clone())
+                .size(look::SUBHEADING)
+                .font(fonts::BOLD);
+            // Over the engines: whose words their sentences are.
+            match item.description.last() {
+                Some(line) if line == search_engines::SHORT_SOURCE => {
+                    column![name, said(paint, line.clone())]
+                        .spacing(look::LINE_GAP)
+                        .into()
+                },
+                _ => name.into(),
+            }
+        },
+        Kind::Mode { chosen, .. } if matches!(item.act, Act::Choose("search.engine", _)) => {
+            let Act::Choose(_, ref id) = item.act else {
+                return None;
+            };
+            let engine = search_engines::find(id)?;
+            let on = |stop: Stop| around.active && page.focus == stop;
+            // The id of each part is that of its item, which is where a screen reader looks.
+            return Some(engine_row(
+                paint,
+                engine,
+                EngineRow {
+                    chosen,
+                    open: page.details == Some(engine.id),
+                    ring: keyboard,
+                    ring_details: on(Stop::Details(engine.id)),
+                    ring_policy: on(Stop::Policy(engine.id)),
+                    stacked: around.narrow,
+                    choose: press(item.act.clone()),
+                    details: press(Act::Press(Stop::Details(engine.id))),
+                    policy: Some(press(Act::Press(Stop::Policy(engine.id)))),
+                    ids: Some(RowIds {
+                        engine: item_id(index),
+                        details: item_id(index + 1),
+                        policy: item_id(index + 2),
+                    }),
+                },
+            ));
+        },
         Kind::Mode { chosen, .. } => {
             let act = item.act.clone();
             let circle = radio("", (), chosen.then_some(()), move |()| press(act.clone()))
@@ -392,30 +406,16 @@ fn item<'a, M: Clone + 'static>(
             let mut about = column![text(item.name.clone()).size(look::TEXT).font(fonts::BOLD)]
                 .spacing(look::LINE_GAP)
                 .width(Fill);
-            // A search engine: the shape of its level stands before the line that names it.
-            let engine = match &item.act {
-                Act::Choose("search.engine", id) => search_engines::find(id),
-                _ => None,
-            };
             // The first sentences are quiet; the warning after them is not.
             for (at, line) in item.description.iter().enumerate() {
-                let drawn: Element<'a, M> = match engine {
-                    Some(engine) if at == 0 => row![
-                        level_shape(paint, engine.level()),
-                        text(line.clone()).size(look::SMALL_TEXT).width(Fill)
-                    ]
-                    .spacing(look::GAP)
-                    .into(),
-                    None if at != 0 => text(line.clone()).size(look::SMALL_TEXT).into(),
-                    _ => said(paint, line.clone()),
+                let drawn: Element<'a, M> = if at != 0 {
+                    text(line.clone()).size(look::SMALL_TEXT).into()
+                } else {
+                    said(paint, line.clone())
                 };
                 about = about.push(drawn);
             }
-            let mut both = row![circle].spacing(look::ROW_SIDE);
-            if let Some(engine) = engine {
-                both = both.push(letter(paint, engine.letter()));
-            }
-            both = both.push(about);
+            let mut both = row![circle, about].spacing(look::ROW_SIDE);
             if let Act::Choose("appearance.palette", id) = &item.act &&
                 let Some(scheme) = Scheme::parse(id)
             {
@@ -507,11 +507,23 @@ pub fn cards_of<'a, M: Clone + 'static>(
                         );
                     }
                     let taps = cards::taps(&items[range.clone()]);
-                    let keyboard = ringed_row == Some(range.start);
+                    // The row of an engine has rings of its own, and nine of them are to fit
+                    // into a window 800 high.
+                    let engine = cards::of_engine(&items[range.clone()]);
+                    let keyboard = !engine && ringed_row == Some(range.start);
+                    let (above, side) = if engine {
+                        (look::LINE_GAP, look::ROW_SIDE)
+                    } else {
+                        (look::ROW_PAD - ring, look::ROW_SIDE - ring)
+                    };
                     let body = container(row_of(paint, items, range, &mut widgets))
-                        .padding([look::ROW_PAD - ring, look::ROW_SIDE - ring])
+                        .padding([above, side])
                         .width(Fill);
-                    let line = stop(paint, body, keyboard);
+                    let line = if engine {
+                        body.into()
+                    } else {
+                        stop(paint, body, keyboard)
+                    };
                     card = card.push(match taps {
                         Some(item) => Element::from(tap::area(line, Some(send(item.act.clone())))),
                         None => line,

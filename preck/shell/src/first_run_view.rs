@@ -17,9 +17,9 @@ pub use crate::first_run::Target as Press;
 use crate::first_run::{self, Screen, Stop, View};
 use crate::look::{self, Role};
 use crate::paint::Paint;
+use crate::search_engine_row::{EngineRow, engine_row};
 use crate::search_engines::{self, ENGINES, Engine};
 use crate::settings::tree::Mode;
-use crate::settings_view::{letter, level_shape};
 use crate::strings::{first_run as words, legal};
 use crate::{animate, fonts};
 
@@ -30,7 +30,7 @@ pub fn scroll_id() -> widget::Id {
     widget::Id::new("first-run")
 }
 
-/// The engine at this place in the list, to be scrolled to.
+/// The row of the engine at this place in the list, to be scrolled to.
 pub fn engine_id(at: usize) -> widget::Id {
     widget::Id::from(format!("first-run-engine-{at}"))
 }
@@ -231,78 +231,38 @@ fn part<'a>(
     .into()
 }
 
-/// The circle of a choice, filled when it is chosen.
-fn dot_circle<'a>(paint: Paint, chosen: bool) -> Element<'a, Press> {
-    let dot = container(Space::new())
-        .width(look::FIRST_RUN_DOT)
-        .height(look::FIRST_RUN_DOT)
-        .style(move |_| container::Style {
-            background: chosen.then(|| Background::Color(paint.colour(Role::Check))),
-            border: Border {
-                radius: (look::FIRST_RUN_DOT / 2.0).into(),
-                ..Border::default()
-            },
-            ..container::Style::default()
-        });
-    container(dot)
-        .center_x(look::RADIO_SIZE)
-        .center_y(look::RADIO_SIZE)
-        .style(move |_| container::Style {
-            background: Some(Background::Color(paint.colour(Role::Field))),
-            border: Border {
-                color: paint.colour(Role::Outline),
-                width: look::FIRST_RUN_RADIO_EDGE,
-                radius: (look::RADIO_SIZE / 2.0).into(),
-            },
-            ..container::Style::default()
-        })
-        .into()
-}
-
-/// A row of a list of choices.
-fn option<'a>(
+/// One of the search engines: the row of the settings, with the badge and "Details" under the
+/// sentence, as the window is narrow. Nothing may leave to a website from here, so the details
+/// have no button to the policy.
+fn engine<'a>(
     paint: Paint,
-    focused: bool,
-    body: impl Into<Element<'a, Press>>,
-    press: Press,
+    screen: &Screen,
+    at: usize,
+    engine: &'static Engine,
 ) -> Element<'a, Press> {
-    ring(
+    let chosen = screen.engine == at;
+    let row = engine_row(
         paint,
-        focused,
-        button(body)
-            .width(Fill)
-            .padding([
-                look::FIRST_RUN_BOX_PAD - RING,
-                look::FIRST_RUN_BOX_SIDE - RING,
-            ])
-            .style(paint.link())
-            .on_press(press),
-    )
-}
-
-/// One of the search engines, with the level and the sentences of the settings. All are drawn
-/// alike: only the circle says which is chosen.
-fn engine<'a>(paint: Paint, screen: &Screen, at: usize, engine: &Engine) -> Element<'a, Press> {
-    let mut says = column![words_of(engine.name, look::TEXT).font(fonts::BOLD)]
-        .spacing(look::LINE_GAP)
-        .width(Fill);
-    for (number, line) in engine.lines().into_iter().enumerate() {
-        let words = words_of(line, look::SMALL_TEXT).width(Fill);
-        says = if number == 0 {
-            says.push(row![level_shape(paint, engine.level()), words].spacing(look::GAP))
-        } else {
-            says.push(words)
-        };
-    }
-    let body = row![
-        dot_circle(paint, screen.engine == at),
-        letter(paint, engine.letter()),
-        says
-    ]
-    .spacing(look::FIRST_RUN_MODE_GAP);
-    let focused = screen.focus == Stop::Engines && screen.engine == at;
-    container(option(paint, focused, body, Press::Engine(at)))
+        engine,
+        EngineRow {
+            chosen,
+            open: screen.open == Some(at),
+            ring: screen.focus == Stop::Engines && chosen,
+            ring_details: screen.focus == Stop::Details(at),
+            ring_policy: false,
+            stacked: true,
+            choose: Press::Engine(at),
+            details: Press::Stop(Stop::Details(at)),
+            policy: None,
+            ids: None,
+        },
+    );
+    container(row)
         .id(engine_id(at))
+        .padding([
+            look::FIRST_RUN_BOX_PAD - RING,
+            look::FIRST_RUN_BOX_SIDE - RING,
+        ])
         .into()
 }
 
@@ -322,7 +282,30 @@ fn how_we_decide<'a>() -> Element<'a, Press> {
 
 /// One of the two modes: a circle, filled when chosen, the name and what it does.
 fn choice<'a>(paint: Paint, screen: &Screen, mode: Mode, https_only: bool) -> Element<'a, Press> {
-    let circle = dot_circle(paint, screen.mode == Some(mode));
+    let chosen = screen.mode == Some(mode);
+    let dot = container(Space::new())
+        .width(look::FIRST_RUN_DOT)
+        .height(look::FIRST_RUN_DOT)
+        .style(move |_| container::Style {
+            background: chosen.then(|| Background::Color(paint.colour(Role::Check))),
+            border: Border {
+                radius: (look::FIRST_RUN_DOT / 2.0).into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        });
+    let circle = container(dot)
+        .center_x(look::RADIO_SIZE)
+        .center_y(look::RADIO_SIZE)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(paint.colour(Role::Field))),
+            border: Border {
+                color: paint.colour(Role::Outline),
+                width: look::FIRST_RUN_RADIO_EDGE,
+                radius: (look::RADIO_SIZE / 2.0).into(),
+            },
+            ..container::Style::default()
+        });
     let mut says = column![
         words_of(mode.name(), look::TEXT).font(fonts::BOLD),
         muted(
@@ -337,11 +320,17 @@ fn choice<'a>(paint: Paint, screen: &Screen, mode: Mode, https_only: bool) -> El
         says = says.push(words_of(words::PF_WARNING, look::SMALL_TEXT));
     }
     let on = screen.mode.unwrap_or(Mode::UserFriendly) == mode;
-    option(
+    ring(
         paint,
         screen.focus == Stop::Modes && on,
-        row![circle, says].spacing(look::FIRST_RUN_MODE_GAP),
-        Press::Mode(mode),
+        button(row![circle, says].spacing(look::FIRST_RUN_MODE_GAP))
+            .width(Fill)
+            .padding([
+                look::FIRST_RUN_BOX_PAD - RING,
+                look::FIRST_RUN_BOX_SIDE - RING,
+            ])
+            .style(paint.link())
+            .on_press(Press::Mode(mode)),
     )
 }
 
@@ -452,6 +441,10 @@ pub fn view<'a>(paint: Paint, screen: &Screen, https_only: bool) -> Element<'a, 
             }
             body = body
                 .push(plain(words_of(words::SEARCH_NOTE, look::TEXT)))
+                .push(plain(words_of(
+                    search_engines::SHORT_SOURCE,
+                    look::SMALL_TEXT,
+                )))
                 .push(plain(container(list).width(Fill).style(paint.panel())))
                 .push(how_we_decide());
             let start = large(paint, screen, Stop::Start, screen.start_words());
