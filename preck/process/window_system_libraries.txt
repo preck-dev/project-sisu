@@ -17,6 +17,7 @@ dwmapi.dll
 uxtheme.dll
 imm32.dll
 comctl32.dll
+comdlg32.dll
 uiautomationcore.dll
 opengl32.dll
 d3d11.dll

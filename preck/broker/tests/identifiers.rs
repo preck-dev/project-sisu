@@ -47,7 +47,7 @@ use servo_base::id::{
     CookieStoreId, HistoryStateId, Index, PainterId, PipelineId, PipelineNamespace,
     PipelineNamespaceId, TEST_WEBVIEW_ID, WebViewId,
 };
-use servo_constellation_traits::ScriptToConstellationMessage;
+use servo_constellation_traits::{HistoryEntryKey, ScriptToConstellationMessage};
 // The list of public suffixes is read through the resource reader, as in the engine.
 use servo_default_resources as _;
 use servo_url::{ImmutableOrigin, ServoUrl};
@@ -833,7 +833,12 @@ fn check_21_a_process_cannot_take_the_history_state_or_cookie_store_numbers_of_a
     // Nor may it name the number to the constellation, which stores and deletes states by the
     // numbers that it is told (#1600).
     let pushed = |id| {
-        let message = ScriptToConstellationMessage::PushHistoryState(id, own(), own());
+        let message = ScriptToConstellationMessage::PushHistoryState(
+            id,
+            own(),
+            own(),
+            HistoryEntryKey::new(),
+        );
         (TEST_WEBVIEW_ID, pipeline(900), message)
     };
     let replaced = |id| {

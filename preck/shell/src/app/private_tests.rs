@@ -95,6 +95,13 @@ fn what_a_window_keeps_of_a_private_window_stays_apart() {
     assert!(ordinary.history.history.borrow().is_empty());
     assert!(HistoryStore::new(folder.path()).open().history.is_empty());
 
+    // The new tab page: nothing of a private window is kept or pinned.
+    show(&mut private, PAGE);
+    private.sites_follow_history();
+    private.pin_tab(private.tabs.active_index());
+    assert!(private.sites.borrow().sites().pinned().is_empty());
+    assert_eq!(private.sites.borrow().revision(), 0);
+
     // The tabs of last time.
     show(&mut private, PAGE);
     private.remember_tabs();

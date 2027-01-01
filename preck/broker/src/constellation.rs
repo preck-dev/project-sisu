@@ -849,7 +849,7 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
         },
 
         // An address or an origin of a site that the process holds.
-        M::NavigatedToFragment(url, _, _) => {
+        M::NavigatedToFragment(url, _, _, _) => {
             if record.may_navigate_to_fragment_of(pipeline, url) {
                 return Ok(());
             }
@@ -860,7 +860,7 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
                 ),
             ))
         },
-        M::PushHistoryState(state, url, _) => {
+        M::PushHistoryState(state, url, _, _) => {
             resource::history_state_that_is_free(record, "PushHistoryState", state)?;
             history_address(record, "PushHistoryState", pipeline, url)
         },
@@ -1467,8 +1467,11 @@ fn rule_as(
                 }
             }
             // The page is at the address of its history entry from now on.
-            if let (_, pipeline, M::PushHistoryState(_, url, _) | M::ReplaceHistoryState(_, url)) =
-                &message
+            if let (
+                _,
+                pipeline,
+                M::PushHistoryState(_, url, _, _) | M::ReplaceHistoryState(_, url),
+            ) = &message
             {
                 record.note_history_address(*pipeline, url);
             }

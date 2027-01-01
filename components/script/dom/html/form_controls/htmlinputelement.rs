@@ -2510,8 +2510,16 @@ impl HTMLInputElement {
         cx: &mut JSContext,
         response: Option<RgbColor>,
     ) {
-        if let InputType::Color(ref color_input_type) = *self.input_type() {
-            color_input_type.handle_color_picker_response(cx, self, response)
+        let changed = match *self.input_type() {
+            InputType::Color(ref color_input_type) => {
+                color_input_type.handle_color_picker_response(cx, self, response)
+            },
+            _ => return,
+        };
+        // The events run the page's handlers, which may change the field's `type`: the borrow of
+        // `input_type` has ended by now.
+        if changed {
+            self.fire_value_change_events(cx, ValueChangeEvents::Input | ValueChangeEvents::Change);
         }
     }
 
@@ -2520,19 +2528,36 @@ impl HTMLInputElement {
         cx: &mut JSContext,
         response: Option<Vec<SelectedFile>>,
     ) {
-        if let InputType::File(ref file_input_type) = *self.input_type() {
-            file_input_type.handle_file_picker_response(cx, self, response)
+        let chosen = match *self.input_type() {
+            InputType::File(ref file_input_type) => {
+                file_input_type.handle_file_picker_response(cx, self, response)
+            },
+            _ => return,
+        };
+        // The events run the page's handlers, which may change the field's `type`: the borrow of
+        // `input_type` has ended by now.
+        if chosen {
+            self.fire_value_change_events(cx, ValueChangeEvents::Input | ValueChangeEvents::Change);
+        } else {
+            self.upcast::<EventTarget>()
+                .fire_bubbling_event(cx, atom!("cancel"));
         }
     }
 
     fn handle_focus_event(&self, cx: &mut JSContext, event: &FocusEvent) {
         // This hides the control if the input element has lost focus, but doesn't do this for
-        // file selection dialogs, which are often modal dialogs that may be represented as
-        // separate windows.
+        // file selection and colour dialogs, which are often modal dialogs that may be
+        // represented as separate windows, or boxes of the embedder that take the keyboard
+        // from the page: the field loses focus as they open, before the person has answered.
         let event_type = event.upcast::<Event>().type_();
         let document = self.owner_document();
 
-        if *event_type == *"blur" && !matches!(&*self.input_type(), InputType::File(..)) {
+        if *event_type == *"blur" &&
+            !matches!(
+                &*self.input_type(),
+                InputType::File(..) | InputType::Color(..)
+            )
+        {
             document
                 .embedder_controls()
                 .hide_embedder_control_for_element(self.upcast());

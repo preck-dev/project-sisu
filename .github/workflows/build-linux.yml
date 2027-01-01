@@ -622,9 +622,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends strace
           mkdir -p "$RUNNER_TEMP/preck-history-profile"
           printf '{"form":1,"pages":[{"url":"https://example.org/a","title":"A page","visits":[1800000000]},{"url":"https://example.org/b","title":"Another","visits":[1800000100,1800000200]}]}' > "$RUNNER_TEMP/preck-history-profile/history.json"
+          # The new tab page with a pinned site and sites visited often (issue #2662): no icon or
+          # page of theirs may be asked for.
+          mkdir -p "$RUNNER_TEMP/preck-sites-profile"
+          cp "$RUNNER_TEMP/preck-history-profile/history.json" "$RUNNER_TEMP/preck-sites-profile/"
+          printf '{"form":1,"pinned":[{"name":"Pinned","address":"https://example.net/"}],"removed":[]}' > "$RUNNER_TEMP/preck-sites-profile/sites.json"
           for run in new-tab welcome continue report licences settings bookmarks history tabs tabs-again tabs-restarted downloads; do
             case "$run" in
-              new-tab) args="--screenshot $RUNNER_TEMP/preck-shell-$run.png" ;;
+              new-tab) args="--profile $RUNNER_TEMP/preck-sites-profile --screenshot $RUNNER_TEMP/preck-shell-$run.png" ;;
               welcome) args="--welcome --screenshot $RUNNER_TEMP/preck-shell-$run.png" ;;
               continue) args="--check-start-pages" ;;
               report) args="about:report --screenshot $RUNNER_TEMP/preck-shell-$run.png" ;;

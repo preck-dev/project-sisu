@@ -249,6 +249,13 @@ impl DocumentEmbedderControls {
         }
     }
 
+    /// Whether the embedder has yet to answer a request for files of `element`.
+    pub(crate) fn waits_for_files(&self, element: &Element) -> bool {
+        self.visible_elements.borrow().values().any(|control| {
+            matches!(control, ControlElement::FileInput(..)) && control.node() == element.upcast()
+        })
+    }
+
     pub(crate) fn hide_embedder_control_for_element(&self, element: &Element) {
         self.hide_embedder_controls_given(|control_element| {
             control_element.node() != element.upcast()

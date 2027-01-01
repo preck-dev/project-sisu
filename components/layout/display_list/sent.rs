@@ -85,6 +85,7 @@ fn info_bytes(info: &PaintDisplayListInfo) -> Vec<u8> {
         root_scroll_node_id,
         caret_property_binding,
         blocks_everywhere,
+        layout_outstanding,
         depth,
         // Only read for a paint metric, and a list that reports one is sent. It changes with the
         // second stacking context tree, whatever that one shows.
@@ -110,6 +111,7 @@ fn info_bytes(info: &PaintDisplayListInfo) -> Vec<u8> {
             root_scroll_node_id,
             caret_property_binding,
             blocks_everywhere,
+            layout_outstanding,
             depth,
         ),
     );
@@ -217,6 +219,10 @@ mod tests {
         let mut blocking = info();
         blocking.blocks_everywhere.wheel = true;
         assert!(hash(&blocking) != hash(&info()));
+
+        let mut waiting = info();
+        waiting.layout_outstanding = true;
+        assert!(hash(&waiting) != hash(&info()));
 
         let mut with_frame = info();
         let node = with_frame.root_scroll_node_id;
