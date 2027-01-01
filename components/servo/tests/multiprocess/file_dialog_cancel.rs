@@ -89,7 +89,7 @@ fn a_page_hears_that_its_file_dialog_was_closed(multiprocess: bool) {
 
     // A file is chosen: no `cancel`.
     let mut picker = open(&servo_test, &webview, &delegate);
-    picker.select(&[path]);
+    picker.select(std::slice::from_ref(&path));
     picker.submit();
     heard(
         &servo_test,
@@ -122,6 +122,42 @@ fn a_page_hears_that_its_file_dialog_was_closed(multiprocess: bool) {
     // After the answer the field asks again.
     open(&servo_test, &webview, &delegate).dismiss();
     heard(&servo_test, &webview, &[CANCEL]);
+
+    // A handler of the event may change the field's type, the old way to empty a file field.
+    for event in ["cancel", "change"] {
+        let _ = evaluate_javascript(
+            &servo_test,
+            webview.clone(),
+            format!(
+                "window.retyped = false; input.addEventListener('{event}', () => {{\
+                 input.type = 'text'; input.type = 'file'; retyped = true; }}, {{once: true}})"
+            ),
+        );
+        let mut picker = open(&servo_test, &webview, &delegate);
+        if event == "cancel" {
+            picker.dismiss();
+            heard(&servo_test, &webview, &[CANCEL]);
+        } else {
+            picker.select(std::slice::from_ref(&path));
+            picker.submit();
+            heard(
+                &servo_test,
+                &webview,
+                &[
+                    "input,input,true,false,true",
+                    "change,input,true,false,true",
+                ],
+            );
+        }
+        assert!(comes_true(
+            &servo_test,
+            &webview,
+            "retyped && input.type === 'file' && input.files.length === 0"
+        ));
+        // The field still opens a dialog.
+        open(&servo_test, &webview, &delegate).dismiss();
+        heard(&servo_test, &webview, &[CANCEL]);
+    }
 
     webview.hide();
     assert!(comes_true(

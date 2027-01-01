@@ -28,9 +28,7 @@ use crate::dom::eventtarget::EventTarget;
 use crate::dom::file::File;
 use crate::dom::filelist::FileList;
 use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
-use crate::dom::html::form_controls::input_type::{
-    SpecificInputActivationType, SpecificInputType, ValueChangeEvents,
-};
+use crate::dom::html::form_controls::input_type::{SpecificInputActivationType, SpecificInputType};
 use crate::dom::htmlbuttonelement::HTMLButtonElement;
 use crate::dom::htmlelement::HTMLElement;
 use crate::dom::input_type::text_input_widget::TextInputWidget;
@@ -54,12 +52,14 @@ pub(crate) struct FileInputType {
 pub(crate) struct FileInputActivation;
 
 impl FileInputType {
+    /// Takes the dialog's answer and says whether files were chosen. Fires no event: the caller
+    /// holds a borrow of the element's `input_type` here.
     pub(crate) fn handle_file_picker_response(
         &self,
         cx: &mut js::context::JSContext,
         input: &HTMLInputElement,
         response: Option<Vec<SelectedFile>>,
-    ) {
+    ) -> bool {
         let mut files = Vec::new();
 
         if let Some(pending_webdriver_reponse) = input.take_pending_webdriver_response() {
@@ -83,10 +83,7 @@ impl FileInputType {
             // <https://html.spec.whatwg.org/multipage/#show-the-picker,-if-applicable>
             // "If the user dismissed the picker without changing selection", and also when the
             // request was dropped without a dialog: the files stay, and the page is told.
-            input
-                .upcast::<EventTarget>()
-                .fire_bubbling_event(cx, atom!("cancel"));
-            return;
+            return false;
         };
 
         let from_directory = response_files
@@ -111,7 +108,7 @@ impl FileInputType {
 
         self.set_files(&FileList::new(cx, &window, files));
         input.value_changed(cx, true);
-        input.fire_value_change_events(cx, ValueChangeEvents::Input | ValueChangeEvents::Change);
+        true
     }
 }
 
