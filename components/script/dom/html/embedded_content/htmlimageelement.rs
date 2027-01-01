@@ -1367,6 +1367,24 @@ impl HTMLImageElement {
                     return;
                 }
 
+                // The environment may have changed again since the source was chosen. While the
+                // request was pending, `react_to_environment_changes_sync_steps` returned at
+                // once, so the choice is made again here: the answer for an older choice is
+                // dropped (issue #2221). The specification does not have this step.
+                let selection = this
+                    .source_set
+                    .safe_borrow_mut(cx.no_gc())
+                    .select_image_source(cx.no_gc(), this.upcast::<Element>());
+                let is_outdated = selection.is_none_or(|(source, density)| {
+                    source != selected_source || density != selected_pixel_density
+                });
+                if is_outdated {
+                    this.abort_request(cx, State::Unavailable, ImageRequestPhase::Pending);
+                    this.image_request.set(ImageRequestPhase::Current);
+                    this.react_to_environment_changes(cx);
+                    return;
+                }
+
                 // Step 16.2. Set the img element's last selected source to selected source and the
                 // img element's current pixel density to selected pixel density.
                 *this.last_selected_source.safe_borrow_mut(cx.no_gc()) = Some(selected_source);

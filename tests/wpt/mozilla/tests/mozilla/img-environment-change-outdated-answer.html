@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>A picture for an old size of the window does not take the place of the right one</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+// A frame is the window whose size changes. Its <picture> chooses by the width. The server holds
+// the pictures for the smaller widths back, so that the size can change again before they arrive.
+const WIDE = 600;
+const MIDDLE = 400;
+const NARROW = 200;
+
+function wait(t, milliseconds) {
+  return new Promise(resolve => t.step_timeout(resolve, milliseconds));
+}
+
+async function frame_with_picture(t) {
+  // A new address for each test: nothing comes from the cache.
+  const url = name => new URL(`2x2.png?${name}-${token}&pipe=trickle(d1)`, location.href).href;
+  const token = Math.random();
+  const urls = {wide: new URL(`2x2.png?wide-${token}`, location.href).href,
+                middle: url("middle"), narrow: url("narrow")};
+
+  const frame = document.createElement("iframe");
+  frame.width = WIDE;
+  frame.srcdoc = `<!DOCTYPE html><picture>
+    <source media="(max-width: 300px)" srcset="${urls.narrow.replace("&", "&amp;")}">
+    <source media="(max-width: 500px)" srcset="${urls.middle.replace("&", "&amp;")}">
+    <img src="${urls.wide}"></picture>`;
+  t.add_cleanup(() => frame.remove());
+  await new Promise(resolve => {
+    frame.onload = resolve;
+    document.body.append(frame);
+  });
+
+  const img = frame.contentDocument.querySelector("img");
+  assert_equals(img.currentSrc, urls.wide, "at the start");
+  const loads = [];
+  img.addEventListener("load", () => loads.push(img.currentSrc));
+  return {frame, img, urls, loads};
+}
+
+// Changes the width and returns when the image has had its chance to react.
+async function resize(frame, width) {
+  const window = frame.contentWindow;
+  const resized = new Promise(resolve => window.addEventListener("resize", resolve, {once: true}));
+  frame.width = width;
+  await resized;
+  await new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+}
+
+// Returns when the picture has arrived and the image has had its chance to take it.
+async function arrived(t, frame, url) {
+  const other = new frame.contentWindow.Image();
+  await new Promise(resolve => {
+    other.onload = resolve;
+    other.src = url;
+  });
+  await wait(t, 500);
+}
+
+promise_test(async t => {
+  const {frame, img, urls, loads} = await frame_with_picture(t);
+  await resize(frame, NARROW);
+  await arrived(t, frame, urls.narrow);
+  assert_equals(img.currentSrc, urls.narrow);
+  assert_array_equals(loads, [urls.narrow]);
+}, "A size that stays gets its picture");
+
+promise_test(async t => {
+  const {frame, img, urls, loads} = await frame_with_picture(t);
+  await resize(frame, NARROW);
+  await resize(frame, WIDE);
+  await arrived(t, frame, urls.narrow);
+  assert_equals(img.currentSrc, urls.wide);
+  assert_array_equals(loads, []);
+}, "The answer for a size that is gone again is dropped");
+
+promise_test(async t => {
+  const {frame, img, urls, loads} = await frame_with_picture(t);
+  await resize(frame, NARROW);
+  await resize(frame, MIDDLE);
+  await arrived(t, frame, urls.narrow);
+  await arrived(t, frame, urls.middle);
+  assert_equals(img.currentSrc, urls.middle);
+  assert_array_equals(loads, [urls.middle]);
+}, "After a second change of size the picture for the last size is shown");
+</script>
+</body>
