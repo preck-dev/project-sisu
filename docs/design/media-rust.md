@@ -173,13 +173,15 @@ A picture costs more processor time here than at full speed. Why `vp9dec` goes f
 
 ### The recommendation
 
-**Patents.** Which formats a published build may hold is open; until it is answered the downloads have no video. We ship no H.264 or AAC decoder of our own. AV1's makers license their patents on it without a fee to decoders that conform ([AOMedia Patent License 1.0](https://aomedia.org/license/patent-license/)); its text goes with the program.
+**Patents.** Which formats a published build may hold is open ([#2773](https://github.com/preck-dev/project-sisu/issues/2773)); until it is answered the downloads have no video. We ship no H.264 or AAC decoder of our own. AV1's makers license their patents on it without a fee to decoders that conform ([AOMedia Patent License 1.0](https://aomedia.org/license/patent-license/)); its text goes with the program.
 
 | Format | Take | Why |
 | --- | --- | --- |
 | AV1 | `rav1d` with assembly, 8 and 16 bit, on both systems | Five times cheaper than without assembly. With it the fork is no faster, and `rav1d` is the older one. Needs NASM to build, and four exceptions to the ban on duplicate crates in `deny.toml` (`zerocopy`, `zerocopy-derive`, `strum`, `strum_macros`). |
 | H.264 | Windows' decoder only. Linux: does not play | No decoder of our own. |
 | VP9 | Windows: the system's decoder. Linux: does not play yet | The system's is far cheaper with a card. The decoders in Rust are young; `rusty_vp9` is the first to try (no late picture, and the least processor time, but one thread: little room above 1080p at 60), after the VP9 test vectors and a fuzz run. |
+
+**`rav1d`, not `rusty_av1d`.** The fork has a safe interface, where `rav1d` has dav1d's C-shaped one, and without assembly it keeps up at 30 pictures a second; against it stand its age (first released July 2026) and its one maintainer (one owner on crates.io). We take `rav1d`, the older one with two owners, because we build with assembly, where the fork is no faster. Its safe interface would only spare us a handful of `unsafe` calls in one place, over insides that are no less `unsafe` ([the counts](#why-a-build-without-assembly-changes-nothing)).
 
 **Linux, plainly:** with nothing shipped or installed beyond the program, AV1 could be decoded (not tried on Linux); H.264, AAC and VP9 could not. Under the proposal below, a published build plays AV1 there only with several processes and a media process, and today's runs one process.
 
@@ -191,8 +193,8 @@ A picture costs more processor time here than at full speed. Why `vp9dec` goes f
 
 | A published build | One process | Several processes |
 | --- | --- | --- |
-| **Linux** | **Does not play.** The first process would have to read the media process. Waits for the window to run several processes, which it does not today (nearest issue: [#700](https://github.com/preck-dev/project-sisu/issues/700)); then the cell to the right holds. | Plays in the media process once [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there, [#460](https://github.com/preck-dev/project-sisu/issues/460) is closed (the media process on by default; today it needs a preference and `--sandbox`) and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. |
-| **Windows** | **Does not play,** for the same reason. | Plays in the media process once [#2764](https://github.com/preck-dev/project-sisu/issues/2764) has made one, [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. |
+| **Linux** | **Does not play.** The first process would have to read the media process. Waits for the window to run several processes, which it does not today (nearest issue: [#700](https://github.com/preck-dev/project-sisu/issues/700)); then the cell to the right holds. | Plays in the media process once [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there, [#460](https://github.com/preck-dev/project-sisu/issues/460) is closed (the media process on by default; today it needs a preference), `--sandbox` is on by default ([#700](https://github.com/preck-dev/project-sisu/issues/700): the media process starts only with it, [section 8 of the media process note](process-broker/454-media-process.md), so closing #460 alone does not start it) and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. |
+| **Windows** | **Does not play,** for the same reason. | Plays in the media process once [#2764](https://github.com/preck-dev/project-sisu/issues/2764) has made one, [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there, a published build starts it and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. Starting it waits for the same kind of switch as on Linux: `--sandbox` on by default on Windows (no open issue names that), unless #2764 has the process start without it. #2764 also lists what else is missing before it can be on by default. |
 
 **With one process AV1 waits for several processes.** The player would sit in the first process and read the answers of the media process, and the media process's design rules that out: the first process reads nothing from it. No reader for those answers is built there.
 
