@@ -106,7 +106,7 @@ Each is a pull request; the numbers of the web platform tests for media and Web 
 
 ## Video (step 2): the trial
 
-Measured on 1 January 2027 for [#2698](https://github.com/preck-dev/project-sisu/issues/2698), outside the browser. Nothing of the video playback is built. The programs are in [media-rust/probe](media-rust/probe); [video-trial.sh](../../etc/job/video-trial.sh) builds them on GitHub (Rust 1.99.1, NASM 3.02), makes the clips and checks that the decoders of one format give the same pictures (a checksum of the first 120; they do).
+Measured on 1 January 2027 for [#2698](https://github.com/preck-dev/project-sisu/issues/2698), outside the browser. Nothing of the video playback is built. The programs are in [media-rust/probe](media-rust/probe); [video-trial.sh](../../etc/job/video-trial.sh) builds them on GitHub (Rust 1.99.1, NASM 3.02), makes the clips and takes a checksum of the first 120 pictures. The decoders in Rust of one format give the same one. That Windows' decoders give the same pictures is **not shown**: its AV1 and VP9 decoders did not run on GitHub, and for H.264 there was nothing to compare with.
 
 **The computer:** a virtual machine with Windows 11, 4 processors, 6 GB and a GTX 1070. Its screen is virtual (60 Hz), and no picture was shown: these are the costs of decoding alone. **The clips:** 30 s of Big Buck Bunny (c) Blender Foundation, CC BY 3.0, 1920x1080, 8 bit. AV1 3.0 / 4.5 Mbit/s (libaom), VP9 4 / 6, H.264 6 / 9, at 30 / 60 pictures a second.
 
@@ -154,16 +154,16 @@ One picture was asked for each 1/30 or 1/60 s, with 200 ms decoded ahead. A pict
 | H.264 | Windows, processor | 23 / 21 | 4, 1 | 5, 5 |
 | H.264 | Windows, card | 1.9 / 1.9 | 14, 10 | 19, 19 |
 
-A picture costs more processor time here than at full speed. The few late pictures with the card are probably the first ones, while the device is set up (not checked).
+A picture costs more processor time here than at full speed. Why `vp9dec` goes from 12 to 42 ms a picture and is late at 60, although it reaches 217 a second at full speed, is not known; the load of the computer that hosts the virtual machine was not seen. The few late pictures with the card are probably the first ones, while the device is set up (not checked). AV1 by Windows with the card's device at 60 is the exception: 841 late pictures in one run, which the start does not explain.
 
 ### The decoders
 
-`unsafe` counts the word in the crate's sources.
+`unsafe` counts the lines that hold the word in `src`.
 
 | Crate | Licence | `unsafe` | Assembly files | Upkeep, as seen on 1 January 2027 |
 | --- | --- | --- | --- | --- |
-| `rav1d` 1.1.0 | BSD 2-clause | 511 | 91 | First released 2019 under this name, last release May 2025; [memorysafety/rav1d](https://github.com/memorysafety/rav1d) |
-| `rusty_av1d` 1.3.0 | BSD 2-clause | 519 | 91 | A fork of it, first released July 2026 |
+| `rav1d` 1.1.0 | BSD 2-clause | 481 | 91 | First released 2019 under this name, last release May 2025; [memorysafety/rav1d](https://github.com/memorysafety/rav1d) |
+| `rusty_av1d` 1.3.0 | BSD 2-clause | 518 | 91 | A fork of it, first released July 2026 |
 | `rusty_vp9` 0.4.0 | Apache 2.0 | 216 | 0 | First released July 2026 |
 | `vp9dec` 0.2.0 | MIT | 167 | 0 | First released July 2026, small use |
 | `vp9-mt` 0.1.1 | Apache 2.0 | 76 | 0 | Two releases, October 2026 |
@@ -174,17 +174,82 @@ A picture costs more processor time here than at full speed. The few late pictur
 
 ### The recommendation
 
-**Patents.** Which formats a published build may hold is open ([#173](https://github.com/preck-dev/project-sisu/issues/173)); until it is answered the downloads have no video. We ship no H.264 or AAC decoder of our own. AV1's makers license their patents on it without a fee to decoders that conform ([AOMedia Patent License 1.0](https://aomedia.org/license/patent-license/)); its text goes with the program, and others claim patents on AV1 too.
+**Patents.** Which formats a published build may hold is open ([#173](https://github.com/preck-dev/project-sisu/issues/173)); until it is answered the downloads have no video. We ship no H.264 or AAC decoder of our own. AV1's makers license their patents on it without a fee to decoders that conform ([AOMedia Patent License 1.0](https://aomedia.org/license/patent-license/)); its text goes with the program.
 
 | Format | Take | Why |
 | --- | --- | --- |
-| AV1 | `rav1d` with assembly, 8 and 16 bit, on both systems | Five times cheaper than without assembly. With it the fork is no faster, and `rav1d` is the older one. Needs NASM to build, and two exceptions to the ban on duplicate crates in `deny.toml` (`zerocopy`, `strum`). |
+| AV1 | `rav1d` with assembly, 8 and 16 bit, on both systems | Five times cheaper than without assembly. With it the fork is no faster, and `rav1d` is the older one. Needs NASM to build, and four exceptions to the ban on duplicate crates in `deny.toml` (`zerocopy`, `zerocopy-derive`, `strum`, `strum_macros`). |
 | H.264 | Windows' decoder only. Linux: does not play | No decoder of our own. |
 | VP9 | Windows: the system's decoder. Linux: does not play yet | The system's is far cheaper with a card. The decoders in Rust are young; `rusty_vp9` is the first to try (no late picture, and the least processor time, but one thread: little room above 1080p at 60), after the VP9 test vectors and a fuzz run. |
 
-**Linux, plainly:** with nothing shipped or installed beyond the program, AV1 would play; H.264, AAC and VP9 would not.
+**Linux, plainly:** with nothing shipped or installed beyond the program, AV1 could be decoded (not tried on Linux); H.264, AAC and VP9 could not. Under the proposal below, a published build plays AV1 there only once pages run in content processes under a lockdown.
 
 ### Where the decoders run (a proposal, to be read by the Senior before it is built)
 
-- **`rav1d`: in the content process.** It opens nothing. The reason given above for sound (no `unsafe`) does not hold for it: it is assembly that reads hostile bytes, and the content process's lockdown is what holds a fault in it.
-- **Windows' decoders: never in the first process of a published build.** First try: in the content process, loaded before the lockdown, on the processor. **Not tried:** whether Media Foundation works there, with or without the card. If it does not, it needs a media process on Windows with a design of its own. The lockdown is not loosened for it.
+- **`rav1d`: in the process of the page.** It opens nothing. The reason given above for sound (no `unsafe`) does not hold for it: it is assembly that reads hostile bytes. Only a lockdown of a content process would hold a fault in it, and **no published build has one on**: on Windows the window splits pages into content processes without a lockdown, and on Linux it runs the engine in one process.
+- **With one process** that is the first process, and nothing holds a fault there. So the proposal is that a published build plays AV1 only where pages run in content processes under a lockdown, and that `canPlayType` says nothing for it elsewhere, as for AAC. Builds for development and tests decode it in either case.
+- **Windows' decoders: never in the first process of a published build**, so with one process they do not play. First try: in the content process, loaded before the lockdown, on the processor. **Not tried:** whether Media Foundation works there, with or without the card. If it does not, it needs a media process on Windows with a design of its own. The lockdown is not loosened for it.
+
+## Media Source Extensions (step 3)
+
+[#2699](https://github.com/preck-dev/project-sisu/issues/2699). Large video sites hand the video over in pieces: their script fetches segments and appends them through [Media Source Extensions](https://w3c.github.io/media-source/) (MSE). Nothing below is built except as the issue says. It all stays behind `dom_mediasource_enabled`, which is off until sound and pictures work together.
+
+### What is needed first
+
+This list comes from the standard and from how adaptive players are generally written. It has not been measured on sites.
+
+| First | Later |
+| --- | --- |
+| `isTypeSupported`, object URLs, `sourceopen` | `ManagedMediaSource` |
+| One buffer for sound and one for pictures; `appendBuffer` with its events and `updating` | MSE in workers |
+| `buffered`, seeking in what is there, `duration`, `endOfStream` | `sequence` mode |
+| `remove`, `timestampOffset`, `QuotaExceededError` | The append window |
+| A new initialization segment with another quality of the same codec | `changeType` (another codec) |
+
+**Containers and codecs.** Fragmented MP4 and WebM. Both need readers that step 1 leaves out: Symphonia's `isomp4` and `mkv` features. Sound comes first: Opus in WebM needs only step 1. AAC in MP4 waits for [AAC on Windows](#aac-on-windows-step-2), and pictures for [#2698](https://github.com/preck-dev/project-sisu/issues/2698). `isTypeSupported` answers `true` only for what this build can play, so `false` for everything with another media stack.
+
+### What the player trait lacks
+
+Today a player takes the bytes of one file (`push_data`). It gets a third `StreamType`, fed with coded frames that are already out of their container:
+
+| New | Meaning |
+| --- | --- |
+| `add_track(track, config)` | Codec and its initial data. Called again for a new quality: it holds for the frames appended after it. |
+| `append_frames(track, frames)` | For each frame: presentation and decode time, duration, whether it is a key frame, its bytes. |
+| `remove(track, range)` | Drops what is held in that range. |
+| `set_duration(duration)` | The trait has no such call. |
+
+`end_of_stream`, `seek`, `play` and `pause` stay. A seek starts at the last key frame before the target. Where nothing is held the player waits, says `NeedData`, and goes on when the frames arrive.
+
+The player holds the bytes. Script holds a list of each frame's times, size and key flag, from which it makes `buffered`, decides what to drop and counts the quota. Which frames an append replaces is decided by that list and sent as `remove`.
+
+### Limits
+
+| Limit | Value |
+| --- | --- |
+| Bytes held by one sound buffer | 12 MiB |
+| Bytes held by one picture buffer, or one with both | 150 MiB |
+| Bytes held by all buffers of one process | 512 MiB |
+| Frames listed for one buffer | 500,000 |
+| Initialization segment | 1 MiB |
+| Buffers of one `MediaSource` | 4 |
+| Tracks in one buffer | 2 |
+
+These take the place of the 32 MiB of one player's file. A segment that has not yet arrived whole counts. An append that would pass a limit first drops frames that have been played, oldest first and up to a key frame, never the ones around the current position. If that is not enough it throws `QuotaExceededError`, and the page removes or waits. Each limit gets a test, and the segment readers go into the fuzz target.
+
+### Under the process split
+
+- The page's script fetches the segments as it fetches anything. MSE adds no way to the network and no broker message.
+- An object URL of a `MediaSource` is looked up in the content process that made it. It is not a blob, the first process never hears of it, and no other process can open it.
+- The containers are read, and sound is decoded, in the content process, for the reason given [above](#where-each-part-runs). Sound reaches the device through the same pipe.
+- Where pictures are decoded is #2698's decision. A decoder that needs another process takes coded frames, not the file, so the reader stays where it is.
+
+### The steps of step 3
+
+Each is a pull request, with the results of the `media-source` web platform tests before the first and after the last.
+
+1. The interfaces, behind the preference.
+2. Object URLs, attaching to a media element, `sourceopen`, `duration`, `endOfStream`.
+3. The segment readers for WebM and MP4, as a part of their own with its fuzz target. To be shown first: that Symphonia's readers, which ask for bytes themselves, work piece by piece on a thread over a source that waits. If they do not, we write the two segment readers ourselves.
+4. Buffers: `appendBuffer`, `remove`, the quota, and the frame source in the player. Sound plays.
+5. Pictures, after #2698, and the change of quality.

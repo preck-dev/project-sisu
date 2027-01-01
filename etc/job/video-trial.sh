@@ -53,7 +53,7 @@ else
 fi
 echo "AV1 clips encoded by ${av1_encoder[0]}" >>"${out}/builds.txt"
 for rate in 60 30; do
-    if [ "${rate}" = 60 ]; then av1=4500k vp9=6000k avc=9000k; else av1=3000k vp9=4000k avc=6000k; fi
+    if [[ "${rate}" = 60 ]]; then av1=4500k vp9=6000k avc=9000k; else av1=3000k vp9=4000k avc=6000k; fi
     clip "${rate}" "av1-${rate}.ivf" -c:v "${av1_encoder[@]}" -b:v "${av1}"
     clip "${rate}" "vp9-${rate}.ivf" -c:v libvpx-vp9 -deadline good -cpu-used 4 -row-mt 1 \
         -tile-columns 2 -b:v "${vp9}"
@@ -107,8 +107,8 @@ runs() { # prints: DECODER CLIP [d3d]
 # A check on this machine, which has no graphics card: the first 120 pictures and their sum.
 # The decoders of one format must give the same sum.
 while read -r decoder file card; do
-    [ -x "${bundle}/${decoder}.exe" ] || continue
-    [ -z "${card}" ] || continue
+    [[ -x "${bundle}/${decoder}.exe" ]] || continue
+    [[ -z "${card}" ]] || continue
     result="$(timeout 300 "${bundle}/${decoder}.exe" "${bundle}/${file}" hash 120 || true)"
     echo "${decoder} ${file} ${result}" >>"${out}/check.txt"
 done < <(runs)
@@ -120,14 +120,14 @@ cat "${out}/check.txt"
     printf '@echo off\r\ncd /d "%%~dp0"\r\ngoto %%1-%%2\r\n'
     for order in forward backward; do
         list="$(runs)"
-        [ "${order}" = forward ] || list="$(echo "${list}" | tac)"
+        [[ "${order}" = forward ]] || list="$(echo "${list}" | tac)"
         for mode in full paced; do
             printf ':%s-%s\r\n' "${mode}" "${order}"
             echo "${list}" | while read -r decoder file card; do
                 rate="${file%.*}"
                 rate="${rate##*-}"
                 arguments="${mode}"
-                [ "${mode}" = full ] || arguments="${mode} ${rate}"
+                [[ "${mode}" = full ]] || arguments="${mode} ${rate}"
                 printf '<nul set /p="%s %s %s " & %s.exe %s %s %s || echo.\r\n' \
                     "${decoder}" "${file}" "${card:-cpu}" "${decoder}" "${file}" "${arguments}" "${card}"
             done
@@ -138,7 +138,7 @@ cat "${out}/check.txt"
 
 {
     echo "Programs built:${built}"
-    echo '```'
+    echo '~~~'
     cat "${out}/builds.txt" "${out}/check.txt"
-    echo '```'
+    echo '~~~'
 } >"${out}/summary.md"
