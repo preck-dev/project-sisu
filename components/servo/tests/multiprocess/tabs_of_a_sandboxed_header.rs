@@ -22,6 +22,7 @@ use servo::{
     CreateNewWebViewRequest, LoadStatus, MouseButton, WebView, WebViewBuilder, WebViewDelegate,
 };
 use servo_config::opts;
+use webrender_api::units::DevicePoint;
 
 use crate::common::{ServoTest, click_at_point, evaluate_javascript};
 use crate::{page_limit, spin_for_at_most};
@@ -141,7 +142,7 @@ fn a_frame_that_its_header_sandboxes_asks_for_a_tab(multiprocess: bool) {
     assert_eq!(next(1), (None, false));
 
     // A click in the page, outside the frame, does not count for the frame.
-    click_at_point(&webview, 300.0, 300.0, MouseButton::Left);
+    click_at_point(&webview, DevicePoint::new(300., 300.), MouseButton::Primary);
     spin_for_at_most(&servo_test, limit, || {
         webview.page_title().as_deref() != Some("clicked")
     });
@@ -150,7 +151,7 @@ fn a_frame_that_its_header_sandboxes_asks_for_a_tab(multiprocess: bool) {
     assert_eq!(next(2), (None, false), "the page's click counted");
 
     // One in the frame does.
-    click_at_point(&webview, 50.0, 50.0, MouseButton::Left);
+    click_at_point(&webview, DevicePoint::new(50., 50.), MouseButton::Primary);
     assert_eq!(next(3), (None, true));
 }
 
