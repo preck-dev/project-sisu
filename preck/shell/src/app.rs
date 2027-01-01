@@ -162,6 +162,7 @@ mod select;
 mod settings_page;
 mod sidebar;
 mod site_panel;
+mod sites;
 mod smooth;
 mod startup;
 mod tab_drag;
@@ -837,6 +838,9 @@ struct App {
     /// The background of the new tab page as it was last drawn, with the size it was drawn
     /// for: drawn once for each size, and kept.
     backdrop: RefCell<Option<((u32, u32), iced::widget::image::Handle)>>,
+    /// What of the profile the tiles were made from, and whether with sites visited often.
+    tiles_seen: Option<(u64, bool)>,
+    sites: Rc<RefCell<crate::sites::kept::Kept>>,
     /// What is chosen on the welcome page. Neither is, in advance.
     choices: Choices,
     /// Whether the self-check wants the panel over the page to be shown.
@@ -1177,6 +1181,7 @@ impl App {
         self.site.set_failed(self.ours().is_some());
         self.refresh_bookmarks();
         self.refresh_history();
+        self.refresh_tiles();
         // What the page answered to the find bar, and the zoom that each page has (`app/find.rs`,
         // `app/zoom.rs`).
         self.find_follow();

@@ -98,6 +98,9 @@ pub fn group_folded(name: &str, folded: bool) -> String {
 pub const TAB_MENU: &str = "Tab menu";
 pub const TAB_MENU_NEW_GROUP: &str = "Add to new group";
 pub const TAB_MENU_REMOVE: &str = "Remove from group";
+pub const TAB_MENU_PIN: &str = "Pin to the new tab page";
+/// What the status says after it.
+pub const SITE_PINNED: &str = "Pinned to the new tab page";
 pub const TAB_MENU_CLOSE: &str = "Close tab";
 
 /// The name of the drop-down list of a page's `<select>`, for a screen reader: the engine does

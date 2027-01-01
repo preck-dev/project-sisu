@@ -122,6 +122,7 @@ pub struct Recorded {
     loads: u64,
     url: Option<String>,
     title: Option<String>,
+    icon: Option<crate::site_icon::SiteIcon>,
 }
 
 /// What a tab's page gives the history (rule HI1).
@@ -320,6 +321,7 @@ impl Tab {
             self.recorded.loads = self.page.loads;
             let reload = self.recorded.url.as_deref() == Some(url.as_str());
             self.recorded.url = Some(url.clone());
+            self.recorded.icon = None;
             self.recorded.title.clone_from(&self.page.title);
             return (!reload).then(|| Visited::Visit {
                 url,
@@ -338,6 +340,21 @@ impl Tab {
             return Some(Visited::Retitled { url, title });
         }
         None
+    }
+
+    /// The icon of the page of the last visit, once each time it is another, with the address.
+    /// A page may show its icon after it was counted as visited.
+    pub fn take_icon(&mut self) -> Option<(String, crate::site_icon::SiteIcon)> {
+        let url = self.recorded.url.as_ref()?;
+        if self.content != Content::Web || self.page.url.as_ref() != Some(url) {
+            return None;
+        }
+        let icon = self.page.icon.as_ref()?;
+        if self.recorded.icon.as_ref() == Some(icon) {
+            return None;
+        }
+        self.recorded.icon = Some(icon.clone());
+        Some((url.clone(), icon.clone()))
     }
 
     /// Puts the page's own address back in the field.
@@ -1173,6 +1190,28 @@ mod tests {
         page.loaded = false;
         loading.adopt(page);
         assert_eq!(loading.take_visited(), None);
+    }
+
+    #[test]
+    fn the_icon_of_a_visit_is_given_once_each_time_it_is_another() {
+        let icon = |shade| crate::site_icon::SiteIcon::new(1, 1, &[shade; 4]);
+        let address = "https://one.example/";
+        let mut tab = on_the_web();
+        let mut page = loaded(address, "One", 1);
+        page.icon = icon(1);
+        tab.adopt(page);
+        assert_eq!(tab.take_icon(), None, "not visited yet");
+        tab.take_visited();
+        assert_eq!(
+            tab.take_icon().map(|(url, _)| url).as_deref(),
+            Some(address)
+        );
+        assert_eq!(tab.take_icon(), None);
+        tab.page.icon = icon(2);
+        assert_eq!(tab.take_icon().map(|(_, new)| Some(new)), Some(icon(2)));
+        tab.page.url = Some("https://two.example/".to_owned());
+        tab.page.icon = icon(3);
+        assert_eq!(tab.take_icon(), None, "not the page that was visited");
     }
 
     #[test]

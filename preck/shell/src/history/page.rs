@@ -219,6 +219,11 @@ impl Page {
         self.open_new.take()
     }
 
+    /// Whether there is a change that has not been taken to be written.
+    pub fn is_changed(&self) -> bool {
+        self.changed
+    }
+
     /// Whether the history changed since this was last asked, so that it is written.
     pub fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
