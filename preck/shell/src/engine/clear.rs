@@ -15,15 +15,19 @@ use servo::{PageKind, SiteData, StorageType};
 use super::Engine;
 
 /// The storage that pages keep besides cookies: what the engine can list and clear.
-const STORAGE: StorageType = StorageType::Local.union(StorageType::Session);
+const STORAGE: StorageType = StorageType::Local
+    .union(StorageType::Session)
+    .union(StorageType::IndexedDB);
 
 impl Engine {
     /// Clears the cookies and the site data of every site (rule CL2): all the cookies, and the
-    /// `localStorage` and `sessionStorage` of every site that the engine lists. The engine does
+    /// `localStorage`, `sessionStorage` and IndexedDB of every site that the engine lists. The
+    /// engine does
     /// not say when any of it was made, so nothing is cleared for a time only. Returns the number
     /// of sites whose storage was cleared.
     ///
-    /// A page that is open keeps what it has read until it is loaded again (rule CL4).
+    /// A page that is open keeps what it has read until it is loaded again (rule CL4). Its
+    /// connections to IndexedDB are closed.
     pub fn clear_cookies_and_site_data(&self) -> usize {
         let manager = self.servo.site_data_manager();
         manager.clear_cookies(PageKind::Both, None);

@@ -7,7 +7,6 @@
 
 use std::collections::HashMap;
 use std::fmt::Debug;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -17,11 +16,16 @@ use vedro_types::{BucketMode, StorageIdentifier, StorageType};
 
 use crate::ClientStorageError;
 
-/// <https://storage.spec.whatwg.org/#storage-quota>
-/// The storage quota of a storage shelf is an implementation-defined conservative estimate of the
-/// total amount of bytes it can hold. We use 10 GiB per shelf, matching Firefox's documented
-/// limit (<https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria>).
-const STORAGE_SHELF_QUOTA_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+/// A database that the registry knows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoredDatabase {
+    pub bottle_id: i64,
+    pub name: String,
+    /// The origin whose storage it is in.
+    pub origin: String,
+    /// Its directory.
+    pub path: PathBuf,
+}
 
 pub trait RegistryEngine {
     type Error: Debug;
@@ -45,7 +49,8 @@ pub trait RegistryEngine {
     ) -> Result<i64, ClientStorageError<Self::Error>>;
     fn persisted(&mut self, origin: &str) -> Result<bool, String>;
     fn persist(&mut self, origin: &str, permission_granted: bool) -> Result<bool, String>;
-    fn estimate(&mut self, origin: &str) -> Result<(u64, u64), String>;
+    /// Every database there is, for every origin.
+    fn databases(&mut self) -> Result<Vec<StoredDatabase>, String>;
     /// Drop all that an engine without files holds. An engine with files keeps everything.
     fn forget(&mut self);
 }
@@ -415,86 +420,6 @@ fn set_bucket_mode(bucket_id: i64, mode: BucketMode, tx: &Transaction) -> rusqli
     Ok(())
 }
 
-/// <https://storage.spec.whatwg.org/#storage-usage>
-///
-/// The storage usage of a storage shelf is an implementation-defined rough estimate of the amount
-/// of bytes used by it.
-///
-/// This cannot be an exact amount as user agents might, and are encouraged to, use deduplication,
-/// compression, and other techniques that obscure exactly how much bytes a storage shelf uses.
-fn storage_usage_for_bucket(
-    bucket_id: i64,
-    in_memory: Option<&HashMap<PathBuf, Connection>>,
-    tx: &Transaction,
-) -> Result<u64, String> {
-    let mut stmt = tx
-        .prepare(
-            "SELECT directories.path
-             FROM directories
-             JOIN databases ON directories.database_id = databases.id
-             JOIN bottles ON databases.bottle_id = bottles.id
-             WHERE bottles.bucket_id = ?1;",
-        )
-        .map_err(|error| error.to_string())?;
-
-    let rows = stmt
-        .query_map([bucket_id], |row| row.get::<_, String>(0))
-        .map_err(|error| error.to_string())?;
-
-    let mut usage = 0_u64;
-    for path in rows {
-        let path = PathBuf::from(path.map_err(|error| error.to_string())?);
-        usage += match in_memory.and_then(|databases| databases.get(&path)) {
-            Some(database) => database_size(database).map_err(|error| error.to_string())?,
-            None => directory_size(&path)?,
-        };
-    }
-    Ok(usage)
-}
-
-fn database_size(database: &Connection) -> rusqlite::Result<u64> {
-    let pages: i64 = database.query_row("PRAGMA page_count;", [], |row| row.get(0))?;
-    let page_size: i64 = database.query_row("PRAGMA page_size;", [], |row| row.get(0))?;
-    Ok(pages.saturating_mul(page_size).try_into().unwrap_or(0))
-}
-
-/// <https://storage.spec.whatwg.org/#storage-quota>
-///
-/// The storage quota of a storage shelf is an implementation-defined conservative estimate of the
-/// total amount of bytes it can hold. This amount should be less than the total storage space on
-/// the device. It must not be a function of the available storage space on the device.
-///
-/// User agents are strongly encouraged to consider navigation frequency, recency of visits,
-/// bookmarking, and permission for "persistent-storage" when determining quotas.
-///
-/// Directly or indirectly revealing available storage space can lead to fingerprinting and leaking
-/// information outside the scope of the origin involved.
-fn storage_quota_for_bucket(_bucket_id: i64, _tx: &Transaction) -> Result<u64, String> {
-    Ok(STORAGE_SHELF_QUOTA_BYTES)
-}
-
-/// <https://storage.spec.whatwg.org/#storage-usage>
-///
-/// The storage usage of a storage shelf is an implementation-defined rough estimate of the amount
-/// of bytes used by it.
-fn directory_size(path: &PathBuf) -> Result<u64, String> {
-    let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
-    if metadata.is_file() {
-        return Ok(metadata.len());
-    }
-
-    if !metadata.is_dir() {
-        return Ok(0);
-    }
-
-    let mut size = 0_u64;
-    for entry in fs::read_dir(path).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        size += directory_size(&entry.path())?;
-    }
-    Ok(size)
-}
-
 impl RegistryEngine for SqliteEngine {
     type Error = rusqlite::Error;
 
@@ -712,25 +637,29 @@ impl RegistryEngine for SqliteEngine {
         Ok(persisted)
     }
 
-    fn estimate(&mut self, origin: &str) -> Result<(u64, u64), String> {
-        let tx = self
+    fn databases(&mut self) -> Result<Vec<StoredDatabase>, String> {
+        let mut statement = self
             .connection
-            .transaction()
+            .prepare(
+                "SELECT databases.bottle_id, databases.name, shelves.origin, directories.path
+                 FROM directories
+                 JOIN databases ON directories.database_id = databases.id
+                 JOIN bottles ON databases.bottle_id = bottles.id
+                 JOIN buckets ON bottles.bucket_id = buckets.id
+                 JOIN shelves ON buckets.shelf_id = shelves.id;",
+            )
             .map_err(|error| error.to_string())?;
-
-        // <https://storage.spec.whatwg.org/#dom-storagemanager-estimate>
-        // Let shelf be the result of running obtain a local storage shelf with this’s relevant
-        // settings object.
-        let shelf = obtain_a_local_storage_shelf(origin, &tx)?;
-
-        // Let usage be storage usage for shelf.
-        let usage =
-            storage_usage_for_bucket(shelf.default_bucket_id, self.in_memory.as_ref(), &tx)?;
-        // Let quota be storage quota for shelf.
-        let quota = storage_quota_for_bucket(shelf.default_bucket_id, &tx)?;
-
-        tx.commit().map_err(|error| error.to_string())?;
-
-        Ok((usage, quota))
+        let rows = statement
+            .query_map([], |row| {
+                Ok(StoredDatabase {
+                    bottle_id: row.get(0)?,
+                    name: row.get(1)?,
+                    origin: row.get(2)?,
+                    path: PathBuf::from(row.get::<_, String>(3)?),
+                })
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<_, _>>()
+            .map_err(|error| error.to_string())
     }
 }

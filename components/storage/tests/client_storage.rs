@@ -299,8 +299,14 @@ fn test_local_persistence_and_estimate() {
         .recv()
         .unwrap()
         .unwrap();
+    // What counts is what the database holds.
     let payload = vec![0x5a; 8192];
-    std::fs::write(path.join("payload.bin"), &payload).unwrap();
+    let database = rusqlite::Connection::open(path.join(DATABASE_FILE)).unwrap();
+    database.execute("CREATE TABLE t (data BLOB)", []).unwrap();
+    database
+        .execute("INSERT INTO t (data) VALUES (?1)", [&payload])
+        .unwrap();
+    drop(database);
 
     let (cb, rx) = GenericCallback::new_blocking().unwrap();
     handle.estimate(origin, cb).unwrap();
