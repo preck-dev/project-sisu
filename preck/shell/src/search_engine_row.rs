@@ -114,7 +114,6 @@ fn push_button<'a, M: Clone + 'static>(paint: Paint, words: &'a str, press: M) -
         paint.button(),
         true,
     )
-    .into()
 }
 
 /// The row of one engine.
@@ -125,7 +124,7 @@ pub fn engine_row<'a, M: Clone + 'static>(
 ) -> Element<'a, M> {
     let ids = state.ids;
     let choose = state.choose.clone();
-    let circle = radio("", (), state.chosen.then_some(()), move |()| choose.clone())
+    let circle = radio("", (), state.chosen.then_some(()), move |()| choose)
         .size(look::RADIO_SIZE)
         .spacing(0.0)
         .style(paint.radio());
