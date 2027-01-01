@@ -1005,13 +1005,13 @@ fn check_28_a_picture_takes_its_own_choice_in_the_menu_and_uses_it_up() {
     let picture = || message("SetClipboardImage", world.webview, world.page);
     // Whether the refusal counts against the process.
     let refused_and = |why: &str, counted: bool| {
-        let before = world.record.refused();
+        let before = world.record.counted_refusals();
         assert!(
             embedder::rule(&world.record, picture()).is_none(),
             "{why}: passed on"
         );
         let after = before + usize::from(counted);
-        assert_eq!(world.record.refused(), after, "{why}");
+        assert_eq!(world.record.counted_refusals(), after, "{why}");
         let refusals = world.record.refusals();
         let reason = &refusals.last().expect(why).reason;
         assert!(reason.contains("has not been chosen"), "{why}: {reason}");
@@ -1046,6 +1046,7 @@ fn check_28_a_picture_takes_its_own_choice_in_the_menu_and_uses_it_up() {
     );
     // A page that was busy answers a choice too late: that is not held against it.
     refused_and("an old choice", false);
+    refused("a second late picture for one choice");
 }
 
 /// Check 28, writing to the clipboard: `written` in `src/embedder.rs`.

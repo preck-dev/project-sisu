@@ -675,7 +675,8 @@ const MOST_LINK_ACTS: usize = 8;
 pub enum PictureChoice {
     /// A choice, which is now used up.
     InTime,
-    /// A choice that no picture used, made too long ago: the page was busy.
+    /// A choice that no picture used, made too long ago (the page was busy), which is now used
+    /// up.
     TooLate,
     /// No choice that is still open.
     None,
@@ -3579,14 +3580,14 @@ impl ProcessRecord {
 
     /// A copied picture: whether "Copy picture" was chosen in the menu of a page of `webview`
     /// and no picture has used the choice yet. A choice made within `window` before now is used
-    /// up (check 28).
+    /// up; only if there is none, an older one is (check 28).
     pub fn use_picture_choice(&self, webview: WebViewId, window: Duration) -> PictureChoice {
         let mut held = self.held();
         let now = Instant::now();
         let Held {
             pipelines, inputs, ..
         } = &mut *held;
-        let mut found = PictureChoice::None;
+        let mut late = None;
         for (id, inputs) in inputs.iter_mut() {
             if pipelines
                 .get(id)
@@ -3601,10 +3602,17 @@ impl ProcessRecord {
                     stamp.used = true;
                     return PictureChoice::InTime;
                 }
-                found = PictureChoice::TooLate;
+                late = Some(stamp);
             }
         }
-        found
+        // One late picture for each choice: the next one counts against the process.
+        match late {
+            Some(stamp) => {
+                stamp.used = true;
+                PictureChoice::TooLate
+            },
+            None => PictureChoice::None,
+        }
     }
 
     /// The person's read of the clipboard: whether a page of `webview` was given a paste command

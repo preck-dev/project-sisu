@@ -342,8 +342,6 @@ fn save_waits_when_asked(engine: &Engine, address: &impl Fn(&str) -> Url) {
     assert_eq!(WANTED.load(Ordering::SeqCst), 1);
 }
 
-/// What the file field asks for: the kinds, one dialog for a double press, and none for a page
-/// that is not on screen.
 /// A page that is busy for too long gives no picture to copy, and the window is told so once
 /// (issue #2619).
 fn a_busy_page_gives_no_picture(engine: &Engine, address: &impl Fn(&str) -> Url) {
@@ -361,6 +359,8 @@ fn a_busy_page_gives_no_picture(engine: &Engine, address: &impl Fn(&str) -> Url)
     titled(engine, "free");
 }
 
+/// What the file field asks for: the kinds, one dialog for a double press, and none for a page
+/// that is not on screen.
 fn file_requests_and_tabs(
     engine: &mut Engine,
     address: &impl Fn(&str) -> Url,
