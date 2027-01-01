@@ -255,8 +255,6 @@ pub const SITE_REMOVED: &str = "was removed.";
 pub const SITES_FULL: &str = "12 sites are pinned. Remove one first.";
 pub const SITE_BAD_ADDRESS: &str = "This address cannot be pinned.";
 pub const SITE_TWICE: &str = "This address is pinned already.";
-/// The second line under the count of what was blocked.
-
 /// The line of the new tab page that counts what was blocked (`blocked_days.rs`).
 pub fn blocked_in_seven_days(count: u64) -> String {
     let requests = requests(u32::try_from(count).unwrap_or(u32::MAX));
@@ -285,7 +283,7 @@ pub const WELCOME_KEYS: &str = "Tab moves between the choices and Continue. Spac
 pub const DEFAULT_NOT_YET: &str = "Making this the default browser is not possible yet.";
 
 /// Every sentence of the two pages, so that a test can look at all of them at once.
-pub const START_PAGE_TEXT: [&str; 32] = [
+pub const START_PAGE_TEXT: [&str; 33] = [
     ADD_SITE,
     SITE_NAME,
     SITE_ADDRESS,

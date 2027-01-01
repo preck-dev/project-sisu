@@ -1438,7 +1438,7 @@ fn keyboard_node(state: &State) -> NodeId {
         (state
             .start
             .as_ref()
-            .is_some_and(|page| index < page.tiles.len() + page.closed.len()) ||
+            .is_some_and(|page| index < page.stops.len() + page.closed.len()) ||
             state
                 .ours
                 .as_ref()

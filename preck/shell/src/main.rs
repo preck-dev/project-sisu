@@ -43,6 +43,18 @@ fn card_turned_off(folder: &Path) -> bool {
     !window::draws_on_card(&loaded.profile, &window::context())
 }
 
+/// Whether the person turned content processes off in Settings. Read at the start, from the
+/// folder that this run is asked to use.
+fn content_processes_turned_off(options: &Options) -> bool {
+    use preck_shell::settings::window;
+    let Ok(folder) = folder_of(options) else {
+        return false;
+    };
+    let fixed = window::fixed_file_beside_the_program();
+    let loaded = window::load(Some(&folder), fixed.as_deref(), &Default::default());
+    !window::runs_pages_apart(&loaded.profile, &window::context())
+}
+
 /// Whether the first-run screen comes before the window: it was asked for (or is on by default,
 /// [`first_run::SHOWN_BY_DEFAULT`]), the folder has no record of it, and the run opens a window
 /// that a person is left with. A run that ends by itself, a check or a picture, goes without,
@@ -233,6 +245,10 @@ fn run() -> ExitCode {
         .filter(|_| !options.has_time_limit() && !options.first_run_screen)
         .as_deref()
         .is_some_and(card_turned_off);
+    // On Windows pages run in content processes unless an option or Settings say otherwise
+    // (issue #2584).
+    options.multiprocess =
+        options.runs_content_processes(cfg!(windows), || content_processes_turned_off(&options));
     let asks = card_list::Asks {
         software: options.software,
         card_for_pages: options.card_for_pages,

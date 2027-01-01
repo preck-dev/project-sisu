@@ -40,6 +40,7 @@ use crate::window_kind::WindowKind;
 /// The things of the page that this browser carries out today.
 pub const SHOWN: &[&str] = &[
     "startup.open",
+    "new_tab.sites_often",
     "network.proxy",
     "network.proxy_server",
     "network.proxy_bypass",
@@ -61,6 +62,9 @@ pub const SHOWN: &[&str] = &[
     #[cfg(any(windows, target_os = "linux"))]
     "appearance.graphics_card",
     "keys.changed",
+    // Elsewhere content processes are not the default (issue #2584).
+    #[cfg(windows)]
+    "pages.separate_processes",
     "accessibility.motion",
     "accessibility.motion_pages",
     "accessibility.zoom",
@@ -393,6 +397,12 @@ pub fn reduces_motion(profile: &Profile, context: &Context, system: bool) -> boo
     system || profile.in_force(context, "accessibility.motion") == "reduce"
 }
 
+/// Whether pages run in content processes where that is the default (the setting
+/// `pages.separate_processes`). It is read at the start of the program.
+pub fn runs_pages_apart(profile: &Profile, context: &Context) -> bool {
+    profile.in_force(context, "pages.separate_processes") != "off"
+}
+
 /// Whether the card may draw the pages (the setting `appearance.graphics_card`). It is read at
 /// the start of the program.
 pub fn draws_on_card(profile: &Profile, context: &Context) -> bool {
@@ -696,6 +706,36 @@ mod tests {
         assert!(draws_on_card(&page.profile, &context));
         page.click(switch);
         assert!(!draws_on_card(&page.profile, &context));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn content_processes_are_on_until_the_person_turns_them_off_in_general() {
+        use crate::settings::page::{OpenAt, Page, Stop};
+        let context = context();
+        let mut page = Page::open(
+            context.clone(),
+            keymap(),
+            Profile::new(&context),
+            Facts::default(),
+            OpenAt::Menu,
+        );
+        let switch = Stop::Thing("pages.separate_processes");
+        assert!(page.stops().contains(&switch), "no switch");
+        assert!(runs_pages_apart(&page.profile, &context));
+        page.click(switch);
+        assert!(!runs_pages_apart(&page.profile, &context));
+    }
+
+    #[test]
+    fn a_profile_can_turn_content_processes_off() {
+        let context = context();
+        let mut profile = Profile::new(&context);
+        assert!(runs_pages_apart(&profile, &context));
+        profile
+            .own
+            .insert("pages.separate_processes".to_owned(), "off".to_owned());
+        assert!(!runs_pages_apart(&profile, &context));
     }
 
     #[test]

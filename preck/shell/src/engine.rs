@@ -1132,6 +1132,8 @@ struct Crash {
     no_lockdown: bool,
     /// [`PageState::no_private_session`].
     no_private_session: bool,
+    /// [`PageState::no_process`].
+    no_process: bool,
 }
 
 impl Crash {
@@ -1143,10 +1145,15 @@ impl Crash {
     fn new(reason: String, backtrace: Option<&str>) -> Self {
         let no_lockdown = backtrace.is_none() && reason.contains(preck_process::NO_PATH_RULE);
         let no_private_session = backtrace.is_none() && reason == NO_PRIVATE_SESSION;
+        // The engine's words for a process that it could not start, for whatever other reason.
+        let no_process = !no_lockdown &&
+            backtrace.is_none() &&
+            reason.starts_with("Could not start a content process");
         Self {
             reason,
             no_lockdown,
             no_private_session,
+            no_process,
         }
     }
 }
@@ -1476,6 +1483,12 @@ impl View {
                 .borrow()
                 .as_ref()
                 .is_some_and(|crash| crash.no_private_session),
+            no_process: self
+                .shared
+                .crashed
+                .borrow()
+                .as_ref()
+                .is_some_and(|crash| crash.no_process),
             failure: self.shared.failure.borrow().clone(),
             reading_failure: self.reading_failure(),
             failure_read: self.shared.failure_read.get(),
@@ -3517,6 +3530,7 @@ mod crash_tests {
             crashed: Some(crash.reason),
             no_lockdown: crash.no_lockdown,
             no_private_session: crash.no_private_session,
+            no_process: crash.no_process,
             ..PageState::default()
         };
         let screen = notice::State::default().screen(&page);
@@ -3544,6 +3558,19 @@ mod crash_tests {
             Some("The private window could not be opened")
         );
         assert!(screen.buttons.is_empty());
+    }
+
+    #[test]
+    fn only_a_report_without_a_backtrace_can_call_up_the_page_for_no_process() {
+        let words = "Could not start a content process (why)";
+        assert_eq!(shown(words, None), Which::NoProcess);
+        // With no lockdown to be had, the page for that says more.
+        let lockdown = format!("{words}: {}", preck_process::NO_PATH_RULE);
+        assert_eq!(shown(&lockdown, None), Which::NoLockdown);
+        // A content process's own panic, whatever it says, has the ordinary crash page.
+        for backtrace in ["", "at a frame"] {
+            assert_eq!(shown(words, Some(backtrace)), Which::Failure(Kind::Crash));
+        }
     }
 
     #[test]
