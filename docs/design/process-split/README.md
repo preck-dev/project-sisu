@@ -61,12 +61,12 @@ closed, and so are #935 to #939, #941, #943, #1601 and #1656. #944 and #945 are 
 | A failed channel no longer ends the first process or a gate (#1804, #2399, #2444) | Done | Done | — |
 | What an honest page can leave waiting in the first process stays small (#719). One point is open: a long-lived process may use up its share of shared memory through messages that nobody read | A bound is built; a fast sender and a heavy real page are still to be measured | Same questions not looked at | split |
 | A way to turn the split off again, and the checks run with the split as the default | Missing | Missing | split |
-| A script of another site served with a general type is emptied (#949) | Open; 1 of 1,001 scripts counted | Same | neither |
+| A script of another site served with a general type is emptied (#949; F18) | Open; 1 of 1,001 scripts counted | Same | neither |
 | About once in 5,000 runs a window is gone while videos are taken back (#1882). `no such window` was also reported twice on 29 December on pages without video; whether the cause is the same is not known | Not seen: no `no such window` in the logs of 700 failed Windows jobs, 2 December to 1 January (the checks and the one-off jobs; not runs that ended green, nor throwaway workflows) | Open: which process ends and why | split, on Linux |
 | Once in 3,000 runs a `blob:` video is refused (#2040) | Releases play no video; not looked for | Open | split, on Linux |
 | Web fonts in a worker and in two tabs, and no panic without descriptors (#1197) | Done (tests, and pull request #713); the issue's last box asks only that this comes before the default | Done | — |
 | The checks pass with several processes: some engine tests fail on a busy Windows machine, or now and then when repeated (#1795, #1084) | Open; whether the tests or the engine are at fault is not settled | Open (#1084) | split (piece 2) |
-| Audio and video under the lockdown (#460) | Releases play none in any mode. A build that plays would lose it under `--sandbox`: there is no media process for Windows | A media process exists behind a preference; releases have no media library; on Ubuntu it needs a profile (#610) | lockdown, once there is media |
+| Audio and video under the lockdown (#460; F23) | Releases play none in any mode. A build that plays would lose it under `--sandbox`: there is no media process for Windows | A media process exists behind a preference; releases have no media library; on Ubuntu it needs a profile (#610) | lockdown, once there is media |
 | The content security policy tests of `WebAssembly` do not run on Windows or with content processes (#2128); [download.md](../boa-swap/download.md) has them as later work | Open | Open with content processes | `WebAssembly` on (piece 8) |
 | The trace of a crash under the lockdown has no names (#2005) | Open; hinders us, not a page | Same | lockdown |
 | Time zone and language without opening a file (#1976) | Both were right under the lockdown in the trial | Open | lockdown, Linux |
@@ -92,7 +92,7 @@ and colour pickers and the context menu are not built in any mode (#2492 has the
 | Rows F26 and F30 of the checks (in #513) | Open | Open | boundary |
 | Narrower answers about other pages: #2001, and what is left of #737 (its narrower rule is built) | Open | Open | boundary |
 | Gates for WebGPU, service workers and WebXR (#509, #512) | Off | Off | neither, until switched on |
-| **The audit by somebody who wrote none of it (#1595)** | Open | Open | **boundary** (section 5) |
+| **The audit by somebody who wrote none of it (#1595; F13)** | Open | Open | **boundary** (section 5) |
 
 **What comes before which default** ([decided on 1 January](https://github.com/preck-dev/project-sisu/issues/942#issuecomment-8269601615)).
 
@@ -115,8 +115,8 @@ the code:
 | When | Items |
 | --- | --- |
 | Before the lockdown is the default | #1600, #1999, #719, #2108, #1530, #1783, #771, #533, #684; F27, F28, F29, F33, F34, F39, F42 |
-| Before "boundary" | #737, #2001, F26, F30, F37, F53, #1595, and the last box of #945 (#2127: by the decision above) |
-| Before the feature is switched on | F7, F11, F20, F35, F43, F54 |
+| Before "boundary" | #737, #2001, F13, F26, F30, F37, F53, #1595, and the last box of #945 (#2127: by the decision above) |
+| Before the feature is switched on | F7, F11, F21, F35, F43, F54 |
 
 #1783 itself says "before the split"; what it bounds is kept in one process too, so this page does not hold the split
 for it. [#700](https://github.com/preck-dev/project-sisu/issues/700) names #945 before the lockdown default; this page
@@ -232,7 +232,7 @@ the runs of [the target sites on Boa](../../measurements/boa-sites.md) without i
 ## 5. The audit
 
 **Open rows** of [section 6 of the checks](../process-broker.md), by their headings and not read against the code
-again: F7, F11, F20, F26 to F30, F33 to F35, F37, F39, F42, F43, F53 and F54. Several belong to features that are off
+again: F7, F11, F13, F18, F21, F23, F26 to F30, F33 to F35, F37, F39, F42, F43, F53 and F54. Several belong to features that are off
 (Bluetooth, service workers, WebGPU, WebXR, the Cache API). #1595 wants each closed, or its rest written down as
 accepted.
 
