@@ -64,6 +64,13 @@ fn the_new_tab_page_and_the_panel_of_downloads_share_no_node() {
             note: Some("Removed".to_owned()),
             blocked: Some(3),
             closed: Vec::new(),
+            search: Some(("Search".to_owned(), String::new())),
+            customising: true,
+            panel: vec![crate::access::StartChoice {
+                name: "Cards".to_owned(),
+                on: true,
+                one_of: false,
+            }],
         }),
         ..downloads_state(true, false)
     };
@@ -138,6 +145,7 @@ fn the_downloads_panel_over_the_new_tab_page_has_no_node_id_twice() {
             note: Some("Removed".to_owned()),
             blocked: Some(1),
             closed: vec!["Closed".to_owned()],
+            ..StartTree::default()
         }),
         ..downloads_state(true, false)
     };

@@ -5,7 +5,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The drawn background of the new tab page: gradients and waves of our own, made here, with no
-//! picture file. White text reads on every point of each with a contrast of at least 4.5 to 1.
+//! picture file. The page's text, in the dark variant of every palette, reads on every point of
+//! each with a contrast of at least 4.5 to 1. A little fixed noise keeps the wide gradients from
+//! showing steps.
 
 use std::fmt::Write;
 
@@ -27,13 +29,39 @@ const LARGEST: u32 = 2560;
 impl Backdrop {
     pub const ALL: [Backdrop; 3] = [Backdrop::Night, Backdrop::Dusk, Backdrop::Forest];
 
+    /// As the setting `new_tab.background` keeps it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Backdrop::Night => "night",
+            Backdrop::Dusk => "dusk",
+            Backdrop::Forest => "forest",
+        }
+    }
+
+    /// The one of this name; Night for any other.
+    pub fn from_id(id: &str) -> Backdrop {
+        Backdrop::ALL
+            .into_iter()
+            .find(|backdrop| backdrop.id() == id)
+            .unwrap_or_default()
+    }
+
     /// The four colours: the top, the bottom, the glow and the crest of the waves.
     fn colours(self) -> [&'static str; 4] {
         match self {
             Backdrop::Night => ["#0a1226", "#16335f", "#2e6f9e", "#58b6a8"],
             Backdrop::Dusk => ["#1a1030", "#4a2560", "#a34a6b", "#eda06a"],
-            Backdrop::Forest => ["#07191a", "#12403c", "#2f7a5c", "#a9c86f"],
+            Backdrop::Forest => ["#061516", "#0f3531", "#27654c", "#8aa45b"],
         }
+    }
+
+    /// The same four colours as numbers, for the swatch of the panel.
+    pub fn swatch(self) -> [[u8; 3]; 4] {
+        self.colours().map(|colour| {
+            let value = u32::from_str_radix(&colour[1..], 16).expect("our own colours");
+            let [_, red, green, blue] = value.to_be_bytes();
+            [red, green, blue]
+        })
     }
 
     /// The drawing, 1600 by 900, cut to fill the size that is asked for.
@@ -92,7 +120,26 @@ impl Backdrop {
             &mut picture.as_mut(),
         );
         // Every point is opaque, so multiplied and plain colours are the same.
-        Some((width, height, picture.take()))
+        let mut rgba = picture.take();
+        dither(&mut rgba, width);
+        Some((width, height, rgba))
+    }
+}
+
+/// Moves each point one step up or down, or not at all, the same way every time.
+fn dither(rgba: &mut [u8], width: u32) {
+    for (index, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let index = index as u32;
+        let (x, y) = (index % width, index / width);
+        let mut hash = x
+            .wrapping_mul(0x9e37_79b1)
+            .wrapping_add(y.wrapping_mul(0x85eb_ca77));
+        hash ^= hash >> 15;
+        hash = hash.wrapping_mul(0x2c1b_3c6d);
+        let step = ((hash >> 16) % 3) as i16 - 1;
+        for channel in &mut pixel[..3] {
+            *channel = (i16::from(*channel) + step).clamp(0, 255) as u8;
+        }
     }
 }
 
@@ -110,6 +157,7 @@ fn fitted(width: u32, height: u32) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::look;
 
     fn luminance(pixel: &[u8]) -> f32 {
         let light = |channel: u8| {
@@ -123,8 +171,16 @@ mod tests {
         0.2126 * light(pixel[0]) + 0.7152 * light(pixel[1]) + 0.0722 * light(pixel[2])
     }
 
+    /// The page writes in the text colour of the dark variant of the chosen palette.
     #[test]
-    fn white_text_reads_on_every_point_of_every_one() {
+    fn the_text_of_every_palette_reads_on_every_point_of_every_background() {
+        let system = look::System::default();
+        let schemes = [
+            look::Scheme::Fjord,
+            look::Scheme::Birch,
+            look::Scheme::Aurora,
+            look::Scheme::Kaamos,
+        ];
         // A wide, a tall and a small window.
         for size in [(1600, 900), (640, 1000), (320, 200)] {
             for backdrop in Backdrop::ALL {
@@ -135,8 +191,72 @@ mod tests {
                     .iter()
                     .map(|pixel| luminance(pixel))
                     .fold(0.0_f32, f32::max);
-                let contrast = 1.05 / (lightest + 0.05);
-                assert!(contrast >= 4.5, "{backdrop:?} at {size:?}: {contrast}");
+                for scheme in schemes {
+                    let colours = look::Colours::new(scheme, look::Variant::Dark, &system);
+                    let text = luminance(&colours.get(look::Role::Text));
+                    let contrast = (text + 0.05) / (lightest + 0.05);
+                    assert!(
+                        contrast >= 4.5,
+                        "{scheme:?} on {backdrop:?} at {size:?}: {contrast}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_noise_is_one_step_and_the_same_each_time() {
+        let mut points = [100_u8, 100, 100, 255].repeat(64);
+        dither(&mut points, 8);
+        let mut again = [100_u8, 100, 100, 255].repeat(64);
+        dither(&mut again, 8);
+        assert_eq!(points, again);
+        let mut seen = std::collections::BTreeSet::new();
+        for point in points.as_chunks::<4>().0 {
+            assert_eq!((point[0], point[1], point[3]), (point[2], point[2], 255));
+            seen.insert(point[0]);
+        }
+        assert_eq!(seen.into_iter().collect::<Vec<_>>(), [99, 100, 101]);
+    }
+
+    #[test]
+    fn a_drawn_background_has_the_noise() {
+        // A smooth gradient has runs of the same colour; with the noise, neighbours differ.
+        let (_, _, rgba) = Backdrop::Night.draw(400, 200).expect("a picture");
+        let points = rgba.as_chunks::<4>().0;
+        let differ = points[..400]
+            .windows(2)
+            .filter(|pair| pair[0] != pair[1])
+            .count();
+        assert!(differ > 200, "{differ}");
+    }
+
+    #[test]
+    fn a_background_is_kept_by_its_name() {
+        for backdrop in Backdrop::ALL {
+            assert_eq!(Backdrop::from_id(backdrop.id()), backdrop);
+        }
+        assert_eq!(Backdrop::from_id("no such one"), Backdrop::Night);
+    }
+
+    /// Not a test of anything: prints what drawing takes, for the pull request.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn time_of_drawing() {
+        for (width, height) in [(1280, 710), (1920, 990), (2560, 1350)] {
+            for backdrop in Backdrop::ALL {
+                let mut times: Vec<u128> = (0..9)
+                    .map(|_| {
+                        let started = std::time::Instant::now();
+                        std::hint::black_box(backdrop.draw(width, height));
+                        started.elapsed().as_micros()
+                    })
+                    .collect();
+                times.sort_unstable();
+                println!(
+                    "{backdrop:?} {width}x{height}: median {} us, most {} us",
+                    times[4], times[8]
+                );
             }
         }
     }

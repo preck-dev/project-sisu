@@ -11,6 +11,7 @@ use iced::advanced::widget::operation::scrollable::{self, AbsoluteOffset};
 
 use super::*;
 use crate::scroll;
+use crate::start_page::{Shows, Stop};
 
 /// An operation that finds where the items `first` and `last` stand in the part `target`, and
 /// where the part is and how far it has scrolled, and then scrolls the part so that the two, and
@@ -113,6 +114,7 @@ mod tests {
     use crate::history::describe::{Item, describe};
     use crate::history::model::History;
     use crate::history::page::{Page, Stop};
+    use crate::start_page::{Shows, Stop};
     use crate::tab::Tabs;
     use crate::{group_menu, group_menu_view, history_view, look, new_tab_view};
 
@@ -291,6 +293,77 @@ mod tests {
         }
     }
 
+    const ALL_SHOWN: Shows = Shows {
+        sites: true,
+        often: true,
+        search: true,
+        cards: true,
+        background: crate::backdrop::Backdrop::Night,
+    };
+
+    /// The places of the containers with these ids.
+    struct Places(Vec<widget::Id>, Vec<Rectangle>);
+
+    impl Operation for Places {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+
+        fn container(&mut self, id: Option<&widget::Id>, bounds: Rectangle) {
+            if id.is_some_and(|id| self.0.contains(id)) {
+                self.1.push(bounds);
+            }
+        }
+    }
+
+    /// Three closed pages fit into their card, each 32 high, and the card is as high as the one
+    /// beside it.
+    #[test]
+    fn the_three_rows_of_recently_closed_are_as_high_as_each_other() {
+        const WIDE: Size = Size::new(1200.0, 800.0);
+        let edit = crate::sites::edit::Edit::default();
+        let mut element = new_tab_view::view(
+            new_tab_view::NewTab {
+                paint: crate::paint::Paint::new(look::Colours::new(
+                    look::Scheme::Fjord,
+                    look::Variant::Dark,
+                    &look::System::default(),
+                )),
+                private: false,
+                shows: ALL_SHOWN,
+                scale: 1.0,
+                tiles: &[],
+                typed: "",
+                engine: "Qwant",
+                customising: false,
+                blocked: Some(3),
+                closed: vec![
+                    "One".to_owned(),
+                    "Two".to_owned(),
+                    "Shopping, Spring".to_owned(),
+                ],
+                backdrop: None,
+                edit: &edit,
+                stops: vec![Stop::Closed(0), Stop::Closed(1), Stop::Closed(2)],
+                focus: None,
+            },
+            |_| (),
+            |_| (),
+            |_| (),
+            None,
+        );
+        let mut tree = Tree::new(&element);
+        let mut places = Places((0..3).map(new_tab_view::stop_id).collect(), Vec::new());
+        walk_in(WIDE, &mut element, &mut tree, &mut places);
+        let rows = places.1;
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        for row in &rows {
+            assert_eq!(row.height, 32.0, "{rows:?}");
+        }
+        assert_eq!(rows[1].y, rows[0].y + 32.0);
+        assert_eq!(rows[2].y, rows[1].y + 32.0);
+    }
+
     #[test]
     fn a_stop_of_the_new_tab_page_in_a_low_window_is_scrolled_into_view() {
         const LOW: Size = Size::new(1000.0, 200.0);
@@ -303,16 +376,23 @@ mod tests {
                     &look::System::default(),
                 )),
                 private: false,
+                shows: ALL_SHOWN,
+                scale: 1.0,
                 tiles: &[],
+                typed: "",
+                engine: "Qwant",
+                customising: false,
                 blocked: Some(3),
                 closed: vec!["One".to_owned(), "Two".to_owned()],
                 backdrop: None,
                 edit: &edit,
-                controls: Vec::new(),
+                stops: vec![Stop::Closed(0), Stop::Closed(1)],
                 focus: Some(1),
             },
             |_| (),
             |_| (),
+            |_| (),
+            None,
         );
         let mut tree = Tree::new(&element);
         let last = new_tab_view::stop_id(1);
