@@ -41,9 +41,20 @@ clip() { # RATE NAME ENCODER-ARGUMENTS...
     ffmpeg -hide_banner -loglevel error -y -ss 120 -t 30 -i "${film}" -an -r "${rate}" \
         -pix_fmt yuv420p -g "$((rate * 2))" "$@" "${bundle}/${name}"
 }
+# Which encoder of AV1 the installed ffmpeg has differs; libaom is the slower one.
+ffmpeg -hide_banner -encoders >"${out}/encoders.txt"
+if grep -qw libsvtav1 "${out}/encoders.txt"; then
+    av1_encoder=(libsvtav1 -preset 8)
+elif grep -qw libaom-av1 "${out}/encoders.txt"; then
+    av1_encoder=(libaom-av1 -cpu-used 6 -row-mt 1 -tiles 2x2)
+else
+    echo "This ffmpeg has no encoder of AV1" >&2
+    exit 1
+fi
+echo "AV1 clips encoded by ${av1_encoder[0]}" >>"${out}/builds.txt"
 for rate in 60 30; do
     if [ "${rate}" = 60 ]; then av1=4500k vp9=6000k avc=9000k; else av1=3000k vp9=4000k avc=6000k; fi
-    clip "${rate}" "av1-${rate}.ivf" -c:v libsvtav1 -preset 8 -b:v "${av1}"
+    clip "${rate}" "av1-${rate}.ivf" -c:v "${av1_encoder[@]}" -b:v "${av1}"
     clip "${rate}" "vp9-${rate}.ivf" -c:v libvpx-vp9 -deadline good -cpu-used 4 -row-mt 1 \
         -tile-columns 2 -b:v "${vp9}"
     clip "${rate}" "h264-${rate}.mp4" -c:v libx264 -preset medium -profile:v high -b:v "${avc}"
@@ -59,7 +70,7 @@ nasm -v >>"${out}/versions.txt"
 
 # The programs. The runtime of C is linked in, so that they need nothing on the computer.
 export RUSTFLAGS="-C target-feature=+crt-static"
-decoders="rav1d rav1d-asm rusty-av1d rusty-av1d-asm rav1d-safe rusty-vp9 vp9-mt filmcraft-vp9 vp9dec mf"
+decoders="rav1d rav1d-asm rusty-av1d rusty-av1d-asm rusty-vp9 vp9-mt filmcraft-vp9 vp9dec mf"
 built=""
 for decoder in ${decoders}; do
     started="${SECONDS}"
@@ -80,7 +91,7 @@ cat "${out}/builds.txt"
 # Which program reads which clip.
 runs() { # prints: DECODER CLIP [d3d]
     for rate in 60 30; do
-        for decoder in rav1d-asm rusty-av1d-asm rav1d-safe rav1d rusty-av1d; do
+        for decoder in rav1d-asm rusty-av1d-asm rav1d rusty-av1d; do
             echo "${decoder} av1-${rate}.ivf"
         done
         for decoder in rusty-vp9 vp9-mt filmcraft-vp9 vp9dec; do

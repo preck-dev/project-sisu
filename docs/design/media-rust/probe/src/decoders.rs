@@ -173,45 +173,6 @@ pub fn decode(input: &Input, _: bool, sink: &mut Sink) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(feature = "rav1d-safe")]
-pub fn decode(input: &Input, _: bool, sink: &mut Sink) -> Result<(), String> {
-    use rav1d_safe::{Decoder, Frame, Planes, Settings};
-
-    fn give(frame: Frame, sink: &mut Sink) {
-        if sink.wants_hash() {
-            if let Planes::Depth8(planes) = frame.planes() {
-                planes.y().rows().for_each(|row| sink.hash_row(row));
-                if let Some(u) = planes.u() {
-                    u.rows().for_each(|row| sink.hash_row(row));
-                }
-                if let Some(v) = planes.v() {
-                    v.rows().for_each(|row| sink.hash_row(row));
-                }
-            }
-        }
-        sink.picture(frame.width() as usize, frame.height() as usize);
-    }
-
-    let mut settings = Settings::default();
-    settings.threads = 0;
-    let mut decoder = Decoder::with_settings(settings).map_err(|e| e.to_string())?;
-    for packet in &input.packets {
-        if let Some(frame) = decoder.decode(packet).map_err(|e| e.to_string())? {
-            give(frame, sink);
-        }
-        while let Some(frame) = decoder.get_frame().map_err(|e| e.to_string())? {
-            give(frame, sink);
-        }
-        if sink.done() {
-            return Ok(());
-        }
-    }
-    for frame in decoder.flush().map_err(|e| e.to_string())? {
-        give(frame, sink);
-    }
-    Ok(())
-}
-
 #[cfg(feature = "rusty-av1d")]
 pub fn decode(input: &Input, _: bool, sink: &mut Sink) -> Result<(), String> {
     use rusty_av1d::{Decoder, PlanarImageComponent, Rav1dError};
