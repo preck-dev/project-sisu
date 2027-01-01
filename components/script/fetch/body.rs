@@ -111,6 +111,25 @@ enum SendableBody {
     Unreadable,
 }
 
+/// What a [`SendableBody`] is made of when its request is sent.
+enum UnsentBody {
+    InMemory(Vec<u8>),
+    Ready(SendableBody),
+}
+
+impl UnsentBody {
+    fn sendable(&self) -> SendableBody {
+        match self {
+            UnsentBody::InMemory(bytes) => SendableBody::InMemory {
+                data: GenericSharedMemory::from_bytes(bytes),
+                sent: 0,
+                done: false,
+            },
+            UnsentBody::Ready(body) => body.clone(),
+        }
+    }
+}
+
 /// The IPC route handler
 /// for <https://fetch.spec.whatwg.org/#concept-request-transmit-body>.
 /// This route runs in the script process,
@@ -442,15 +461,11 @@ impl ExtractedBody {
             blob,
         } = self;
 
-        // First, setup some infra to be used to transmit body
-        //  from `components::script` to `components::net`.
-        let (chunk_request_sender, chunk_request_receiver) = ipc::channel().unwrap();
-
         // In case of the data being in-memory, send everything in one chunk, by-passing SM.
         // Empty extracted bodies are always representable as an in-memory empty payload.
         let in_memory = stream.get_in_memory_bytes(cx).or_else(|| {
             if total_bytes == Some(0) {
-                Some(GenericSharedMemory::from_bytes(&[]))
+                Some(Vec::new())
             } else {
                 None
             }
@@ -461,7 +476,7 @@ impl ExtractedBody {
         // for tasks of the page, which do not run once the page is closed (issue #1061).
         let mut unreadable = false;
         let in_memory = in_memory.or_else(|| match blob?.get_bytes() {
-            Ok(bytes) => Some(GenericSharedMemory::from_bytes(&bytes)),
+            Ok(bytes) => Some(bytes.to_vec()),
             Err(()) => {
                 unreadable = true;
                 None
@@ -475,47 +490,45 @@ impl ExtractedBody {
 
         // A `keepalive` request can be sent when the process of its page is gone, so its bytes
         // go along with it (issue #1061).
-        let kept = in_memory
-            .as_ref()
-            .filter(|_| keep_alive)
-            .map(|data| data.to_vec());
+        let kept = in_memory.as_ref().filter(|_| keep_alive).cloned();
 
+        // The bytes become shared memory only when the request is sent: a region holds a
+        // descriptor too.
         let body = match in_memory {
-            Some(data) => SendableBody::InMemory {
-                data,
-                sent: 0,
-                done: false,
-            },
-            None if unreadable => SendableBody::Unreadable,
+            Some(bytes) => UnsentBody::InMemory(bytes),
+            None if unreadable => UnsentBody::Ready(SendableBody::Unreadable),
             None => {
                 let global = stream.global();
                 let task_manager = global.task_manager();
                 let task_source = task_manager.networking_task_source().into();
-                SendableBody::Stream {
+                UnsentBody::Ready(SendableBody::Stream {
                     stream: Trusted::new(&*stream),
                     task_source,
                     source,
-                }
+                })
             },
         };
 
-        let mut body_handler = TransmitBodyConnectHandler::new(body);
-        ROUTER.add_typed_route(
-            chunk_request_receiver,
-            Box::new(move |message| match message.unwrap() {
-                BodyChunkRequest::Connect(sender) => {
-                    body_handler.start_reading(sender);
-                },
-                BodyChunkRequest::Extract(receiver) => {
-                    body_handler.re_extract(receiver);
-                },
-                BodyChunkRequest::Chunk => body_handler.transmit_body_chunk(),
-            }),
-        );
-
         // Return `components::net` view into this request body,
         // which can be used by `net` to transmit it over the network.
-        let request_body = RequestBody::new(chunk_request_sender, net_source, total_bytes);
+        // Its channel is made when the request is sent (issue #2590).
+        let request_body = RequestBody::on_demand(net_source, total_bytes, move || {
+            let (chunk_request_sender, chunk_request_receiver) = ipc::channel()?;
+            let mut body_handler = TransmitBodyConnectHandler::new(body.sendable());
+            ROUTER.add_typed_route(
+                chunk_request_receiver,
+                Box::new(move |message| match message.unwrap() {
+                    BodyChunkRequest::Connect(sender) => {
+                        body_handler.start_reading(sender);
+                    },
+                    BodyChunkRequest::Extract(receiver) => {
+                        body_handler.re_extract(receiver);
+                    },
+                    BodyChunkRequest::Chunk => body_handler.transmit_body_chunk(),
+                }),
+            );
+            Ok(chunk_request_sender)
+        });
         if let Some(bytes) = kept {
             request_body.keep(&bytes);
         }
