@@ -4457,6 +4457,15 @@ where
         // and `port1` is the initiatorPort, `port2` is the otherPort.
         // We can immediately remove the initiator.
         let initiator = self.message_ports.remove(&port1);
+        // Whoever closed it, its number takes no room at its maker any more (#1600).
+        #[cfg(feature = "multiprocess")]
+        if initiator.is_some() {
+            for record in self.process_records() {
+                if record.may_name_as_its_own(port1.namespace_id) {
+                    record.port_dropped(port1);
+                }
+            }
+        }
 
         // Note: the none case is when otherPort sent this message
         // in response to completing its own local disentanglement.

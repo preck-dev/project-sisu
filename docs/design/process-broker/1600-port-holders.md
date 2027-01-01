@@ -55,15 +55,18 @@ and a `close` handler that sends its port on leaves the port's disentanglement t
   is among those last ones.
 * A port that is handed over after its other end was closed gives no right to post to that end.
   The message would be dropped; the refusal is counted.
-* The lists of the ports that a process was handed and has not passed on, with their other ends,
-  and of those of its own that it has passed on, only end with the process, also for ports that
-  are closed. Nor is a number of its own that it never used refused.
+* The list of the ports that a process was handed and has not passed on, with their other ends,
+  only ends with the process, also for ports whose other end was closed (the disentangled ones are
+  bounded, as said below). So does the note of a port of its own that it has passed on and that is
+  not dropped. Nor is a number of its own that it never used refused.
 
 ## A process has room for so many port numbers
 
 The first process counts the port numbers of a process's own namespaces that it has made
-(`NewMessagePort`) or passed on, and has not disentangled since (the first port of
-`DisentanglePorts`). It has room for 1,048,576 (`MOST_PORT_NUMBERS_OF_A_PROCESS`). Without room, a
+(`NewMessagePort`) or passed on. A number is free again when the process disentangles the port (the
+first port of `DisentanglePorts`), and when the constellation drops the port, whichever process
+closed it (`ProcessRecord::port_dropped`). The process is then no longer noted to have passed it on:
+nobody else can reach a port that is dropped. It has room for 1,048,576 (`MOST_PORT_NUMBERS_OF_A_PROCESS`). Without room, a
 message that makes a port, or carries one of its own that is not counted yet, is refused; what is
 counted goes on being carried, so that a transfer can still end. The refusal does not end the
 process. Ports of another's numbers that a process is handed take none of its room, so nobody can
@@ -71,21 +74,22 @@ use up its room by posting ports to it.
 
 **What is left:**
 
-* A port that an honest page passes to another process, which closes it, stays counted against its
-  maker until the maker ends. The constellation has dropped such a port by then, so a page that hands
-  out a fresh port for each request uses up one number each time.
 * A port that no script closes stays counted after its page has gone, as no message says that it is
   closed. The constellation keeps its entry as well, so the count agrees with what it holds.
-* The list of the ports that a process was handed and holds has no bound of its own. While their
-  makers run, each is one of a maker's numbers. Once a maker has ended, its ports stay on the
-  lists of who holds them until those end, and no longer count against anyone.
+* The list of the ports that a process was handed, holds and has not disentangled has no bound of
+  its own. While their makers run, each is one of a maker's numbers. Once a maker has ended, its
+  ports stay on the lists of who holds them until those end, and no longer count against anyone.
+  Of the ports that it was handed and has disentangled, which it may still send on, the last
+  16,384 are kept.
 * A process that registered a service worker may name any port, and what it passes on of another's
   numbers is not counted.
 
 Code: `constellation::only_ports_that_it_holds`, `ProcessRecord::hand_port` and `pass_port_on`,
 `hand_ports` and `TransferState::carried` of the constellation. Tests:
 `preck/broker/tests/port_holders.rs` (the rule), `components/constellation/port_transfer.rs` (the
-state of a carried port; no test sends a dishonest message to the running constellation), and
+state of a carried port; no test sends a dishonest message to the running constellation),
+`components/servo/tests/multiprocess/port_closed_elsewhere.rs` (a port that a frame in another
+process closes is free at its maker), and
 `components/servo/tests/multiprocess/port_holders.rs` (honest pages that pass ports between two
 processes of pages and one of a shared worker, and one that gets its own port back), and
 `components/servo/tests/multiprocess/port_pairs.rs` (honest pages that post to, close and send on

@@ -2484,9 +2484,23 @@ impl ProcessRecord {
         self.held().port_numbers.insert(port);
     }
 
-    /// The process has disentangled the port `port`: its number takes no room any more.
-    pub(crate) fn forget_port_number(&self, port: MessagePortId) {
-        self.held().port_numbers.remove(&port);
+    /// The process has disentangled the port `port`: its number takes no room any more, and
+    /// if it was handed the port, it keeps it only among the last ones that it disentangled.
+    pub(crate) fn note_port_disentangled(&self, port: MessagePortId) {
+        let mut held = self.held();
+        held.port_numbers.remove(&port);
+        held.handed_ports.disentangle(port);
+    }
+
+    /// The constellation has dropped the port `port`, which is of this process's numbers,
+    /// whichever process closed it: it takes no room any more (#1600). Nor is it still noted
+    /// as passed on, so that list is bounded with the numbers.
+    pub fn port_dropped(&self, port: MessagePortId) {
+        let mut held = self.held();
+        held.passed_on_ports.remove(&port);
+        if held.port_numbers.remove(&port) && crate::trail::is_kept() {
+            crate::trail::note_port_freed(&self.label, held.port_numbers.len());
+        }
     }
 
     /// The process sends a message that carries the port `port`: the port is the receiver's from

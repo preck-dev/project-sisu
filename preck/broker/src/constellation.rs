@@ -1436,7 +1436,7 @@ fn rule_as(
             match &message.2 {
                 M::NewMessagePort(_, port) => record.note_port_made(*port),
                 // The second port is not taken: the process need not hold it.
-                M::DisentanglePorts(port, _) => record.forget_port_number(*port),
+                M::DisentanglePorts(port, _) => record.note_port_disentangled(*port),
                 M::RegisterWorkerAnimationFrameProvider(worker, _) => {
                     record.note_animation_provider(*worker, message.1)
                 },
