@@ -89,9 +89,18 @@ scrolls.
 
 ## What a person may notice
 
-`Paint` cuts a long list during a burst of scrolling to the part around the view (four viewports
-on each side). While script is busy no new list comes, so a person who scrolls further than that
-sees the background until one does. Before this change the page stood still instead.
+Layout cuts a long list during a burst of lists to the part around the view: four viewports on
+each side, eight while the person scrolls. While script is busy no new list comes, and what has
+piled up by then (scroll reports, events) is worked off before the next one. A person who scrolls
+further than the list reaches in that time sees the background until the next list. Before this
+change the page stood still instead.
+
+Measured on a Windows virtual machine with a virtual 60 Hz screen, a page of 4,000 rows whose
+script is busy for 300 ms every 700 ms, under a fast wheel, 8 runs of 18 s each in turns: with
+four viewports 180 of 6,549 pictures of the screen showed background, with eight none of 6,588
+(a build with timing lines, in which every cut list had the number).
+The wait between two lists was 421 ms in the median of the waits over 350 ms (303 ms the busy
+script), and 1,324 ms at the longest, so background can still be seen.
 
 ## What was measured (31 December 2026)
 

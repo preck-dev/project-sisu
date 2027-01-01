@@ -924,6 +924,9 @@ impl Layout for LayoutThread {
             .scroll_tree
             .set_all_scroll_offsets(scroll_states);
         self.last_hit_test.take();
+        if scroll_states.contains_key(&self.id.root_scroll_id()) {
+            self.last_list.scrolled_by_renderer();
+        }
 
         // Accessibility node bounds are relative to the viewport origin, so a renderer scroll
         // makes every one of them stale without any reflow occurring. Requesting an accessibility
