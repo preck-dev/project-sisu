@@ -2520,8 +2520,19 @@ impl HTMLInputElement {
         cx: &mut JSContext,
         response: Option<Vec<SelectedFile>>,
     ) {
-        if let InputType::File(ref file_input_type) = *self.input_type() {
-            file_input_type.handle_file_picker_response(cx, self, response)
+        let chosen = match *self.input_type() {
+            InputType::File(ref file_input_type) => {
+                file_input_type.handle_file_picker_response(cx, self, response)
+            },
+            _ => return,
+        };
+        // The events run the page's handlers, which may change the field's `type`: the borrow of
+        // `input_type` has ended by now.
+        if chosen {
+            self.fire_value_change_events(cx, ValueChangeEvents::Input | ValueChangeEvents::Change);
+        } else {
+            self.upcast::<EventTarget>()
+                .fire_bubbling_event(cx, atom!("cancel"));
         }
     }
 

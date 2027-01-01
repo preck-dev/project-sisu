@@ -60,7 +60,7 @@ closed, and so are #935 to #939, #941, #943, #1601 and #1656. #944 and #945 are 
 | The window's option, frames and redirects of other sites, shared workers, the descriptor budget, `document.open()` | Done | Done | — |
 | Large answers, many IndexedDB requests, Back in a window a page opened, painting's share, WebGL translation (#1617, #1628, #1618, #1647, #1579) | Done | Done | — |
 | A failed channel no longer ends the first process or a gate (#1804, #2399, #2444) | Done | Done | — |
-| What an honest page can leave waiting in the first process stays small (#719) | Done: measured, it stays far below 1 GiB, and in a long session of 30 minutes no shared memory stayed unread. No limit was built for it | The long sessions of 30 and 45 minutes had nothing refused for shared memory; unread messages are not counted there | split |
+| What an honest page can leave waiting in the first process stays small (#719) | Done: measured, it stays far below 1 GiB, and in a long session of 30 minutes no shared memory stayed unread. No limit was needed | The long sessions of 30 and 45 minutes had nothing refused for shared memory; unread messages are not counted there | split |
 | A way to turn the split off again, and the checks run with the split as the default | Done (#2584): the switch in Settings and `--one-process`; the checks run in both modes | Open: one process is still the default | split |
 | A script of another site served with a general type is emptied (#949; F18) | Open; 1 of 1,001 scripts counted | Same | neither |
 | About once in 5,000 runs a window is gone while videos are taken back (#1882). `no such window` was also reported twice on 29 December on pages without video; whether the cause is the same is not known | Not seen: no `no such window` in the logs of 700 failed Windows jobs, 2 December to 1 January (the checks and the one-off jobs; not runs that ended green, nor throwaway workflows) | Open: which process ends and why | split, on Linux |
@@ -125,6 +125,18 @@ the code:
 #1783 itself says "before the split"; what it bounds is kept in one process too, so this page does not hold the split
 for it. [#700](https://github.com/preck-dev/project-sisu/issues/700) names #945 before the lockdown default; this page
 does not ask its last box, "a boundary", of the default.
+
+### The graphics card beside the split (issue #2646)
+
+Without the lockdown, the window on content processes takes the card by the list of tried drivers, as it does in one
+process ([the engine on the card](../../shell.md#the-engine-on-the-card)). The card's driver runs in the first process in
+both modes, and what a page draws reaches it in both. A content process that was taken over can, without the lockdown,
+do what the user can. So one process with the card is no safer than content processes with the card.
+
+**Open for the lockdown.** With `--sandbox` the card is not taken by itself: the driver runs in the first process, which
+is not locked down and holds the profile, and drawing commands from a locked-down content process would reach it.
+What is still missing is a process of its own for drawing, locked down and without the profile. Whether the lockdown
+takes the card before that is to be decided with the lockdown. `--card-for-pages` takes the card in every mode.
 
 ## 3. The trial on Windows
 
