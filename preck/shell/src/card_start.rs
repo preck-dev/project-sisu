@@ -66,14 +66,14 @@ pub fn looks_at_driver(
 /// is nothing more to do. `marks` says whether this run reads and writes the mark. `driver`
 /// names the driver that is there, or `None`; it is called only where `look`
 /// ([`looks_at_driver`]) and earlier ends are counted.
-/// `decide` calls its second argument before it asks the card anything, and gives back the way
-/// and the driver if it asked for it.
+/// `decide` is given the driver that was looked at here, calls its last argument before it asks
+/// the card anything, and gives back the way and the driver if it has one.
 pub fn start(
     take: impl FnOnce() -> Option<Option<Held>>,
     marks: bool,
     look: bool,
     driver: impl FnOnce() -> Option<Driver>,
-    decide: impl FnOnce(Seen, &dyn Fn()) -> (Way, Option<Driver>),
+    decide: impl FnOnce(Seen, Option<&Driver>, &dyn Fn()) -> (Way, Option<Driver>),
 ) -> Option<Start> {
     let held = take()?;
     let folder = held
@@ -99,7 +99,7 @@ pub fn start(
         ended_often: ends >= ENDS_TO_GIVE_UP,
     };
     // Nothing is asked here for a name: where it is not noted yet, it stays empty.
-    let (way, asked) = decide(seen, &|| {
+    let (way, asked) = decide(seen, there.as_ref(), &|| {
         if let Some(folder) = folder {
             Mark::put(folder, true, ends, &noted);
         }
@@ -209,7 +209,7 @@ mod tests {
             drop(first);
             Some(Some(held(&folder)))
         };
-        let start = start(take, true, true, no_driver, |seen, _| {
+        let start = start(take, true, true, no_driver, |seen, _, _| {
             assert!(!seen.ended_early);
             (way(true), None)
         })
@@ -229,7 +229,7 @@ mod tests {
                 true,
                 true,
                 no_driver,
-                |seen, before_asking| {
+                |seen, _, before_asking| {
                     assert!(!seen.ended_early);
                     before_asking();
                     (way(card), None)
@@ -250,7 +250,7 @@ mod tests {
                 true,
                 true,
                 no_driver,
-                |_, before_asking| {
+                |_, _, before_asking| {
                     assert!(!card_mark::left_behind(&folder));
                     before_asking();
                     // What a driver that ends the program here leaves.
@@ -278,7 +278,7 @@ mod tests {
                 true,
                 true,
                 || panic!("the driver was looked at"),
-                |_, before_asking| {
+                |_, _, before_asking| {
                     if asks_the_card {
                         before_asking();
                         assert!(card_mark::left_behind(&folder));
@@ -336,11 +336,29 @@ mod tests {
                     asked += 1;
                     None
                 },
-                |_, _| (way(false), None),
+                |_, _, _| (way(false), None),
             )
             .expect("a start");
             assert_eq!(asked, expected, "{asks:?}, {} lines", list.len());
         }
+    }
+
+    #[test]
+    fn the_driver_that_was_looked_at_is_given_to_the_decision() {
+        let (_directory, folder) = folder();
+        drop(held(&folder));
+        std::fs::write(folder.join("pages-on-the-card"), "ended\n2\n\n").expect("a mark");
+        start(
+            || Some(Some(held(&folder))),
+            true,
+            true,
+            || Some(intel(1)),
+            |_, there, _| {
+                assert_eq!(there, Some(&intel(1)));
+                (way(false), None)
+            },
+        )
+        .expect("a start");
     }
 
     #[test]
@@ -353,7 +371,7 @@ mod tests {
             true,
             true,
             no_driver,
-            |seen, _| {
+            |seen, _, _| {
                 assert!(seen.ended_early);
                 (way(false), None)
             },
@@ -370,7 +388,7 @@ mod tests {
             false,
             true,
             no_driver,
-            |_, before_asking| {
+            |_, _, before_asking| {
                 before_asking();
                 (way(true), None)
             },
@@ -387,7 +405,7 @@ mod tests {
                 true,
                 true,
                 no_driver,
-                |_, _| panic!("nothing is left to do")
+                |_, _, _| panic!("nothing is left to do")
             )
             .is_none()
         );
@@ -404,14 +422,14 @@ mod tests {
             true,
             looks_at_driver(LIST, system, asks, false),
             || Some(driver.clone()),
-            |seen, before_asking| {
+            |seen, there, before_asking| {
                 asks.ended_early = seen.ended_early;
                 asks.ended_often = seen.ended_often;
                 let asked = if card_list::needs_asking(LIST, system, asks, false, false) {
                     before_asking();
                     Asked::Driver(driver.clone())
                 } else {
-                    Asked::Not
+                    there.map_or(Asked::Not, |there| Asked::Driver(there.clone()))
                 };
                 let way = card_list::decide(LIST, system, asks, &asked);
                 (way, None)
@@ -498,7 +516,7 @@ mod tests {
             true,
             true,
             no_driver,
-            |_, _| (way(false), None),
+            |_, _, _| (way(false), None),
         )
         .expect("a start");
         let asks = Asks::default();
