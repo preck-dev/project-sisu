@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html class="reftest-wait">
+<meta charset="utf-8">
+<title>The text of an inline SVG is drawn with the text-shadow of the page</title>
+<link rel="match" href="text-shadow-ref.html">
+<meta name="fuzzy" content="0-2;0-3000">
+<style>
+  body { margin: 0 }
+  svg { display: block; font-size: 40px; font-weight: bold }
+</style>
+
+<!-- The first shadow of a list is on top. The page adds the shadows later. -->
+<svg id="list" width="300" height="80">
+  <text x="10" y="50">Hello</text>
+</svg>
+
+<!-- `currentColor`, and an offset far outside of the text. -->
+<svg width="300" height="120">
+  <text x="10" y="40" style="color: green; text-shadow: 60px 60px">Hello</text>
+</svg>
+
+<!-- The text's own filter applies to the text and its shadows. -->
+<svg width="300" height="80">
+  <filter id="lime" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="80"
+          color-interpolation-filters="sRGB">
+    <feColorMatrix values="0 0 0 0 0  0 0 0 0 1  0 0 0 0 0  0 0 0 1 0"/>
+  </filter>
+  <text x="10" y="50" filter="url(#lime)" style="text-shadow: red 6px 6px">Hello</text>
+</svg>
+
+<!-- A copy that `<use>` shows. -->
+<svg width="300" height="80">
+  <defs><text id="used" x="10" y="50" style="text-shadow: blue 6px 6px">Hello</text></defs>
+  <use href="#used"/>
+</svg>
+
+<script>
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    document.getElementById("list").style.textShadow = "red 4px 4px, blue 8px 8px";
+    requestAnimationFrame(() => document.documentElement.classList.remove("reftest-wait"));
+  }));
+</script>
+</html>

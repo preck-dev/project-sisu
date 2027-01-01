@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -487,6 +488,8 @@ impl SVGSVGElement {
             }
         }
         let mut definitions_from_files = FileDefinitions::default();
+        // Each once, in an order that does not change from one picture to the next.
+        let mut filters: BTreeSet<&str> = styles.own.filters().collect();
         if !styles.copies.is_empty() {
             // These are shown where they are used and not where they are written.
             let definitions =
@@ -497,6 +500,7 @@ impl SVGSVGElement {
                     continue;
                 };
                 let nodes = copy_into_picture(cx, used_copy.root(), &copy.style, &copy.uses, &[]);
+                filters.extend(copy.style.filters());
                 let is_first = ids.is_first(&copy.source);
                 for (index, node) in nodes.iter().enumerate() {
                     let Some(element) = node.downcast::<Element>() else {
@@ -541,7 +545,9 @@ impl SVGSVGElement {
         };
         let xml_source: String = xml_source.into();
         let document = self.owner_document();
-        let definitions = definitions_from_files.into_source(|url| document.loaded_svg_file(url));
+        let mut definitions =
+            definitions_from_files.into_source(|url| document.loaded_svg_file(url));
+        definitions.extend(filters);
         let parts = if indices.is_empty() {
             vec![(xml_source, true)]
         } else {
