@@ -754,7 +754,7 @@ None has been filed.
 7. **For #77:** the wording of "This browser cannot open … addresses" (S5), and the page that offers `http://` when `https://` does not answer.
 8. **For #81, the usability test:** the fixed order of G6 against one ranked list; whether people miss completion inside the field and a list on focus (section 4.5); A4 and A5 with people who use a screen reader; D10 with people who read a right-to-left script.
 9. **The minimal window's address reader** (pull request #64): bring it to S1 to S9 when search is built; until then its message for text that is not an address stands.
-10. **The list of engines:** whether it has any entry besides Qwant, with what honest line each, and the form of each one's suggestion answer. The owner's decision 2 names Qwant only (changed by decision 2 of the UX direction).
+10. **The list of engines:** the list is in [search-engines.md](search-engines.md), with Brave Search as the default (decision 2 of the UX direction, changed on 1 January 2027); open is the form of each engine's suggestion answer.
 11. **Delete the model** in `docs/design/ux/address-field/model/` when the unit tests of section 9.5 exist.
 12. **Qwant's suggestion service** (changed by decision 2 of the UX direction): find out, through whoever speaks for the project, and not before, whether the browser may call `https://api.qwant.com/api/suggest/`, on what terms, with what request, and in what form the answer comes, so that W10 can be tried against it (section 6.4). Until then the switch can be built and tested against a recorder (T4).
 

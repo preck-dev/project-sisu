@@ -250,7 +250,7 @@ Where a sketch had to choose because no specification said, or two said differen
 
 | Sketch | What it does | Why |
 | --- | --- | --- |
-| 2 | Names Qwant in the Enter line | The address field's drawing says "Example Search", a stand-in; its section 6 and decision 2 name Qwant. |
+| 2 | Names Qwant in the Enter line | The address field's drawing says "Example Search", a stand-in; its section 6 and the first answer to decision 2 name Qwant. |
 | 5 | Shows the site button as a page, and a greyed star | The direction's drawing of the new tab page has neither; rule SB5 of the site button and rule BK4 of bookmarks came later and say so. |
 | 6 | Draws the menu complete, with four entries whose commands are not built | The menu's specification leaves an entry out until its command is built (MN4); the sketch shows the finished menu. |
 | 7 | Puts the heading "Protection mode" above the two modes | Section 3.3 of the settings names the group so; its drawing in section 5.2 leaves the heading out. |

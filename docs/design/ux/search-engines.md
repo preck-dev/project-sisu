@@ -144,6 +144,8 @@ Policy: <https://www.microsoft.com/en-us/privacy/privacystatement>. Company: Uni
 
 The part of the statement about Bing that was read names no time for which searches are kept.
 
+**Open before a release:** Microsoft's statement for Europe also speaks of consent to personalised advertising. Whether that changes the answer to question 3 is still to be decided; until then it is no.
+
 ## Google
 
 By its own privacy policy, it can show you ads based on your interests and activity, searches among them, depending on your settings.
