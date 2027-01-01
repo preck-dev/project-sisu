@@ -55,10 +55,12 @@ use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::property::{Attribute, PropertyDescriptor, PropertyKey};
 use boa_engine::realm::Realm;
 use boa_engine::{Context, JsError, JsResult, JsValue, js_string};
-use boa_gc::{Finalize, Gc, Trace};
+use boa_gc::{Finalize, Gc, GcRefCell, Trace};
 
 use super::window_proxy::{HostWindow, host_window, window_checked_object};
-use super::world::{ContextAccess, WorldData, set_world_proxy_handler, world_prototype};
+use super::world::{
+    ContextAccess, WorldData, set_world_proxy_handler, world_length_attribute, world_prototype,
+};
 
 /// `getter` with an unsigned long: the value at an index, or `None` if the index is not supported.
 pub type IndexedGetter = fn(&mut Context, &JsObject, u32) -> JsResult<Option<JsValue>>;
@@ -119,11 +121,37 @@ struct InterfaceOperations {
 
 /// The attribute `length` of an interface in one world, as it was made.
 #[derive(Trace, Finalize)]
-struct LengthAttribute {
+pub(super) struct LengthAttribute {
     /// The interface's prototype object.
     prototype: JsObject,
-    /// The getter of its own property `length`.
-    getter: JsObject,
+    /// The getter of its own property `length`; `None` until the members of the prototype object are made.
+    getter: GcRefCell<Option<JsObject>>,
+}
+
+impl LengthAttribute {
+    /// The attribute of `prototype`, whose members are not made yet.
+    pub(super) fn not_made(prototype: &JsObject) -> Gc<LengthAttribute> {
+        Gc::new(LengthAttribute {
+            prototype: prototype.clone(),
+            getter: GcRefCell::new(None),
+        })
+    }
+
+    /// The members are made, and `getter` is the one of `length`.
+    pub(super) fn made(&self, getter: JsObject) {
+        *self.getter.borrow_mut() = Some(getter);
+    }
+
+    fn is_of(&self, prototype: &JsObject) -> bool {
+        JsObject::equals(&self.prototype, prototype)
+    }
+
+    fn has_getter(&self, getter: &JsObject) -> bool {
+        self.getter
+            .borrow()
+            .as_ref()
+            .is_some_and(|made| JsObject::equals(made, getter))
+    }
 }
 
 /// Whether `object` is one of an interface with indexed or named properties. No script runs.
@@ -206,7 +234,8 @@ impl Reflect {
 /// be one) have the indexed and named properties of `operations`: each that [`wrap`](super::wrap) makes after this
 /// is such an object. Call it with the interface's other objects (`create_interface`), before an object of the
 /// interface can be wrapped and before script can reach the interface's prototype object: the getter that its own
-/// `length` has now is taken to be the one that gives what `operations.length` gives.
+/// `length` has now, or gets when its members are made, is taken to be the one that gives what `operations.length`
+/// gives.
 ///
 /// # Panics
 /// If the realm is not a world.
@@ -225,6 +254,9 @@ pub fn create_proxy_handler(
 /// The `length` of the interface's own prototype object, if reads of it can take the short way: the interface has an
 /// indexed getter's `length`, the prototype object has an accessor of that name itself (one that is inherited
 /// could have been changed by script before this interface was made), and no name of the interface can hide it.
+///
+/// It does not ask the prototype object for the property: that would make all its members (issue 2649). If they are
+/// not made yet, `create_interface` has noted the attribute, and gets the getter when it makes them.
 fn length_attribute(
     cx: &mut impl ContextAccess,
     prototype_id: u16,
@@ -236,8 +268,18 @@ fn length_attribute(
         return None;
     }
     let prototype = world_prototype(cx, prototype_id)?;
-    let getter = own_getter(&prototype, &js_string!("length").into(), cx.boa_context())?;
-    Some(Gc::new(LengthAttribute { prototype, getter }))
+    if let Some(length) = world_length_attribute(cx, prototype_id) {
+        return Some(length);
+    }
+    let getter = prototype
+        .borrow()
+        .properties()
+        .get(&js_string!("length").into())?
+        .get()?
+        .as_object()?;
+    let length = LengthAttribute::not_made(&prototype);
+    length.made(getter);
+    Some(length)
 }
 
 /// The getter of the own property `key` of `object`, an ordinary object, if it is an accessor. No script runs.
@@ -288,9 +330,10 @@ fn short_length(
     if target.has_own_property(key.clone(), context)? ||
         !target
             .prototype()
-            .is_some_and(|prototype| JsObject::equals(&prototype, &accessor.prototype)) ||
+            .is_some_and(|prototype| accessor.is_of(&prototype)) ||
+        // This read makes the members, if they are not made, and so gives `accessor` its getter.
         !own_getter(&accessor.prototype, key, context)
-            .is_some_and(|getter| JsObject::equals(&getter, &accessor.getter))
+            .is_some_and(|getter| accessor.has_getter(&getter))
     {
         return Ok(None);
     }
