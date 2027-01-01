@@ -110,6 +110,13 @@ fn answer(mut stream: TcpStream) {
              document.querySelector('input').click(); window.open('/child'); \
              document.title = 'asked'; };",
         ),
+        // A tab that the page's script asks for well after the click's file dialog.
+        "/after" => page(
+            "after",
+            "<input type=file>",
+            "document.querySelector('input').onclick = () => setTimeout(() => { \
+             window.open('/child'); document.title = 'asked'; }, 2000);",
+        ),
         "/kinds" => page("kinds", "<input type=file accept='image/*,.pdf'>", ""),
         "/any" => page("any", "<input type=file accept='*/*'>", ""),
         // Where the event of a menu from the keyboard says it is, on a scrolled page.
@@ -459,6 +466,18 @@ fn a_press_is_a_dialog_or_a_tab(engine: &Engine, address: &impl Fn(&str) -> Url)
     }
 }
 
+/// A file dialog uses the click up: a script's `window.open` after it gets no tab on a site
+/// that may not open them by itself (rule FF1).
+fn no_tab_after_the_dialog_of_a_click(engine: &Engine, address: &impl Fn(&str) -> Url) {
+    show(engine, address("after"), "after");
+    press(engine, PageButton::Left);
+    let asked = file_request(engine);
+    titled(engine, "asked");
+    work(engine, Duration::from_secs(2));
+    assert_eq!(engine.take_new_tabs().len(), 0, "the dialog had the click");
+    engine.answer_files(asked.number, None);
+}
+
 /// The menu is only for a frame that the press reaches (issue #2613, rule PG3): a frame of
 /// another site whose menu comes after a press on the page around it does not get it.
 fn a_menu_is_for_the_frames_that_the_press_reaches(
@@ -744,6 +763,7 @@ fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
     file_requests_and_tabs(&mut engine, &address, &one);
     a_press_counts_for_the_frames_that_it_reaches(&engine, &address, &one);
     a_press_is_a_dialog_or_a_tab(&engine, &address);
+    no_tab_after_the_dialog_of_a_click(&engine, &address);
     a_menu_is_for_the_frames_that_the_press_reaches(&engine, &address);
     a_new_document_ends_the_file_request(&engine, &address, &one);
     save_waits_when_asked(&engine, &address);
