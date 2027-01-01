@@ -2687,6 +2687,16 @@ impl ScriptThread {
             return;
         };
 
+        window.hear_of_glide(
+            scroll_states.scrolled_node,
+            scroll_states.glide,
+            scroll_states.unfinished,
+        );
+        // Nothing scrolled.
+        if scroll_states.answer_only {
+            return;
+        }
+
         if !window.hears_scroll_report(scroll_states.scrolled_node, scroll_states.stopped) {
             return;
         }
