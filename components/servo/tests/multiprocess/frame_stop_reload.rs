@@ -584,9 +584,19 @@ fn test_a_reload_that_waits_takes_the_flags_of_the_iframe(multiprocess: bool) {
 /// page gets its `load` event after the new page of the frame has its own.
 fn test_the_page_waits_for_the_load_its_frame_asked_for(multiprocess: bool) {
     let servo_test = browser(multiprocess);
-    let (_server, page, _asked) = server("", "location.href = '/slow-page'", 100, true);
+    // The image holds back the `load` of the page until the second page is asked for, so that a
+    // busy machine cannot end it before the frame has asked at all (issue #1795).
+    let held = Held::new(&["/image"]);
+    let then = "location.href = '/slow-page'";
+    let (_server, page, asked) = server_that_holds("", then, 100, true, held.clone());
     let (webview, _navigations) = open(&servo_test, page);
 
+    let late = spin_for_at_most(&servo_test, page_limit(Duration::from_secs(10)), || {
+        times(&asked, "/slow-page") == 0
+    });
+    assert!(!late, "{:?}", asked.lock().unwrap());
+    first_page_seen();
+    held.let_go("/image");
     assert!(comes_true(
         &servo_test,
         &webview,
