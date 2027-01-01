@@ -52,7 +52,7 @@ fn test_a_shared_worker_manager_that_does_not_read_stops_nothing_else() {
                event => document.title = event.data;"#,
         "connected",
         // Each is a connection for the manager, with descriptors in it.
-        r#"for (let i = 0; i < 150; i++) { new SharedWorker("worker.js"); }"#,
+        r#"for (let i = 0; i < 1000; i++) { new SharedWorker("worker.js"); }"#,
     );
 }
 
@@ -62,7 +62,7 @@ fn test_a_service_worker_manager_that_does_not_read_stops_nothing_else() {
                () => document.title = "answered");"#,
         "answered",
         // Each is a question for the manager, with a sender for its answer.
-        r#"for (let i = 0; i < 600; i++) { navigator.serviceWorker.getRegistration(); }"#,
+        r#"for (let i = 0; i < 2000; i++) { navigator.serviceWorker.getRegistration(); }"#,
     );
 }
 
