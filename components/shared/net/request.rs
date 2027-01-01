@@ -12,7 +12,7 @@ use http::header::{AUTHORIZATION, HeaderName};
 use http::{HeaderMap, Method};
 use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
 use ipc_channel::router::ROUTER;
-use log::error;
+use log::{error, warn};
 use malloc_size_of_derive::MallocSizeOf;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
@@ -611,7 +611,7 @@ impl RequestBody {
                 true
             },
             Err(error) => {
-                log::warn!("No channel for a request body: {error}");
+                warn!("No channel for a request body: {error}");
                 self.opener = Some(opener);
                 false
             },
@@ -1710,6 +1710,55 @@ pub fn next_body_chunk(data: &GenericSharedMemory, sent: &mut usize) -> GenericS
     }
 }
 
+/// Send a piece of a request's body to the network. A piece for which no shared memory can be
+/// made is not sent: the network is told that the body has failed, and the request ends in a
+/// network error.
+///
+/// `false` if the piece was not sent.
+pub fn send_body_chunk(sender: &IpcSender<BodyChunkResponse>, chunk: GenericSharedMemory) -> bool {
+    let Err(error) = sender.send(BodyChunkResponse::Chunk(chunk)) else {
+        return true;
+    };
+    warn!("A piece of a request body is not sent: {error}");
+    // Holds no shared memory. It fails too if the network no longer listens.
+    let _ = sender.send(BodyChunkResponse::Error);
+    false
+}
+
+/// From this length on, a body that was sent stays as the shared memory it was sent in: see
+/// [`BodyBytes::share`].
+pub const SHARED_BODY_FROM: usize = 1024 * 1024;
+
+/// The bytes of a request body that is in memory, kept so that it can be sent.
+pub enum BodyBytes {
+    Plain(Arc<Vec<u8>>),
+    Shared(GenericSharedMemory),
+}
+
+impl BodyBytes {
+    pub fn new(bytes: Vec<u8>) -> Self {
+        BodyBytes::Plain(Arc::new(bytes))
+    }
+
+    /// The bytes, to send them. In one process they are the same bytes, not a copy. In several
+    /// processes the shared memory is a copy, so a body of [`SHARED_BODY_FROM`] bytes or more
+    /// is from then on kept there and nowhere else, and a later send shares it. A smaller one
+    /// is not: shared memory holds a descriptor, as long as somebody may send the body again
+    /// (issue #2590).
+    pub fn share(&mut self) -> GenericSharedMemory {
+        match self {
+            BodyBytes::Shared(memory) => memory.clone(),
+            BodyBytes::Plain(bytes) => {
+                let memory = GenericSharedMemory::from_arc_vec(bytes.clone());
+                if bytes.len() >= SHARED_BODY_FROM {
+                    *self = BodyBytes::Shared(memory.clone());
+                }
+                memory
+            },
+        }
+    }
+}
+
 /// A body of `content`, from [`RequestBody::on_demand`].
 pub fn request_body_on_demand_with_content(content: String) -> RequestBody {
     let content = content.into_bytes();
@@ -1733,7 +1782,7 @@ pub fn request_body_on_demand_with_content(content: String) -> RequestBody {
                     };
                     if sent < content_bytes.len() {
                         let chunk = next_body_chunk(&content_bytes, &mut sent);
-                        let _ = sender.send(BodyChunkResponse::Chunk(chunk));
+                        send_body_chunk(sender, chunk);
                     } else {
                         let _ = sender.send(BodyChunkResponse::Done);
                         reader = None;
@@ -1760,9 +1809,18 @@ mod kept_body_tests {
     use ipc_channel::ipc;
 
     use super::{
-        BodyChunkRequest, BodyChunkResponse, BodySource, KEPT_BODY_LIMIT, RequestBody,
-        create_request_body_with_content,
+        BodyBytes, BodyChunkRequest, BodyChunkResponse, BodySource, KEPT_BODY_LIMIT, RequestBody,
+        SHARED_BODY_FROM, create_request_body_with_content,
     };
+
+    #[test]
+    fn in_one_process_the_bytes_of_a_body_are_not_copied_to_send_them() {
+        let bytes = vec![7; SHARED_BODY_FROM];
+        let first = bytes.as_ptr();
+        let mut body = BodyBytes::new(bytes);
+        assert_eq!(body.share().as_ptr(), first);
+        assert_eq!(body.share().as_ptr(), first);
+    }
 
     #[test]
     fn a_large_body_of_content_comes_one_small_chunk_for_each_request() {

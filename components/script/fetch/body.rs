@@ -21,7 +21,8 @@ use js::rust::wrappers2::{JS_ClearPendingException, JS_GetPendingException, JS_P
 use js::typedarray::{ArrayBufferU8, Uint8};
 use mime::{self, Mime};
 use net_traits::request::{
-    BodyChunkRequest, BodyChunkResponse, BodySource as NetBodySource, RequestBody, next_body_chunk,
+    BodyBytes, BodyChunkRequest, BodyChunkResponse, BodySource as NetBodySource, RequestBody,
+    next_body_chunk, send_body_chunk,
 };
 use script_bindings::reflector::DomObject;
 use servo_base::generic_channel::GenericSharedMemory;
@@ -113,15 +114,15 @@ enum SendableBody {
 
 /// What a [`SendableBody`] is made of when its request is sent.
 enum UnsentBody {
-    InMemory(Vec<u8>),
+    InMemory(BodyBytes),
     Ready(SendableBody),
 }
 
 impl UnsentBody {
-    fn sendable(&self) -> SendableBody {
+    fn sendable(&mut self) -> SendableBody {
         match self {
             UnsentBody::InMemory(bytes) => SendableBody::InMemory {
-                data: GenericSharedMemory::from_bytes(bytes),
+                data: bytes.share(),
                 sent: 0,
                 done: false,
             },
@@ -197,11 +198,11 @@ impl TransmitBodyConnectHandler {
                 let chunk = next_body_chunk(data, sent);
                 // The memoized bytes are sent so we mark it as done again
                 *done = *sent == data.len();
-                let _ = self
+                let bytes_sender = self
                     .bytes_sender
                     .as_ref()
-                    .expect("No bytes sender to transmit source.")
-                    .send(BodyChunkResponse::Chunk(chunk));
+                    .expect("No bytes sender to transmit source.");
+                send_body_chunk(bytes_sender, chunk);
             },
             // There is nothing to send again. `net` waits for an answer, so say so.
             SendableBody::Stream { .. } | SendableBody::Unreadable => self.fail(),
@@ -272,7 +273,7 @@ impl TransmitBodyConnectHandler {
                 // Mark this body as `done` so that we can stop reading in the next tick,
                 // matching the behavior of the promise-based flow
                 *done = *sent == data.len();
-                let _ = bytes_sender.send(BodyChunkResponse::Chunk(chunk));
+                send_body_chunk(&bytes_sender, chunk);
             },
             SendableBody::Stream {
                 stream,
@@ -393,11 +394,9 @@ impl Callback for TransmitBodyPromiseHandler {
         // Step 5.1 and 5.2, transmit chunk.
         // Send the chunk to the body transmitter in net::http_loader::obtain_response.
         // TODO: queue a fetch task on request to process request body for request.
-        let _ = self
-            .bytes_sender
-            .send(BodyChunkResponse::Chunk(GenericSharedMemory::from_vec(
-                chunk,
-            )));
+        if !send_body_chunk(&self.bytes_sender, GenericSharedMemory::from_vec(chunk)) {
+            self.stream.stop_reading(cx);
+        }
     }
 }
 
@@ -494,8 +493,8 @@ impl ExtractedBody {
 
         // The bytes become shared memory only when the request is sent: a region holds a
         // descriptor too.
-        let body = match in_memory {
-            Some(bytes) => UnsentBody::InMemory(bytes),
+        let mut body = match in_memory {
+            Some(bytes) => UnsentBody::InMemory(BodyBytes::new(bytes)),
             None if unreadable => UnsentBody::Ready(SendableBody::Unreadable),
             None => {
                 let global = stream.global();
