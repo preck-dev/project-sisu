@@ -1030,6 +1030,21 @@ jobs:
             'dump'
           )
 
+          # A site that may open tabs by itself, kept from before (issue #2511): it is listed
+          # under Privacy and protection, and its "Remove" takes it away.
+          $popupsProfile = Join-Path $env:RUNNER_TEMP 'uia-popups-profile'
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $popupsProfile
+          New-Item -ItemType Directory -Force $popupsProfile | Out-Null
+          [IO.File]::WriteAllText((Join-Path $popupsProfile 'settings.json'),
+            '{"form": 1, "mode": "user-friendly", "lists": {"windows.popup_sites": ["example.org"]}}')
+          Read-Window 'popup-sites' @('--profile', $popupsProfile, 'about:settings') @(
+            'select', 'Privacy and protection',
+            'expect', 'Button', 'Remove example.org',
+            'invoke', 'Remove example.org', 'sleep', '1500',
+            'expect', 'Text', 'No site may open tabs without a click.',
+            'dump'
+          )
+
           # The page of bookmarks (docs/design/ux/bookmarks.md, issue #345): a window page that the
           # program draws itself, opened by its address with a profile folder of its own, so that
           # nothing is kept yet. Its tree is compared with the file, the search field has the
@@ -1197,6 +1212,56 @@ jobs:
               'dump',
               'select', 'Cherry', 'sleep', '1500',
               'expect-heading', 'Chosen: Cherry',
+              'dump'
+            )
+          } finally {
+            Stop-PageServer $server 8736
+          }
+
+          # The box of a page's `prompt` (docs/design/ux/page-messages.md, issue #2491): a
+          # dialog named by the site, with the field and the two buttons. A name typed and
+          # accepted through UI Automation reaches the page, which says so.
+          $server = Start-PageServer 8736
+          try {
+            Wait-PageServer 'http://127.0.0.1:8736/messages.html'
+            Read-Window 'message' 'http://127.0.0.1:8736/messages.html#prompt' @(
+              'sleep', '3000',
+              'expect', 'Window', '127.0.0.1:8736 says',
+              'expect-bounds', 'Window', '127.0.0.1:8736 says',
+              'expect', 'Edit', 'Your answer',
+              'expect', 'Button', 'Cancel',
+              'expect', 'Button', 'OK',
+              'dump',
+              'set-value', 'Your answer', 'Grace', 'sleep', '500',
+              'invoke', 'OK', 'sleep', '1500',
+              'expect-heading', 'prompt: Grace',
+              'dump'
+            )
+            # Asked while the page is read, before the engine has announced it: the box is
+            # there all the same.
+            Read-Window 'message-inline' 'http://127.0.0.1:8736/messages.html#inline' @(
+              'sleep', '3000',
+              'expect', 'Text', 'Asked while the page was read',
+              'invoke', 'OK', 'sleep', '1500',
+              'expect-heading', 'inline: answered',
+              'dump'
+            )
+            # Under the box the page is read and no more (issue #2557): a press on a link of the
+            # page and a request for the keyboard are made through UI Automation and reach
+            # nothing. The keyboard stays in the box, and once it is answered the link has not
+            # written its mark. Then the control: the same press, with no box, writes it. The
+            # page asks late, so that its tree is read first.
+            Read-Window 'message-under' 'http://127.0.0.1:8736/message-under.html' @(
+              'expect', 'Hyperlink', 'Mark the page',
+              'expect', 'Edit', 'Your answer',
+              'invoke', 'Mark the page', 'sleep', '500',
+              'focus', 'Mark the page', 'sleep', '500',
+              'expect-focused', 'Edit', 'Your answer',
+              'invoke', 'OK', 'sleep', '1500',
+              'expect-heading', 'prompt: Ada',
+              'forbid', 'The link was pressed',
+              'invoke', 'Mark the page', 'sleep', '1500',
+              'expect-heading', 'The link was pressed',
               'dump'
             )
           } finally {

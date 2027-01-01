@@ -94,8 +94,9 @@ use servo_bluetooth_traits::BluetoothRequest;
 use servo_canvas_traits::webgl::WebGLChan;
 use servo_config::pref;
 use servo_constellation_traits::{
-    LoadData, LoadOrigin, ScreenshotReadinessResponse, ScriptToConstellationMessage,
-    ScriptToConstellationSender, StructuredSerializedData, WindowSizeType,
+    LoadData, LoadOrigin, RemoteFocusOperation, ScreenshotReadinessResponse,
+    ScriptToConstellationMessage, ScriptToConstellationSender, StructuredSerializedData,
+    WindowSizeType,
 };
 use servo_geometry::DeviceIndependentIntRect;
 use servo_url::{ImmutableOrigin, MutableOrigin, OriginSnapshot, ServoUrl};
@@ -375,6 +376,10 @@ pub(crate) struct Window {
     #[no_trace]
     #[ignore_malloc_size_of = "plain numbers"]
     visible_part: ToldVisiblePart,
+
+    /// Whether the frame that leads to this window is hidden, as a parent page that runs in
+    /// another script thread said.
+    hidden_by_embedder: Cell<bool>,
 
     /// The viewport at the time of the last "run the resize steps".
     ///
@@ -1134,10 +1139,14 @@ impl Window {
 
         // Step 2: If window's relevant settings object's origin and window's relevant settings
         // object's top-level origin are not same origin-domain, then return true.
-        //
-        // TODO: This check doesn't work currently because it seems that comparing two
-        // opaque domains doesn't work between GlobalScope::top_level_creation_url and
-        // Document::origin().
+        // The documents' origins are compared, without `document.domain`: a frame of another
+        // origin shows nothing over the tab.
+        let document = self.Document();
+        if !self.is_top_level() &&
+            document.top_level_origin().as_ref() != Some(document.origin().immutable())
+        {
+            return true;
+        }
 
         // Step 3: If window's relevant agent's event loop's termination nesting level is nonzero,
         // then optionally return true.
@@ -1151,6 +1160,23 @@ impl Window {
 
         // Step 5: Return false.
         false
+    }
+
+    /// The page that a dialog of this window belongs to: the one at the top of the tree that its
+    /// document is in, and `None` if it shows none. It is found by the document's own ancestors,
+    /// not by what the tab shows now, so that a frame of a page that was left names that page.
+    /// A frame with an ancestor in another script thread cannot name it and shows none.
+    fn page_of_a_simple_dialog(&self) -> Option<PipelineId> {
+        if self.cannot_show_simple_dialogs() {
+            return None;
+        }
+        let mut page = self.pipeline_id();
+        let mut parent = self.parent_info;
+        while let Some(pipeline) = parent {
+            parent = ScriptThread::find_window(pipeline)?.parent_info;
+            page = pipeline;
+        }
+        Some(page)
     }
 
     /// <https://html.spec.whatwg.org/multipage/#notify-the-close-watcher-manager-about-user-activation>
@@ -1437,9 +1463,9 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
     /// <https://html.spec.whatwg.org/multipage/#dom-alert>
     fn Alert(&self, mut message: DOMString) {
         // Step 1: If we cannot show simple dialogs for this, then return.
-        if self.cannot_show_simple_dialogs() {
+        let Some(page) = self.page_of_a_simple_dialog() else {
             return;
-        }
+        };
 
         // Step 2 is handled in the other variant of this method.
         //
@@ -1473,6 +1499,13 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Alert {
             id: self.Document().embedder_controls().next_control_id(),
+            origin: self
+                .Document()
+                .origin()
+                .immutable()
+                .ascii_serialization()
+                .into_owned(),
+            page,
             message: String::from(message),
             response_sender: sender,
         };
@@ -1496,9 +1529,9 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
     /// <https://html.spec.whatwg.org/multipage/#dom-confirm>
     fn Confirm(&self, mut message: DOMString) -> bool {
         // Step 1: If we cannot show simple dialogs for this, then return false.
-        if self.cannot_show_simple_dialogs() {
+        let Some(page) = self.page_of_a_simple_dialog() else {
             return false;
-        }
+        };
 
         // Step 2: Set message to the result of normalizing newlines given message.
         message.normalize_newlines();
@@ -1512,6 +1545,13 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Confirm {
             id: self.Document().embedder_controls().next_control_id(),
+            origin: self
+                .Document()
+                .origin()
+                .immutable()
+                .ascii_serialization()
+                .into_owned(),
+            page,
             message: String::from(message),
             response_sender: sender,
         };
@@ -1545,9 +1585,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
     /// <https://html.spec.whatwg.org/multipage/#dom-prompt>
     fn Prompt(&self, mut message: DOMString, default: DOMString) -> Option<DOMString> {
         // Step 1: If we cannot show simple dialogs for this, then return null.
-        if self.cannot_show_simple_dialogs() {
-            return None;
-        }
+        let page = self.page_of_a_simple_dialog()?;
 
         // Step 2: Set message to the result of normalizing newlines given message.
         message.normalize_newlines();
@@ -1563,6 +1601,13 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Prompt {
             id: self.Document().embedder_controls().next_control_id(),
+            origin: self
+                .Document()
+                .origin()
+                .immutable()
+                .ascii_serialization()
+                .into_owned(),
+            page,
             message: String::from(message),
             default: String::from(default),
             response_sender: sender,
@@ -1621,7 +1666,21 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         }
 
         // Step 3. If the allow focus steps given current's active document return false, then return.
-        // TODO: Implement this.
+        // The constellation decides it, when these steps ask it for the keyboard. It must know who
+        // asks: a window of another origin in this script thread asks in its own name, as through
+        // `DissimilarOriginWindow::Focus`.
+        if let Some(incumbent) = GlobalScope::incumbent() &&
+            let Some(asker) = incumbent.downcast::<Window>() &&
+            !asker.Document().origin().same_origin(&document.origin())
+        {
+            let _ = incumbent.script_to_constellation_chan().send(
+                ScriptToConstellationMessage::FocusRemoteBrowsingContext(
+                    self.window_proxy().browsing_context_id(),
+                    RemoteFocusOperation::Viewport,
+                ),
+            );
+            return;
+        }
 
         // Step 4. Run the focusing steps with current.
         document
@@ -4154,6 +4213,15 @@ impl Window {
         self.visible_part.set(part)
     }
 
+    pub(crate) fn hidden_by_embedder(&self) -> bool {
+        self.hidden_by_embedder.get()
+    }
+
+    /// Set [`Self::hidden_by_embedder`]. Returns whether it changed.
+    pub(crate) fn set_hidden_by_embedder(&self, hidden: bool) -> bool {
+        self.hidden_by_embedder.replace(hidden) != hidden
+    }
+
     pub(crate) fn add_resize_event(&self, event: ViewportDetails, event_type: WindowSizeType) {
         if self.viewport_details() == event {
             return;
@@ -4859,6 +4927,7 @@ impl Window {
             bluetooth_extra_permission_data: BluetoothExtraPermissionData::new(),
             unhandled_resize_event: Default::default(),
             visible_part: Default::default(),
+            hidden_by_embedder: Default::default(),
             viewport_details_at_last_resize_steps: Cell::new(viewport_details),
             viewport_details: Cell::new(viewport_details),
             gliding: Default::default(),
@@ -5096,7 +5165,7 @@ impl Window {
             let mut realm = AutoRealm::new(cx, NonNull::new(obj.get()).unwrap());
             let cx = &mut *realm;
             rooted!(&in(cx) let mut message_clone = UndefinedValue());
-            if let Ok(ports) = structuredclone::read(cx, this.upcast(), data, message_clone.handle_mut()) {
+            if let Ok(ports) = structuredclone::read_or_clear(cx, this.upcast(), data, message_clone.handle_mut()) {
                 // Step 7.6, 7.7
                 MessageEvent::dispatch_jsval(
                     cx,

@@ -1496,6 +1496,9 @@ impl ScriptThread {
             // > focusing steps for doc's viewport, and set doc's relevant global object's navigation API's
             // > focus changed during ongoing navigation to false.
             document.focus_handler().perform_focus_fixup_rule(cx);
+            document
+                .embedder_controls()
+                .close_lists_of_hidden_selects(cx);
 
             // TODO: Perform pending transition operations from
             // https://drafts.csswg.org/css-view-transitions/#perform-pending-transition-operations.
@@ -2376,8 +2379,8 @@ impl ScriptThread {
             ScriptThreadMessage::HidePage(pipeline_id, left) => {
                 self.handle_hide_page(cx, pipeline_id, left)
             },
-            ScriptThreadMessage::SetVisiblePart(id, visible_part) => {
-                self.handle_set_visible_part(id, visible_part)
+            ScriptThreadMessage::SetVisiblePart(id, visible_part, frame_hidden) => {
+                self.handle_set_visible_part(id, visible_part, frame_hidden)
             },
             ScriptThreadMessage::ResizeInactive(id, new_size) => {
                 self.handle_resize_inactive_msg(id, new_size)
@@ -3540,7 +3543,7 @@ impl ScriptThread {
     ) {
         let window = self.documents.borrow().find_window(pipeline_id);
         if let Some(window) = window {
-            window.set_webview_hidden(hidden);
+            self.set_window_hidden(&window, hidden);
             window.Document().system_visibility_state_changed(cx);
         } else if let Some(load) = self
             .incomplete_loads
@@ -3549,6 +3552,25 @@ impl ScriptThread {
             .find(|load| load.pipeline_id == pipeline_id)
         {
             load.webview_hidden = hidden;
+        }
+    }
+
+    /// Tell the page's window, and its pictures, whether its `WebView` is hidden. Pictures of a
+    /// page that stays hidden are given back.
+    fn set_window_hidden(&self, window: &Window, hidden: bool) {
+        window.set_webview_hidden(hidden);
+
+        let image_cache = window.image_cache();
+        let hidden_since = image_cache.set_hidden(hidden);
+        let Ok(delay) = u64::try_from(pref!(image_hidden_release_delay_ms)) else {
+            return;
+        };
+        if hidden {
+            // It does nothing if the `WebView` was shown in the meantime.
+            self.schedule_timer(TimerEventRequest {
+                callback: Box::new(move || image_cache.release_pictures(hidden_since)),
+                duration: Duration::from_millis(delay),
+            });
         }
     }
 
@@ -3873,13 +3895,19 @@ impl ScriptThread {
     }
 
     /// The page that embeds `id`, which runs in another script thread, says what part of it
-    /// can be seen.
-    fn handle_set_visible_part(&self, id: PipelineId, visible_part: Option<Rect<f32, CSSPixel>>) {
+    /// can be seen and whether its frame is hidden.
+    fn handle_set_visible_part(
+        &self,
+        id: PipelineId,
+        visible_part: Option<Rect<f32, CSSPixel>>,
+        frame_hidden: bool,
+    ) {
         let documents = self.documents.borrow();
         let Some(window) = documents.find_window(id) else {
             return;
         };
-        if !window.set_visible_part(visible_part) {
+        // Both are set, whether or not the first one changed.
+        if !(window.set_visible_part(visible_part) | window.set_hidden_by_embedder(frame_hidden)) {
             return;
         }
         // The frames below this one are seen through it, whether they run here or elsewhere.
@@ -4110,6 +4138,8 @@ impl ScriptThread {
 
                 debug!("{pipeline_id}: Clearing JavaScript runtime");
                 window.clear_js_runtime();
+                // What the page held is free now.
+                servo_allocator::give_free_memory_back_later();
             }
         }
 
@@ -4610,7 +4640,7 @@ impl ScriptThread {
         }
 
         // A page that is loaded in a hidden `WebView` is hidden before its first script runs.
-        window.set_webview_hidden(incomplete.webview_hidden);
+        self.set_window_hidden(&window, incomplete.webview_hidden);
         document.set_initial_visibility_state();
 
         let window_proxy = window.window_proxy();
@@ -5739,6 +5769,12 @@ impl ScriptThread {
             ));
             return;
         };
+        // With content processes "ready" does not take the way that the pictures took to painting,
+        // and can overtake them. A new display list takes that way, and the screenshot waits for
+        // the epoch that it brings. Only then: a new list also changes what the screenshot shows.
+        if window.image_cache().restore_pictures_now() {
+            window.layout().set_needs_new_display_list();
+        }
         window.request_screenshot_readiness(cx);
     }
 

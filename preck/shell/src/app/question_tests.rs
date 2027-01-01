@@ -154,7 +154,7 @@ fn paint() -> Paint {
 
 /// The room under the toolbar's line in a window of this size: what is above it is the row of
 /// tabs, the toolbar, the line and the window's edge.
-fn under_toolbar(window: Size) -> Size {
+pub(super) fn under_toolbar(window: Size) -> Size {
     let ring = look::RING_WIDTH + look::RING_GAP;
     let tabs = 2.0 * look::STRIP_PADDING + look::TAB_HEIGHT + 2.0 * ring;
     let toolbar = 2.0 * look::TOOLBAR_PADDING + look::FIELD_HEIGHT + 2.0 * look::RING_WIDTH;
@@ -165,7 +165,7 @@ fn under_toolbar(window: Size) -> Size {
 }
 
 /// The smallest window at a text size, in the window's own logical pixels.
-fn lowest(size: f32) -> Size {
+pub(super) fn lowest(size: f32) -> Size {
     let (width, height) = min_window(size);
     Size::new(width / size, height / size)
 }

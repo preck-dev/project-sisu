@@ -35,7 +35,7 @@ use servo_constellation_traits::{
     TraversalDirection,
 };
 use servo_geometry::DeviceIndependentPixel;
-use servo_url::ServoUrl;
+use servo_url::{ImmutableOrigin, ServoUrl};
 use style_traits::CSSPixel;
 use url::Url;
 use webrender_api::units::{DeviceIntRect, DevicePixel, DevicePoint, DeviceSize, DeviceVector2D};
@@ -282,10 +282,14 @@ impl WebView {
 
     pub(crate) fn request_create_new(
         &self,
+        activation: Option<InputEventId>,
+        asker: Option<ImmutableOrigin>,
         response_sender: GenericSender<Option<NewWebViewDetails>>,
     ) {
         let request = CreateNewWebViewRequest {
             servo: self.servo(),
+            activation,
+            asker,
             responder: AutomaticResponder::new(response_sender, None),
         };
         self.delegate().request_create_new(self.clone(), request);

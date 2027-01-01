@@ -82,7 +82,7 @@ The C zlib (`libz-sys`) is still in `Cargo.lock`, for one user: `mozangle`, when
 
 ## 2. Linux (x86-64, glibc)
 
-Linux builds are made by the `Linux build and test` workflow and by the team's build container. **None is published**, and `./mach build` copies no library beside the program on Linux: the system supplies the shared libraries. So a Linux build today carries no licence duty for them. A Linux package or archive that is published later needs this section read again, and a decision on each library of 2.1. It is made without GStreamer too (`./mach build --media-stack dummy`, [section 4](#4-gstreamer-the-decision)): the table below is for such a build, and the last two rows are what a build with GStreamer, the default of `./mach build` for `servoshell`, loads as well.
+**A release publishes one Linux build** (issue #2498): the `.tar.gz` of the browser window. It holds **no shared library**: every library of 2.1 that `preck-shell` uses, and Mesa, is taken from the system, so none is distributed by us. The archive lists them in `licences/SYSTEM-LIBRARIES.txt` with the licence file of each as Ubuntu 22.04 ships it (`etc/ci/linux-release/build.sh`, which also fails if the program names a library that its list does not). The same script fails if a package of the Linux build is not on `LICENCES.html`. A package that brings a library with it needs this section read again. `./mach build` copies no library beside the program on Linux either. It is made without GStreamer too (`./mach build --media-stack dummy`, [section 4](#4-gstreamer-the-decision)): the table below is for such a build, and the last two rows are what a build with GStreamer, the default of `./mach build` for `servoshell`, loads as well.
 
 ### 2.1 Libraries that the programs load from the system
 
@@ -98,6 +98,8 @@ From `readelf -d` of a debug build of `servoshell` (`./mach build --media-stack 
 | GLib: `libglib-2.0.so.0`, `libgobject-2.0.so.0`, `libgio-2.0.so.0` | LGPL 2.1 or later | The system | The same builds |
 
 The X11, Wayland, xkbcommon, EGL and OpenGL libraries are opened at run time (`x11-dl`, `wayland-sys`, `xkbcommon-dl`, `libloading`), and come from the system or the graphics driver.
+
+`preck-shell` also opens `libdbus-1.so.3` (AFL 2.1 or GPL 2 or later), through `rfd`, for the desktop's file window (the file portal). It is optional: without it the program starts, and the file window is `zenity`'s where that is installed. Opening a download runs `xdg-open`. Neither `zenity` nor `xdg-open` is in the archive.
 
 ### 2.2 Code compiled into the programs
 

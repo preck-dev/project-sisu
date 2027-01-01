@@ -61,6 +61,18 @@ pub enum Outcome {
     Cancel,
 }
 
+/// The marked options as a list of `options` entries holds them: each once, and none past the
+/// last. The page's process names them, so they are not taken as they stand.
+fn held(marked: &[usize], options: usize) -> BTreeSet<usize> {
+    marked.iter().copied().filter(|at| *at < options).collect()
+}
+
+/// Whether choosing `chosen` changes what a list of `options` entries showed as marked, when the
+/// page's process had named `marked`.
+pub fn changes(marked: &[usize], chosen: &[usize], options: usize) -> bool {
+    held(marked, options) != held(chosen, options)
+}
+
 /// The open list.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct List {
@@ -100,7 +112,7 @@ impl List {
                 index += 1;
             }
         }
-        let chosen: BTreeSet<usize> = selected.iter().copied().filter(|at| *at < index).collect();
+        let chosen = held(selected, index);
         let mut list = List {
             rows,
             multiple,
@@ -288,7 +300,8 @@ pub struct Measures {
     /// joins the toolbar.
     pub margin: f32,
     pub narrowest: f32,
-    pub widest: f32,
+    /// The width at which the longest entry is whole.
+    pub wanted: f32,
     /// The least height that is worth opening a list at one side of its control.
     pub least_height: f32,
 }
@@ -301,11 +314,11 @@ pub fn place(anchor: Place, height: f32, measures: Measures) -> Place {
         area_height,
         margin,
         narrowest,
-        widest,
+        wanted,
         least_height,
     } = measures;
     let room_across = (area_width - 2.0 * margin).max(0.0);
-    let width = anchor.width.max(narrowest).min(widest).min(room_across);
+    let width = anchor.width.max(narrowest).max(wanted).min(room_across);
     let x = anchor.x.min(area_width - margin - width).max(margin);
     let bottom = area_height - margin;
     let below = (bottom - (anchor.y + anchor.height).max(margin)).max(0.0);

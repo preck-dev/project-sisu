@@ -1183,6 +1183,16 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test merged_layers
 
+      # The page test of when a site's message boxes are counted anew (issue #2557,
+      # docs/checks.md): a load by the person that brings no new document leaves a stopped site
+      # stopped. It needs no display.
+      - name: Message boxes after a load with no new document (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test message_page
+
       # The page test of a minimised window (issue #990, docs/checks.md): the page is told that it
       # is hidden and keeps its size, no tab is shown meanwhile, and it is shown again. It needs
       # no display.
@@ -1192,6 +1202,15 @@ jobs:
           RUSTFLAGS: -D warnings
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test minimised_page
+
+      # The page test of the tabs that a page asks for (issue #2490, docs/checks.md): pages are
+      # clicked, ask for tabs and close them. It needs no display.
+      - name: The tabs that a page asks for (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test new_tabs_page
 
       # The page test of `--sandbox` on a system with neither a user namespace nor Landlock
       # (issue #1171, docs/checks.md): the test takes both away from itself with a system call

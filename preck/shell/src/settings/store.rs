@@ -145,7 +145,7 @@ impl Store {
     pub fn take_tabs_after_restart(&self) -> Option<Vec<SavedTabs>> {
         let text = std::fs::read_to_string(self.directory.join(AFTER_RESTART_FILE)).ok()?;
         if let Err(error) = self.clear_tabs_after_restart() {
-            eprintln!("preck-shell: the file of the tabs could not be removed: {error}");
+            note!("preck-shell: the file of the tabs could not be removed: {error}");
             return None;
         }
         Some(read_windows(&text))
@@ -196,6 +196,7 @@ fn text_of(profile: &Profile) -> String {
         "lists": {
             "site_data.keep_for_sites": profile.lists.keep,
             "cookies.third_party_sites": profile.lists.excepted,
+            "windows.popup_sites": profile.lists.popups,
             "the answers": answers,
             "taken back": taken_back,
             "network.proxy_bypass": profile.lists.bypass,
@@ -332,6 +333,10 @@ fn parse(text: &str, context: &Context) -> Result<Profile, String> {
             excepted: strings_of(
                 lists.get("cookies.third_party_sites"),
                 "the sites where embedded sites are allowed",
+            )?,
+            popups: strings_of(
+                lists.get("windows.popup_sites"),
+                "the sites that may open tabs",
             )?,
             answers,
             taken_back,

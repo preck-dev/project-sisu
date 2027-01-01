@@ -78,7 +78,7 @@ fn test_decoded_image_premultiplication() {
     let codec = DefaultImageCodec::default();
     let rgb = load_from_memory(&codec, &rgb, CorsStatus::Safe).expect("encoded PNG decodes");
     assert!(rgb.is_opaque, "an image without alpha is opaque");
-    assert_eq!(*rgb.bytes, [10, 20, 30, 255, 40, 50, 60, 255]);
+    assert_eq!(*rgb.pixels.load(), [10, 20, 30, 255, 40, 50, 60, 255]);
 
     let [r, g, b, a] = [200, 100, 50, 128];
     let rgba = encode_png(&[r, g, b, a, 1, 2, 3, 255], 2, ExtendedColorType::Rgba8);
@@ -88,7 +88,7 @@ fn test_decoded_image_premultiplication() {
         "an image with a translucent pixel is not opaque"
     );
     assert_eq!(
-        *rgba.bytes,
+        *rgba.pixels.load(),
         [
             multiply_u8_color(r, a),
             multiply_u8_color(g, a),

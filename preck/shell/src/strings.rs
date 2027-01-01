@@ -102,6 +102,15 @@ pub const TAB_MENU_CLOSE: &str = "Close tab";
 /// The name of the drop-down list of a page's `<select>`, for a screen reader: the engine does
 /// not say what the page calls it.
 pub const SELECT_LIST: &str = "Choices";
+
+/// The box of a page's `alert`, `confirm` or `prompt`: its heading, which names the site by the
+/// origin of the document that asks, and its controls.
+pub const MESSAGE_FROM_SITE: &str = "{site} says";
+pub const MESSAGE_FROM_PAGE: &str = "This page says";
+pub const MESSAGE_STOP: &str = "Stop this site from showing more messages";
+pub const MESSAGE_FIELD: &str = "Your answer";
+pub const MESSAGE_OK: &str = "OK";
+pub const MESSAGE_CANCEL: &str = "Cancel";
 pub const TAB_MENU_MOVE_TO_NEW: &str = "Move to a new window";
 
 /// "Move to window: ...", with the name of that window's shown tab.
@@ -167,6 +176,10 @@ pub const DRAWING_STOPPED_TABS_KEPT: &str = "Pages can no longer be drawn. Close
 /// the processor has taken over (issue #1416).
 pub const PAGES_BY_PROCESSOR: &str =
     "The graphics card stopped working. Pages are now drawn by the processor, which may be slower.";
+/// Stands there at a start after the program ended while the card drew the pages (issue #2541).
+pub const PAGES_AFTER_EARLY_END: &str = "The browser ended unexpectedly last time. This time pages are drawn by the processor, which may be slower.";
+/// Stands there once, after it ended so for the second time with the same driver.
+pub const PAGES_AFTER_EARLY_ENDS: &str = "The browser has ended unexpectedly more than once while the graphics card drew pages, so the processor draws them now. To try the card again, turn “Draw pages with the graphics card” off and on in Settings.";
 /// What the window says once the engine draws no more.
 pub fn drawing_stopped(tabs_come_back: bool) -> &'static str {
     if tabs_come_back {
@@ -369,6 +382,14 @@ pub const EMBEDDED_ALLOWED: &str =
 pub const EMBEDDED_ALLOW: &str = "Allow on this site";
 pub const EMBEDDED_REFUSE: &str = "Refuse again";
 pub const EMBEDDED_PRIVATE: &str = "A private window always refuses this.";
+// The tabs that a page asks for (`docs/design/ux/new-tabs.md`).
+pub const SECTION_NEW_TABS: &str = "New tabs";
+pub const NEW_TAB_BLOCKED_LABEL: &str = "New tab blocked";
+pub const NEW_TAB_BLOCKED: &str = "A new tab was blocked. A page may open one for each click.";
+pub const NEW_TAB_ALLOWED: &str = "This site may open tabs by itself, behind the page.";
+pub const NEW_TAB_ALLOW: &str = "Allow new tabs on this site";
+pub const NEW_TAB_REFUSE: &str = "Block new tabs on this site";
+pub const NEW_TAB_PRIVATE: &str = "A private window opens a tab only for a click.";
 pub const SECTION_MAY_DO: &str = "What this site may do";
 pub const SECTION_NOT_WORKING: &str = "Site not working?";
 

@@ -37,7 +37,8 @@ not passive count.
 - **Any other element:** two bits on each hit-test item, beside `touch_action`. They say that the
   element or one of its ancestors in the flat tree has such a listener. The boxes do not follow
   those ancestors (think of a positioned box), so layout takes them from the DOM: when it builds a
-  list and some element has a listener, it walks the flat tree once. A box without a node of its
+  list and some element has a listener, it walks the flat tree once and keeps what it found until
+  a listener changes or layout runs again. A box without a node of its
   own stands for the element that contains it. A listener on a shadow root counts for its host.
 - A control that is dragged with a finger without a listener of the page (a slider) is marked for
   touch, so that the page stays under it.
@@ -91,3 +92,59 @@ scrolls.
 `Paint` cuts a long list during a burst of scrolling to the part around the view (four viewports
 on each side). While script is busy no new list comes, so a person who scrolls further than that
 sees the background until one does. Before this change the page stood still instead.
+
+## What was measured (31 December 2026)
+
+### By replay: notch to the page moved in `Paint`
+
+Positions 100 and 53 of the target sites, recorded once and replayed
+([how](../measurements/boa-speed/replay/README.md)), on Linux without a window, a notch every
+0.3 s, five visits each. `dev` at `a949024a15`, built with a recorded profile. Other work ran on
+the machine (load 10 to 13). Medians of the visits; notches from the first picture to second 12.
+
+| | 100, as it was | 100 now | 53, as it was | 53 now |
+| --- | ---: | ---: | ---: | ---: |
+| Longest wait of a notch | 4.7 s | under 1 ms | 0.50 s | under 1 ms |
+| Mean wait | 1.6 s | under 1 ms | 0.09 s | under 1 ms |
+
+"As it was" is from [first-usable.md](boa-swap/first-usable.md) (`dev` before pull request 2470,
+another machine), so it is no controlled pair. Each notch in the ten visits was scrolled without
+asking script, also at 53, where some elements have a listener. A replay ends at `Paint`: it says
+nothing about the screen.
+
+### On Windows: notch to the changed picture on the screen
+
+CI's programs in a Windows 11 virtual machine with a GTX 1070 and a **virtual screen** of 60 Hz. A
+test page, the time from the notch to the first composed picture that shows the move (desktop
+duplication), 20 notches in each cell, medians in ms. "Before" is `dev` at `ab693a89cb` (with
+pull request 2470, without 2499), "now" is `a949024a15`. "Busy": a script runs for one second, and
+the notch comes while it runs.
+
+| Listener that could prevent the wheel | before, idle | before, busy | now, idle | now, busy |
+| --- | ---: | ---: | ---: | ---: |
+| None | 48 | 46 | 46 | 46 |
+| On an element away from the pointer | 46 | 572 | 45 | **47** |
+| On the window | 47 | 571 | 46 | 458 |
+| On the content under the pointer | 48 | 569 | 47 | 447 |
+
+- **Where nothing under the pointer can prevent the scroll, a busy script adds nothing.**
+- **Where something can, the page moves when the limit of 400 ms is over,** as designed.
+- **The issue's figure, under two pictures (33 ms), is not met on this machine, also with script
+  idle:** 45 to 48 ms is what the window takes from a notch to the screen with nothing else to do.
+  Where the time goes was not measured.
+
+### The walk over the flat tree
+
+Processor time of one walk, one element listening, on pages of blocks of five elements (a `div`
+with a paragraph, two spans and a link; same build and machine as the replay, three visits):
+
+| Elements | Listener on a small element | Listener around everything |
+| ---: | ---: | ---: |
+| 1,000 | 0.5 ms | 0.2 ms |
+| 10,000 | 4 ms | 6 ms |
+| 100,000 | 38 ms | 87 ms |
+
+On the two sites it was 0.3 ms or less by the median. It was paid for each display list, so the
+result is now kept until a listener changes or layout runs again: over 30 changes of a colour the
+tree is walked once, not for each of the 32 lists. **A page that runs layout for each picture and
+has such a listener still pays it each time.**

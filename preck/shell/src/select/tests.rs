@@ -163,6 +163,24 @@ fn a_list_of_several_marks_entries_and_keeps_them() {
 }
 
 #[test]
+fn a_list_left_untouched_changes_nothing_whatever_numbers_the_page_named() {
+    // `fruit` has four options.
+    for named in [&[99][..], &[0, 0], &[3, 0, 3, 4]] {
+        let mut list = fruit(named, true);
+        let Outcome::Choose(chosen) = list.leave() else {
+            panic!("a list of several keeps what is marked");
+        };
+        assert!(!changes(named, &chosen, 4), "{named:?}");
+
+        list.press(2);
+        let Outcome::Choose(chosen) = list.leave() else {
+            panic!("a list of several keeps what is marked");
+        };
+        assert!(changes(named, &chosen, 4), "{named:?}");
+    }
+}
+
+#[test]
 fn a_press_on_a_list_of_one_takes_the_entry_unless_it_cannot_be_chosen() {
     let mut list = fruit(&[], false);
     assert_eq!(list.press(1), Outcome::Stay);
@@ -192,7 +210,7 @@ const MEASURES: Measures = Measures {
     area_height: 600.0,
     margin: 6.0,
     narrowest: 200.0,
-    widest: 480.0,
+    wanted: 0.0,
     least_height: 100.0,
 };
 
@@ -228,7 +246,7 @@ fn the_list_never_leaves_the_page_area() {
                     let at = place(anchor(x, y, width), height, MEASURES);
                     assert!(at.x >= 6.0 && at.x + at.width <= 794.0, "{at:?}");
                     assert!(at.y >= 6.0 && at.y + at.height <= 594.0, "{at:?}");
-                    assert!((200.0..=480.0).contains(&at.width), "{at:?}");
+                    assert!((200.0..=788.0).contains(&at.width), "{at:?}");
                 }
             }
         }

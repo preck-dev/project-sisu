@@ -786,6 +786,9 @@ pub struct IFrameVisiblePart {
     /// The visible part, in the coordinates of the frame's own viewport. `None` if no part of
     /// the frame is visible.
     pub visible_part: Option<Rect<f32, CSSPixel>>,
+    /// Whether the `<iframe>`, or a frame above it, is not rendered or `visibility: hidden`.
+    /// A frame that is only scrolled out of view is not hidden.
+    pub frame_hidden: bool,
 }
 
 /// An enum that describe a type of keyboard scroll.

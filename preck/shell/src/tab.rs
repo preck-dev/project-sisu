@@ -110,6 +110,10 @@ pub struct Tab {
     /// The address of a page that is not loaded until the person goes to the tab: one that was
     /// open when the window asked to be started again (issue #1032).
     pub unloaded: Option<String>,
+    /// The tab whose page asked for this one, while it is in the same window.
+    pub opener: Option<TabId>,
+    /// A page asked for this tab (rule NT10).
+    pub by_page: bool,
 }
 
 /// What the history was told of a tab's page: the number of loads then, its address and title.
@@ -217,13 +221,28 @@ impl Tab {
                 Some(report) => report.screen().heading.to_string(),
                 None => empty.to_string(),
             },
-            Content::Web => match self.page.title.as_deref() {
-                Some(title) if !title.is_empty() => title.to_string(),
-                // A page that has not been loaded has no title yet: its address says which.
-                _ if self.unloaded.is_some() => self.address.clone(),
-                _ => empty.to_string(),
-            },
+            Content::Web => self.web_name().unwrap_or_else(|| empty.to_string()),
         }
+    }
+
+    /// What a tab of a page of the web is called: the page's title, or, of a page that has none,
+    /// the host and the last part of its address. `None` with neither.
+    pub fn web_name(&self) -> Option<String> {
+        if let Some(title) = self.page.title.as_deref() &&
+            !title.trim().is_empty()
+        {
+            return Some(title.to_string());
+        }
+        // A page that has not been loaded yet is on the engine's blank page, or on none: the
+        // field says where it goes, unless the person has typed in it since.
+        // A blank page that was asked for has its address in the field, and no name.
+        let address = self
+            .unloaded
+            .as_deref()
+            .or_else(|| self.page.url.as_deref().filter(|url| *url != "about:blank"))
+            .or_else(|| (!self.address_edited).then_some(self.address.as_str()))
+            .filter(|address| !address.is_empty() && *address != "about:blank")?;
+        Some(address::page_name(address))
     }
 
     /// Takes what the engine now says of the tab's page. A page of the web that came to be on
@@ -435,9 +454,26 @@ impl Tabs {
     pub fn open(&mut self, mut tab: Tab) -> usize {
         tab.id = self.next_id;
         tab.group = None;
+        // A number that came with the tab is another window's.
+        tab.opener = None;
         self.next_id += 1;
         self.list.push(tab);
         self.list.len() - 1
+    }
+
+    /// Puts a tab that the page in the tab `opener` asked for right after it and in its group
+    /// (rule NT1 of `docs/design/ux/new-tabs.md`), after the last if the opener is gone, and
+    /// returns its place. It is not made active.
+    pub fn open_after(&mut self, opener: TabId, tab: Tab) -> usize {
+        let at = self.place_of(opener);
+        let group = at.and_then(|at| self.list[at].group);
+        let last = self.open(tab);
+        let to = at.map_or(last, |at| at + 1);
+        self.shift(last, to);
+        self.list[to].group = group;
+        self.list[to].opener = at.map(|_| opener);
+        self.list[to].by_page = true;
+        to
     }
 
     /// Makes the tab in this place the active one, and opens its group if it is folded (rule
@@ -923,6 +959,31 @@ mod tests {
     }
 
     #[test]
+    fn a_page_without_a_title_is_called_by_its_address() {
+        let mut tab = Tab {
+            content: Content::Web,
+            address: "https://example.org/docs/report.pdf?page=2".to_owned(),
+            ..Tab::default()
+        };
+        // While it loads, the engine has no address of it yet.
+        assert_eq!(tab.label("New tab"), "example.org/report.pdf");
+        for title in [None, Some(""), Some("  ")] {
+            tab.page.url = Some("https://example.org/supported_browsers".to_owned());
+            tab.page.title = title.map(str::to_owned);
+            assert_eq!(tab.label("New tab"), "example.org/supported_browsers");
+        }
+        // A blank page that was asked for.
+        tab.address = "about:blank".to_owned();
+        tab.page.url = Some("about:blank".to_owned());
+        assert_eq!(tab.web_name(), None);
+        // What is typed into the field is not the page's.
+        tab.page.url = None;
+        tab.address_edited = true;
+        assert_eq!(tab.label("New tab"), "New tab");
+        assert_eq!(tab.web_name(), None);
+    }
+
+    #[test]
     fn a_tab_that_is_not_loaded_keeps_and_shows_its_address() {
         // The field leaves out a user name and a password (rule D3); what is loaded, offered
         // and kept is the whole address.
@@ -940,7 +1001,7 @@ mod tests {
             ..PageState::default()
         });
         assert_eq!(tab.content, Content::Web);
-        assert_eq!(tab.label("New tab"), "https://example.org/a");
+        assert_eq!(tab.label("New tab"), "example.org/a");
         assert_eq!(
             tab.open_address().as_deref(),
             Some("https://ana:secret@example.org/a")
@@ -1022,6 +1083,21 @@ mod tests {
         assert_eq!(tabs.place_by_number(Some(4)), None);
         assert_eq!(tabs.place_by_number(Some(0)), None);
         assert_eq!(tabs.place_by_number(None), Some(2));
+    }
+
+    #[test]
+    fn a_tab_that_a_page_asked_for_stands_after_it_and_the_shown_tab_stays() {
+        let mut tabs = three();
+        assert!(tabs.select(2));
+        let shown = tabs.active().id;
+        let opener = tabs.get(0).expect("the first").id;
+        assert_eq!(tabs.open_after(opener, Tab::default()), 1);
+        assert_eq!(tabs.active().id, shown);
+        let asked = tabs.get(1).expect("the new one");
+        assert_eq!((asked.opener, asked.by_page), (Some(opener), true));
+        // An opener that is gone: after the last, and no tab is named.
+        assert_eq!(tabs.open_after(999, Tab::default()), 4);
+        assert_eq!(tabs.get(4).expect("the last").opener, None);
     }
 
     /// A page of the web as the engine reports it: loaded, the `loads`-th time.

@@ -323,6 +323,8 @@ fn every(webview: WebViewId, page: PipelineId) -> Vec<(&'static str, EmbedderMsg
             EmbedderMsg::ShowSimpleDialog(
                 webview,
                 SimpleDialogRequest::Alert {
+                    page,
+                    origin: "http://www.own.example".to_owned(),
                     id: dialog_id,
                     message: "hello".to_owned(),
                     response_sender: sender::<AlertResponse>(),
@@ -750,6 +752,8 @@ fn check_26_a_message_may_speak_only_for_a_window_the_process_holds_a_page_of() 
     let mismatched = EmbedderMsg::ShowSimpleDialog(
         world.webview,
         SimpleDialogRequest::Confirm {
+            page: world.second_page,
+            origin: "http://www.own.example".to_owned(),
             id: control(world.second_webview, world.second_page),
             message: "hello".to_owned(),
             response_sender: sender::<ConfirmResponse>(),
@@ -2099,6 +2103,80 @@ fn check_29_a_notification_names_only_an_origin_of_the_process() {
     assert!(reason.contains("has not allowed"), "{reason}");
 }
 
+/// The box names the site by the origin that the message carries (check 26).
+#[test]
+fn check_26_a_dialog_names_only_an_origin_of_the_process() {
+    let world = world();
+    let named = |origin: &str| {
+        EmbedderMsg::ShowSimpleDialog(
+            world.webview,
+            SimpleDialogRequest::Alert {
+                origin: origin.to_owned(),
+                page: world.page,
+                id: control(world.webview, world.page),
+                message: "hello".to_owned(),
+                response_sender: sender::<AlertResponse>(),
+            },
+        )
+    };
+    says(&world.record, &named("http://www.own.example")).expect("its own site");
+    says(&world.record, &named("null")).expect("an opaque origin names no site");
+    let reason = says(&world.record, &named("https://bank.example"))
+        .expect_err("another site's name over the tab");
+    assert!(reason.contains("does not hold"), "{reason}");
+}
+
+/// A dialog is a frame's if the constellation made its document one, and a frame's passes only
+/// from the process that holds the window's top page now (check 26).
+#[test]
+fn check_26_a_dialog_of_a_frame_comes_from_the_process_of_the_top_page() {
+    let world = world();
+    let asked = |webview, document, page| {
+        EmbedderMsg::ShowSimpleDialog(
+            webview,
+            SimpleDialogRequest::Alert {
+                origin: "http://www.own.example".to_owned(),
+                page,
+                id: control(webview, document),
+                message: "hello".to_owned(),
+                response_sender: sender::<AlertResponse>(),
+            },
+        )
+    };
+    says(
+        &world.record,
+        &asked(world.webview, world.frame, world.page),
+    )
+    .expect("a frame of the window's page");
+
+    let reason = says(
+        &world.record,
+        &asked(world.webview, world.frame, world.frame),
+    )
+    .expect_err("a frame that says it is the page");
+    assert!(reason.contains("constellation made it one"), "{reason}");
+    let reason = says(
+        &world.record,
+        &asked(world.webview, world.page, world.frame),
+    )
+    .expect_err("the page that says it is a frame");
+    assert!(reason.contains("made it a page at the top"), "{reason}");
+
+    // A frame in a window whose top page is another process's.
+    let webview = WebViewId::new(PainterId::from(IdNamespace(3)));
+    let frame = PipelineId::new();
+    world.record.hold_pipeline_as(
+        frame,
+        webview,
+        &url("http://www.own.example/frame.html"),
+        true,
+        true,
+    );
+    let reason = says(&world.record, &asked(webview, frame, world.page))
+        .expect_err("a box over another site's page");
+    assert!(reason.contains("top of the window"), "{reason}");
+}
+
 /// What a refused message is answered, where its sender waits (`answer_refusal`): a process that
 /// is refused is not left waiting, and one that is told no does what a page told no does.
 #[test]
@@ -2112,6 +2190,8 @@ fn a_refused_message_is_answered_where_its_sender_waits() {
         EmbedderMsg::ShowSimpleDialog(
             world.foreign_webview,
             SimpleDialogRequest::Alert {
+                page: world.foreign_page,
+                origin: "http://www.own.example".to_owned(),
                 id: control(world.foreign_webview, world.foreign_page),
                 message: "hello".to_owned(),
                 response_sender: alert,
@@ -2126,6 +2206,8 @@ fn a_refused_message_is_answered_where_its_sender_waits() {
         EmbedderMsg::ShowSimpleDialog(
             world.foreign_webview,
             SimpleDialogRequest::Confirm {
+                page: world.foreign_page,
+                origin: "http://www.own.example".to_owned(),
                 id: control(world.foreign_webview, world.foreign_page),
                 message: "hello".to_owned(),
                 response_sender: confirm,
@@ -2140,6 +2222,8 @@ fn a_refused_message_is_answered_where_its_sender_waits() {
         EmbedderMsg::ShowSimpleDialog(
             world.foreign_webview,
             SimpleDialogRequest::Prompt {
+                page: world.foreign_page,
+                origin: "http://www.own.example".to_owned(),
                 id: control(world.foreign_webview, world.foreign_page),
                 message: "hello".to_owned(),
                 default: String::new(),

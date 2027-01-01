@@ -28,6 +28,7 @@
 //! * [`field`] is how the address field's text is counted, and where its caret is.
 //! * [`find`] is find in the page: the find bar as a machine, and the script that searches a page.
 //! * [`drawing`] is what draws the window: the graphics card, or else the processor.
+//! * [`error_output`] writes the lines for the error output without waiting for a reader.
 //! * [`first_run`] is the screen before the first use: its views, its keys, what it writes and what
 //!   a screen reader is given.
 //! * [`focus`] is which control has the keyboard, and where Tab, Shift+Tab and F6 send it.
@@ -94,6 +95,9 @@
 //! * [`bridge`] joins the window to the system's accessibility interface (on Windows, UI
 //!   Automation, through AccessKit's adapter).
 
+// First, for `note!`, which the modules below write their lines with.
+#[macro_use]
+pub mod error_output;
 pub mod access;
 pub mod address;
 #[cfg(feature = "window")]
@@ -104,6 +108,8 @@ pub mod blocked_days;
 pub mod bookmarks;
 pub mod broken;
 pub mod card_list;
+pub mod card_mark;
+pub mod card_start;
 pub mod check;
 pub mod check_downloads;
 mod check_end;
@@ -145,12 +151,14 @@ pub mod loading;
 pub mod look;
 pub mod menu;
 pub mod motion;
+pub mod new_tab;
 pub mod notice;
 pub mod notification;
 #[cfg(feature = "window")]
 pub mod one_screen;
 pub mod pace;
 pub mod page;
+pub mod page_message;
 pub mod page_tree;
 pub mod panel;
 pub mod panics;
@@ -167,6 +175,8 @@ pub mod scroll;
 pub mod select;
 #[cfg(feature = "window")]
 pub mod select_view;
+#[cfg(all(windows, feature = "window"))]
+pub mod session_end;
 pub mod settings;
 pub mod sidebar;
 pub mod site;

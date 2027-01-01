@@ -26,6 +26,8 @@ pub(super) struct Open {
     pub(super) list: List,
     /// Where the `<select>` is, in the page area's logical pixels.
     anchor: Place,
+    /// The width at which the longest entry is whole, measured once.
+    wanted: f32,
     /// How far the list is scrolled.
     pub(super) offset: f32,
 }
@@ -43,6 +45,7 @@ impl App {
         Some(select_view::place(
             &open.list,
             open.anchor,
+            open.wanted,
             size.width,
             size.height,
         ))
@@ -67,10 +70,12 @@ impl App {
         asked: Option<u64>,
         ask: Option<SelectAsk>,
     ) -> Task<Message> {
-        // A site's question is never covered by a page's words.
+        // A site's question is never covered by a page's words, and the box of a page's message
+        // lies over its list.
         let may_show = self.tabs.active().content == Content::Web &&
             self.ours().is_none() &&
-            self.permissions.question().is_none();
+            self.permissions.question().is_none() &&
+            self.page_message.is_none();
         if let Some(open) = &self.select {
             if Some(open.number) == asked && may_show {
                 return Task::none();
@@ -91,6 +96,7 @@ impl App {
         let current = list.current;
         self.select = Some(Open {
             number: ask.number,
+            wanted: select_view::wanted_width(&list),
             list,
             anchor: Place {
                 x: ask.area.x / scale,
@@ -106,7 +112,7 @@ impl App {
 
     fn answer_select(&self, number: u64, chosen: Option<Vec<usize>>) {
         if let Some(engine) = &self.engine {
-            engine.answer_select(number, chosen);
+            engine.answer_select(number, chosen, self.zoom.ctrl);
         }
     }
 

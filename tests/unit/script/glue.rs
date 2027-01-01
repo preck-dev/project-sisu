@@ -979,6 +979,19 @@ fn a_message_with_transferred_objects_is_not_read() {
     });
 }
 
+/// Where a message that cannot be read is answered with `messageerror`, the engine's exception is discarded
+/// (issue #2524).
+#[test]
+fn an_unreadable_message_leaves_no_exception() {
+    in_a_window(|page| {
+        // `read` leaves it, for the caller that throws; `read_or_clear` does not.
+        assert_eq!(
+            page.exceptions_left_by_an_unreadable_message(),
+            (true, false)
+        );
+    });
+}
+
 /// One message with a transferred and a copied platform object beside a moved buffer (issue #916).
 #[test]
 fn a_message_holds_transferred_and_copied_objects() {
@@ -1378,4 +1391,23 @@ fn a_window_has_no_shared_memory() {
 #[test]
 fn a_failed_register_leaves_the_call_before_it() {
     in_a_window(|page| assert!(page.register_leaves_the_call_before_it()));
+}
+
+/// A stop during a copy ends quietly: where a stream makes a value of the copy's error, it gets undefined
+/// (issue 2517).
+#[test]
+fn a_stop_during_a_copy_ends_quietly() {
+    in_a_window(|page| {
+        assert!(page.a_stopped_copy_as_a_value());
+        page.check("return structuredClone([1])[0] === 1;");
+    });
+}
+
+/// A stop during `json()` of a long body ends quietly.
+#[test]
+fn a_stop_during_json_ends_quietly() {
+    in_a_window(|page| {
+        assert!(page.a_stopped_json_body_ends_quietly());
+        page.check("return JSON.parse('[1]')[0] === 1;");
+    });
 }

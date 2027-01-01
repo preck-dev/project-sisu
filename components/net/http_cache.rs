@@ -8,7 +8,7 @@
 //! and <http://tools.ietf.org/html/rfc7232>.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc as StdArc, LazyLock};
 use std::time::{Duration, SystemTime};
 
@@ -18,17 +18,17 @@ use headers::{
 use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use hyper_serde::Serde;
 use log::{debug, error, info};
-use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
+use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
 use malloc_size_of_derive::MallocSizeOf;
 use net_traits::http_status::HttpStatus;
 use net_traits::request::{CacheMode, Request};
-use net_traits::response::{Response, ResponseBody};
+use net_traits::response::{PackedBody, Response, ResponseBody};
 use net_traits::{CacheEntryDescriptor, Metadata, ResourceFetchTiming};
 use parking_lot::{Mutex as ParkingLotMutex, RwLock as ParkingLotRwLock};
 use quick_cache::sync::{Cache, PlaceholderGuard};
 use quick_cache::{DefaultHashBuilder, Lifecycle, UnitWeighter};
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use servo_arc::Arc;
 use servo_config::pref;
 use servo_url::ServoUrl;
@@ -36,6 +36,7 @@ use tokio::sync::mpsc::{UnboundedSender as TokioSender, unbounded_channel as unb
 use tokio::sync::{OwnedRwLockWriteGuard, RwLock as TokioRwLock};
 
 use crate::byte_range::ByteRange;
+use crate::decoder::unpack;
 use crate::disk_cache::DiskCache;
 use crate::fetch::methods::{Data, DoneChannel};
 
@@ -105,6 +106,57 @@ impl std::ops::Div<u64> for ApproxDuration {
     }
 }
 
+/// The bytes that the bodies in one memory cache may take, for a computer with `physical` bytes
+/// of memory: a thirty-second of it, from 64 MiB to 512 MiB, and 256 MiB where it is not known.
+fn memory_limit(physical: Option<u64>) -> u64 {
+    const MIB: u64 = 1024 * 1024;
+    physical.map_or(256 * MIB, |physical| {
+        (physical / 32).clamp(64 * MIB, 512 * MIB)
+    })
+}
+
+/// The memory of the computer in bytes.
+#[cfg(unix)]
+#[expect(unsafe_code)]
+fn physical_memory() -> Option<u64> {
+    // SAFETY: `sysconf` only reads the number that it is asked for.
+    let (pages, size) = unsafe {
+        (
+            libc::sysconf(libc::_SC_PHYS_PAGES),
+            libc::sysconf(libc::_SC_PAGESIZE),
+        )
+    };
+    u64::try_from(pages)
+        .ok()?
+        .checked_mul(u64::try_from(size).ok()?)
+}
+
+/// The memory of the computer in bytes.
+#[cfg(windows)]
+#[expect(unsafe_code)]
+fn physical_memory() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    let mut status = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `status` is a `MEMORYSTATUSEX` that says its own size, as the call asks.
+    (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status.ullTotalPhys)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn physical_memory() -> Option<u64> {
+    None
+}
+
+/// Counts the uses of stored answers, to tell which was used longest ago.
+static USES: AtomicU64 = AtomicU64::new(0);
+
+fn next_use() -> u64 {
+    USES.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 /// The key used to differentiate requests in the cache.
 #[derive(Clone, Debug, Eq, Hash, MallocSizeOf, PartialEq)]
 pub struct CacheKey {
@@ -131,12 +183,113 @@ impl CacheKey {
     }
 }
 
+/// The body of a stored answer.
+#[derive(Debug)]
+struct StoredBody(ParkingLotMutex<Held>);
+
+#[derive(Debug)]
+enum Held {
+    /// The bytes of the body, shared with the response that brought them and with those that
+    /// are made from this answer.
+    Plain(Arc<ParkingLotMutex<ResponseBody>>),
+    /// A whole body in the bytes that it came in: each use unpacks a copy of its own.
+    Packed(StdArc<PackedBody>),
+}
+
+impl StoredBody {
+    fn plain(body: Arc<ParkingLotMutex<ResponseBody>>) -> StdArc<Self> {
+        StdArc::new(Self(ParkingLotMutex::new(Held::Plain(body))))
+    }
+
+    /// Lets go of the unpacked bytes. Who holds them keeps them.
+    fn keep_packed(&self, packed: StdArc<PackedBody>) {
+        *self.0.lock() = Held::Packed(packed);
+    }
+
+    /// The body as responses hold it. `None` if it cannot be unpacked.
+    fn get(&self) -> Option<Arc<ParkingLotMutex<ResponseBody>>> {
+        let packed = match &*self.0.lock() {
+            Held::Plain(body) => return Some(body.clone()),
+            Held::Packed(packed) => packed.clone(),
+        };
+        // Unpacked without the lock, which `trim` takes.
+        match unpack(packed.coding, &packed.bytes, packed.length) {
+            Ok(bytes) => Some(Arc::new(ParkingLotMutex::new(ResponseBody::Done(bytes)))),
+            Err(error) => {
+                error!("Could not unpack a stored body: {error}");
+                None
+            },
+        }
+    }
+
+    fn is_done(&self) -> bool {
+        match &*self.0.lock() {
+            Held::Plain(body) => body.lock().is_done(),
+            Held::Packed(_) => true,
+        }
+    }
+
+    /// The bytes that a finished body takes. `None` if it is still arriving.
+    fn finished_bytes(&self) -> Option<u64> {
+        match &*self.0.lock() {
+            Held::Plain(body) => match &*body.lock() {
+                ResponseBody::Done(bytes) => Some(bytes.capacity() as u64),
+                _ => None,
+            },
+            Held::Packed(packed) => Some(packed.bytes.len() as u64),
+        }
+    }
+
+    /// Whether a response shares the bytes.
+    fn is_read(&self) -> bool {
+        matches!(&*self.0.lock(), Held::Plain(body) if !body.is_unique())
+    }
+}
+
+impl MallocSizeOf for StoredBody {
+    fn size_of(&self, ops: &mut MallocSizeOfOps) -> usize {
+        match &*self.0.lock() {
+            Held::Plain(body) => body.conditional_size_of(ops),
+            Held::Packed(packed) => packed.bytes.len(),
+        }
+    }
+}
+
+// The disk cache holds bodies unpacked, as it always has.
+impl Serialize for StoredBody {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let body = self
+            .get()
+            .ok_or_else(|| serde::ser::Error::custom("a body that cannot be unpacked"))?;
+        let body = body.lock();
+        body.serialize(serializer)
+    }
+}
+
+fn deserialize_body<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<StdArc<StoredBody>, D::Error> {
+    ResponseBody::deserialize(deserializer)
+        .map(|body| StoredBody::plain(Arc::new(ParkingLotMutex::new(body))))
+}
+
+fn serialize_body<S: Serializer>(
+    body: &StdArc<StoredBody>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    body.serialize(serializer)
+}
+
 /// A complete cached resource.
 #[derive(Debug, Deserialize, MallocSizeOf, Serialize)]
 pub struct CachedResource {
     request_headers: Serde<HeaderMap>,
     #[conditional_malloc_size_of]
-    body: Arc<ParkingLotMutex<ResponseBody>>,
+    #[serde(
+        serialize_with = "serialize_body",
+        deserialize_with = "deserialize_body"
+    )]
+    body: StdArc<StoredBody>,
     #[conditional_malloc_size_of]
     aborted: Arc<AtomicBool>,
     /// The body may have been cut off: see [`Response::end_unknown`]. Not written to disk.
@@ -153,11 +306,15 @@ pub struct CachedResource {
     #[serde(skip)]
     revalidating: StdArc<AtomicBool>,
     last_validated: SystemTime,
+    /// When it was last stored or looked up, as counted by [`USES`]. Not written to disk.
+    #[ignore_malloc_size_of = "a number"]
+    #[serde(skip)]
+    last_used: AtomicU64,
 }
 
 impl CachedResource {
     pub(crate) fn is_done(&self) -> bool {
-        self.body.lock().is_done()
+        self.body.is_done()
     }
 
     /// Whether the body has arrived, all of it: a load that breaks off ends its body too.
@@ -239,7 +396,7 @@ impl CachedResource {
     #[cfg(feature = "test-util")]
     #[expect(missing_docs)]
     pub fn body(&self) -> Arc<ParkingLotMutex<ResponseBody>> {
-        self.body.clone()
+        self.body.get().expect("a stored body can be unpacked")
     }
 }
 
@@ -312,6 +469,11 @@ pub struct HttpCache {
     /// cached responses.
     entries: QuickCache,
     disk_cache: Option<std::sync::Arc<DiskCache>>,
+    /// The bytes that the finished bodies in `entries` may take, see [`Self::trim`].
+    max_bytes: AtomicU64,
+    /// No fewer than the bytes that they take: what the last count found, and all since.
+    /// A count under way has taken it out and adds back what it found, see [`Self::count`].
+    held_bytes: AtomicU64,
 }
 
 impl std::fmt::Debug for HttpCache {
@@ -359,7 +521,139 @@ impl HttpCache {
         Self {
             entries: memory_cache,
             disk_cache,
+            max_bytes: AtomicU64::new(memory_limit(physical_memory())),
+            held_bytes: AtomicU64::new(0),
         }
+    }
+
+    /// Keeps the memory cache within its limit of bytes. To be called when a body has ended,
+    /// with `broken_off` if it is not the answer.
+    ///
+    /// An address whose bodies take more than an eighth of the limit does not stay, so that one
+    /// large answer does not push out the rest. Above the limit, the addresses used longest ago
+    /// leave until the bodies take no more than seven eighths of it, so that a full cache is not
+    /// gone through at each new body. None leaves whose body is still arriving or is being read.
+    /// Bodies that broke off answer nobody and are dropped. Who holds a body keeps it.
+    pub fn trim(&self, body: &ParkingLotMutex<ResponseBody>, broken_off: bool) {
+        let arrived = match &*body.lock() {
+            ResponseBody::Done(bytes) => bytes.capacity() as u64,
+            _ => 0,
+        };
+        let max_bytes = self.max_bytes.load(Ordering::Relaxed);
+        let held = self.held_bytes.fetch_add(arrived, Ordering::Relaxed) + arrived;
+        if held <= max_bytes && arrived <= max_bytes / 8 && !broken_off {
+            return;
+        }
+        self.count(max_bytes);
+    }
+
+    /// Goes through the cache, drops what [`Self::trim`] says leaves, and counts what is left.
+    fn count(&self, max_bytes: u64) {
+        // Taken out rather than overwritten at the end: what arrives while the cache is gone
+        // through is added to what is left here, and stays counted.
+        let before = self.held_bytes.swap(0, Ordering::Relaxed);
+        let share = max_bytes / 8;
+        let mut total = 0;
+        let mut dropped = 0;
+        let mut all_counted = true;
+        let mut leaving = Vec::new();
+        let mut may_leave = Vec::new();
+        for (key, entry) in self.entries.iter() {
+            // Somebody is at work on this one.
+            let Ok(mut resources) = entry.try_write() else {
+                all_counted = false;
+                continue;
+            };
+            resources.retain(|resource| !resource.is_done() || !resource.is_not_the_answer());
+            let mut bytes = 0;
+            let mut last_used = 0;
+            let mut finished = true;
+            let mut read = false;
+            for resource in resources.iter() {
+                match resource.body.finished_bytes() {
+                    Some(taken) => bytes += taken,
+                    None => finished = false,
+                }
+                // A response that is made from a stored answer shares its body, unless it is
+                // kept packed.
+                read |= resource.body.is_read();
+                last_used = last_used.max(resource.last_used.load(Ordering::Relaxed));
+            }
+            drop(resources);
+            total += bytes;
+            // An address that is left without answers stays: the disk cache takes over from it
+            // that it has none.
+            if finished && bytes > share {
+                leaving.push((bytes, key, entry));
+            } else if finished && !read && bytes > 0 {
+                may_leave.push((last_used, bytes, key, entry));
+            }
+        }
+
+        may_leave.sort_by_key(|(last_used, ..)| *last_used);
+        let too_large = leaving.len();
+        // Those that are too large leave anyway: whether the cache is full is about the rest.
+        let too_large_bytes: u64 = leaving.iter().map(|(bytes, ..)| bytes).sum();
+        let goal = if total - too_large_bytes > max_bytes {
+            max_bytes - share
+        } else {
+            max_bytes
+        };
+        leaving.extend(
+            may_leave
+                .into_iter()
+                .map(|(_, bytes, key, entry)| (bytes, key, entry)),
+        );
+        for (index, (bytes, key, entry)) in leaving.into_iter().enumerate() {
+            if index >= too_large && total <= goal {
+                break;
+            }
+            let removed = self
+                .entries
+                .remove_if(&key, |now| std::sync::Arc::ptr_eq(now, &entry));
+            if let Some((key, entry)) = removed {
+                total -= bytes;
+                dropped += bytes;
+                if bytes > 0 &&
+                    let Some(disk_cache) = &self.disk_cache
+                {
+                    let disk_cache = disk_cache.clone();
+                    tokio::spawn(async move { disk_cache.store(key, entry).await });
+                }
+            }
+        }
+
+        // Where an entry could not be looked at, `total` says too little.
+        let left = if all_counted {
+            total
+        } else {
+            before.saturating_sub(dropped)
+        };
+        self.held_bytes.fetch_add(left, Ordering::Relaxed);
+    }
+
+    /// Counts the bodies of an entry that came back from the disk cache: no load ends for them
+    /// that would call [`Self::trim`].
+    async fn count_from_disk(&self, entry: &CacheEntry) {
+        let bytes = {
+            let resources = entry.read().await;
+            // Used now: it is not the one to leave first.
+            touch(&resources);
+            resources
+                .iter()
+                .map(|resource| resource.body.finished_bytes().unwrap_or(0))
+                .sum::<u64>()
+        };
+        let max_bytes = self.max_bytes.load(Ordering::Relaxed);
+        if self.held_bytes.fetch_add(bytes, Ordering::Relaxed) + bytes > max_bytes {
+            self.count(max_bytes);
+        }
+    }
+
+    /// Sets the limit of [`Self::trim`].
+    #[cfg(feature = "test-util")]
+    pub fn set_max_bytes(&self, max_bytes: u64) {
+        self.max_bytes.store(max_bytes, Ordering::Relaxed);
     }
 
     #[expect(clippy::len_without_is_empty)]
@@ -698,7 +992,8 @@ fn create_cached_response(
     done_chan: &mut DoneChannel,
 ) -> Option<CachedResponse> {
     debug!("creating a cached response for {:?}", request.url());
-    let channel = wait_for_body(&cached_resource.body);
+    let body = cached_resource.body.get()?;
+    let channel = wait_for_body(&body);
     // Looked at after the body: a load that breaks off marks the answer before it ends the body.
     if cached_resource.is_not_the_answer() {
         return None;
@@ -706,7 +1001,7 @@ fn create_cached_response(
     let resource_timing = ResourceFetchTiming::new(request.timing_type());
     let mut response = Response::new(cached_resource.metadata.final_url.clone(), resource_timing);
     response.headers = cached_headers.clone();
-    response.body = cached_resource.body.clone();
+    response.body = body;
     if let Some(channel) = channel {
         debug!("existing body is in progress");
         *done_chan = Some(channel);
@@ -785,7 +1080,9 @@ fn create_resource_with_bytes_from_resource(
 
     Some(CachedResource {
         request_headers: resource.request_headers.clone(),
-        body: Arc::new(ParkingLotMutex::new(ResponseBody::Done(bytes.to_owned()))),
+        body: StoredBody::plain(Arc::new(ParkingLotMutex::new(ResponseBody::Done(
+            bytes.to_owned(),
+        )))),
         aborted: Arc::new(AtomicBool::new(false)),
         end_unknown: Default::default(),
         metadata: CachedMetadata {
@@ -799,6 +1096,7 @@ fn create_resource_with_bytes_from_resource(
         stale_while_revalidate: resource.stale_while_revalidate,
         revalidating: resource.revalidating.clone(),
         last_validated: resource.last_validated,
+        last_used: Default::default(),
     })
 }
 
@@ -837,7 +1135,8 @@ fn handle_range_request(
     {
         // TODO: add support for complete and partial resources,
         // whose body is in the ResponseBody::Receiving state.
-        let body = complete_resource.body.lock();
+        let body = complete_resource.body.get()?;
+        let body = body.lock();
         let ResponseBody::Done(ref body) = *body else {
             return None;
         };
@@ -873,7 +1172,8 @@ fn handle_range_request(
             if first < stored_first || last > stored_last {
                 return None;
             }
-            let body = partial_resource.body.lock();
+            let body = partial_resource.body.get()?;
+            let body = body.lock();
             let ResponseBody::Done(ref body) = *body else {
                 return None;
             };
@@ -968,7 +1268,8 @@ pub fn refresh(
         // Otherwise, create a new dedicated channel to update the consumer.
         // The response constructed here will replace the 304 one from the network.
         let cached_resource = &mut cached_resources[cached_resource_index];
-        *done_chan = wait_for_body(&cached_resource.body);
+        let body = cached_resource.body.get()?;
+        *done_chan = wait_for_body(&body);
         // The load may have broken off since the resource was chosen. Looked at after the body,
         // as in `create_cached_response`.
         if cached_resource.is_not_the_answer() {
@@ -981,7 +1282,7 @@ pub fn refresh(
         let mut constructed_response =
             Response::new(cached_resource.metadata.final_url.clone(), resource_timing);
 
-        constructed_response.body = cached_resource.body.clone();
+        constructed_response.body = body;
 
         constructed_response
             .status
@@ -1085,6 +1386,26 @@ impl HttpCache {
         }
     }
 
+    /// The bytes that the finished bodies stored for the address of `request` take.
+    #[cfg(feature = "test-util")]
+    pub async fn body_bytes(&self, request: &Request) -> u64 {
+        let Some(entry) = self.entries.get(&CacheKey::new(request)) else {
+            return 0;
+        };
+        let cached_resources = entry.read().await;
+        cached_resources
+            .iter()
+            .filter_map(|resource| match &*resource.body.0.lock() {
+                Held::Plain(body) => match &*body.lock() {
+                    // Not the capacity: tests give their bodies any.
+                    ResponseBody::Done(bytes) => Some(bytes.len() as u64),
+                    _ => None,
+                },
+                Held::Packed(packed) => Some(packed.bytes.len() as u64),
+            })
+            .sum()
+    }
+
     /// How many requests wait for the body of a stored answer to `request`.
     #[cfg(feature = "test-util")]
     pub async fn waiting_consumers(&self, request: &Request) -> usize {
@@ -1097,7 +1418,7 @@ impl HttpCache {
             .iter()
             .map(|resource| {
                 waiting
-                    .get(&body_address(&resource.body))
+                    .get(&body_address(&resource.body()))
                     .map_or(0, Vec::len)
             })
             .sum()
@@ -1148,7 +1469,9 @@ impl HttpCache {
     pub async fn get_or_guard(&self, entry_key: CacheKey) -> CachedResourcesOrGuard<'_> {
         let guard_or_value = self.entries.get_value_or_guard_async(&entry_key).await;
         if let Ok(value) = guard_or_value {
-            return CachedResourcesOrGuard::Value(value.write_owned().await);
+            let resources = value.write_owned().await;
+            touch(&resources);
+            return CachedResourcesOrGuard::Value(resources);
         }
         let guard = guard_or_value.unwrap_err();
 
@@ -1159,7 +1482,9 @@ impl HttpCache {
                         "Cache guard is invalid. This should not happen. Cache will be in inconsistent state."
                     );
                 }
+                self.count_from_disk(&response).await;
                 let response = response.write_owned().await;
+                touch(&response);
                 CachedResourcesOrGuard::Value(response)
             } else {
                 CachedResourcesOrGuard::Guard(guard)
@@ -1167,6 +1492,14 @@ impl HttpCache {
         } else {
             CachedResourcesOrGuard::Guard(guard)
         }
+    }
+}
+
+/// Marks the stored answers of one address as used now.
+fn touch(resources: &[CachedResource]) {
+    let now = next_use();
+    for resource in resources {
+        resource.last_used.store(now, Ordering::Relaxed);
     }
 }
 
@@ -1214,9 +1547,16 @@ impl<'a> CachedResourcesOrGuard<'a> {
             charset: metadata.charset,
             status: metadata.status,
         };
+        let body = StoredBody::plain(response.body.clone());
+        let stored = StdArc::downgrade(&body);
+        response.as_received.when_arrived(move |packed| {
+            if let Some(stored) = stored.upgrade() {
+                stored.keep_packed(packed);
+            }
+        });
         let entry_resource = CachedResource {
             request_headers: Serde(request.headers.clone()),
-            body: response.body.clone(),
+            body,
             aborted: response.aborted.clone(),
             end_unknown: response.end_unknown.clone(),
             metadata: cacheable_metadata,
@@ -1227,6 +1567,7 @@ impl<'a> CachedResourcesOrGuard<'a> {
             stale_while_revalidate,
             revalidating: StdArc::new(AtomicBool::new(false)),
             last_validated: SystemTime::now(),
+            last_used: AtomicU64::new(next_use()),
         };
 
         match self {
@@ -1284,7 +1625,9 @@ mod tests {
         }
         CachedResource {
             request_headers: Serde(HeaderMap::new()),
-            body: Arc::new(ParkingLotMutex::new(ResponseBody::Done(body.to_vec()))),
+            body: StoredBody::plain(Arc::new(ParkingLotMutex::new(ResponseBody::Done(
+                body.to_vec(),
+            )))),
             aborted: Arc::new(AtomicBool::new(true)),
             end_unknown: Default::default(),
             metadata: CachedMetadata {
@@ -1301,7 +1644,18 @@ mod tests {
             stale_while_revalidate: ApproxDuration::zero(),
             revalidating: StdArc::new(AtomicBool::new(false)),
             last_validated: SystemTime::now(),
+            last_used: Default::default(),
         }
+    }
+
+    #[test]
+    fn the_limit_of_the_memory_cache_fits_the_computer() {
+        const MIB: u64 = 1024 * 1024;
+        assert_eq!(memory_limit(None), 256 * MIB);
+        assert_eq!(memory_limit(Some(1024 * MIB)), 64 * MIB);
+        assert_eq!(memory_limit(Some(8 * 1024 * MIB)), 256 * MIB);
+        assert_eq!(memory_limit(Some(64 * 1024 * MIB)), 512 * MIB);
+        assert!(physical_memory().is_some_and(|bytes| bytes > 64 * MIB));
     }
 
     fn request(url: &ServoUrl, range: Option<&'static str>) -> Request {
@@ -1317,6 +1671,47 @@ mod tests {
                 .insert(header::RANGE, HeaderValue::from_static(range));
         }
         request
+    }
+
+    #[test]
+    fn an_answer_that_arrives_during_a_trim_stays_counted() {
+        let url = ServoUrl::parse("https://example.org/").unwrap();
+        let cache = HttpCache::new(HttpCacheAssignment::Private);
+        let resource = cut_short(&url, StatusCode::OK, &[0; 100]);
+        resource.aborted.store(false, Ordering::Release);
+        let body = resource.body.get().expect("a plain body");
+        let entry: CacheEntry = StdArc::new(TokioRwLock::new(vec![resource]));
+        cache.entries.insert(CacheKey::from_url(url), entry.clone());
+        cache.trim(&body, false);
+        assert_eq!(cache.held_bytes.load(Ordering::Relaxed), 100);
+
+        std::thread::scope(|scope| {
+            // The count stops at this body until the lock is given back.
+            let stopped_at = body.lock();
+            // As after a load that broke off, which has the cache gone through.
+            let trim = scope.spawn(|| {
+                cache.trim(&ParkingLotMutex::new(ResponseBody::Empty), true);
+            });
+            // The third holder of the entry is the count, so it has begun.
+            while StdArc::strong_count(&entry) < 3 {
+                assert!(!trim.is_finished(), "the cache was not gone through");
+                std::thread::yield_now();
+            }
+            // An answer that the count does not come across.
+            cache.trim(
+                &ParkingLotMutex::new(ResponseBody::Done(vec![0; 50])),
+                false,
+            );
+            drop(stopped_at);
+        });
+
+        assert_eq!(cache.held_bytes.load(Ordering::Relaxed), 150);
+
+        // Somebody is at work on the entry: its bytes cannot be counted, and stay counted.
+        let at_work = entry.try_write().expect("nobody else has the entry");
+        cache.trim(&ParkingLotMutex::new(ResponseBody::Empty), true);
+        assert_eq!(cache.held_bytes.load(Ordering::Relaxed), 150);
+        drop(at_work);
     }
 
     #[test]

@@ -741,3 +741,29 @@ fn test_a_request_during_a_cancel_under_backpressure_does_not_get_an_empty_body(
             .expect("the first bytes did not arrive");
     });
 }
+
+/// The loader trims the cache when a body ends. Who waits for that body still gets it.
+#[test]
+fn test_a_body_too_large_for_the_cache_leaves_it_when_it_has_arrived() {
+    let server = server(PLAIN);
+    let context = new_fetch_context(None, None, None);
+    // The body has 8 bytes: more than an eighth of this.
+    context.state.http_cache.set_max_bytes(32);
+    let (first, waiting) = first_and_waiting(&server, request(&server.url).build(), &context);
+
+    server.release.send(()).unwrap();
+    assert_eq!(end(&first).unwrap(), b"somebody");
+    assert_eq!(end(&waiting).unwrap(), b"somebody");
+
+    let cached = request(&server.url).build();
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let state = context.state.clone();
+        let cached = cached.clone();
+        if !spawn_blocking_task(async move { state.http_cache.holds(&cached).await }) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the answer is still stored");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

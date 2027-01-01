@@ -121,6 +121,25 @@ impl CollectionSource for SelectedOptionsSource {
     }
 }
 
+/// An option as the embedder was told about it.
+#[derive(JSTraceable, MallocSizeOf)]
+#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
+struct ShownOption {
+    option: Dom<HTMLOptionElement>,
+    label: String,
+}
+
+/// What one request to the embedder showed. The embedder answers with numbers, which only
+/// mean something in the list as it was then, so the page's later changes must not move them.
+#[derive(JSTraceable, MallocSizeOf)]
+#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
+pub(crate) struct ShownMenu {
+    /// Indexed by [`SelectElementOption::id`].
+    options: Vec<ShownOption>,
+    selected: Vec<usize>,
+    multiple: bool,
+}
+
 #[dom_struct]
 pub(crate) struct HTMLSelectElement {
     htmlelement: HTMLElement,
@@ -237,6 +256,16 @@ impl HTMLSelectElement {
         &self,
         no_gc: &'b NoGC,
     ) -> impl Iterator<Item = UnrootedDom<'b, HTMLOptionElement>> + use<'b> {
+        self.walk_for_list_of_options(no_gc)
+            .filter_map(UnrootedDom::downcast::<HTMLOptionElement>)
+    }
+
+    /// The nodes that the algorithm for the list of options visits, in tree order. Besides
+    /// the options these include the `<optgroup>` elements that hold them.
+    fn walk_for_list_of_options<'b>(
+        &self,
+        no_gc: &'b NoGC,
+    ) -> impl Iterator<Item = UnrootedDom<'b, Node>> + use<'b> {
         let self_node = self.upcast::<Node>();
 
         // Step 1. Let options be « ».
@@ -247,31 +276,28 @@ impl HTMLSelectElement {
 
         // Step 3. While node is not null:
         iter::from_fn(move || {
-            loop {
-                let node = iterator.peek()?.clone();
+            let node = iterator.peek()?.clone();
 
-                // Step 3.2. If any of the following conditions are true:
-                //   - node is a select element;
-                //   - node is an hr element;
-                //   - node is an option element;
-                //   - node is a datalist element;
-                //   - node is an optgroup element and node has an ancestor optgroup in between itself
-                //     and select,
-                // then set node to the next descendant of select in tree order, excluding node's
-                // descendants, if any such node exists; otherwise null.
-                if skip_descendants_for_list_of_options(no_gc, &node) {
-                    iterator.next_skipping_children();
-                } else {
-                    // Step 3.3. Otherwise, set node to the next descendant of select in tree order, if any
-                    // such node exists; otherwise null.
-                    iterator.next();
-                }
-
-                // Step 3.1. If node is an option element, then append node to options.
-                if let Some(option) = UnrootedDom::downcast::<HTMLOptionElement>(node) {
-                    return Some(option);
-                }
+            // Step 3.2. If any of the following conditions are true:
+            //   - node is a select element;
+            //   - node is an hr element;
+            //   - node is an option element;
+            //   - node is a datalist element;
+            //   - node is an optgroup element and node has an ancestor optgroup in between itself
+            //     and select,
+            // then set node to the next descendant of select in tree order, excluding node's
+            // descendants, if any such node exists; otherwise null.
+            if skip_descendants_for_list_of_options(no_gc, &node) {
+                iterator.next_skipping_children();
+            } else {
+                // Step 3.3. Otherwise, set node to the next descendant of select in tree order, if any
+                // such node exists; otherwise null.
+                iterator.next();
             }
+
+            // Step 3.1. If node is an option element, then append node to options.
+            // The caller picks the options out.
+            Some(node)
         })
     }
 
@@ -484,54 +510,69 @@ impl HTMLSelectElement {
             .collect()
     }
 
+    #[cfg_attr(crown, expect(crown::unrooted_must_root))]
     pub(crate) fn show_menu(&self, cx: &mut JSContext) {
         // Collect list of optgroups and options
-        let mut index = 0;
-        let mut embedder_option_from_option = |no_gc: &NoGC, option: &HTMLOptionElement| {
-            let embedder_option = SelectElementOption {
-                id: index,
-                label: option.displayed_label().into(),
-                is_disabled: option.is_option_disabled(no_gc),
+        let mut options = Vec::new();
+        let mut shown_options = Vec::new();
+        let mut selected_options = Vec::new();
+        for node in self.walk_for_list_of_options(cx.no_gc()) {
+            if let Some(optgroup) = node.downcast::<HTMLOptGroupElement>() {
+                // A group in a group is not a group of its own, and its options are not
+                // in the list.
+                if !has_ancestor_optgroup_between_self_and_select(cx.no_gc(), &node) {
+                    options.push(SelectElementOptionOrOptgroup::Optgroup {
+                        label: optgroup.Label().into(),
+                        options: Vec::new(),
+                    });
+                }
+                continue;
+            }
+            let Some(option) = node.downcast::<HTMLOptionElement>() else {
+                continue;
             };
-            index += 1;
-            embedder_option
+
+            let id = shown_options.len();
+            let label = String::from(option.displayed_label());
+            if option.Selected() {
+                selected_options.push(id);
+            }
+            shown_options.push(ShownOption {
+                option: Dom::from_ref(option),
+                label: label.clone(),
+            });
+            let embedder_option = SelectElementOption {
+                id,
+                label,
+                is_disabled: option.is_option_disabled(cx.no_gc()),
+            };
+
+            match options.last_mut() {
+                // The walk is in tree order, so an option in a group belongs to the last one.
+                Some(SelectElementOptionOrOptgroup::Optgroup {
+                    options: group_options,
+                    ..
+                }) if has_ancestor_optgroup_between_self_and_select(cx.no_gc(), &node) => {
+                    group_options.push(embedder_option)
+                },
+                _ => options.push(embedder_option.into()),
+            }
+        }
+
+        let menu = ShownMenu {
+            options: shown_options,
+            selected: selected_options.clone(),
+            multiple: self.Multiple(),
         };
-        let options = self
-            .upcast::<Node>()
-            .children()
-            .flat_map(|child| {
-                if let Some(option) = child.downcast::<HTMLOptionElement>() {
-                    return Some(embedder_option_from_option(cx.no_gc(), option).into());
-                }
 
-                if let Some(optgroup) = child.downcast::<HTMLOptGroupElement>() {
-                    let options = optgroup
-                        .upcast::<Node>()
-                        .children()
-                        .flat_map(DomRoot::downcast::<HTMLOptionElement>)
-                        .map(|option| embedder_option_from_option(cx.no_gc(), &option))
-                        .collect();
-                    let label = optgroup.Label().into();
-
-                    return Some(SelectElementOptionOrOptgroup::Optgroup { label, options });
-                }
-
-                None
-            })
-            .collect();
-
-        let selected_options = self
-            .list_of_options(cx.no_gc())
-            .enumerate()
-            .filter(|(_, option)| option.Selected())
-            .map(|(index, _)| index)
-            .collect();
-
+        // A second press on an open list asks anew. The answer to the first request must not
+        // count as the closing of the second list.
+        self.close_list(cx.no_gc());
         self.owner_document()
             .embedder_controls()
             .show_embedder_control(
                 cx,
-                ControlElement::Select(Dom::from_ref(self)),
+                ControlElement::Select(Dom::from_ref(self), menu),
                 EmbedderControlRequest::SelectElement(SelectElementRequest {
                     options,
                     selected_options,
@@ -542,32 +583,86 @@ impl HTMLSelectElement {
         self.upcast::<Element>().set_open_state(cx.no_gc(), true);
     }
 
-    pub(crate) fn handle_embedder_response(&self, cx: &mut JSContext, selected_values: Vec<usize>) {
+    /// Close the list that is open, if any: `:open` ends, and the embedder is told to hide
+    /// what it shows. An answer that still comes for it is dropped.
+    pub(crate) fn close_list(&self, no_gc: &NoGC) {
+        self.upcast::<Element>().set_open_state(no_gc, false);
+        self.owner_document_unrooted(no_gc)
+            .embedder_controls()
+            .hide_embedder_control_for_element(self.upcast());
+    }
+
+    /// Apply the embedder's answer to the menu that showed `menu`. The answer is about the
+    /// elements that were shown. Where the page has since removed, disabled or relabelled
+    /// one, the user's choice of it is dropped.
+    pub(crate) fn handle_embedder_response(
+        &self,
+        cx: &mut JSContext,
+        menu: &ShownMenu,
+        response: Vec<usize>,
+    ) {
         self.upcast::<Element>().set_open_state(cx.no_gc(), false);
 
-        let selected_values = if self.Multiple() {
-            selected_values
-        } else {
-            selected_values.into_iter().take(1).collect()
+        // The numbers were chosen for the other kind of list.
+        if self.Multiple() != menu.multiple {
+            return;
+        }
+
+        let options: Vec<DomRoot<HTMLOptionElement>> = self
+            .list_of_options(cx.no_gc())
+            .map(|option| option.as_rooted())
+            .collect();
+        let still_as_shown = |id: usize| {
+            let shown = menu.options.get(id)?;
+            let option = options.iter().find(|option| ***option == *shown.option)?;
+            (!option.is_option_disabled(cx.no_gc()) && option.displayed_label() == shown.label)
+                .then_some(option)
         };
 
+        let mut changes: Vec<(&HTMLOptionElement, bool)> = Vec::new();
+        if menu.multiple {
+            // Only what the user toggled, so that the rest keeps what the page has set.
+            for id in 0..menu.options.len() {
+                let chosen = response.contains(&id);
+                if chosen != menu.selected.contains(&id) &&
+                    let Some(option) = still_as_shown(id)
+                {
+                    changes.push((option, chosen));
+                }
+            }
+        } else {
+            let chosen = response.first().copied();
+            // An embedder that is closed without a choice answers with what was selected.
+            if chosen == menu.selected.first().copied() {
+                return;
+            }
+            let chosen = match chosen {
+                Some(id) => match still_as_shown(id) {
+                    Some(option) => Some(option),
+                    None => return,
+                },
+                None => None,
+            };
+            changes.extend(
+                options
+                    .iter()
+                    .map(|option| (&**option, chosen == Some(option))),
+            );
+        }
+
         let mut selection_did_change = false;
-        for (index, option) in self.list_of_options(cx.no_gc()).enumerate() {
-            let should_be_selected = selected_values.contains(&index);
-            let option_selected_did_change = option.Selected() != should_be_selected;
-
-            if option_selected_did_change {
-                selection_did_change = true;
+        for (option, should_be_selected) in changes {
+            if option.Selected() == should_be_selected {
+                continue;
             }
-
+            selection_did_change = true;
             option.set_selectedness(cx.no_gc(), should_be_selected);
-
-            if option_selected_did_change {
-                option.set_dirtiness(true);
-            }
+            option.set_dirtiness(true);
         }
 
         if selection_did_change {
+            // Before `input` and `change`: their handlers see the new validity.
+            self.update_related_validity_states(cx);
             self.update_shadow_tree(cx);
             self.send_update_notifications();
         }
@@ -903,6 +998,7 @@ impl HTMLSelectElementMethods<crate::DomTypeHolder> for HTMLSelectElement {
         }
 
         if selection_did_change {
+            self.update_related_validity_states(cx);
             self.update_shadow_tree(cx);
         }
     }
@@ -989,17 +1085,13 @@ impl VirtualMethods for HTMLSelectElement {
             _ => {},
         }
         if could_have_had_embedder_control && !self.may_have_embedder_control() {
-            self.owner_document()
-                .embedder_controls()
-                .hide_embedder_control_for_element(self.upcast());
+            self.close_list(cx.no_gc());
         }
     }
 
     fn unbind_from_tree(&self, cx: &mut JSContext, context: &UnbindContext) {
         self.super_type().unwrap().unbind_from_tree(cx, context);
-        self.owner_document_unrooted(cx.no_gc())
-            .embedder_controls()
-            .hide_embedder_control_for_element(self.upcast());
+        self.close_list(cx.no_gc());
     }
 
     fn children_changed(&self, cx: &mut JSContext, mutation: &ChildrenMutation) {
@@ -1027,13 +1119,14 @@ impl VirtualMethods for HTMLSelectElement {
         if let Some(event) = event.downcast::<FocusEvent>() &&
             *event.upcast::<Event>().type_() == *"blur"
         {
-            self.owner_document()
-                .embedder_controls()
-                .hide_embedder_control_for_element(self.upcast());
+            self.close_list(cx.no_gc());
         }
 
         // https://html.spec.whatwg.org/multipage/#select-open-picker
+        // Not for an element that the page took out of the document at this press: it is
+        // nowhere to be seen, and no unbinding would close its list (issue #2569).
         if event.IsTrusted() &&
+            self.upcast::<Node>().is_connected() &&
             !self
                 .upcast::<HTMLElement>()
                 .is_form_element_disabled(cx.no_gc()) &&

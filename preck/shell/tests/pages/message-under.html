@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) Preck.Dev
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>Under a message box</title>
+</head>
+<body>
+<h1 id="said">Nothing answered</h1>
+<!-- A link: what the engine's page tree lets an assistive tool press. -->
+<a href="#" onclick="mark.textContent = 'The link was pressed'; return false">Mark the page</a>
+<!-- Its own element: the answer to the box overwrites the heading above. -->
+<h2 id="mark"></h2>
+<script>
+  // Asked late, without a press, so that the page's link is read before the box is there.
+  setTimeout(() => { said.textContent = "prompt: " + prompt("Your name?", "Ada"); }, 6000);
+</script>
+</body>
+</html>

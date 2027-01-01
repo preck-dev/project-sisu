@@ -21,9 +21,9 @@ use embedder_traits::user_contents::{
     UserContentManagerId, UserScript, UserScriptId, UserStyleSheet, UserStyleSheetId,
 };
 use embedder_traits::{
-    EmbedderControlId, EmbedderControlResponse, InputEventAndId, JavaScriptEvaluationId,
-    MediaSessionActionType, NewWebViewDetails, PaintHitTestResult, PermissionFeature, Theme,
-    TraversalId, UrlRequest, ViewportDetails, WebDriverCommandMsg,
+    EmbedderControlId, EmbedderControlResponse, InputEventAndId, InputEventId,
+    JavaScriptEvaluationId, MediaSessionActionType, NewWebViewDetails, PaintHitTestResult,
+    PermissionFeature, Theme, TraversalId, UrlRequest, ViewportDetails, WebDriverCommandMsg,
 };
 pub use from_script_message::*;
 use malloc_size_of_derive::MallocSizeOf;
@@ -130,7 +130,12 @@ pub enum EmbedderToConstellationMessage {
     /// send a message to the Embedder when the screenshot is ready to be taken.
     RequestScreenshotReadiness(WebViewId),
     /// A response to a request to show an embedder user interface control.
-    EmbedderControlResponse(EmbedderControlId, EmbedderControlResponse),
+    /// The number is there when the answer is a choice that the user made just now.
+    EmbedderControlResponse(
+        EmbedderControlId,
+        EmbedderControlResponse,
+        Option<InputEventId>,
+    ),
     /// An action to perform on the given `UserContentManagerId`.
     UserContentManagerAction(UserContentManagerId, UserContentManagerAction),
     /// Update pinch zoom details stored in the top level window
@@ -138,7 +143,7 @@ pub enum EmbedderToConstellationMessage {
     /// Activate or deactivate accessibility features for the given `WebView`.
     SetAccessibilityActive(WebViewId, bool),
     /// Forward an incoming [`accesskit::ActionRequest`] to the correct pipeline.
-    ForwardAccessibilityAction(ActionRequest),
+    ForwardAccessibilityAction(ActionRequest, Option<InputEventId>),
     /// Clears the session history for the `WebView` with the given `WebViewId`, leaving
     /// the `WebView` with only the current URL in its session history.
     ClearSessionHistory(WebViewId),

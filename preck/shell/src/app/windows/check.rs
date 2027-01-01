@@ -208,7 +208,7 @@ impl Windows {
     }
 
     pub(super) fn check_fails(&mut self, why: &str) -> Task<Routed> {
-        eprintln!("preck-shell: the check failed: {why}");
+        note!("preck-shell: the check failed: {why}");
         exit()
     }
 
