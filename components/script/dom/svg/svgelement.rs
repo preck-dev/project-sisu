@@ -10,8 +10,12 @@ use js::context::{JSContext, NoGC};
 use js::rust::HandleObject;
 use script_bindings::str::DOMString;
 use style::attr::AttrValue;
+use style::context::QuirksMode;
 use style::parser::ParserContext;
-use style::properties::{PropertyDeclaration, longhands};
+use style::properties::{
+    Importance, PropertyDeclaration, PropertyDeclarationBlock, PropertyId,
+    SourcePropertyDeclaration, longhands, parse_one_declaration_into,
+};
 use style::stylesheets::{CssRuleType, Origin, UrlExtraData};
 use style::values::generics::NonNegative;
 use style::values::specified;
@@ -132,6 +136,8 @@ impl VirtualMethods for SVGElement {
                 &local_name!("display") |
                 &local_name!("visibility") |
                 &local_name!("opacity") |
+                &local_name!("mask") |
+                &local_name!("mask-type") |
                 &local_name!("cx") |
                 &local_name!("cy") |
                 &local_name!("r") |
@@ -366,6 +372,12 @@ impl<'dom> LayoutDom<'dom, SVGElement> {
             push,
         );
 
+        // <https://drafts.fxtf.org/css-masking-1/#the-mask>: `mask` is a shorthand, and both
+        // properties can be switched off by a preference.
+        for name in ["mask", "mask-type"] {
+            self.parse_svg_attribute_by_name(&url_data, document.quirks_mode(), name, push);
+        }
+
         // Parse geometry attributes based on element type
         // <circle>: https://svgwg.org/svg2-draft/shapes.html#CircleElement
         if element.downcast::<SVGCircleElement>().is_some() {
@@ -454,6 +466,42 @@ impl<'dom> LayoutDom<'dom, SVGElement> {
                     }
                 }
             }
+        }
+    }
+
+    /// Like [`Self::parse_svg_attribute`], for the property of the same name as the attribute,
+    /// which may be a shorthand. Does nothing while the property is not enabled.
+    fn parse_svg_attribute_by_name(
+        self,
+        url_data: &UrlExtraData,
+        quirks_mode: QuirksMode,
+        name: &str,
+        push: &mut impl FnMut(PropertyDeclaration),
+    ) {
+        let element = self.upcast::<Element>();
+        let Some(value) = element.get_attr_val_for_layout(&ns!(), &LocalName::from(name)) else {
+            return;
+        };
+        let Ok(id) = PropertyId::parse_enabled_for_all_content(name) else {
+            return;
+        };
+        let mut declarations = SourcePropertyDeclaration::default();
+        if parse_one_declaration_into(
+            &mut declarations,
+            id,
+            value,
+            Origin::Author,
+            url_data,
+            None,
+            ParsingMode::DEFAULT,
+            quirks_mode,
+            CssRuleType::Style,
+        )
+        .is_ok()
+        {
+            let mut block = PropertyDeclarationBlock::new();
+            block.extend(declarations.drain(), Importance::Normal);
+            block.declarations().iter().cloned().for_each(push);
         }
     }
 
