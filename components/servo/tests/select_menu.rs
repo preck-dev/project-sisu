@@ -651,26 +651,54 @@ fn lists_shown(delegate: &WebViewDelegateImpl) -> usize {
 fn test_select_at_a_press_that_the_page_acts_on() {
     let servo_test = ServoTest::new();
     servo_test.set_deadline(Duration::from_secs(120));
-    for (script, expected) in [
-        ("", "1 true select"),
-        ("once('mousedown', () => other.focus())", "1 true select"),
-        ("once('pointerdown', () => other.focus())", "1 true select"),
+    // The last value: whether the embedder was asked for a list at all. It is not for a field
+    // that is gone when the press reaches it, not even for a moment.
+    for (script, expected, asked) in [
+        ("", "1 true select", true),
+        (
+            "once('mousedown', () => other.focus())",
+            "1 true select",
+            true,
+        ),
+        (
+            "once('pointerdown', () => other.focus())",
+            "1 true select",
+            true,
+        ),
         (
             "s.focus(); once('mousedown', () => s.blur())",
             "1 true select",
+            true,
         ),
-        ("once('focus', () => other.focus())", "0 false other"),
+        ("once('focus', () => other.focus())", "0 false other", true),
         (
             "once('mousedown', () => setTimeout(() => other.focus()))",
             "0 false other",
+            true,
         ),
-        ("once('mousedown', anew)", "0 false none"),
-        ("once('mousedown', () => anew().focus())", "0 false none"),
-        ("once('pointerdown', anew)", "0 false none"),
-        ("once('pointerdown', () => anew().focus())", "0 false none"),
-        ("once('focus', anew)", "0 false none"),
-        ("once('focus', () => anew().focus())", "0 false select"),
-        ("once('mousedown', () => setTimeout(anew))", "0 false none"),
+        ("once('mousedown', anew)", "0 false none", false),
+        (
+            "once('mousedown', () => anew().focus())",
+            "0 false none",
+            false,
+        ),
+        ("once('pointerdown', anew)", "0 false none", false),
+        (
+            "once('pointerdown', () => anew().focus())",
+            "0 false none",
+            false,
+        ),
+        ("once('focus', anew)", "0 false none", true),
+        (
+            "once('focus', () => anew().focus())",
+            "0 false select",
+            true,
+        ),
+        (
+            "once('mousedown', () => setTimeout(anew))",
+            "0 false none",
+            true,
+        ),
     ] {
         let (webview, delegate) = pressed_page(&servo_test, script);
         click_at_point(&webview, Point2D::new(50., 50.), MouseButton::Primary);
@@ -691,6 +719,15 @@ fn test_select_at_a_press_that_the_page_acts_on() {
         assert_eq!(
             format!("{} {state}", lists_shown(&delegate)),
             expected,
+            "{script}"
+        );
+        assert_eq!(
+            delegate
+                .controls_shown
+                .borrow()
+                .iter()
+                .any(|control| matches!(control, EmbedderControl::SelectElement(_))),
+            asked,
             "{script}"
         );
     }
