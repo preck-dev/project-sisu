@@ -17,10 +17,11 @@ use gradient::WebRenderGradient;
 use layout_api::ReflowStatistics;
 use log::{debug, warn};
 use paint_api::display_list::{
-    DisplayListDepth, Nesting, PaintDisplayListInfo, SpatialTreeNodeInfo, TouchAction,
-    property_binding_key,
+    DisplayListDepth, Nesting, PaintDisplayListInfo, ScriptBlocks, SpatialTreeNodeInfo,
+    TouchAction, property_binding_key,
 };
 use paint_api::scene_work::SceneWork;
+use rustc_hash::FxHashMap;
 use servo_arc::Arc as ServoArc;
 use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_base::id::{PipelineId, ScrollTreeNodeId};
@@ -85,6 +86,7 @@ mod clip;
 mod conversions;
 mod gradient;
 mod hit_test;
+pub(crate) mod interest;
 mod mask;
 pub(crate) mod moving;
 mod paint_timing_handler;
@@ -136,6 +138,7 @@ struct HitTestItemDetails {
     spatial_id: ScrollTreeNodeId,
     scrollable_node_tag: ExternalScrollId,
     touch_action: TouchAction,
+    blocks: ScriptBlocks,
 }
 
 impl HitTestItemDetails {
@@ -143,7 +146,8 @@ impl HitTestItemDetails {
         if self.clip_chain_id != other.clip_chain_id ||
             self.spatial_id != other.spatial_id ||
             self.scrollable_node_tag != other.scrollable_node_tag ||
-            self.touch_action != other.touch_action
+            self.touch_action != other.touch_action ||
+            self.blocks != other.blocks
         {
             return false;
         }
@@ -156,7 +160,8 @@ impl HitTestItemDetails {
     /// then it is likely that `details` is not redundant and needs to be added to the display list.
     fn prevents_looking_at_older_items(&self, details: &HitTestItemDetails) -> bool {
         (self.scrollable_node_tag != details.scrollable_node_tag ||
-            self.touch_action != details.touch_action) &&
+            self.touch_action != details.touch_action ||
+            self.blocks != details.blocks) &&
             (self.spatial_id != details.spatial_id || self.rect.intersects(&details.rect))
     }
 }
@@ -183,6 +188,10 @@ pub(crate) struct DisplayListBuilder<'a> {
     /// The details of the previously added hit test items. This is used to avoid pushing
     /// redundant hit test items.
     previous_hit_test_items: VecDeque<HitTestItemDetails>,
+
+    /// The nodes over which a scroll waits for script, because of a listener on them or
+    /// above them.
+    blocked_nodes: &'a FxHashMap<OpaqueNode, ScriptBlocks>,
 
     /// The boxes that have a binding.
     moving: &'a MovingBoxes,
@@ -245,6 +254,30 @@ pub(crate) struct DisplayListBuilder<'a> {
 
     /// The embedded pages, each with the clips around it.
     embedded: Vec<(wr::PipelineId, Nesting)>,
+
+    /// What is not listed, if only what is near the visible area is.
+    left_out: Option<interest::LeftOut<'a>>,
+}
+
+/// What is left out of a list that is cut. `None` if all of the page is listed.
+fn left_out_of_this_list<'a>(
+    paint_info: &PaintDisplayListInfo,
+    highlighted_dom_node: Option<OpaqueNode>,
+    image_resolver: &Arc<ImageResolver>,
+    moving: &'a MovingBoxes,
+) -> Option<interest::LeftOut<'a>> {
+    // The inspector's box can be anywhere, so then everything is listed.
+    if highlighted_dom_node.is_some() {
+        return None;
+    }
+    let (viewport, content) = interest::view_of_page(paint_info, paint_info.viewport_details.size)?;
+    let area = interest::area_around(viewport, content)?;
+    Some(interest::LeftOut::new(
+        area,
+        paint_info.root_scroll_node_id,
+        image_resolver.clone(),
+        moving,
+    ))
 }
 
 /// The number of a clip chain in its display list, or none for "no clip".
@@ -303,6 +336,9 @@ impl DisplayListBuilder<'_> {
         paint_timing_handler: &mut PaintTimingHandler,
         reflow_statistics: &mut ReflowStatistics,
         frame_focused: bool,
+        cut: bool,
+        last_list: &interest::LastList,
+        blocked_nodes: &FxHashMap<OpaqueNode, ScriptBlocks>,
     ) -> BuiltDisplayList {
         // Build the rest of the display list which inclues all of the WebRender primitives.
         let paint_info = &mut stacking_context_tree.paint_info;
@@ -332,13 +368,25 @@ impl DisplayListBuilder<'_> {
         };
 
         let _span = profile_traits::trace_span!("DisplayListBuilder::build").entered();
+        let left_out = cut
+            .then(|| {
+                left_out_of_this_list(
+                    paint_info,
+                    highlighted_dom_node,
+                    &image_resolver,
+                    &stacking_context_tree.moving,
+                )
+            })
+            .flatten();
         let mut builder = DisplayListBuilder {
+            left_out,
             fragment_tree,
             current_reference_frame_scroll_node_id: paint_info.root_reference_frame_id,
             directly_in_a_3d_rendering_context: false,
             webrender_display_list_builder: &mut webrender_display_list_builder,
             paint_info,
             previous_hit_test_items: Default::default(),
+            blocked_nodes,
             moving: &stacking_context_tree.moving,
             inspector_highlight: highlighted_dom_node.map(InspectorHighlight::for_node),
             paint_body_background: true,
@@ -384,6 +432,7 @@ impl DisplayListBuilder<'_> {
         PaintTraversal::traverse(&stacking_context_tree.root_stacking_context, &mut builder);
         builder.paint_dom_inspector_highlight();
         builder.log_what_is_left_out();
+        last_list.record(builder.left_out.as_ref());
         builder.paint_info.depth = DisplayListDepth {
             embedded: std::mem::take(&mut builder.embedded),
             walks: builder.scene_work.walks(),
@@ -1072,6 +1121,7 @@ impl DisplayListBuilder<'_> {
         self.previous_hit_test_items.push_back(details);
     }
 
+    #[expect(clippy::too_many_arguments)]
     fn push_hit_test(
         &mut self,
         state: &TraversalState,
@@ -1080,6 +1130,7 @@ impl DisplayListBuilder<'_> {
         clip_override: Option<ClipChainId>,
         rect: LayoutRect,
         touch_action: TouchAction,
+        tag: Option<Tag>,
     ) {
         if rect.is_empty() {
             return;
@@ -1098,7 +1149,14 @@ impl DisplayListBuilder<'_> {
             spatial_id: state.spatial_id,
             scrollable_node_tag: external_scroll_node_id,
             touch_action,
+            // A box without a node of its own stands for the element that contains it.
+            blocks: tag
+                .or(state.containing_element_tag)
+                .and_then(|tag| self.blocked_nodes.get(&tag.node))
+                .copied()
+                .unwrap_or_default(),
         };
+        let blocks = details.blocks;
         if self.is_redundant_hit_test_item(&details) {
             return;
         }
@@ -1111,7 +1169,10 @@ impl DisplayListBuilder<'_> {
             common.clip_chain_id,
             common.spatial_id,
             common.flags,
-            (external_scroll_node_id.0, touch_action.encode()),
+            (
+                external_scroll_node_id.0,
+                touch_action.encode() | blocks.encode(),
+            ),
         );
     }
 }
@@ -1122,15 +1183,62 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
     /// the `DisplayListBuilder` when a stacking context was visited (or `None` if
     /// the value was unmodified), and the previous value of
     /// `Self::directly_in_a_3d_rendering_context`.
-    type StackingContextState = (usize, Option<ScrollTreeNodeId>, bool);
+    type StackingContextState = (usize, Option<ScrollTreeNodeId>, bool, bool);
+
+    fn leaves_out(&mut self, state: &TraversalState, fragment: &Fragment) -> bool {
+        self.left_out
+            .as_mut()
+            .is_some_and(|left_out| left_out.leaves_out(state, fragment))
+    }
+
+    fn leaves_out_stacking_context(&mut self, stacking_context: &StackingContext) -> bool {
+        self.left_out
+            .as_mut()
+            .is_some_and(|left_out| left_out.leaves_out_stacking_context(stacking_context))
+    }
+
+    fn enter_opacity_group(&mut self, state: &TraversalState, opacity: f32) -> usize {
+        if self.scene_work.is_full() {
+            return 0;
+        }
+        let pushed_flat_context =
+            self.push_flat_webrender_stacking_context_if_necessary(state.spatial_id);
+        let spatial_id = self.spatial_id(state.spatial_id);
+        self.scene_work.push_stacking_context(None, true);
+        self.wr().push_stacking_context(
+            spatial_id,
+            PrimitiveFlags::default(),
+            None, // clip_chain_id
+            TransformStyle::Flat,
+            MixBlendMode::Normal,
+            &[wr::FilterOp::Opacity(opacity.into(), opacity)],
+            &[], // filter_datas
+            wr::RasterSpace::Screen,
+            StackingContextFlags::empty(),
+            None, // snapshot
+        );
+        1 + usize::from(pushed_flat_context)
+    }
+
+    fn leave_opacity_group(&mut self, pushed: usize) {
+        for _ in 0..pushed {
+            self.pop_stacking_context();
+        }
+    }
 
     fn visit_stacking_context(
         &mut self,
         stacking_context: &StackingContext,
     ) -> Self::StackingContextState {
         let was_directly_in_3d = self.directly_in_a_3d_rendering_context;
+        let has_filter = stacking_context
+            .fragment()
+            .is_some_and(|fragment| !fragment.style().get_effects().filter.0.is_empty());
+        if has_filter && let Some(left_out) = &mut self.left_out {
+            left_out.open_filters += 1;
+        }
         if self.scene_work.is_full() {
-            return (0, None, was_directly_in_3d);
+            return (0, None, was_directly_in_3d, has_filter);
         }
         let (mut stacking_contexts_pushed, old_reference_frame) =
             self.visit_stacking_context_reference_frame_info(stacking_context);
@@ -1143,6 +1251,7 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             stacking_contexts_pushed,
             old_reference_frame,
             was_directly_in_3d,
+            has_filter,
         )
     }
 
@@ -1151,8 +1260,11 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
         _: &TraversalState,
         stacking_context_state: Self::StackingContextState,
     ) {
-        let (stacking_contexts_pushed, old_reference_frame, was_directly_in_3d) =
+        let (stacking_contexts_pushed, old_reference_frame, was_directly_in_3d, has_filter) =
             stacking_context_state;
+        if has_filter && let Some(left_out) = &mut self.left_out {
+            left_out.open_filters -= 1;
+        }
         for _ in 0..stacking_contexts_pushed {
             self.pop_stacking_context();
         }
@@ -1591,6 +1703,7 @@ impl Fragment {
                 None, /* clip_override */
                 rect.to_webrender(),
                 state.touch_action,
+                fragment.base.tag,
             );
         }
 
@@ -2002,6 +2115,7 @@ impl<'a> BuilderForBoxFragment<'a> {
                 clip_override,
                 self.border_rect,
                 touch_action,
+                self.fragment.box_fragment.base.tag,
             );
         }
     }

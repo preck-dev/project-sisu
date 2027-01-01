@@ -27,6 +27,7 @@
 
 mod admit;
 mod budget;
+mod flight;
 mod gate;
 mod gpu;
 mod handed_ports;
@@ -62,7 +63,7 @@ pub use webrender_api::ImageKey;
 pub use crate::admit::{
     Admitted, AdmittedWorker, NamespaceAsked, admit, admit_callback, admit_font_service,
     admit_hang_monitor, admit_memory_profiler, admit_namespace_requests, admit_paint,
-    admit_paint_relay, admit_relay, admit_resource_threads, admit_script_to_constellation,
+    admit_paint_relay, admit_resource_threads, admit_script_to_constellation,
     admit_service_worker_manager, admit_storage_threads, admit_time_profiler, admit_with,
     admit_worker, admit_worker_script_to_constellation, may_start_worker, worker_origin,
 };
@@ -73,8 +74,10 @@ pub use crate::answers::{
 pub use crate::budget::{
     DESCRIPTORS_OF_A_CHANNEL, DESCRIPTORS_OF_A_PROCESS, DESCRIPTORS_OF_A_SENDER, DescriptorBudget,
     GUARANTEED_DESCRIPTORS, HeldDescriptors, LEAST_DESCRIPTORS, MOST_PREFETCHES, MOST_WEBSOCKETS,
+    QUEUED_REGIONS_OF_A_PROCESS,
 };
 pub use crate::compiler::admit as admit_wasm_compiler;
+pub use crate::flight::{MOST_BYTES_IN_FLIGHT_OF_A_PROCESS, MOST_IN_FLIGHT_OF_A_PROCESS};
 pub use crate::gate::{
     Owed, TurnedAway, gate, gate_answering, gate_direct, gate_direct_notify, gate_direct_then,
 };

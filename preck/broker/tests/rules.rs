@@ -521,7 +521,10 @@ fn check_1_a_content_process_cannot_read_or_set_an_httponly_cookie_of_a_site_it_
         "test http source".to_owned(),
         &origin(&own()),
         &ResourceThreads::new(core),
+        false,
     );
+    // As a shared worker's manager: it holds the page that connected (#2390).
+    worker.record.hold_pipeline(PAGE, TEST_WEBVIEW_ID, &own());
     let patience = Duration::from_secs(60);
     let (reply, answer) = channel().expect("a channel");
     worker
@@ -2773,7 +2776,10 @@ fn check_6_a_content_process_cannot_delete_a_cookie_even_of_a_site_it_holds() {
         "test delete cookie".to_owned(),
         &origin(&own()),
         &ResourceThreads::new(core),
+        false,
     );
+    // As a shared worker's manager: it holds the page that connected (#2390).
+    worker.record.hold_pipeline(PAGE, TEST_WEBVIEW_ID, &own());
     let patience = Duration::from_secs(60);
     worker
         .resource_threads
@@ -2837,7 +2843,12 @@ fn a_worker_process_is_refused_the_cookies_and_storage_of_another_site() {
         "test worker manager".to_owned(),
         &origin(&url("http://sw.own.example/")),
         &ResourceThreads::new(core),
+        false,
     );
+    // As a shared worker's manager: it holds the page that connected (#2390).
+    worker
+        .record
+        .hold_pipeline(PAGE, TEST_WEBVIEW_ID, &url("http://sw.own.example/"));
     assert_eq!(worker.record.sites(), vec!["own.example".to_owned()]);
 
     // Another site's cookies, through the channel that the worker was given: refused and answered.

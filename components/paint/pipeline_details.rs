@@ -5,7 +5,9 @@
 use std::collections::VecDeque;
 
 use euclid::Scale;
-use paint_api::display_list::{MOST_PROPERTY_UPDATES, PaintTimingInfo, PropertyUpdate, ScrollTree};
+use paint_api::display_list::{
+    MOST_PROPERTY_UPDATES, PaintTimingInfo, PropertyUpdate, ScriptBlocks, ScrollTree,
+};
 use paint_api::{CompositionPipeline, PipelineExitSource};
 use rustc_hash::FxHashMap;
 use servo_base::Epoch;
@@ -110,6 +112,10 @@ pub(crate) struct PipelineDetails {
     /// nodes in `Paint` before forwarding new offsets to WebRender.
     pub scroll_tree: ScrollTree,
 
+    /// The scrolls that wait for script anywhere over this pipeline: what the last display
+    /// list said, and both before the first one.
+    pub blocks_everywhere: ScriptBlocks,
+
     /// The paint metric status of the first paint.
     pub first_paint_metric: PaintMetricState,
 
@@ -166,6 +172,7 @@ impl PipelineDetails {
             parent_pipeline_id: None,
             children: Default::default(),
             iframes: Default::default(),
+            blocks_everywhere: ScriptBlocks::ALL,
             viewport_scale: None,
             animations_running: false,
             animation_callbacks_running: false,
@@ -181,6 +188,19 @@ impl PipelineDetails {
             updated_values: Default::default(),
             animations: Default::default(),
         }
+    }
+
+    /// Whether the list `list_number` is the installed one. Layout sends its last list again,
+    /// for a `Paint` that did not get it, and this one needs no second time. Lists are numbered
+    /// from 1.
+    pub(crate) fn has_list(&self, list_number: u64) -> bool {
+        list_number != 0 && self.list_number == list_number
+    }
+
+    /// The list is no longer in the scene, so that it is taken when it comes again.
+    pub(crate) fn forget_list(&mut self) {
+        self.list_number = 0;
+        self.updated_values = Default::default();
     }
 
     pub(crate) fn install_new_scroll_tree_and_iframes(
@@ -254,6 +274,19 @@ mod list_values_tests {
         }
         assert!(kept.is_empty());
         assert!(!kept.waiting);
+    }
+
+    #[test]
+    fn a_list_is_taken_again_only_if_it_is_not_in_the_scene() {
+        let mut details = PipelineDetails::new();
+        assert!(!details.has_list(0));
+        assert!(!details.has_list(1));
+        details.list_number = 2;
+        assert!(details.has_list(2));
+        // One that was refused or lost, after the installed one.
+        assert!(!details.has_list(3));
+        details.forget_list();
+        assert!(!details.has_list(2));
     }
 
     #[test]

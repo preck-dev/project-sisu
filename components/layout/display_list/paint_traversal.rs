@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use app_units::Au;
 use paint_api::display_list::TouchAction;
+use rustc_hash::FxHashMap;
 use servo_base::id::ScrollTreeNodeId;
 use style::values::computed::TextDecorationLine;
 
@@ -21,16 +22,22 @@ use crate::fragment_tree::{
 use crate::geom::{PhysicalPoint, PhysicalRect};
 use crate::style_ext::ComputedValuesExt;
 
-pub(crate) struct PaintTraversal<'a, Handler: PaintTraversalHandler> {
+pub(crate) struct PaintTraversal<'a, 'tree, Handler: PaintTraversalHandler> {
     handler: &'a mut Handler,
+    /// The stacking contexts of the `<foreignObject>` boxes in what is being painted.
+    foreign_objects: FxHashMap<*const BoxFragment, &'tree StackingContext>,
     outlines: Vec<(TraversalState, Arc<BoxFragment>)>,
     floats: Vec<(TraversalState, Arc<BoxFragment>)>,
 }
 
-impl<'a, Handler: PaintTraversalHandler> PaintTraversal<'a, Handler> {
-    pub(crate) fn traverse(root_stacking_context: &StackingContext, handler: &'a mut Handler) {
+impl<'a, 'tree, Handler: PaintTraversalHandler> PaintTraversal<'a, 'tree, Handler> {
+    pub(crate) fn traverse(
+        root_stacking_context: &'tree StackingContext,
+        handler: &'a mut Handler,
+    ) {
         Self {
             handler,
+            foreign_objects: Default::default(),
             outlines: Vec::new(),
             floats: Vec::new(),
         }
@@ -41,8 +48,19 @@ impl<'a, Handler: PaintTraversalHandler> PaintTraversal<'a, Handler> {
     fn traverse_stacking_context(
         &mut self,
         state: &TraversalState,
-        stacking_context: &StackingContext,
+        stacking_context: &'tree StackingContext,
     ) {
+        if self.handler.leaves_out_stacking_context(stacking_context) {
+            return;
+        }
+
+        for foreign_object in &stacking_context.foreign_objects {
+            if let Some(fragment) = foreign_object.fragment() {
+                self.foreign_objects
+                    .insert(Arc::as_ptr(fragment), foreign_object);
+            }
+        }
+
         let old_outlines_length = self.outlines.len();
         let state = state.push_stacking_context(stacking_context);
         let stacking_context_state = self.handler.visit_stacking_context(stacking_context);
@@ -218,7 +236,7 @@ impl<'a, Handler: PaintTraversalHandler> PaintTraversal<'a, Handler> {
         state: &TraversalState,
         fragment: &Fragment,
     ) -> bool {
-        if fragment.is_hidden_from_painting() {
+        if fragment.is_hidden_from_painting() || self.handler.leaves_out(state, fragment) {
             return false;
         }
         let mut saw_inline_level_or_replaced = false;
@@ -347,7 +365,7 @@ impl<'a, Handler: PaintTraversalHandler> PaintTraversal<'a, Handler> {
         fragment: &Fragment,
         at_root_of_stacking_context: bool,
     ) {
-        if fragment.is_hidden_from_painting() {
+        if fragment.is_hidden_from_painting() || self.handler.leaves_out(state, fragment) {
             return;
         }
         match fragment {
@@ -411,7 +429,7 @@ impl<'a, Handler: PaintTraversalHandler> PaintTraversal<'a, Handler> {
         fragment: &Fragment,
         line_box_rect: PhysicalRect<Au>,
     ) {
-        if fragment.is_hidden_from_painting() {
+        if fragment.is_hidden_from_painting() || self.handler.leaves_out(state, fragment) {
             return;
         }
         match fragment {
@@ -505,8 +523,29 @@ impl<'a, Handler: PaintTraversalHandler> PaintTraversal<'a, Handler> {
         state: &TraversalState,
         box_fragment: &Arc<BoxFragment>,
     ) {
-        for child in &box_fragment.children {
+        self.traverse_replaced_children(state, box_fragment, &box_fragment.children);
+    }
+
+    /// `children` are those of `box_fragment`, or of a group among these.
+    fn traverse_replaced_children(
+        &mut self,
+        state: &TraversalState,
+        box_fragment: &Arc<BoxFragment>,
+        children: &[Fragment],
+    ) {
+        for child in children {
             match child {
+                // What an inline SVG paints as one group.
+                Fragment::Positioning(group) => {
+                    let opacity = group.style.borrow().slow_clone_opacity();
+                    let pushed = self.handler.enter_opacity_group(state, opacity);
+                    self.traverse_replaced_children(
+                        &state.push_positioning_fragment(group),
+                        box_fragment,
+                        &group.children,
+                    );
+                    self.handler.leave_opacity_group(pushed);
+                },
                 Fragment::LayoutRoot(layout_root_fragment) => {
                     self.traverse_stacking_container(
                         &state.without_text_decorations(),
@@ -524,6 +563,12 @@ impl<'a, Handler: PaintTraversalHandler> PaintTraversal<'a, Handler> {
                     self.handler.visit_iframe(state, iframe_fragment);
                 },
                 Fragment::Box(box_fragment) => {
+                    if let Some(foreign_object) =
+                        self.foreign_objects.get(&Arc::as_ptr(box_fragment))
+                    {
+                        self.traverse_stacking_context(state, foreign_object);
+                        continue;
+                    }
                     self.traverse_stacking_container(
                         &state.without_text_decorations(),
                         &box_fragment.with_style(),
@@ -547,6 +592,15 @@ impl<'a, Handler: PaintTraversalHandler> PaintTraversal<'a, Handler> {
 pub(crate) trait PaintTraversalHandler {
     type StackingContextState;
 
+    /// Whether `fragment` and what is painted with it is not visited at all.
+    fn leaves_out(&mut self, _state: &TraversalState, _fragment: &Fragment) -> bool {
+        false
+    }
+
+    fn leaves_out_stacking_context(&mut self, _stacking_context: &StackingContext) -> bool {
+        false
+    }
+
     fn visit_stacking_context(
         &mut self,
         stacking_context: &StackingContext,
@@ -556,6 +610,12 @@ pub(crate) trait PaintTraversalHandler {
         state: &TraversalState,
         stacking_context_state: Self::StackingContextState,
     );
+
+    /// What is visited until [`Self::leave_opacity_group`] is painted as one, with `opacity`.
+    fn enter_opacity_group(&mut self, _state: &TraversalState, _opacity: f32) -> usize {
+        0
+    }
+    fn leave_opacity_group(&mut self, _pushed: usize) {}
 
     fn visit_box(&mut self, state: &TraversalState, fragment: &BoxFragmentWithStyle<'_>);
     fn visit_iframe(&mut self, _state: &TraversalState, _fragment: &Arc<IFrameFragment>) {}

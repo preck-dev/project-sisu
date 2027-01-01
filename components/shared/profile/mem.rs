@@ -108,16 +108,24 @@ impl ProfilerChan {
         C: OpaqueSender<T> + Send + 'static,
     {
         // Register the memory reporter.
-        let callback = GenericCallback::new(move |message| {
+        match GenericCallback::new(move |message| {
             // Just injects an appropriate event into the paint thread's queue.
-            let request: ReporterRequest = message.unwrap();
+            // It carries a sender, so it cannot arrive when the descriptor table is full.
+            let request: ReporterRequest = match message {
+                Ok(request) => request,
+                Err(error) => {
+                    return warn!("A request for a memory report did not arrive: {error}");
+                },
+            };
             channel_for_reporter.send(msg(request.reports_channel));
-        })
-        .expect("Could not create memory reporting callback");
-        self.send(ProfilerMsg::RegisterReporter(
-            reporter_name.clone(),
-            Reporter(callback),
-        ));
+        }) {
+            Ok(callback) => self.send(ProfilerMsg::RegisterReporter(
+                reporter_name.clone(),
+                Reporter(callback),
+            )),
+            // The thread does its work all the same, without a line in memory reports.
+            Err(error) => warn!("No memory reports of {reporter_name}: {error}"),
+        }
 
         ProfilerRegistration {
             sender: self.clone(),

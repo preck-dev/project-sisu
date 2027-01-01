@@ -208,6 +208,8 @@ fn open_a_window(
         load_data: LoadData::new_for_no_page(url(OWN)),
         opener_webview_id: tab,
         opener_pipeline_id: page,
+        noopener: false,
+        name: None,
         response_sender: answer,
     })
 }
@@ -245,6 +247,8 @@ fn all_that_show(
 ) -> Vec<(&'static str, Of, bool, Said)> {
     use Of::{AnyPage, TheTop};
     use Said::{Constellation, Embedder, Network, Paint};
+    // The page at the top, which a dialog names: of a frame, the frame is in `page(1)`.
+    let top = if is_frame { self::page(1) } else { page };
     let zero = LayoutVector2D::zero();
     let (info, data) = (channel().expect("a channel"), channel().expect("a channel"));
     let of_page = |message| Constellation((tab, page, message));
@@ -330,6 +334,8 @@ fn all_that_show(
             Embedder(EmbedderMsg::ShowSimpleDialog(
                 tab,
                 SimpleDialogRequest::Alert {
+                    page: top,
+                    origin: "http://www.own.example".to_owned(),
                     id: control(tab, page),
                     message: "hello".to_owned(),
                     response_sender: sender(),
@@ -683,8 +689,10 @@ fn check_44_a_frame_shows_things_while_its_page_is_shown() {
         }
     };
     let record = held(true);
-    // A frame's load goes into the frame, wherever that is.
+    // A frame's load goes into the frame, wherever that is. A dialog of a frame passes only
+    // from a process that holds the page at the top, which this one does not (check 26).
     each(&record, &|name, of, _| match (name, of) {
+        ("ShowSimpleDialog", _) => Fate::Refused,
         ("LoadUrl", _) | (_, Of::AnyPage) => Fate::Passed,
         (_, Of::TheTop) => Fate::Refused,
     });
@@ -705,6 +713,7 @@ fn check_44_a_frame_shows_things_while_its_page_is_shown() {
     });
     record.enter_tab(frame);
     each(&record, &|name, of, _| match (name, of) {
+        ("ShowSimpleDialog", _) => Fate::Refused,
         ("LoadUrl", _) | (_, Of::AnyPage) => Fate::Passed,
         (_, Of::TheTop) => Fate::Refused,
     });
@@ -785,6 +794,8 @@ fn check_44_what_comes_too_late_is_answered() {
 
     let (response_sender, answer) = channel::<AlertResponse>().expect("a channel");
     let dialog = SimpleDialogRequest::Alert {
+        page: id.pipeline_id,
+        origin: "http://www.own.example".to_owned(),
         id,
         message: message(),
         response_sender,
@@ -794,6 +805,8 @@ fn check_44_what_comes_too_late_is_answered() {
 
     let (response_sender, answer) = channel::<ConfirmResponse>().expect("a channel");
     let dialog = SimpleDialogRequest::Confirm {
+        page: id.pipeline_id,
+        origin: "http://www.own.example".to_owned(),
         id,
         message: message(),
         response_sender,
@@ -803,6 +816,8 @@ fn check_44_what_comes_too_late_is_answered() {
 
     let (response_sender, answer) = channel::<PromptResponse>().expect("a channel");
     let dialog = SimpleDialogRequest::Prompt {
+        page: id.pipeline_id,
+        origin: "http://www.own.example".to_owned(),
         id,
         message: message(),
         default: message(),

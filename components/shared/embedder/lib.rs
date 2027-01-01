@@ -1060,6 +1060,12 @@ impl From<SelectElementOption> for SelectElementOptionOrOptgroup {
     }
 }
 
+/// The reason of the crash report for a private web view that was not opened, because no private
+/// session could be made. It comes without a backtrace, and an embedder can tell it by that.
+pub const NO_PRIVATE_SESSION: &str = "The private window could not be opened: the system has no \
+                                      file left to open. Close other programs or windows and try \
+                                      again.";
+
 /// The address of a node. Layout sends these back. They must be validated via
 /// `from_untrusted_node_address` before they can be used, because we do not trust layout.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -1143,9 +1149,10 @@ impl TouchAction {
         }
     }
 
-    /// Decode the second component of a webrender hit test tag into `TouchAction`.
+    /// Decode the second component of a webrender hit test tag into `TouchAction`. The
+    /// higher bits are those of [`ScriptBlocks`].
     pub fn decode(value: u16) -> Self {
-        match value {
+        match value & 3 {
             1 => Self::PanX,
             2 => Self::PanY,
             3 => Self::None,
@@ -1173,6 +1180,47 @@ impl From<style::values::specified::TouchAction> for TouchAction {
     }
 }
 
+/// Which scrolls a listener that is not passive could prevent, so that `Paint` waits for
+/// script before it scrolls (`docs/design/wheel-without-script.md`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, MallocSizeOf, PartialEq, Serialize)]
+pub struct ScriptBlocks {
+    /// The scroll of a wheel: there is a `wheel` listener.
+    pub wheel: bool,
+    /// The scroll of a finger: there is a `touchstart` or `touchmove` listener, or a control
+    /// that is dragged with a finger.
+    pub touch: bool,
+}
+
+impl ScriptBlocks {
+    /// Both kinds of scroll.
+    pub const ALL: Self = Self {
+        wheel: true,
+        touch: true,
+    };
+
+    /// What one of the two blocks.
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            wheel: self.wheel || other.wheel,
+            touch: self.touch || other.touch,
+        }
+    }
+
+    /// The bits of the second component of a webrender hit test tag, beside those of
+    /// [`TouchAction`].
+    pub fn encode(self) -> u16 {
+        u16::from(self.wheel) << 2 | u16::from(self.touch) << 3
+    }
+
+    /// Read the bits back from the second component of a webrender hit test tag.
+    pub fn decode(value: u16) -> Self {
+        Self {
+            wheel: value & 1 << 2 != 0,
+            touch: value & 1 << 3 != 0,
+        }
+    }
+}
+
 /// The result of a hit test in `Paint`.
 #[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
 pub struct PaintHitTestResult {
@@ -1189,6 +1237,9 @@ pub struct PaintHitTestResult {
     /// and its ancestors up to and including the nearest scroll container
     /// that can be panned by touch.
     pub touch_action: TouchAction,
+
+    /// What a listener on the touched element or one of its ancestors could prevent.
+    pub blocks: ScriptBlocks,
 }
 
 /// For a given pipeline, whether any animations are currently running

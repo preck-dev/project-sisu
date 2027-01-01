@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -34,12 +34,13 @@ use itertools::Itertools;
 use net::async_runtime::spawn_task;
 use net::cookie::ServoCookie;
 use net::cookie_storage::CookieStorage;
+use net::embedder::NetToEmbedderMsg;
 use net::fetch::methods::{self, CancellationListener};
 use net::http_loader::{determine_requests_referrer, serialize_origin};
 use net::resource_thread::AuthCacheEntry;
 use net::test::DECODER_BUFFER_SIZE;
 use net::test_util::make_frame_body;
-use net_traits::blob_url_store::UrlWithBlobClaim;
+use net_traits::blob_url_store::{BlobBuf, UrlWithBlobClaim};
 use net_traits::http_status::HttpStatus;
 use net_traits::request::{
     BackpressureMode, BodyChunkRequest, BodyChunkResponse, BodySource, CredentialsMode,
@@ -47,13 +48,19 @@ use net_traits::request::{
     create_request_body_with_content,
 };
 use net_traits::response::{Response, ResponseBody};
-use net_traits::{CookieSource, FetchTaskTarget, NetworkError, ReferrerPolicy, get_current_locale};
+use net_traits::third_party::{self, Above};
+use net_traits::{
+    CookieSource, CoreResourceMsg, FetchChannels, FetchTaskTarget, NetworkError, ReferrerPolicy,
+    WebSocketDomAction, WebSocketNetworkEvent, get_current_locale,
+};
 use parking_lot::{Mutex, RwLock};
-use servo_base::generic_channel::GenericSharedMemory;
-use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
+use profile_traits::generic_callback::GenericCallback;
+use servo_base::generic_channel::{GenericSharedMemory, lazy_callback};
+use servo_base::id::{Index, PipelineId, PipelineNamespaceId, TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
 use servo_url::{ImmutableOrigin, ServoUrl};
 use tokio::sync::watch;
 use url::Url;
+use uuid::Uuid;
 
 use crate::{
     create_generic_embedder_proxy_and_receiver, fetch, fetch_with_context, make_body, make_server,
@@ -716,7 +723,7 @@ fn test_load_doesnt_send_request_body_on_any_redirect() {
     let (pre_server, pre_url) = make_server(pre_handler);
 
     let content = "Body on POST!";
-    let request_body = create_request_body_with_content(content.to_string());
+    let request_body = create_request_body_with_content(content.to_string()).expect("a body");
 
     let request = RequestBuilder::new(None, pre_url.clone(), Referrer::NoReferrer)
         .body(Some(request_body))
@@ -970,7 +977,7 @@ fn test_a_303_of_a_get_or_head_request_with_a_body() {
 #[test]
 fn test_a_request_body_without_a_source_is_not_extracted_again() {
     let (stream, asked) = ipc::channel::<BodyChunkRequest>().unwrap();
-    RequestBody::new(stream, BodySource::Null, None).extract_source();
+    let _ = RequestBody::new(stream, BodySource::Null, None).extract_source();
     assert!(asked.try_recv().is_err());
 }
 
@@ -1272,7 +1279,7 @@ fn test_load_sets_content_length_to_length_of_request_body() {
         };
     let (server, url) = make_server(handler);
 
-    let request_body = create_request_body_with_content(content.to_string());
+    let request_body = create_request_body_with_content(content.to_string()).expect("a body");
 
     let request = RequestBuilder::new(None, url.clone(), Referrer::NoReferrer)
         .method(Method::POST)
@@ -2650,4 +2657,311 @@ fn test_backpressure_following_redirect() {
     spawn_blocking_task(async move {
         methods::fetch(request, &mut target, &mut context).await;
     });
+}
+
+/// A site that is embedded in another one is told no password, from the cache or from the person,
+/// who is not asked: it would name them as well as a cookie does (`net_traits::third_party`).
+#[test]
+fn test_an_embedded_page_is_sent_no_password() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let received = asked.clone();
+    let handler =
+        move |request: HyperRequest<Incoming>,
+              response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            let identified = request.headers().contains_key(header::AUTHORIZATION);
+            received.lock().push(identified);
+            if !identified {
+                *response.status_mut() = StatusCode::UNAUTHORIZED;
+                response
+                    .headers_mut()
+                    .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Basic"));
+            }
+        };
+    let (server, url) = make_server(handler);
+    let other = ServoUrl::parse("http://elsewhere.example/")
+        .unwrap()
+        .origin();
+
+    for (index, above, cached, expected) in [
+        (1, Above::Nothing, true, vec![true]),
+        (2, Above::Nothing.with(&other), true, vec![false]),
+        (3, Above::Nothing, false, vec![false, true]),
+        (4, Above::Nothing.with(&other), false, vec![false]),
+    ] {
+        let page = PipelineId {
+            namespace_id: PipelineNamespaceId(2390),
+            index: Index::new(index).unwrap(),
+        };
+        third_party::note_page(page, above, false);
+        let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
+            .method(Method::GET)
+            .destination(Destination::Document)
+            .mode(RequestMode::Navigate)
+            .origin(url.url().origin())
+            .pipeline_id(Some(page))
+            .credentials_mode(CredentialsMode::Include)
+            .policy_container(Default::default())
+            .build();
+        let (embedder_proxy, embedder_receiver) = create_generic_embedder_proxy_and_receiver();
+        // Answers the prompt, if there is one.
+        let person = std::thread::spawn(move || {
+            while let Ok(message) = embedder_receiver.recv() {
+                if let NetToEmbedderMsg::RequestAuthentication(_, _, _, answer) = message {
+                    let _ = answer.send(Some(AuthenticationResponse {
+                        username: "username".to_owned(),
+                        password: "test".to_owned(),
+                    }));
+                }
+            }
+        });
+        let mut context = new_fetch_context(None, Some(embedder_proxy), None);
+        if cached {
+            context.state.auth_cache.write().entries.insert(
+                url.url().origin().ascii_serialization().into_owned(),
+                AuthCacheEntry {
+                    user_name: "username".to_owned(),
+                    password: "test".to_owned(),
+                },
+            );
+        }
+        fetch_with_context(request, &mut context);
+        drop(context);
+        assert_eq!(std::mem::take(&mut *asked.lock()), expected, "page {index}");
+        drop(person);
+    }
+    let _ = server.close();
+}
+
+/// A request of a page that the first process has not noted yet waits for the note (a blank
+/// frame's first request can come before it), and one of a page that is never noted goes without
+/// cookies when its time is up.
+#[test]
+fn test_a_request_waits_for_the_note_of_its_page() {
+    third_party::every_page_is_noted();
+    let cookies = Arc::new(Mutex::new(Vec::new()));
+    let received = cookies.clone();
+    let handler = move |request: HyperRequest<Incoming>,
+                        _: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+        received
+            .lock()
+            .push(request.headers().contains_key(header::COOKIE));
+    };
+    let (server, url) = make_server(handler);
+
+    // Noted a second after the request has started, and never.
+    for (index, noted_after) in [(1, Some(Duration::from_secs(1))), (2, None)] {
+        let page = PipelineId {
+            namespace_id: PipelineNamespaceId(2391),
+            index: Index::new(index).unwrap(),
+        };
+        let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
+            .method(Method::GET)
+            .destination(Destination::Document)
+            .origin(url.url().origin())
+            .pipeline_id(Some(page))
+            .credentials_mode(CredentialsMode::Include)
+            .policy_container(Default::default())
+            .build();
+        let mut context = new_fetch_context(None, None, None);
+        {
+            let address = url.url();
+            let cookie = ServoCookie::new_wrapped(
+                CookiePair::new("own".to_owned(), "1".to_owned()),
+                &address,
+                CookieSource::HTTP,
+            )
+            .unwrap();
+            context
+                .state
+                .cookie_jar
+                .write()
+                .push(cookie, &address, CookieSource::HTTP);
+        }
+        let started = Instant::now();
+        let note = noted_after.map(|after| {
+            std::thread::spawn(move || {
+                std::thread::sleep(after);
+                third_party::note_page(page, Above::Nothing, false);
+            })
+        });
+        fetch_with_context(request, &mut context);
+        if let Some(note) = note {
+            note.join().unwrap();
+        } else {
+            assert!(
+                started.elapsed() >= Duration::from_secs(2),
+                "it did not wait"
+            );
+        }
+        assert_eq!(
+            std::mem::take(&mut *cookies.lock()),
+            vec![noted_after.is_some()],
+            "page {index}"
+        );
+    }
+    let _ = server.close();
+}
+
+/// Which `blob:` URLs a page reads goes by its note, so the fetch waits for it too.
+#[test]
+fn test_a_blob_url_waits_for_the_note_of_its_page() {
+    third_party::every_page_is_noted();
+    let origin = ServoUrl::parse("http://www.example.org/").unwrap();
+    let context = new_fetch_context(None, None, None);
+    let id = Uuid::new_v4();
+    let blob = BlobBuf {
+        filename: None,
+        type_string: "text/plain".into(),
+        size: 3,
+        bytes: Bytes::from_static(b"own"),
+    };
+    context
+        .filemanager
+        .promote_memory(id, blob, true, origin.origin(), None);
+    let url = ServoUrl::parse(&format!("blob:{}{}", origin.as_str(), id.simple())).unwrap();
+    let page = PipelineId {
+        namespace_id: PipelineNamespaceId(2390),
+        index: Index::new(1).unwrap(),
+    };
+    let request = RequestBuilder::new(
+        Some(TEST_WEBVIEW_ID),
+        UrlWithBlobClaim::from_url_without_having_claimed_blob(url),
+        Referrer::NoReferrer,
+    )
+    .origin(origin.origin())
+    .pipeline_id(Some(page))
+    .policy_container(Default::default())
+    .build();
+    let note = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        third_party::note_page(page, Above::Nothing, false);
+    });
+    let mut context = context;
+    let response = fetch_with_context(request, &mut context);
+    note.join().unwrap();
+    assert!(!response.is_network_error(), "{response:?}");
+}
+
+/// An embedded site does not make the browser keep that its host is to be asked over TLS
+/// (`net_traits::third_party`): the list of those hosts would name the person.
+#[test]
+fn test_no_hsts_is_taken_from_an_embedded_site() {
+    let handler =
+        move |_: HyperRequest<Incoming>,
+              response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            response.headers_mut().insert(
+                header::STRICT_TRANSPORT_SECURITY,
+                HeaderValue::from_static("max-age=3600"),
+            );
+        };
+    let (server, url) = make_ssl_server(handler);
+    let mut url = url.url();
+    url.as_mut_url().set_scheme("https").unwrap();
+    let other = ServoUrl::parse("http://elsewhere.example/")
+        .unwrap()
+        .origin();
+
+    for (index, above, taken) in [
+        (1, Above::Nothing.with(&other), false),
+        (2, Above::Nothing, true),
+    ] {
+        let page = PipelineId {
+            namespace_id: PipelineNamespaceId(2392),
+            index: Index::new(index).unwrap(),
+        };
+        third_party::note_page(page, above, false);
+        let request = RequestBuilder::new(
+            Some(TEST_WEBVIEW_ID),
+            UrlWithBlobClaim::from_url_without_having_claimed_blob(url.clone()),
+            Referrer::NoReferrer,
+        )
+        .method(Method::GET)
+        .destination(Destination::Document)
+        .mode(RequestMode::Navigate)
+        .origin(url.origin())
+        .pipeline_id(Some(page))
+        .policy_container(Default::default())
+        .build();
+        let mut context = new_fetch_context(None, None, None);
+        for certificate in server.certificates.as_ref().unwrap() {
+            context.state.override_manager.add_override(certificate);
+        }
+        let response = fetch_with_context(request, &mut context);
+        assert!(!response.is_network_error(), "{response:?}");
+        assert_eq!(
+            context.state.hsts_list.read().is_host_secure("localhost"),
+            taken,
+            "page {index}"
+        );
+    }
+    let _ = server.close();
+}
+
+/// A WebSocket's handshake of an embedded site carries no password from its address.
+#[test]
+fn test_an_embedded_websocket_is_sent_no_password() {
+    let directory = tempfile::TempDir::new().unwrap();
+    let network = crate::websocket_ends::network(&directory);
+    let other = ServoUrl::parse("http://elsewhere.example/")
+        .unwrap()
+        .origin();
+    for (index, above, sent) in [
+        (1, Above::Nothing, true),
+        (2, Above::Nothing.with(&other), false),
+    ] {
+        let page = PipelineId {
+            namespace_id: PipelineNamespaceId(2393),
+            index: Index::new(index).unwrap(),
+        };
+        third_party::note_page(page, above, false);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = ServoUrl::parse(&format!(
+            "ws://name:word@{}/",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        let request = RequestBuilder::new(
+            Some(TEST_WEBVIEW_ID),
+            UrlWithBlobClaim::for_url(url.clone()).expect("not a blob address"),
+            Referrer::NoReferrer,
+        )
+        // The page's origin, not the socket's: that of the server over `http:`.
+        .origin(
+            ServoUrl::parse(&format!("http://{}/", listener.local_addr().unwrap()))
+                .unwrap()
+                .origin(),
+        )
+        .pipeline_id(Some(page))
+        .policy_container(Default::default())
+        .mode(RequestMode::WebSocket {
+            protocols: Vec::new(),
+            original_url: url,
+        });
+        let event_sender = GenericCallback::new(|_: Result<WebSocketNetworkEvent, _>| {}).unwrap();
+        let (_actions, action_receiver) = lazy_callback::<WebSocketDomAction>();
+        network
+            .send(CoreResourceMsg::Fetch(
+                request,
+                FetchChannels::WebSocket {
+                    event_sender,
+                    action_receiver,
+                },
+            ))
+            .unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0];
+        while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+        assert_eq!(
+            head.contains("\r\nauthorization:"),
+            sent,
+            "page {index}: {head}"
+        );
+    }
 }

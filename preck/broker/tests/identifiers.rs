@@ -1139,6 +1139,7 @@ fn blob_arms(of: &ImmutableOrigin) -> Vec<(&'static str, CoreResourceMsg, Answer
                 },
                 true,
                 o(),
+                None,
             )),
             // Nothing waits for it.
             Box::new(|| true),
@@ -1151,6 +1152,7 @@ fn blob_arms(of: &ImmutableOrigin) -> Vec<(&'static str, CoreResourceMsg, Answer
                 String::new(),
                 slice,
                 o(),
+                None,
             )),
             answered_with_an_origin_error(slice_answer),
         ),
@@ -1179,12 +1181,18 @@ fn blob_arms(of: &ImmutableOrigin) -> Vec<(&'static str, CoreResourceMsg, Answer
                 id,
                 activate,
                 o(),
+                None,
             )),
             answered_with_an_origin_error(activate_answer),
         ),
         (
             "RevokeBlobURL",
-            CoreResourceMsg::ToFileManager(FileManagerThreadMsg::RevokeBlobURL(id, o(), revoke)),
+            CoreResourceMsg::ToFileManager(FileManagerThreadMsg::RevokeBlobURL(
+                id,
+                o(),
+                revoke,
+                None,
+            )),
             answered_with_an_origin_error(revoke_answer),
         ),
     ]
@@ -1342,7 +1350,9 @@ fn check_23_a_fetch_of_a_blob_url_of_another_site_is_refused() {
         match reason {
             None => {
                 checked.unwrap_or_else(|refused| panic!("{row}: {}", refused.reason));
-                assert!(resource::rule(&record, message).is_some(), "{row}");
+                // Kept: a request that the network drops unanswered is ended (#1656).
+                let passed_on = resource::rule(&record, message);
+                assert!(passed_on.is_some(), "{row}");
                 assert!(
                     told.recv_timeout(NOT_LONG).is_err(),
                     "{row}: nothing told yet"
@@ -2317,6 +2327,7 @@ fn check_25_a_process_is_admitted_to_select_files_for_testing_only_when_the_pref
         let (embedder, _port) = crossbeam_channel::unbounded::<EmbedderMsg>();
         admit(
             "test".to_owned(),
+            false,
             &resource_threads,
             &storage_threads,
             embedder,

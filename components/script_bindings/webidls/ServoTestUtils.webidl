@@ -23,8 +23,20 @@ namespace ServoTestUtils {
 
   undefined crashHard();
 
+  // From now on this thread's sends to the canvas and WebGL threads are refused, so that nothing
+  // it asks them is answered (issue #2327).
+  undefined cutOffDrawingThreads();
+
   [Exposed=Window]
   LayoutResult forceLayout();
+
+  // How many boxes the last display list left out as too far from the visible area (issue #2357).
+  [Exposed=Window]
+  unsigned long leftOutOfLastList();
+
+  // Highlight a node as the inspector does, or nothing with `null`.
+  [Exposed=Window]
+  undefined highlightNode(Node? node);
 
   undefined js_backtrace();
 

@@ -120,12 +120,13 @@ use embedder_traits::resources::{self, Resource};
 use embedder_traits::user_contents::{UserContentManagerId, UserContents};
 use embedder_traits::{
     AnimationState, EmbedderControlId, EmbedderControlResponse, EmbedderMsg, EmbedderProxy,
-    FocusSequenceNumber, GenericEmbedderProxy, InputEvent, InputEventAndId, InputEventOutcome,
-    JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId, KeyboardEvent, LoadStatus,
-    MediaSessionActionType, MediaSessionEvent, MediaSessionPlaybackState, MouseButtonAction,
-    MouseButtonEvent, NewWebViewDetails, PaintHitTestResult, PermissionFeature, Theme,
-    ViewportDetails, WakeLockDelegate, WakeLockType, WebDriverCommandMsg, WebDriverCookieCommand,
-    WebDriverLoadStatusMessage, WebDriverScriptCommand, files_of_send_keys, route_for_processes,
+    FocusSequenceNumber, GenericEmbedderProxy, InputEvent, InputEventAndId, InputEventId,
+    InputEventOutcome, JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId, KeyboardEvent,
+    LoadStatus, MediaSessionActionType, MediaSessionEvent, MediaSessionPlaybackState,
+    MouseButtonAction, MouseButtonEvent, NO_PRIVATE_SESSION, NewWebViewDetails, PaintHitTestResult,
+    PermissionFeature, Theme, ViewportDetails, WakeLockDelegate, WakeLockType, WebDriverCommandMsg,
+    WebDriverCookieCommand, WebDriverLoadStatusMessage, WebDriverScriptCommand, files_of_send_keys,
+    route_for_processes,
 };
 use euclid::default::Size2D as UntypedSize2D;
 use fonts::SystemFontServiceProxy;
@@ -135,10 +136,12 @@ use layout_api::{LayoutFactory, ScriptThreadFactory};
 use log::{debug, error, info, trace, warn};
 use media::WindowGLContext;
 use net::image_cache::ImageCacheFactoryImpl;
-use net_traits::blob_url_store::BlobUrlTransferGuard;
-use net_traits::pub_domains::{is_same_site, registered_domain_name};
+use net_traits::blob_url_store::{BlobUrlTransferGuard, parse_blob_url};
+use net_traits::filemanager_thread::FileManagerThreadMsg;
+use net_traits::pub_domains::{Site, is_same_site, registered_domain_name};
 use net_traits::request::{Referrer, UpgradeInsecureNavigations};
 use net_traits::response::PendingRedirect;
+use net_traits::third_party::{self, Above};
 use net_traits::{
     self, AsyncRuntime, CoreResourceMsg, FetchThread, ReferrerPolicy, ResourceThreads,
 };
@@ -164,7 +167,7 @@ use script_traits::{
 use servo_background_hang_monitor::HangMonitorRegister;
 use servo_base::generic_channel;
 use servo_base::generic_channel::{
-    GenericCallback, GenericSend, GenericSender, RoutedReceiver, SendError,
+    GenericCallback, GenericReceiver, GenericSend, GenericSender, RoutedReceiver, SendError,
 };
 use servo_base::id::{
     BrowsingContextId, CONSTELLATION_PIPELINE_NAMESPACE_ID, FIRST_CONTENT_PIPELINE_NAMESPACE_ID,
@@ -206,7 +209,7 @@ use webgpu::canvas_context::WebGpuExternalImageMap;
 use webgpu_traits::{WebGPU, WebGPURequest};
 
 use super::embedder::ConstellationToEmbedderMsg;
-use crate::ancestors::{OriginDetails, details_to_tell, list_fits, pages_above};
+use crate::ancestors::{OriginDetails, click_reaches, details_to_tell, list_fits, pages_above};
 use crate::animation_providers::AnimationProviders;
 use crate::broadcastchannel::BroadcastChannels;
 use crate::browsingcontext::{
@@ -214,6 +217,7 @@ use crate::browsingcontext::{
 };
 use crate::constellation_webview::{
     ConstellationWebView, LostPage, ManagerClaim, ManagerShare, OngoingHistoryTraversalRequest,
+    OpenedWithNoopener,
 };
 use crate::crash::{crash_load_data, load_from_history, restored_after_crash};
 use crate::event_loop::{EventLoop, place_page};
@@ -242,7 +246,7 @@ use crate::sharedworker::{
 };
 use crate::tab_pages::{Place, Standing, a_page_made_in_belongs_to_its_tab, belongs_to_its_tab};
 use crate::ties::goes_to_another_site;
-use crate::{frame_load, resubmission, sandbox_limits, webdriver_cookies};
+use crate::{frame_load, keyboard_focus, resubmission, sandbox_limits, webdriver_cookies};
 
 struct PendingApprovalNavigation {
     /// The request that the embedder was asked about.
@@ -620,6 +624,10 @@ pub struct Constellation<STF, SWF> {
     /// The number of the current private session. It grows each time a session ends.
     pub(crate) private_session: u64,
 
+    /// The private session numbered `private_session` could not be started: there is no private
+    /// web view, and a new one is refused until it can be.
+    private_session_missing: bool,
+
     /// The threads of the current private session, for the embedder's managers.
     private_session_threads: PrivateSessionThreads,
 
@@ -920,6 +928,26 @@ pub struct InitialConstellationState {
 /// The number of warnings to include in each crash report.
 const WARNINGS_BUFFER_SIZE: usize = 32;
 
+/// The channel on which the thread `what` says that it has left, or `None`, with a line in the log.
+fn exit_channel(what: &str) -> Option<(GenericSender<()>, GenericReceiver<()>)> {
+    let channel = generic_channel::channel();
+    if channel.is_none() {
+        warn!("The {what} thread is not told to exit: no channel could be made");
+    }
+    channel
+}
+
+/// Wait for the thread `what`, if it was told to leave.
+fn wait_for_exit(what: &str, channel: Option<(GenericSender<()>, GenericReceiver<()>)>) {
+    if let Some((sender, receiver)) = channel {
+        // So that a thread that has gone without an answer is not waited for.
+        drop(sender);
+        if let Err(e) = receiver.recv() {
+            warn!("Exit {what} thread failed ({e:?})");
+        }
+    }
+}
+
 /// How long a quit waits for the pages to run their last handlers and end. More than
 /// `EXIT_COMPONENT_WAIT`, after which the hang monitor ends scripts that still run and their
 /// synchronous requests; what it cannot end is left behind after this time.
@@ -1015,6 +1043,9 @@ where
 
                 let broken_image_icon_data = resources::read_bytes(Resource::BrokenImageIcon);
 
+                // Every page is noted as it is made (`net_traits::third_party`).
+                third_party::every_page_is_noted();
+
                 let mut constellation: Constellation<STF, SWF> = Constellation {
                     event_loops: Default::default(),
                     sw_manager_sender,
@@ -1074,6 +1105,7 @@ where
                     public_storage_threads: state.public_storage_threads,
                     private_storage_threads: state.private_storage_threads,
                     private_session: 0,
+                    private_session_missing: false,
                     private_session_threads: state.private_session_threads,
                     new_private_session_threads: state.new_private_session_threads,
                     ended_private_sessions: Vec::new(),
@@ -1435,6 +1467,23 @@ where
         })
     }
 
+    /// The name that `webview_id` was opened under with `noopener`, while it still shows the
+    /// blank page that it began with.
+    fn name_for_first_page(&self, webview_id: WebViewId) -> Option<String> {
+        let opened = self
+            .webviews
+            .get(&webview_id)?
+            .opened_with_noopener
+            .as_ref()?;
+        let shown = self
+            .browsing_contexts
+            .get(&BrowsingContextId::from(webview_id))?
+            .pipeline_id;
+        (shown == opened.blank)
+            .then(|| opened.name.clone())
+            .flatten()
+    }
+
     /// Helper function for creating a pipeline
     #[expect(clippy::too_many_arguments)]
     fn new_pipeline(
@@ -1452,7 +1501,7 @@ where
         mut load_data: LoadData,
         is_private: bool,
         mut target_snapshot_params: TargetSnapshotParams,
-        name: Option<String>,
+        mut name: Option<String>,
         // Set for a page that is made in another browsing context group than its tab's, in an
         // event loop of its own.
         other_group: Option<&Rc<RefCell<BrowsingContextGroup>>>,
@@ -1474,6 +1523,11 @@ where
             };
             (webview.hidden(), webview.state())
         };
+        // The first page after the blank one of a window that was opened with `noopener` has no
+        // other way to get the window's name.
+        if parent_pipeline_id.is_none() {
+            name = name.or_else(|| self.name_for_first_page(webview_id));
+        }
 
         // A frame's page has no fewer limits than the page that embeds the frame, whatever
         // that page's process states. Which page that is, the frame's context says. This comes
@@ -1556,7 +1610,19 @@ where
             .get(&webview_id)
             .and_then(|webview| webview.user_content_manager_id);
 
+        // Before the page is sent: the network judges its requests by this.
+        let above = Box::new(match (parent, &load_data.site_above) {
+            (None, Some(site)) => Above::SeveralSites(site.clone()),
+            _ => self.above_a_page_in(parent),
+        });
+        third_party::note_page(new_pipeline_id, (*above).clone(), is_private);
+        // A content process is not given the list of excepted sites, only the answer for this
+        // page. With one process the list is read where it is, so that a change holds at once.
+        let excepted = opts::get().multiprocess && !is_private && third_party::excepts(&above);
+
         let new_pipeline_info = NewPipelineInfo {
+            above,
+            excepted,
             webview_state,
             parent_info: parent_pipeline_id,
             new_pipeline_id,
@@ -2332,8 +2398,8 @@ where
                     );
                 }
             },
-            EmbedderToConstellationMessage::EmbedderControlResponse(id, response) => {
-                self.handle_embedder_control_response(id, response);
+            EmbedderToConstellationMessage::EmbedderControlResponse(id, response, input) => {
+                self.handle_embedder_control_response(id, response, input);
             },
             EmbedderToConstellationMessage::UserContentManagerAction(
                 user_content_manager_id,
@@ -2347,11 +2413,14 @@ where
             EmbedderToConstellationMessage::SetAccessibilityActive(webview_id, active) => {
                 self.set_accessibility_active(webview_id, active);
             },
-            EmbedderToConstellationMessage::ForwardAccessibilityAction(action_request) => {
-                self.forward_accessibility_action(action_request);
+            EmbedderToConstellationMessage::ForwardAccessibilityAction(action_request, input) => {
+                self.forward_accessibility_action(action_request, input);
             },
             EmbedderToConstellationMessage::ClearSessionHistory(webview_id) => {
                 self.handle_clear_session_history(webview_id);
+            },
+            EmbedderToConstellationMessage::ForgetReadScripts => {
+                self.handle_forget_read_scripts();
             },
             EmbedderToConstellationMessage::SetNetworkOnlineState(online) => {
                 self.handle_set_network_online_state(online);
@@ -2600,12 +2669,14 @@ where
                 else {
                     return warn!("Attempt to add channel name from an unexpected origin.");
                 };
+                let partition = self.channel_partition(source_pipeline_id, &origin);
                 self.broadcast_channels
                     .new_broadcast_channel_name_in_router(
                         router_id,
                         channel_name,
                         origin,
                         is_private,
+                        partition,
                     );
             },
             ScriptToConstellationMessage::RemoveBroadcastChannelNameInRouter(
@@ -2647,8 +2718,9 @@ where
                         "Attempt to schedule broadcast from an origin not matching the origin of the msg."
                     );
                 };
+                let partition = self.channel_partition(source_pipeline_id, &message.origin);
                 self.broadcast_channels
-                    .schedule_broadcast(router_id, message, is_private);
+                    .schedule_broadcast(router_id, message, is_private, partition);
             },
             ScriptToConstellationMessage::PipelineExited => {
                 self.handle_pipeline_exited(source_pipeline_id, PipelineExitSource::Constellation);
@@ -2731,10 +2803,12 @@ where
             ),
             // Ask the embedder for permission to load a new page.
             ScriptToConstellationMessage::LoadUrl(
-                load_data,
+                mut load_data,
                 history_handling,
                 target_snapshot_params,
             ) => {
+                // Not a content process's to say (with one process it arrives as it was sent).
+                load_data.site_above = None;
                 if !self.was_asked_to_close(source_pipeline_id) &&
                     self.may_load_in_place_of(source_pipeline_id, &load_data)
                 {
@@ -2862,7 +2936,14 @@ where
                 if self
                     .browsing_contexts
                     .get(&focused_browsing_context_id)
-                    .is_some_and(|target| self.tabs_share_group(webview_id, target.webview_id))
+                    .is_some_and(|target| {
+                        self.tabs_share_group(webview_id, target.webview_id) &&
+                            self.may_ask_for_a_move(
+                                source_pipeline_id,
+                                target.pipeline_id,
+                                &remote_focus_operation,
+                            )
+                    })
                 {
                     self.handle_focus_remote_browsing_context(
                         focused_browsing_context_id,
@@ -3001,6 +3082,9 @@ where
                 let Some(pipeline) = self.pipelines.get(&source_pipeline_id) else {
                     return warn!("DOMMessage for a service worker from a closed pipeline.");
                 };
+                if third_party::is_embedded(source_pipeline_id, &pipeline.origin()) {
+                    return warn!("DOMMessage for a service worker from an embedded document.");
+                }
                 let key = (scope_url.origin(), pipeline.event_loop.is_private());
                 if let Some(mgr) = self.sw_managers.get(&key) {
                     let _ = mgr
@@ -3270,8 +3354,11 @@ where
         }
         let origin = request.creation.init.origin.clone();
         // The origin is the requesting process's to say; the manager's record will hold its
-        // site. A process may ask only for an origin whose site it holds itself.
-        if !pipeline.event_loop.may_start_worker_of(&origin) {
+        // site. A process may ask only for an origin whose site it holds itself. An embedded
+        // document shares no worker with its site.
+        if !pipeline.event_loop.may_start_worker_of(&origin) ||
+            third_party::is_embedded(pipeline_id, &origin)
+        {
             self.reject_shared_worker_connection(*request);
             return;
         }
@@ -3376,6 +3463,8 @@ where
             manager.compile_share.claim(claim, tab, share, holder_left);
         }
         manager.owners.insert(pipeline_id);
+        // Its worker may ask in this page's name long after the page has closed.
+        third_party::note_worker_connection(manager.id, pipeline_id);
         manager.stays |= request.creation.options.extended_lifetime;
         let manager = &manager.sender;
         // The manager's process holds the port that the page gives the worker (check 65).
@@ -3437,6 +3526,7 @@ where
                         preck_broker::worker_manager_label("SharedWorkerManager", origin),
                         origin,
                         resource_threads,
+                        is_private,
                     );
                     let storage =
                         preck_broker::admit_storage_threads(&admitted.record, storage_threads);
@@ -3586,6 +3676,7 @@ where
     fn service_worker_resource_threads(
         resource_threads: &ResourceThreads,
         origin: &ImmutableOrigin,
+        is_private: bool,
     ) -> (ResourceThreads, Option<SharedWorkerRecord>) {
         #[cfg(feature = "multiprocess")]
         if opts::get().multiprocess {
@@ -3593,11 +3684,12 @@ where
                 preck_broker::worker_manager_label("ServiceWorkerManager", origin),
                 origin,
                 resource_threads,
+                is_private,
             );
             return (admitted.resource_threads, Some(admitted.record));
         }
         #[cfg(not(feature = "multiprocess"))]
-        let _ = origin;
+        let _ = (origin, is_private);
         (resource_threads.clone(), None)
     }
 
@@ -4473,6 +4565,26 @@ where
             );
         };
 
+        // An embedded document has nothing to do with the workers that its site registered.
+        if third_party::is_embedded(pipeline_id, &origin) {
+            return warn!("Attempt to use service workers from an embedded document.");
+        }
+
+        // The worker's requests name the page that registers it.
+        match &algorithm {
+            ServiceWorkerAlgorithm::StartRegister(job) => third_party::note_worker_registration(
+                &origin,
+                is_private,
+                &job.scope_url,
+                &job.script_url,
+                pipeline_id,
+            ),
+            ServiceWorkerAlgorithm::Unregister(job) => {
+                third_party::note_worker_unregistration(&origin, is_private, &job.scope_url)
+            },
+            ServiceWorkerAlgorithm::MatchServiceWorkerRegistration { .. } => {},
+        }
+
         // A manager's compiles count for the tab that it is started for, until a tab of its own
         // site uses it.
         let claim = self.manager_claim_of(pipeline_id, &origin);
@@ -4491,8 +4603,9 @@ where
         let manager = match self.sw_managers.entry((origin.clone(), is_private)) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                let (own_sender, receiver) =
-                    generic_channel::channel().expect("Failed to create IPC channel!");
+                let Some((own_sender, receiver)) = generic_channel::channel() else {
+                    return warn!("No service worker manager for {origin:?}: no channel");
+                };
 
                 #[cfg_attr(not(feature = "multiprocess"), expect(unused_variables))]
                 let (resource_threads, manager_record) = Self::service_worker_resource_threads(
@@ -4502,6 +4615,7 @@ where
                         &self.public_resource_threads
                     },
                     &origin,
+                    is_private,
                 );
 
                 let constellation_sender = if is_private {
@@ -4550,12 +4664,19 @@ where
                 #[cfg(feature = "multiprocess")]
                 let sw_senders = match &manager_record {
                     Some(record) if opts::get().multiprocess => SWManagerSenders {
-                        paint_api: preck_broker::admit_paint_relay(
+                        paint_api: match preck_broker::admit_paint_relay(
                             record,
                             self.paint_proxy.sender.clone(),
                             self.paint_proxy.event_loop_waker.clone(),
-                        )
-                        .expect("a channel for the content process"),
+                        ) {
+                            Ok(paint_api) => paint_api,
+                            Err(error) => {
+                                record.close();
+                                return warn!(
+                                    "No service worker manager for {origin:?}: no channel to paint ({error:?})"
+                                );
+                            },
+                        },
                         namespace_request_sender: {
                             record.serves_service_workers_of(&origin);
                             preck_broker::admit_namespace_requests(
@@ -4571,8 +4692,12 @@ where
                 let compile_share = ManagerShare::new(starter_share);
                 #[cfg(feature = "multiprocess")]
                 if opts::get().multiprocess {
-                    let (sender, receiver) = generic_channel::channel()
-                        .expect("Failed to create lifeline channel for sw");
+                    let Some((sender, receiver)) = generic_channel::channel() else {
+                        if let Some(record) = &manager_record {
+                            record.close();
+                        }
+                        return warn!("No service worker manager for {origin:?}: no lifeline");
+                    };
                     let manager_origin = origin.clone();
                     let mut content =
                         ServiceWorkerUnprivilegedContent::new(sw_senders, origin, Some(sender));
@@ -4661,6 +4786,14 @@ where
 
         for pipeline in interested {
             if pipeline.id == pipeline_id || pipeline.origin() != origin {
+                continue;
+            }
+
+            // An embedded document keeps a storage of its own, which nothing else writes, and
+            // hears nothing of what its site keeps.
+            if third_party::is_embedded(pipeline_id, &origin) ||
+                third_party::is_embedded(pipeline.id, &origin)
+            {
                 continue;
             }
 
@@ -4808,24 +4941,16 @@ where
         // At this point, there are no active pipelines,
         // so we can safely block on other threads, without worrying about deadlock.
         // Channels to receive signals when threads are done exiting.
-        let (core_ipc_sender, core_ipc_receiver) =
-            generic_channel::oneshot().expect("Failed to create IPC channel!");
-        let (public_client_storage_generic_sender, public_client_storage_generic_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
-        let (private_client_storage_generic_sender, private_client_storage_generic_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
-        let (private_cache_storage_generic_sender, private_cache_storage_generic_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
-        let (public_cache_storage_generic_sender, public_cache_storage_generic_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
-        let (public_indexeddb_ipc_sender, public_indexeddb_ipc_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
-        let (private_indexeddb_ipc_sender, private_indexeddb_ipc_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
-        let (public_web_storage_generic_sender, public_web_storage_generic_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
-        let (private_web_storage_generic_sender, private_web_storage_generic_receiver) =
-            generic_channel::channel().expect("Failed to create generic channel!");
+        // A thread whose answer has no channel is not told to leave, and not waited for.
+        let core_exit = generic_channel::oneshot();
+        let public_client_storage_exit = exit_channel("public client storage");
+        let private_client_storage_exit = exit_channel("private client storage");
+        let private_cache_storage_exit = exit_channel("private cache storage");
+        let public_cache_storage_exit = exit_channel("public cache storage");
+        let public_indexeddb_exit = exit_channel("public indexeddb");
+        let private_indexeddb_exit = exit_channel("private indexeddb");
+        let public_web_storage_exit = exit_channel("public web storage");
+        let private_web_storage_exit = exit_channel("private web storage");
 
         for (_, resource_threads, storage_threads) in self.ended_private_sessions.drain(..) {
             Self::retire_private_threads(&resource_threads, &storage_threads);
@@ -4836,12 +4961,21 @@ where
             .send(net_traits::CoreResourceMsg::RetirePrivateSession);
 
         debug!("Exiting core resource threads.");
-        if let Err(e) = self
-            .public_resource_threads
-            .send(net_traits::CoreResourceMsg::Exit(core_ipc_sender))
-        {
-            warn!("Exit resource thread failed ({})", e);
-        }
+        let core_ipc_receiver = match core_exit {
+            Some((sender, receiver)) => {
+                if let Err(e) = self
+                    .public_resource_threads
+                    .send(net_traits::CoreResourceMsg::Exit(sender))
+                {
+                    warn!("Exit resource thread failed ({})", e);
+                }
+                Some(receiver)
+            },
+            None => {
+                warn!("The resource thread is not told to exit: no channel could be made");
+                None
+            },
+        };
 
         #[cfg(feature = "devtools")]
         if let Some(ref chan) = self.devtools_sender {
@@ -4853,68 +4987,82 @@ where
         }
 
         debug!("Exiting public client storage thread.");
-        if let Err(e) = generic_channel::GenericSend::send(
-            &self.public_storage_threads,
-            ClientStorageThreadMessage::Exit(public_client_storage_generic_sender),
-        ) {
+        if let Some((sender, _)) = &public_client_storage_exit &&
+            let Err(e) = generic_channel::GenericSend::send(
+                &self.public_storage_threads,
+                ClientStorageThreadMessage::Exit(sender.clone()),
+            )
+        {
             warn!("Exit public client storage thread failed ({})", e);
         }
         debug!("Exiting private client storage thread.");
-        if let Err(e) = generic_channel::GenericSend::send(
-            &self.private_storage_threads,
-            ClientStorageThreadMessage::Exit(private_client_storage_generic_sender),
-        ) {
+        if let Some((sender, _)) = &private_client_storage_exit &&
+            let Err(e) = generic_channel::GenericSend::send(
+                &self.private_storage_threads,
+                ClientStorageThreadMessage::Exit(sender.clone()),
+            )
+        {
             warn!("Exit private client storage thread failed ({})", e);
         }
 
         debug!("Exiting public cache storage thread.");
-        if let Err(e) = generic_channel::GenericSend::send(
-            &self.public_storage_threads,
-            CacheStorageThreadMessage::Exit(public_cache_storage_generic_sender),
-        ) {
+        if let Some((sender, _)) = &public_cache_storage_exit &&
+            let Err(e) = generic_channel::GenericSend::send(
+                &self.public_storage_threads,
+                CacheStorageThreadMessage::Exit(sender.clone()),
+            )
+        {
             warn!("Exit public cache storage thread failed ({})", e);
         }
         debug!("Exiting private cache storage thread.");
-        if let Err(e) = generic_channel::GenericSend::send(
-            &self.private_storage_threads,
-            CacheStorageThreadMessage::Exit(private_cache_storage_generic_sender),
-        ) {
+        if let Some((sender, _)) = &private_cache_storage_exit &&
+            let Err(e) = generic_channel::GenericSend::send(
+                &self.private_storage_threads,
+                CacheStorageThreadMessage::Exit(sender.clone()),
+            )
+        {
             warn!("Exit private cache storage thread failed ({})", e);
         }
 
         debug!("Exiting public indexeddb resource threads.");
-        if let Err(e) =
-            self.public_storage_threads
-                .send(IndexedDBThreadMsg::Sync(SyncOperation::Exit(
-                    public_indexeddb_ipc_sender,
-                )))
+        if let Some((sender, _)) = &public_indexeddb_exit &&
+            let Err(e) =
+                self.public_storage_threads
+                    .send(IndexedDBThreadMsg::Sync(SyncOperation::Exit(
+                        sender.clone(),
+                    )))
         {
             warn!("Exit public indexeddb thread failed ({})", e);
         }
 
         debug!("Exiting private indexeddb resource threads.");
-        if let Err(e) =
-            self.private_storage_threads
-                .send(IndexedDBThreadMsg::Sync(SyncOperation::Exit(
-                    private_indexeddb_ipc_sender,
-                )))
+        if let Some((sender, _)) = &private_indexeddb_exit &&
+            let Err(e) =
+                self.private_storage_threads
+                    .send(IndexedDBThreadMsg::Sync(SyncOperation::Exit(
+                        sender.clone(),
+                    )))
         {
             warn!("Exit private indexeddb thread failed ({})", e);
         }
 
         debug!("Exiting public web storage thread.");
-        if let Err(e) = generic_channel::GenericSend::send(
-            &self.public_storage_threads,
-            WebStorageThreadMsg::Exit(public_web_storage_generic_sender),
-        ) {
+        if let Some((sender, _)) = &public_web_storage_exit &&
+            let Err(e) = generic_channel::GenericSend::send(
+                &self.public_storage_threads,
+                WebStorageThreadMsg::Exit(sender.clone()),
+            )
+        {
             warn!("Exit public web storage thread failed ({})", e);
         }
 
         debug!("Exiting private web storage thread.");
-        if let Err(e) = generic_channel::GenericSend::send(
-            &self.private_storage_threads,
-            WebStorageThreadMsg::Exit(private_web_storage_generic_sender),
-        ) {
+        if let Some((sender, _)) = &private_web_storage_exit &&
+            let Err(e) = generic_channel::GenericSend::send(
+                &self.private_storage_threads,
+                WebStorageThreadMsg::Exit(sender.clone()),
+            )
+        {
             warn!("Exit private web storage thread failed ({})", e);
         }
 
@@ -4957,8 +5105,10 @@ where
                     std::mem::take(&mut webview.browsing_context_group().borrow_mut().webgpus)
                 })
                 .filter_map(|(_, webgpu)| {
-                    let (sender, receiver) =
-                        generic_channel::oneshot().expect("Failed to create IPC channel!");
+                    let Some((sender, receiver)) = generic_channel::oneshot() else {
+                        warn!("A WebGPU thread is not told to exit: no channel could be made");
+                        return None;
+                    };
                     webgpu.exit(sender).is_ok().then_some(receiver)
                 })
                 .collect();
@@ -4983,33 +5133,19 @@ where
         self.system_font_service.exit();
 
         // Receive exit signals from threads.
-        if let Err(e) = core_ipc_receiver.recv() {
+        if let Some(receiver) = core_ipc_receiver &&
+            let Err(e) = receiver.recv()
+        {
             warn!("Exit resource thread failed ({:?})", e);
         }
-        if let Err(e) = public_client_storage_generic_receiver.recv() {
-            warn!("Exit public client storage thread failed ({:?})", e);
-        }
-        if let Err(e) = private_client_storage_generic_receiver.recv() {
-            warn!("Exit private client storage thread failed ({:?})", e);
-        }
-        if let Err(e) = private_cache_storage_generic_receiver.recv() {
-            warn!("Exit private cache storage thread failed ({:?})", e);
-        }
-        if let Err(e) = public_cache_storage_generic_receiver.recv() {
-            warn!("Exit public cache storage thread failed ({:?})", e);
-        }
-        if let Err(e) = public_indexeddb_ipc_receiver.recv() {
-            warn!("Exit public indexeddb thread failed ({:?})", e);
-        }
-        if let Err(e) = private_indexeddb_ipc_receiver.recv() {
-            warn!("Exit private indexeddb thread failed ({:?})", e);
-        }
-        if let Err(e) = public_web_storage_generic_receiver.recv() {
-            warn!("Exit public web storage thread failed ({:?})", e);
-        }
-        if let Err(e) = private_web_storage_generic_receiver.recv() {
-            warn!("Exit private web storage thread failed ({:?})", e);
-        }
+        wait_for_exit("public client storage", public_client_storage_exit);
+        wait_for_exit("private client storage", private_client_storage_exit);
+        wait_for_exit("private cache storage", private_cache_storage_exit);
+        wait_for_exit("public cache storage", public_cache_storage_exit);
+        wait_for_exit("public indexeddb", public_indexeddb_exit);
+        wait_for_exit("private indexeddb", private_indexeddb_exit);
+        wait_for_exit("public web storage", public_web_storage_exit);
+        wait_for_exit("private web storage", private_web_storage_exit);
 
         debug!("Shutting-down IPC router thread in constellation.");
         ROUTER.shutdown();
@@ -5874,7 +6010,11 @@ where
         );
     }
 
-    fn forward_accessibility_action(&mut self, action_request: ActionRequest) {
+    fn forward_accessibility_action(
+        &mut self,
+        action_request: ActionRequest,
+        input: Option<InputEventId>,
+    ) {
         let Some(pipeline_id) = self
             .pipelines
             .keys()
@@ -5886,6 +6026,21 @@ where
             );
             return;
         };
+
+        // An assistive tool that puts the focus on a field is the person asking: a frame gets the
+        // keyboard for it. It is no click, so it does not count as use and opens no tabs.
+        if action_request.action == accesskit::Action::Focus {
+            self.hand_over_keyboard(pipeline_id);
+        }
+
+        // A press by an assistive tool is an act of the user, like a click on that page.
+        if let Some(input) = input &&
+            let Some(pipeline) = self.pipelines.get(&pipeline_id) &&
+            let Some(webview) = self.webviews.get_mut(&pipeline.webview_id)
+        {
+            webview.last_activation = Some((pipeline_id, input));
+            self.note_use_by_person(pipeline_id);
+        }
 
         self.send_message_to_pipeline(
             pipeline_id,
@@ -5961,7 +6116,14 @@ where
             event,
         };
 
-        if !webview.forward_input_event(event, &self.pipelines, &self.browsing_contexts) {
+        let forwarded =
+            webview.forward_input_event(event, &self.pipelines, &self.browsing_contexts);
+        if let Some((pipeline_id, input)) = webview.last_activation &&
+            input == event_id
+        {
+            self.note_use_by_person(pipeline_id);
+        }
+        if !forwarded {
             self.constellation_to_embedder_proxy.send(
                 ConstellationToEmbedderMsg::InputEventsHandled(
                     webview_id,
@@ -5971,6 +6133,144 @@ where
                     }],
                 ),
             );
+        }
+    }
+
+    /// The person used the page `pipeline_id`, and with it the pages around it.
+    /// <https://html.spec.whatwg.org/multipage/#activation-notification>
+    fn note_use_by_person(&mut self, pipeline_id: PipelineId) {
+        let above = pages_above(pipeline_id, |page| self.parent_page_of(page));
+        for page in std::iter::once(pipeline_id).chain(above) {
+            if let Some(pipeline) = self.pipelines.get_mut(&page) {
+                pipeline.used_by_person = true;
+            }
+        }
+    }
+
+    /// The page that the page `pipeline_id` is a frame of.
+    fn parent_page_of(&self, pipeline_id: PipelineId) -> Option<PipelineId> {
+        let context = self.pipelines.get(&pipeline_id)?.browsing_context_id;
+        self.browsing_contexts.get(&context)?.parent_pipeline_id
+    }
+
+    /// The page that has the keyboard in the web view of the page `of`.
+    fn keyboard_holder(&self, of: PipelineId) -> Option<PipelineId> {
+        let webview = self.webviews.get(&self.pipelines.get(&of)?.webview_id)?;
+        let context = self
+            .browsing_contexts
+            .get(&webview.focused_browsing_context_id)?;
+        Some(context.pipeline_id)
+    }
+
+    /// [`keyboard_focus::may_move_keyboard`] by what the constellation knows.
+    fn may_move_keyboard(&self, sender: PipelineId, target: PipelineId) -> bool {
+        keyboard_focus::may_move_keyboard(
+            sender,
+            target,
+            self.keyboard_holder(target),
+            |page| self.parent_page_of(page),
+            |page| self.keyboard_site_of(page),
+            |page| {
+                self.pipelines
+                    .get(&page)
+                    .is_some_and(|pipeline| pipeline.used_by_person)
+            },
+        )
+    }
+
+    /// [`keyboard_focus::may_ask_for_a_move`] by what the constellation knows.
+    fn may_ask_for_a_move(
+        &self,
+        sender: PipelineId,
+        target: PipelineId,
+        operation: &RemoteFocusOperation,
+    ) -> bool {
+        let tab_key = match operation {
+            RemoteFocusOperation::Sequential(_, start) => Some(match start {
+                None => keyboard_focus::TabStart::Edge,
+                Some(context)
+                    if self
+                        .pipelines
+                        .get(&sender)
+                        .is_some_and(|page| page.browsing_context_id == *context) =>
+                {
+                    keyboard_focus::TabStart::SendersFrame
+                },
+                Some(_) => keyboard_focus::TabStart::Elsewhere,
+            }),
+            _ => None,
+        };
+        keyboard_focus::may_ask_for_a_move(
+            sender,
+            target,
+            self.keyboard_holder(target),
+            tab_key,
+            |page| self.parent_page_of(page),
+            |sender, target| self.may_move_keyboard(sender, target),
+        )
+    }
+
+    /// What [`Self::may_move_keyboard`] compares pages by: the site of the origin of `page`, or,
+    /// for an opaque origin, the outermost frame or page that it was inherited from. So a blank
+    /// frame in a `data:` page is of that page's site. [`Pipeline::origin`] cannot say this, so
+    /// it is taken from what the two documents say, and only of two in one event loop: a process
+    /// can say it of its own documents alone.
+    ///
+    /// Nor does [`Pipeline::origin`] know of a `sandbox` in a `Content-Security-Policy` header.
+    /// A document that says that its origin is opaque is therefore of no site, whatever its
+    /// address. What it says can only take a site away.
+    fn keyboard_site_of(&self, mut page: PipelineId) -> Option<(Option<Site>, Option<PipelineId>)> {
+        let opaque_claim = |pipeline: &Pipeline| {
+            let (origin, _) = pipeline.document_origin_details.as_ref()?;
+            let origin = origin.immutable();
+            (!origin.is_tuple()).then(|| (pipeline.event_loop.id(), origin.clone()))
+        };
+        while let Some(parent) = self.parent_page_of(page) {
+            let claim = self.pipelines.get(&page).and_then(opaque_claim);
+            if claim.is_none() || claim != self.pipelines.get(&parent).and_then(opaque_claim) {
+                break;
+            }
+            page = parent;
+        }
+        let pipeline = self.pipelines.get(&page)?;
+        let origin = pipeline.origin();
+        Some(if origin.is_tuple() && opaque_claim(pipeline).is_none() {
+            (Some(Site::from_origin(&origin)), None)
+        } else {
+            (None, Some(page))
+        })
+    }
+
+    /// A page ran its focusing steps and was refused the keyboard: give it back the focus state
+    /// that it had by what the constellation knows.
+    fn restore_focus_state(&mut self, pipeline_id: PipelineId) {
+        let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
+            return;
+        };
+        let Some(webview) = self.webviews.get(&pipeline.webview_id) else {
+            return;
+        };
+        // The pages of the focus chain, from the one that has the keyboard to the top.
+        let chain: Vec<&Pipeline> = self
+            .ancestor_or_self_pipelines_of_browsing_context_iter(
+                webview.focused_browsing_context_id,
+            )
+            .collect();
+        let message = match chain.iter().position(|page| page.id == pipeline_id) {
+            Some(place) => ScriptThreadMessage::FocusDocumentAsPartOfFocusingSteps(
+                pipeline_id,
+                pipeline.focus_sequence,
+                place
+                    .checked_sub(1)
+                    .map(|below| chain[below].browsing_context_id),
+            ),
+            None => ScriptThreadMessage::UnfocusDocumentAsPartOfFocusingSteps(
+                pipeline_id,
+                pipeline.focus_sequence,
+            ),
+        };
+        if let Err(error) = pipeline.event_loop.send(message) {
+            self.handle_send_error(pipeline_id, error);
         }
     }
 
@@ -5986,6 +6286,17 @@ where
             link,
         }: NewWebViewDetails,
     ) {
+        // Refused whole: a private web view is never opened as an ordinary one.
+        if is_private && !self.have_private_session() {
+            self.constellation_to_embedder_proxy
+                .send(ConstellationToEmbedderMsg::Panic(
+                    webview_id,
+                    NO_PRIVATE_SESSION.to_owned(),
+                    None,
+                ));
+            return;
+        }
+
         let pipeline_id = PipelineId::new();
         let browsing_context_id = BrowsingContextId::from(webview_id);
         let mut load_data = LoadData::new_for_new_unrelated_webview(url);
@@ -6094,11 +6405,12 @@ where
             }
         }
 
-        let browsing_context_group = self.browsing_context_group_for_webview_id(&webview_id);
         for (id, event_loop) in event_loops {
-            // No new page may go to a thread that is exiting.
-            if let Some(group) = &browsing_context_group {
-                group
+            // No new page may go to a thread that is exiting. Any group may name it: the blank
+            // page of a tab opened with `noopener` is in a thread of its opener's group.
+            for webview in self.webviews.values() {
+                webview
+                    .browsing_context_group()
                     .borrow_mut()
                     .event_loops
                     .retain(|_, other| other.upgrade().is_none_or(|other| other.id() != id));
@@ -6210,17 +6522,27 @@ where
             !*is_private
         });
         self.service_workers_pending_update.private_session_ended();
-        let (sw_manager_sender, sw_manager_receiver) =
-            generic_channel::channel().expect("Failed to create IPC channel!");
-        self.private_sw_manager_sender = sw_manager_sender;
-        self.private_sw_manager_receiver = sw_manager_receiver.route_preserving_errors();
+        third_party::private_session_ended();
         self.broadcast_channels.forget_private();
 
         // A new set of threads. What still holds a sender of the old one cannot reach it.
         let ended = self.private_session;
         self.private_session += 1;
         let (resource_threads, storage_threads) =
-            (self.new_private_session_threads)(self.private_session);
+            self.start_private_session().unwrap_or_else(|| {
+                // Nothing of the ended session is reachable, and there is no other one.
+                self.private_sw_manager_sender = GenericSender::dead();
+                self.private_sw_manager_receiver = crossbeam_channel::never();
+                (
+                    ResourceThreads::new(GenericSender::dead()),
+                    StorageThreads::new(
+                        GenericSender::dead(),
+                        GenericSender::dead(),
+                        GenericSender::dead(),
+                        GenericSender::dead(),
+                    ),
+                )
+            });
         self.private_session_threads.replace(
             self.private_session,
             resource_threads.clone(),
@@ -6259,6 +6581,42 @@ where
             .push((ended, resource_threads, storage_threads));
     }
 
+    /// Start what the private session numbered `self.private_session` needs: its threads and
+    /// the channel that its service worker managers answer on. `None` if not all of it can be
+    /// made; [`Self::private_session_missing`] then says so.
+    fn start_private_session(&mut self) -> Option<(ResourceThreads, StorageThreads)> {
+        let started = generic_channel::channel().and_then(|(sender, receiver)| {
+            let threads = (self.new_private_session_threads)(self.private_session)?;
+            self.private_sw_manager_sender = sender;
+            self.private_sw_manager_receiver = receiver.route_preserving_errors();
+            Some(threads)
+        });
+        self.private_session_missing = started.is_none();
+        if started.is_none() {
+            error!("No private session could be started; private windows are refused");
+        }
+        started
+    }
+
+    /// Whether there is a private session for a new private web view. One that could not be
+    /// started before is tried again.
+    fn have_private_session(&mut self) -> bool {
+        if !self.private_session_missing {
+            return true;
+        }
+        let Some((resource_threads, storage_threads)) = self.start_private_session() else {
+            return false;
+        };
+        self.private_session_threads.replace(
+            self.private_session,
+            resource_threads.clone(),
+            storage_threads.clone(),
+        );
+        self.private_resource_threads = resource_threads;
+        self.private_storage_threads = storage_threads;
+        true
+    }
+
     /// End the threads of ended private sessions once no event loop of theirs is left.
     fn retire_ended_private_sessions(&mut self) {
         if self.ended_private_sessions.is_empty() {
@@ -6286,22 +6644,22 @@ where
     ) {
         let _ = resource_threads.send(net_traits::CoreResourceMsg::RetirePrivateSession);
         // Nobody waits for the answers.
-        if let Some((sender, _)) = generic_channel::channel() {
+        if let Some((sender, _)) = exit_channel("private web storage") {
             let _ = generic_channel::GenericSend::send(
                 storage_threads,
                 WebStorageThreadMsg::Exit(sender),
             );
         }
-        if let Some((sender, _)) = generic_channel::channel() {
+        if let Some((sender, _)) = exit_channel("private IndexedDB") {
             let _ = storage_threads.send(IndexedDBThreadMsg::Sync(SyncOperation::Exit(sender)));
         }
-        if let Some((sender, _)) = generic_channel::channel() {
+        if let Some((sender, _)) = exit_channel("private client storage") {
             let _ = generic_channel::GenericSend::send(
                 storage_threads,
                 ClientStorageThreadMessage::Exit(sender),
             );
         }
-        if let Some((sender, _)) = generic_channel::channel() {
+        if let Some((sender, _)) = exit_channel("private cache storage") {
             let _ = generic_channel::GenericSend::send(
                 storage_threads,
                 CacheStorageThreadMessage::Exit(sender),
@@ -6327,6 +6685,7 @@ where
         for IFrameVisiblePart {
             browsing_context_id,
             visible_part,
+            frame_hidden,
         } in parts
         {
             // Only a frame has a part to be told, and only while the page that embeds it is there.
@@ -6347,6 +6706,7 @@ where
                 .send(ScriptThreadMessage::SetVisiblePart(
                     pipeline.id,
                     visible_part,
+                    frame_hidden,
                 ));
         }
     }
@@ -6920,6 +7280,11 @@ where
             .get(&webview_id)
             .is_none_or(|webview| webview.hidden());
         self.place_page(Some(parent_pipeline_id), new_pipeline_id, webview_id);
+        third_party::note_page(
+            new_pipeline_id,
+            self.above_a_page_in(Some(parent_pipeline_id)),
+            is_private,
+        );
         let pipeline = Pipeline::new_already_spawned(
             new_pipeline_id,
             browsing_context_id,
@@ -6966,6 +7331,103 @@ where
         if activity != DocumentActivity::FullyActive {
             self.set_activity(new_pipeline_id, activity);
         }
+    }
+
+    /// What is above a page in a frame of `parent`, `None` for the page of a tab
+    /// (`net_traits::third_party`): from the constellation's own tree, not from what a process
+    /// says of its ancestors.
+    fn above_a_page_in(&self, parent: Option<PipelineId>) -> Above {
+        let Some(parent) = parent else {
+            return Above::Nothing;
+        };
+        third_party::above_a_child_of(parent, self.origin_for_third_party(parent).as_ref())
+    }
+
+    /// The origin that the page `pipeline_id` counts by (`net_traits::third_party`). An `about:`
+    /// page with no origin of its own gives `None`.
+    fn origin_for_third_party(&self, pipeline_id: PipelineId) -> Option<ImmutableOrigin> {
+        let pipeline = self.pipelines.get(&pipeline_id)?;
+        // A sandboxed page is of no site, whatever its address. A `sandbox` in a
+        // `Content-Security-Policy` header is not known here.
+        if pipeline
+            .sandboxing_flags
+            .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
+        {
+            return Some(ImmutableOrigin::new_opaque());
+        }
+        if pipeline.url().scheme() != "about" {
+            return Some(pipeline.url().origin());
+        }
+        match &pipeline.load_data.load_origin {
+            LoadOrigin::Script(origin) => Some(origin.immutable().clone()),
+            _ => None,
+        }
+    }
+
+    /// [`third_party::site_above_an_opened_blob`] for a load of a tab, by what the constellation
+    /// knows of the page that asks for it and the file manager of the address.
+    fn site_above_a_tab(&self, load_data: &LoadData, is_private: bool) -> Option<Site> {
+        if load_data.url.scheme() != "blob" {
+            return None;
+        }
+        let asker = load_data.creator_pipeline_id?;
+        let origin = self.origin_for_third_party(asker)?;
+        let id = parse_blob_url(&load_data.url).ok()?;
+        let threads = if is_private {
+            &self.private_resource_threads
+        } else {
+            &self.public_resource_threads
+        };
+        let (sender, receiver) = generic_channel::channel()?;
+        threads
+            .core_thread
+            .send(CoreResourceMsg::ToFileManager(
+                FileManagerThreadMsg::PartitionsOfBlob(id, load_data.url.origin(), sender),
+            ))
+            .ok()?;
+        let open_to = receiver.recv().ok()?;
+        third_party::site_above_an_opened_blob(asker, &origin, &load_data.url, &open_to)
+    }
+
+    /// Which channels of `origin` the page `pipeline_id` speaks on: `None` for those of its
+    /// site. An embedded document has channels that end with the page it is embedded in, named
+    /// by the page at the top above it.
+    fn channel_partition(
+        &self,
+        pipeline_id: PipelineId,
+        origin: &ImmutableOrigin,
+    ) -> Option<PipelineId> {
+        if !third_party::is_embedded(pipeline_id, origin) {
+            return None;
+        }
+        let above = pages_above(pipeline_id, |page| {
+            let context = self.pipelines.get(&page)?.browsing_context_id;
+            self.browsing_contexts.get(&context)?.parent_pipeline_id
+        });
+        Some(above.last().copied().unwrap_or(pipeline_id))
+    }
+
+    /// The user's last click or key press in the web view, if it counts for the page `asker`.
+    fn last_activation_reaching(
+        &self,
+        webview_id: WebViewId,
+        asker: PipelineId,
+    ) -> Option<InputEventId> {
+        let (clicked, input) = self
+            .webviews
+            .get(&webview_id)
+            .and_then(|webview| webview.last_activation)?;
+        let parent_of = |page: PipelineId| {
+            let context = self.pipelines.get(&page)?.browsing_context_id;
+            self.browsing_contexts.get(&context)?.parent_pipeline_id
+        };
+        let reaches = click_reaches(clicked, asker, parent_of, || {
+            match (self.pipelines.get(&clicked), self.pipelines.get(&asker)) {
+                (Some(clicked), Some(asker)) => clicked.origin() == asker.origin(),
+                _ => false,
+            }
+        });
+        reaches.then_some(input)
     }
 
     /// What a page is told of the page `pipeline_id` above it.
@@ -7073,12 +7535,15 @@ where
     #[servo_tracing::instrument(skip_all)]
     fn handle_script_new_auxiliary(&mut self, load_info: AuxiliaryWebViewCreationRequest) {
         let AuxiliaryWebViewCreationRequest {
-            load_data,
+            mut load_data,
             opener_webview_id,
             opener_pipeline_id,
+            noopener,
+            name,
             response_sender,
         } = load_info;
 
+        load_data.site_above = None;
         // A new window has no document whose place a script's result could take.
         if self.was_asked_to_close(opener_pipeline_id) || load_data.js_eval_result.is_some() {
             let _ = response_sender.send(None);
@@ -7108,6 +7573,10 @@ where
         self.constellation_to_embedder_proxy
             .send(ConstellationToEmbedderMsg::AllowOpeningWebView(
                 opener_webview_id,
+                self.last_activation_reaching(opener_webview_id, opener_pipeline_id),
+                self.pipelines
+                    .get(&opener_pipeline_id)
+                    .map(|pipeline| pipeline.origin()),
                 webview_id_sender,
             ));
         let NewWebViewDetails {
@@ -7151,6 +7620,8 @@ where
                 },
             };
         let new_pipeline_id = PipelineId::new();
+        // The page of a tab: nothing is above it. Before the opener hears of it.
+        third_party::note_page(new_pipeline_id, Above::Nothing, is_opener_private);
         // The page that opened the window may copy its tab's session storage into it, once
         // (docs/design/process-broker.md, check 22); the copy is what the page asks for next.
         script_sender.allow_session_storage_copy(
@@ -7180,11 +7651,14 @@ where
             &load_data,
             popup_sandboxing_flags,
         );
+        let blank_event_loop = Rc::downgrade(&script_sender);
         let pipeline = Pipeline::new_already_spawned(
             new_pipeline_id,
             new_browsing_context_id,
             new_webview_id,
-            Some(opener_browsing_context_id),
+            // Every later page of the tab gets its opener from the page before it, so what is
+            // left out here is never there.
+            (!noopener).then_some(opener_browsing_context_id),
             script_sender,
             self.paint_proxy.clone(),
             // New auxiliary WebViews start out as visible. The embedder can still
@@ -7207,6 +7681,15 @@ where
         assert!(!self.pipelines.contains_key(&new_pipeline_id));
         self.pipelines.insert(new_pipeline_id, pipeline);
 
+        // With `noopener` the window is in a group of its own, so that its pages share no event
+        // loop with the opener's, where the two would find each other by name. The blank page
+        // that it begins with is in the opener's event loop all the same.
+        let browsing_context_group = if noopener {
+            Default::default()
+        } else {
+            browsing_context_group
+        };
+
         let mut new_webview = ConstellationWebView::new(
             new_webview_id,
             browsing_context_group,
@@ -7218,6 +7701,11 @@ where
         // Kept by the window: its opener may close, and it may open windows of its own.
         new_webview.compile_share = self.compile_share_of(opener_webview_id);
         new_webview.opened_by_page = true;
+        new_webview.opened_with_noopener = noopener.then_some(OpenedWithNoopener {
+            blank: new_pipeline_id,
+            blank_event_loop,
+            name,
+        });
 
         // Inherit the opener's theme, which is also what script does. This
         // ensures that the two states are in sync.
@@ -7886,6 +8374,10 @@ where
         }
 
         load_data.inherited_upgrade_insecure_navigations_set = upgrade_insecure_navigations_set;
+        // A load that the constellation kept has its answer already.
+        if parent_pipeline_id.is_none() && load_data.site_above.is_none() {
+            load_data.site_above = self.site_above_a_tab(&load_data, is_private);
+        }
 
         #[cfg(feature = "devtools")]
         if let Some(ref chan) = self.devtools_sender {
@@ -8053,6 +8545,9 @@ where
                 // The tab may have ties, or get some before the page is there, which is looked
                 // at then. So the page gets an event loop that the tab's group does not know:
                 // a page of the same site that the old page opens meanwhile must not share it.
+                // A tab at what only frames made has no tie to any other.
+                let cuts_ties = cuts_ties ||
+                    (load_data.site_above.is_some() && self.has_ties(webview_id, opener));
                 let cuts_ties = cuts_ties.then(|| TiesCut {
                     group: Default::default(),
                 });
@@ -10185,6 +10680,19 @@ where
         let focused_browsing_context_id =
             focused_child_browsing_context_id.unwrap_or(browsing_context_id);
 
+        let context = self.browsing_contexts.get(&focused_browsing_context_id);
+        let not_its_frame = focused_child_browsing_context_id.is_some() &&
+            context.is_some_and(|context| {
+                !keyboard_focus::is_frame_of(pipeline_id, context.parent_pipeline_id)
+            });
+        let target = context.map(|context| context.pipeline_id);
+        if not_its_frame ||
+            target.is_some_and(|target| !self.may_move_keyboard(pipeline_id, target))
+        {
+            self.restore_focus_state(pipeline_id);
+            return;
+        }
+
         // Send focus messages to the affected pipelines, except
         // `pipeline_id`, which has already its local focus state
         // updated.
@@ -10200,6 +10708,7 @@ where
             return warn!("{target:?} not found for focus message");
         };
         let pipeline_id = browsing_context.pipeline_id;
+        self.hand_over_keyboard(pipeline_id);
         let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             return warn!("{pipeline_id:?} not found for focus message");
         };
@@ -10208,6 +10717,20 @@ where
             .send(ScriptThreadMessage::FocusDocument(pipeline_id, operation))
         {
             self.handle_send_error(pipeline_id, error);
+        }
+    }
+
+    /// The page `pipeline_id` is about to run its focusing steps and ask for the keyboard in
+    /// its own name. One that could not take it by itself has it handed over here, unless it is
+    /// not shown: a kept handle to such a frame must not send the keys to a page out of view.
+    fn hand_over_keyboard(&mut self, pipeline_id: PipelineId) {
+        if self.get_activity(pipeline_id) != DocumentActivity::FullyActive ||
+            self.may_move_keyboard(pipeline_id, pipeline_id)
+        {
+            return;
+        }
+        if let Some(pipeline) = self.pipelines.get(&pipeline_id) {
+            self.focus_browsing_context(None, pipeline.browsing_context_id);
         }
     }
 
@@ -10370,9 +10893,18 @@ where
         response_sender: GenericSender<Option<(GenericSender<CanvasMsg>, CanvasId)>>,
     ) {
         let (canvas_data_sender, canvas_data_receiver) = unbounded();
-        let (canvas_sender, canvas_ipc_sender) = self
-            .canvas
-            .get_or_init(|| self.create_canvas_paint_thread());
+        // A thread that could not be started is tried again at the next request.
+        if self.canvas.get().is_none() &&
+            let Some(canvas) = self.create_canvas_paint_thread()
+        {
+            let _ = self.canvas.set(canvas);
+        }
+        let Some((canvas_sender, canvas_ipc_sender)) = self.canvas.get() else {
+            if let Err(e) = response_sender.send(None) {
+                warn!("Create canvas paint thread response failed ({})", e);
+            }
+            return;
+        };
 
         let response = if let Err(e) = canvas_sender.send(ConstellationCanvasMsg::Create {
             sender: canvas_data_sender,
@@ -11521,6 +12053,13 @@ where
                         );
                         webview.focused_browsing_context_id = parent_pipeline.browsing_context_id;
                     }
+
+                    // A pointer that was over it is over its parent now, which is told when
+                    // the pointer leaves the window.
+                    if webview.hovered_browsing_context_id == Some(browsing_context_id) {
+                        webview.hovered_browsing_context_id =
+                            Some(parent_pipeline.browsing_context_id);
+                    }
                 },
             };
         }
@@ -11533,7 +12072,8 @@ where
 
     /// Tell every event loop of the tab's browsing context group that its handles to
     /// `browsing_context_id` are no use. Without this a `WindowProxy` for a frame of another
-    /// thread would stay after its frame.
+    /// thread would stay after its frame. For a tab that was opened with `noopener`, the event
+    /// loop of its blank page is told too: the opener's, which is not in the tab's group.
     fn tell_group_that_a_context_is_closed(
         &self,
         webview_id: WebViewId,
@@ -11543,21 +12083,25 @@ where
         if self.shutting_down {
             return;
         }
+        let blank_event_loop = self
+            .webviews
+            .get(&webview_id)
+            .and_then(|webview| webview.opened_with_noopener.as_ref())
+            .and_then(|opened| opened.blank_event_loop.upgrade());
+        let of_the_group = self
+            .pipelines
+            .values()
+            .filter(|pipeline| self.tabs_share_group(webview_id, pipeline.webview_id))
+            .map(|pipeline| &pipeline.event_loop);
         let mut told = FxHashSet::default();
-        for pipeline in self.pipelines.values() {
-            if !self.tabs_share_group(webview_id, pipeline.webview_id) ||
-                !told.insert(pipeline.event_loop.id())
-            {
+        for event_loop in of_the_group.chain(&blank_event_loop) {
+            if !told.insert(event_loop.id()) {
                 continue;
             }
-            if let Err(error) =
-                pipeline
-                    .event_loop
-                    .send(ScriptThreadMessage::BrowsingContextClosed(
-                        webview_id,
-                        browsing_context_id,
-                    ))
-            {
+            if let Err(error) = event_loop.send(ScriptThreadMessage::BrowsingContextClosed(
+                webview_id,
+                browsing_context_id,
+            )) {
                 debug!("Could not tell an event loop that a frame or tab is closed ({error}).");
             }
         }
@@ -11986,6 +12530,7 @@ where
         let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             return warn!("fn close_pipeline: {pipeline_id}: Closing twice");
         };
+        third_party::page_is_gone(pipeline_id);
 
         // The page has left its tab, also if its process never says that it has exited.
         self.tell_processes_that_a_page_left_its_tab(pipeline);
@@ -12317,7 +12862,7 @@ where
 
     fn create_canvas_paint_thread(
         &self,
-    ) -> (Sender<ConstellationCanvasMsg>, GenericSender<CanvasMsg>) {
+    ) -> Option<(Sender<ConstellationCanvasMsg>, GenericSender<CanvasMsg>)> {
         CanvasPaintThread::start(
             self.paint_proxy.cross_process_paint_api.clone(),
             self.mem_profiler_chan.clone(),
@@ -12325,13 +12870,26 @@ where
     }
 
     fn handle_embedder_control_response(
-        &self,
+        &mut self,
         id: EmbedderControlId,
         response: EmbedderControlResponse,
+        input: Option<InputEventId>,
     ) {
         let pipeline_id = id.pipeline_id;
         let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             warn!("Not sending embedder control response for unknown pipeline {pipeline_id:?}");
+            return;
+        };
+
+        // A choice that the user made in a list of the window is an act of theirs on the page
+        // that holds the list, like a click on it.
+        if let Some(input) = input &&
+            let Some(webview) = self.webviews.get_mut(&pipeline.webview_id)
+        {
+            webview.last_activation = Some((pipeline_id, input));
+            self.note_use_by_person(pipeline_id);
+        }
+        let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             return;
         };
 
@@ -12416,6 +12974,28 @@ where
                 }
             },
         })
+    }
+
+    /// Tells every process that runs scripts. Nothing says what is kept there, and nothing comes back.
+    fn handle_forget_read_scripts(&self) {
+        for event_loop in self.event_loops() {
+            if let Err(error) = event_loop.send(ScriptThreadMessage::ForgetReadScripts) {
+                warn!("Could not tell an event loop to forget the scripts it read: {error}");
+            }
+        }
+        for manager in self.shared_worker_managers.values() {
+            if let Err(error) = manager
+                .sender
+                .send(SharedWorkerManagerMessage::ForgetReadScripts)
+            {
+                warn!("Could not tell shared workers to forget the scripts they read: {error}");
+            }
+        }
+        for manager in self.sw_managers.values() {
+            if let Err(error) = manager.sender.send(ServiceWorkerMsg::ForgetReadScripts) {
+                warn!("Could not tell service workers to forget the scripts they read: {error}");
+            }
+        }
     }
 
     fn handle_set_network_online_state(&mut self, online: bool) {

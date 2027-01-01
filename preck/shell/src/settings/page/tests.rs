@@ -368,13 +368,13 @@ fn searching_finds_a_setting_by_a_word_of_its_description_and_the_page_says_how_
 }
 
 #[test]
-fn the_button_that_shows_what_can_send_something_shows_twenty() {
+fn the_button_that_shows_what_can_send_something_shows_twenty_two() {
     let mut p = page(fresh(), OpenAt::Menu);
     p.set_focus(Stop::Filter);
     keys(&mut p, &["Enter"]);
-    assert_eq!(p.shown().len(), 20);
+    assert_eq!(p.shown().len(), 22);
     keys(&mut p, &["Enter"]);
-    assert_ne!(p.shown().len(), 20);
+    assert_ne!(p.shown().len(), 22);
 }
 
 #[test]
@@ -575,27 +575,18 @@ fn a_build_that_does_not_show_a_thing_has_no_stop_for_it() {
 /// words, and the full phrase is what a screen reader is told and what the open list offers.
 #[test]
 fn a_closed_list_is_drawn_shorter_and_told_in_full() {
-    for (mode, name, drawn, told) in [
-        (
-            Mode::PrivacyFirst,
-            "Pages without encryption",
-            "Ask first",
-            "Tried with encryption first; opened without it only after you agree",
-        ),
-        (
-            Mode::UserFriendly,
-            "Cookies of a site shown inside another site",
-            "Kept apart per site",
-            "Kept apart for each site it is shown in",
-        ),
-    ] {
-        let mut p = page(fresh().in_mode(mode), OpenAt::Menu);
-        p.show_category(Cat::Privacy);
-        let items = crate::settings::describe::describe(&p);
-        let list = items.iter().find(|item| item.name == name).unwrap();
-        assert_eq!(list.label, drawn);
-        assert_eq!(list.value, told);
-    }
+    let mut p = page(fresh().in_mode(Mode::PrivacyFirst), OpenAt::Menu);
+    p.show_category(Cat::Privacy);
+    let items = crate::settings::describe::describe(&p);
+    let list = items
+        .iter()
+        .find(|item| item.name == "Pages without encryption")
+        .unwrap();
+    assert_eq!(list.label, "Ask first");
+    assert_eq!(
+        list.value,
+        "Tried with encryption first; opened without it only after you agree"
+    );
 }
 
 #[test]
@@ -900,4 +891,61 @@ fn from_a_proxy_that_is_not_in_the_list_down_goes_to_the_first_value_and_up_to_t
             assert_eq!(p.value(proxy::CHOICE), value, "{arrow}");
         }
     }
+}
+
+#[test]
+fn the_mode_cards_promise_nothing_of_embedded_sites() {
+    let mut p = page(fresh(), OpenAt::Menu);
+    p.show_category(Cat::Privacy);
+    let items = crate::settings::describe::describe(&p);
+    for mode in Mode::ALL {
+        let card = items.iter().find(|item| item.name == mode.name()).unwrap();
+        let says = card.description.join(" ");
+        assert!(!says.contains("inside another site"), "{says}");
+    }
+}
+
+#[test]
+fn an_exception_for_embedded_sites_is_listed_and_can_be_removed() {
+    let mut p = page(fresh(), OpenAt::Menu);
+    let mut lists = p.profile.lists.clone();
+    lists.excepted = vec!["a.example".to_owned(), "b.example".to_owned()];
+    assert!(p.take_window_lists(&lists));
+    let id = "cookies.third_party_sites";
+    assert_eq!(p.rows_of(id), ["a.example", "b.example"]);
+    p.set_focus(Stop::Thing(id));
+    keys(&mut p, &["Enter"]);
+    assert_eq!(p.profile.lists.excepted, ["b.example"]);
+}
+
+#[test]
+fn a_site_that_may_open_tabs_is_listed_and_can_be_removed() {
+    let mut p = page(fresh(), OpenAt::Menu);
+    let mut lists = p.profile.lists.clone();
+    lists.popups = vec!["a.example".to_owned(), "b.example".to_owned()];
+    assert!(p.take_window_lists(&lists));
+    let id = "windows.popup_sites";
+    assert_eq!(p.rows_of(id), ["a.example", "b.example"]);
+    p.show_category(Cat::Privacy);
+    let items = crate::settings::describe::describe(&p);
+    assert!(items.iter().any(|item| item.name == "Remove a.example"));
+    // A site name that is searched for finds the list (rule EF3).
+    p.type_search("b.example");
+    let items = crate::settings::describe::describe(&p);
+    assert!(items.iter().any(|item| item.name == "Remove b.example"));
+    p.type_search("");
+    p.show_category(Cat::Privacy);
+    p.set_focus(Stop::Thing(id));
+    keys(&mut p, &["Enter"]);
+    assert_eq!(p.profile.lists.popups, ["b.example"]);
+    // "Remove all" asks first, and then empties the list.
+    keys(&mut p, &["Down", "Enter"]);
+    p.click(Stop::Yes);
+    assert!(p.profile.lists.popups.is_empty());
+    let items = crate::settings::describe::describe(&p);
+    assert!(
+        items
+            .iter()
+            .any(|item| item.name == "No site may open tabs without a click.")
+    );
 }

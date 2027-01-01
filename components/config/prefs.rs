@@ -167,13 +167,20 @@ pub const CONTENT_PROCESS_PREFIXES: &[&str] = &[
 ];
 
 /// The preferences that a content process is given and that are not in a group of
-/// [`CONTENT_PROCESS_PREFIXES`]: the one of the developer tools that script reads, the colour
-/// behind the page, the thread pools of the content process itself, and the user agent that
-/// `navigator` reports. Not given, so that only the first process has them: the whole `network_`
-/// group, the proxies among them, `gfx_`, the address of the developer tools' server, the size of
-/// the session history, the log filter and the embedder's name.
+/// [`CONTENT_PROCESS_PREFIXES`]: the one of the developer tools that script reads, the delay
+/// after which a hidden page gives back its pictures, the colour behind the page, the thread
+/// pools of the content process itself, and the user agent that `navigator` reports. Not given,
+/// so that only the first process has them: the whole `network_` group, the proxies among them,
+/// `gfx_`, the address of the developer tools' server, the size of the session history, the log
+/// filter and the embedder's name.
 pub const CONTENT_PROCESS_NAMES: &[&str] = &[
     "devtools_server_enabled",
+    // Read by the script thread when its page is hidden. The rest of `image_` is not given.
+    "image_hidden_release_delay_ms",
+    // `document.cookie`, `cookieStore` and the storage of an embedded document. The list of
+    // excepted sites is not given: a page is told the answer for itself
+    // (`net_traits::third_party::excepts`).
+    "network_cookies_third_party_blocked",
     "shell_background_color_rgba",
     "thread_pool_canvas_workers",
     "thread_pool_fallback_workers",
@@ -362,10 +369,17 @@ pub struct Preferences {
     /// Whether or not subpixel antialiasing is enabled for text rendering.
     pub gfx_subpixel_text_antialiasing_enabled: bool,
     pub gfx_texture_swizzling_enabled: bool,
+    /// How long, in milliseconds, a `WebView` is hidden before the decoded pixels of its pictures
+    /// are given back. Less than 0: they stay. See `docs/design/hidden-pictures.md`.
+    pub image_hidden_release_delay_ms: i64,
     /// The amount of image keys we request per batch for the image cache.
     pub image_key_batch_size: u64,
     /// Whether or not the DOM inspector should show shadow roots of user-agent shadow trees
     pub inspector_show_servo_internal_shadow_roots: bool,
+    /// How long, in milliseconds, a wheel or a finger that a listener could prevent from
+    /// scrolling waits for script's answer before it scrolls all the same
+    /// (`docs/design/wheel-without-script.md`).
+    pub input_event_script_wait_ms: i64,
     /// A locale tag (eg. es-ES) to use for language negotiation instead of the system locale.
     /// An empty string represents no override.
     /// TODO: Option<> support in PrefValue
@@ -436,6 +450,11 @@ pub struct Preferences {
     pub layout_css_webkit_text_fill_color_enabled: bool,
     // feature: CSS writing modes | #2560 | Web/CSS/Guides/Writing_modes
     pub layout_css_writing_mode_enabled: bool,
+    /// When the display list holds only what is near the visible area of the page
+    /// (issue #2357). Empty, the default, or "burst": while lists follow each other quickly,
+    /// with the whole page once it is at rest. "always": in every list, for tests. Anything
+    /// else, such as "off": never.
+    pub layout_display_list_interest_area: String,
     /// Whether pages are told that the person wants less motion: `prefers-reduced-motion` then
     /// answers `reduce`. A change reaches the pages that are open.
     pub layout_prefers_reduced_motion: bool,
@@ -485,6 +504,12 @@ pub struct Preferences {
     /// associated with multiple IP addresses, this timeout will be divided equally among
     /// each IP address.
     pub network_connection_timeout: u64,
+    /// A site that is embedded in another one gets and sets no cookies, and keeps no storage
+    /// (`docs/design/third-party.md`).
+    pub network_cookies_third_party_blocked: bool,
+    /// The sites in whose pages embedded sites have their cookies all the same. Each is the registered
+    /// domain of a site in the address field, as a host name.
+    pub network_cookies_third_party_allowed_sites: Vec<String>,
     /// How long, in seconds, the process that writes the body of a request may say nothing of
     /// it before the request ends as a network error. Each chunk starts the time again, so a
     /// body that comes slowly is not ended.
@@ -677,8 +702,10 @@ impl Preferences {
             gfx_text_antialiasing_enabled: true,
             gfx_subpixel_text_antialiasing_enabled: true,
             gfx_texture_swizzling_enabled: true,
+            image_hidden_release_delay_ms: 30_000,
             image_key_batch_size: 10,
             inspector_show_servo_internal_shadow_roots: false,
+            input_event_script_wait_ms: 400,
             intl_locale_override: String::new(),
             js_asmjs_enabled: true,
             js_baseline_interpreter_enabled: true,
@@ -728,6 +755,7 @@ impl Preferences {
             layout_css_text_overflow_enabled: true,
             layout_css_webkit_text_fill_color_enabled: false,
             layout_css_writing_mode_enabled: false,
+            layout_display_list_interest_area: String::new(),
             layout_prefers_reduced_motion: false,
             layout_scroll_glide_enabled: true,
             layout_style_sharing_cache_enabled: true,
@@ -741,6 +769,8 @@ impl Preferences {
             media_process_enabled: false,
             media_testing_enabled: false,
             network_connection_timeout: 15,
+            network_cookies_third_party_blocked: true,
+            network_cookies_third_party_allowed_sites: Vec::new(),
             // As Firefox's `network.http.response.timeout`.
             network_request_body_timeout: 300,
             network_enforce_tls_enabled: false,
@@ -1154,6 +1184,7 @@ mod content_process_tests {
         // content process; the list was found by searching their source for each name.
         for name in [
             "dom_webgpu_enabled",
+            "image_hidden_release_delay_ms",
             "js_ion_enabled",
             "layout_threads",
             "layout_css_columns_enabled",

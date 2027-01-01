@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use app_units::{Au, MAX_AU, MIN_AU};
 use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
 use euclid::Rect;
+use euclid::default::Transform2D;
 use itertools::Itertools;
+use layout_api::SVGHtmlClip;
 use malloc_size_of_derive::MallocSizeOf;
 use once_cell::race::OnceBox;
 use servo_arc::Arc as ServoArc;
@@ -22,6 +24,7 @@ use style::computed_values::overflow_x::T as ComputedOverflow;
 use style::logical_geometry::WritingMode;
 use style::properties::ComputedValues;
 use style::values::computed::OutlineStyle;
+use webrender_api::units::{LayoutPoint, LayoutRect, LayoutSize};
 
 use super::{BaseFragment, BaseFragmentInfo, CollapsedBlockMargins, Fragment, FragmentFlags};
 use crate::SharedStyle;
@@ -95,6 +98,81 @@ pub(crate) struct BoxFragmentRareData {
     /// If the associated [`BoxFragment`] establishes a spatial node via CSS this holds the
     /// [`ScrollTreeNodeId`] for the generated node set during stacking context tree construction.
     pub generated_scroll_tree_node_id: Option<ScrollTreeNodeId>,
+
+    /// For the box of a `<foreignObject>`: what takes it to its place in the `<svg>`, from the
+    /// origin of the `<svg>`'s content box.
+    #[ignore_malloc_size_of = "Does not allocate"]
+    pub svg_transform: Option<Transform2D<f32>>,
+
+    /// For the box of a `<foreignObject>`: the `clip-path`s of its element and of the ancestors
+    /// of that in the `<svg>`.
+    #[ignore_malloc_size_of = "Small and only for few boxes"]
+    pub svg_clips: Box<[SVGClip]>,
+}
+
+/// A rectangle with rounded corners that clips, in a space of its own.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SVGClip {
+    /// What takes `rect` to its place, from the origin of the `<svg>`'s content box.
+    pub transform: Transform2D<f32>,
+    pub rect: LayoutRect,
+    pub radius: LayoutSize,
+}
+
+impl SVGClip {
+    /// `viewport` is what percentages refer to, `box_rect` the clipped box in user units, and
+    /// `to_content_box` takes these to the content box of the `<svg>`.
+    ///
+    /// `None` where the numbers cannot be shown: large and small ones can multiply to more than a
+    /// number can hold, and a transform can take the plane to a line.
+    pub(crate) fn new(
+        clip: &SVGHtmlClip,
+        viewport: (f32, f32),
+        box_rect: LayoutRect,
+        to_content_box: &Transform2D<f32>,
+    ) -> Option<Self> {
+        let reference = if clip.of_box { (1., 1.) } else { viewport };
+        let mut x = clip.x.resolve(reference.0);
+        let mut y = clip.y.resolve(reference.1);
+        let mut width = clip.width.resolve(reference.0).max(0.);
+        let mut height = clip.height.resolve(reference.1).max(0.);
+        let mut radius_x = clip.radius_x.resolve(reference.0);
+        let mut radius_y = clip.radius_y.resolve(reference.1);
+        if clip.of_box {
+            let size = box_rect.size();
+            x = box_rect.min.x + x * size.width;
+            y = box_rect.min.y + y * size.height;
+            width *= size.width;
+            height *= size.height;
+            radius_x *= size.width;
+            radius_y *= size.height;
+        }
+        let [a, b, c, d, e, f] = clip.transform;
+        let transform = Transform2D::new(a, b, c, d, e, f).then(to_content_box);
+        let rect = LayoutRect::from_origin_and_size(
+            LayoutPoint::new(x, y),
+            LayoutSize::new(width, height),
+        );
+        // This comes first: `clamp` panics on a bound that is not a number.
+        let is_finite = transform
+            .to_array()
+            .iter()
+            .chain(&[
+                x, y, width, height, rect.max.x, rect.max.y, radius_x, radius_y,
+            ])
+            .all(|value| value.is_finite());
+        if !is_finite || !transform.is_invertible() {
+            return None;
+        }
+        Some(Self {
+            transform,
+            rect,
+            radius: LayoutSize::new(
+                radius_x.clamp(0., width / 2.),
+                radius_y.clamp(0., height / 2.),
+            ),
+        })
+    }
 }
 
 impl BoxFragmentRareData {
@@ -108,6 +186,8 @@ impl BoxFragmentRareData {
                     specific_layout_info: Some(info),
                     generated_clip_id: None,
                     generated_scroll_tree_node_id: None,
+                    svg_transform: None,
+                    svg_clips: Default::default(),
                 })))
             })
             .unwrap_or_default()
@@ -204,6 +284,10 @@ pub(crate) struct BoxFragment {
     /// This is handled when calling [`Self::scrollable_overflow_for_parent`].
     scrollable_overflow: SyncPhysicalRectAu,
     scrollable_overflow_is_up_to_date: AtomicBool,
+    /// Whether a box with `position: sticky` is among the descendants that are fragments of
+    /// this one. It is found out with the scrollable overflow and is as current as that: a
+    /// layout root that is laid out again changes what is inside boxes that are kept.
+    holds_sticky_box: AtomicBool,
 
     pub background_mode: BackgroundMode,
 
@@ -265,6 +349,7 @@ impl BoxFragment {
             baselines: Baselines::default(),
             scrollable_overflow: Default::default(),
             scrollable_overflow_is_up_to_date: AtomicBool::new(false),
+            holds_sticky_box: AtomicBool::new(false),
             background_mode: BackgroundMode::Normal,
             rare_data,
             block_level_layout_info: None,
@@ -358,6 +443,27 @@ impl BoxFragment {
         self.background_mode = BackgroundMode::None;
     }
 
+    pub(crate) fn set_svg_transform(&mut self, transform: Transform2D<f32>) {
+        self.ensure_rare_data().svg_transform = Some(transform);
+    }
+
+    pub(crate) fn set_svg_clips(&mut self, clips: Box<[SVGClip]>) {
+        if !clips.is_empty() {
+            self.ensure_rare_data().svg_clips = clips;
+        }
+    }
+
+    pub(crate) fn svg_clips(&self) -> Box<[SVGClip]> {
+        self.rare_data
+            .get()
+            .map(|rare_data| rare_data.borrow().svg_clips.clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn svg_transform(&self) -> Option<Transform2D<f32>> {
+        self.rare_data.get()?.borrow().svg_transform
+    }
+
     pub(crate) fn ensure_rare_data(&self) -> AtomicRefMut<'_, BoxFragmentRareData> {
         self.rare_data.get_or_init(Default::default).borrow_mut()
     }
@@ -422,6 +528,21 @@ impl BoxFragment {
             clearance,
         }));
         self
+    }
+
+    /// Give the box its place. A fragment that is kept from an earlier layout can get a new
+    /// one, and its scrollable overflow, which is in the coordinates of the containing block,
+    /// goes with it. A new size makes it out of date.
+    pub(crate) fn set_rect(&self, rect: PhysicalRect<Au>) {
+        let old_rect = self.base.rect();
+        self.base.set_rect(rect);
+        if rect.size != old_rect.size {
+            self.clear_scrollable_overflow();
+        } else {
+            let overflow = self.scrollable_overflow.get();
+            self.scrollable_overflow
+                .set(overflow.translate(rect.origin - old_rect.origin));
+        }
     }
 
     /// Clear the scrollable overflow on this [`BoxFragment`]. This is called
@@ -685,6 +806,14 @@ impl<'a> BoxFragmentWithStyle<'a> {
     }
 
     pub(crate) fn scrollable_overflow_for_parent(&self) -> PhysicalRect<Au> {
+        // The `<svg>` cuts it off at its edges.
+        if self
+            .base
+            .flags
+            .contains(FragmentFlags::IS_SVG_FOREIGN_OBJECT)
+        {
+            return PhysicalRect::zero();
+        }
         let style = self.style();
         let mut overflow = self.border_rect();
         if !style.establishes_scroll_container(self.base.flags) {
@@ -739,11 +868,29 @@ impl<'a> BoxFragmentWithStyle<'a> {
         } else {
             let rect = self.calculate_scrollable_overflow();
             self.scrollable_overflow.set(rect);
+            let holds_sticky_box = self.children.iter().any(Fragment::is_or_holds_sticky_box);
+            self.holds_sticky_box
+                .store(holds_sticky_box, Ordering::Relaxed);
             self.scrollable_overflow_is_up_to_date
                 .store(true, Ordering::Release);
             rect
         }
     }
+
+    /// Whether anything of the scrollable overflow lies outside the padding box.
+    pub(crate) fn overflows_padding_box(&self) -> bool {
+        !self
+            .padding_rect()
+            .contains_rect(&self.scrollable_overflow())
+    }
+
+    /// Whether there is a box with `position: sticky` inside this one.
+    pub(crate) fn holds_sticky_box(&self) -> bool {
+        // Brings the flag up to date.
+        self.scrollable_overflow();
+        self.holds_sticky_box.load(Ordering::Relaxed)
+    }
+
     /// This is an implementation of:
     /// - <https://drafts.csswg.org/css-overflow-3/#scrollable>.
     /// - <https://drafts.csswg.org/cssom-view/#scrolling-area>

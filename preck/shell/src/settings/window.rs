@@ -11,8 +11,8 @@
 //!
 //! **Left out, because the browser does not do what they say yet** (section 5.8 of the
 //! specification and rule EE10): the folder for downloads (nothing is downloaded yet, so a folder
-//! would be a sentence about nothing), the three settings of the protection modes (`cookies.third_party`,
-//! `site_data.clear_on_close`, `connections.https_only`; of these, deleting on close is carried out
+//! would be a sentence about nothing), the two settings of the protection modes
+//! (`site_data.clear_on_close`, `connections.https_only`; of these, deleting on close is carried out
 //! when "Privacy first" turns it on, only its own row is not shown), `fingerprinting.protection`, the list of
 //! sites to keep, "Clear browsing data", every permission and the list of answers, the suggestions of the
 //! search engine, the bookmarks bar, motion in the browser's own windows, the stronger focus outline, contrast,
@@ -44,6 +44,9 @@ pub const SHOWN: &[&str] = &[
     "network.proxy_server",
     "network.proxy_bypass",
     "protection.mode",
+    "cookies.third_party",
+    "cookies.third_party_sites",
+    "windows.popup_sites",
     "blocking.enabled",
     "blocking.off_for_sites",
     "blocking.update_lists",
@@ -54,6 +57,9 @@ pub const SHOWN: &[&str] = &[
     "appearance.palette",
     "appearance.theme",
     "appearance.text_size",
+    // There is a list of drivers for these two systems (`card_list.rs`).
+    #[cfg(any(windows, target_os = "linux"))]
+    "appearance.graphics_card",
     "keys.changed",
     "accessibility.motion",
     "accessibility.motion_pages",
@@ -67,6 +73,28 @@ pub const SHOWN: &[&str] = &[
     "updates.automatic",
     "licences",
 ];
+
+/// The list of the sites whose embedded sites keep their cookies (issue #2390).
+pub const EXCEPTED: &str = "cookies.third_party_sites";
+
+/// The list of the sites that may open tabs without a click (issue #2511).
+pub const POPUPS: &str = "windows.popup_sites";
+
+/// What the engine is told of cookies of embedded sites (`docs/design/third-party.md`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Embedded {
+    pub refused: bool,
+    /// The excepted sites.
+    pub allowed_sites: Vec<String>,
+}
+
+/// Only the value "allowed" allows: anything else refuses.
+pub fn embedded(profile: &Profile, context: &Context) -> Embedded {
+    Embedded {
+        refused: profile.in_force(context, "cookies.third_party") != "allowed",
+        allowed_sites: profile.lists.excepted.clone(),
+    }
+}
 
 /// The button of About that opens the page of licences and notices.
 pub const LICENCES: &str = "licences";
@@ -215,7 +243,7 @@ impl Loaded {
             return;
         }
         if let Err(error) = store.write(profile) {
-            eprintln!("preck-shell: the settings could not be written: {error}");
+            note!("preck-shell: the settings could not be written: {error}");
             self.not_kept = true;
         }
     }
@@ -236,7 +264,7 @@ impl Loaded {
         if !opens_last_tabs(&self.profile, &context()) || windows.iter().all(SavedTabs::is_empty) {
             self.forget_tabs();
         } else if let Err(error) = store.write_last_tabs(windows) {
-            eprintln!("preck-shell: the tabs could not be remembered: {error}");
+            note!("preck-shell: the tabs could not be remembered: {error}");
         }
     }
 
@@ -264,7 +292,7 @@ impl Loaded {
         match written {
             Ok(written) => written && count(&kept) == count(windows),
             Err(error) => {
-                eprintln!("preck-shell: the tabs could not be kept for the next start: {error}");
+                note!("preck-shell: the tabs could not be kept for the next start: {error}");
                 false
             },
         }
@@ -292,7 +320,7 @@ impl Loaded {
             self.unreadable.is_none() &&
             let Err(error) = store.clear_last_tabs()
         {
-            eprintln!("preck-shell: the file of the tabs could not be removed: {error}");
+            note!("preck-shell: the file of the tabs could not be removed: {error}");
         }
     }
 
@@ -300,7 +328,7 @@ impl Loaded {
     pub fn facts(&self) -> Facts {
         let mut notices = Vec::new();
         if let Some(why) = &self.unreadable {
-            eprintln!("preck-shell: the file of the settings could not be read: {why}");
+            note!("preck-shell: the file of the settings could not be read: {why}");
             notices.push(words::PROFILE_UNREADABLE.to_owned());
         } else if self.store.is_none() {
             notices.push(words::PROFILE_NONE.to_owned());
@@ -363,6 +391,28 @@ pub fn text_scale(profile: &Profile, context: &Context) -> f32 {
 /// person does with the setting `accessibility.motion` (rule EY1).
 pub fn reduces_motion(profile: &Profile, context: &Context, system: bool) -> bool {
     system || profile.in_force(context, "accessibility.motion") == "reduce"
+}
+
+/// Whether the card may draw the pages (the setting `appearance.graphics_card`). It is read at
+/// the start of the program.
+pub fn draws_on_card(profile: &Profile, context: &Context) -> bool {
+    profile.in_force(context, "appearance.graphics_card") != "off"
+}
+
+/// The person turned the card on again, from `before` to `after`: the early ends that
+/// `card_mark.rs` counted in `folder` are forgotten.
+pub fn forget_early_ends(
+    before: &Profile,
+    after: &Profile,
+    context: &Context,
+    folder: Option<&std::path::Path>,
+) {
+    if !draws_on_card(before, context) &&
+        draws_on_card(after, context) &&
+        let Some(folder) = folder
+    {
+        crate::card_mark::start_anew(folder);
+    }
 }
 
 /// Whether web pages are told that the person wants less motion (the setting
@@ -452,6 +502,37 @@ pub const SOURCE: &str = "location.source";
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_allowed_allows_and_the_excepted_sites_are_kept_in_the_file() {
+        let context = context();
+        let mut profile = Profile::new(&context);
+        assert!(embedded(&profile, &context).refused);
+        for value in ["partitioned", "Allowed", ""] {
+            profile
+                .own
+                .insert("cookies.third_party".to_owned(), value.to_owned());
+            assert!(embedded(&profile, &context).refused, "{value}");
+        }
+        profile
+            .own
+            .insert("cookies.third_party".to_owned(), "allowed".to_owned());
+        profile.lists.excepted = vec!["a.example".to_owned(), "b.example".to_owned()];
+        assert_eq!(
+            embedded(&profile, &context),
+            Embedded {
+                refused: false,
+                allowed_sites: vec!["a.example".to_owned(), "b.example".to_owned()],
+            }
+        );
+        let folder = tempfile::tempdir().expect("a folder");
+        let store = Store::new(folder.path());
+        store.write(&profile).expect("written");
+        assert_eq!(
+            store.open(&context).profile.lists.excepted,
+            profile.lists.excepted
+        );
+    }
+
     #[test]
     fn a_new_profile_is_fjord_and_follows_the_system() {
         let context = super::context();
@@ -590,6 +671,44 @@ mod tests {
         assert!(!asks_less_motion(&page.profile, &context));
         page.click(switch);
         assert!(asks_less_motion(&page.profile, &context));
+    }
+
+    #[test]
+    fn the_card_is_on_until_the_person_turns_it_off_in_appearance() {
+        use crate::settings::page::{OpenAt, Page, Stop};
+        use crate::settings::tree::Cat;
+        let context = context();
+        let mut page = Page::open(
+            context.clone(),
+            keymap(),
+            Profile::new(&context),
+            Facts::default(),
+            OpenAt::Menu,
+        );
+        page.show_category(Cat::Appearance);
+        let switch = Stop::Thing("appearance.graphics_card");
+        assert!(page.stops().contains(&switch), "no switch");
+        assert!(draws_on_card(&page.profile, &context));
+        page.click(switch);
+        assert!(!draws_on_card(&page.profile, &context));
+    }
+
+    #[test]
+    fn only_the_card_turned_on_again_forgets_the_early_ends() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let folder = folder.path();
+        let context = context();
+        let on = Profile::new(&context);
+        let mut off = on.clone();
+        off.own
+            .insert("appearance.graphics_card".into(), "off".into());
+        crate::card_mark::Mark::put(folder, false, 2, "Intel 1.0");
+        for (before, after) in [(&on, &on), (&on, &off), (&off, &off)] {
+            forget_early_ends(before, after, &context, Some(folder));
+            assert!(crate::card_mark::read(folder).is_some());
+        }
+        forget_early_ends(&off, &on, &context, Some(folder));
+        assert_eq!(crate::card_mark::read(folder), None);
     }
 
     #[test]

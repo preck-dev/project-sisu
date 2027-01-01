@@ -104,6 +104,22 @@ pub fn draw_pages_beside_the_window() {
     }
 }
 
+/// The driver of the adapter that the pages would take beside the window, as Windows says it
+/// without a context on the card. `None` elsewhere, and where the adapter is not known.
+#[cfg(feature = "window")]
+pub fn driver_beside_the_window() -> Option<Driver> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let asked_by_name = std::env::var("ICED_BACKEND").is_ok_and(|backend| backend == "wgpu");
+    if std::env::var("ICED_BACKEND").is_ok_and(|backend| backend == "tiny-skia") {
+        return None;
+    }
+    let luid = iced_wgpu::luid_to_be_taken(asked_by_name)?;
+    let (vendor_id, version) = servo::SoftwareRenderingContext::driver_of_adapter(luid)?;
+    Some(Driver::of_windows(vendor_id, version, ""))
+}
+
 /// Makes what the pages are drawn into on the card, and where that fails, on the processor. The
 /// second value says whether it is the card's.
 ///
@@ -121,7 +137,7 @@ pub fn card_or_processor<T, E: std::fmt::Debug>(
         Ok(Err(error)) => format!("{error:?}"),
         Err(_) => "the driver failed".to_string(),
     };
-    eprintln!("preck-shell: the card cannot draw the pages ({why}); the processor draws them");
+    note!("preck-shell: the card cannot draw the pages ({why}); the processor draws them");
     processor().map(|made| (made, false))
 }
 
@@ -157,7 +173,7 @@ pub fn run_probe_if_asked() -> Option<std::process::ExitCode> {
                 std::process::ExitCode::SUCCESS
             },
             Err(error) => {
-                eprintln!("preck-shell: no context on the card: {error:?}");
+                note!("preck-shell: no context on the card: {error:?}");
                 std::process::ExitCode::FAILURE
             },
         },
@@ -241,6 +257,33 @@ fn probe() -> Option<Driver> {
 #[cfg(feature = "window")]
 pub fn fast_card_preferred() -> bool {
     system_preference() == Preference::HighPerformance
+}
+
+/// Has `--stats` hear what becomes of each picture that the card draws of a window.
+#[cfg(feature = "window")]
+pub fn measure_pictures() {
+    use iced_wgpu::Picture;
+
+    use crate::stats::Handed;
+
+    iced_wgpu::measure_pictures(|picture| {
+        crate::stats::handed(match picture {
+            Picture::HeldBack { .. } => Handed::HeldBack,
+            Picture::HandedOver {
+                window,
+                wait,
+                draw,
+                hand_over,
+                on_screen,
+            } => Handed::HandedOver {
+                window,
+                wait,
+                draw,
+                hand_over,
+                on_screen,
+            },
+        });
+    });
 }
 
 /// Sets the environment for the window that is about to start.
@@ -385,7 +428,7 @@ impl Draws for iced::Renderer {
 #[cfg(feature = "window")]
 pub fn say(drawer: Drawer) {
     SAID.get_or_init(|| {
-        eprintln!("{}", drawer.line());
+        note!("{}", drawer.line());
         drawer
     });
 }
@@ -404,6 +447,9 @@ pub fn said() -> Option<Drawer> {
 pub fn processor_renderer(font: iced::Font, size: iced::Pixels) -> iced::Renderer {
     iced_renderer::fallback::Renderer::Secondary(iced_tiny_skia::Renderer::new(font, size))
 }
+
+#[cfg(all(test, feature = "window"))]
+mod limits_tests;
 
 #[cfg(test)]
 mod tests {

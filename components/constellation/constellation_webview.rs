@@ -4,13 +4,17 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use embedder_traits::user_contents::UserContentManagerId;
-use embedder_traits::{InputEvent, LoadStatus, MouseLeftViewportEvent, Theme, ViewportDetails};
+use embedder_traits::{
+    InputEvent, InputEventId, LoadStatus, MouseButtonAction, MouseLeftViewportEvent, Theme,
+    TouchEventType, ViewportDetails,
+};
 use euclid::Size2D;
+use keyboard_types::{Key, KeyState, NamedKey};
 use log::{debug, warn};
 use paint_api::{PaintMessage, PaintProxy};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -26,6 +30,7 @@ use crate::browsingcontext::{
     BrowsingContext, FullyActiveBrowsingContextsIterator, NewBrowsingContextInfo,
 };
 use crate::constellation::BrowsingContextGroup;
+use crate::event_loop::EventLoop;
 use crate::kept_history_states::KeptHistoryStates;
 use crate::pipeline::Pipeline;
 use crate::screenshot_readiness_request::{ScreenshotReadinessRequest, ScreenshotRequestState};
@@ -35,6 +40,31 @@ use crate::session_history::{
 
 /// The next share of the WebAssembly compilers. 0 is the first process.
 static NEXT_COMPILE_SHARE: AtomicU64 = AtomicU64::new(1);
+
+/// <https://html.spec.whatwg.org/multipage/#activation-triggering-input-event>
+fn is_activating(event: &InputEvent) -> bool {
+    match event {
+        InputEvent::MouseButton(button) => matches!(button.action, MouseButtonAction::Down),
+        InputEvent::Touch(touch) => matches!(touch.event_type, TouchEventType::Up),
+        InputEvent::Keyboard(keyboard) => {
+            keyboard.event.state == KeyState::Down &&
+                // A key that is held down is one act.
+                !keyboard.event.repeat &&
+                !matches!(
+                    keyboard.event.key,
+                    Key::Named(
+                        NamedKey::Escape |
+                            NamedKey::Alt |
+                            NamedKey::AltGraph |
+                            NamedKey::Control |
+                            NamedKey::Meta |
+                            NamedKey::Shift
+                    )
+                )
+        },
+        _ => false,
+    }
+}
 
 /// The `Constellation`'s view of a `WebView` in the embedding layer. This tracks all of the
 /// `Constellation` state for this `WebView`.
@@ -51,6 +81,9 @@ pub(crate) struct ConstellationWebView {
 
     /// A page opened this window: its compile share is its opener's.
     pub opened_by_page: bool,
+
+    /// Set for a window that a page opened with `noopener`.
+    pub opened_with_noopener: Option<OpenedWithNoopener>,
 
     /// The last load status sent to the embedder. This is initialized to `LoadStatus::Started` to
     /// match the embedder.
@@ -85,6 +118,12 @@ pub(crate) struct ConstellationWebView {
     /// The [`BrowsingContextId`] of the currently hovered browsing context, to use for
     /// knowing which frame is currently receiving cursor events.
     pub hovered_browsing_context_id: Option<BrowsingContextId>,
+
+    /// The page that the user's last activating input was sent to: a press of a button, the end
+    /// of a touch or a key press. Kept here, so that which pages a click reaches is not for a
+    /// page's process to say.
+    /// Which input that was is kept with it, so that an embedder can tell it from a later one.
+    pub last_activation: Option<(PipelineId, InputEventId)>,
 
     /// The joint session history for this webview.
     pub session_history: JointSessionHistory,
@@ -176,6 +215,18 @@ pub(crate) struct ConstellationWebView {
     pub first_page_given_up: Option<(NewBrowsingContextInfo, ViewportDetails)>,
 }
 
+/// What the pages of a window that was opened with `noopener` cannot get from an opener.
+pub(crate) struct OpenedWithNoopener {
+    /// The blank page that the window began with, in its opener's event loop.
+    pub blank: PipelineId,
+    /// That event loop, which is not one of the window's group and keeps a `WindowProxy` for
+    /// the window until it is told that the window is closed.
+    pub blank_event_loop: Weak<EventLoop>,
+    /// The name that the window was opened under. The page that takes the blank one's place is
+    /// in another event loop, which has to be told.
+    pub name: Option<String>,
+}
+
 /// A page of a web view that a crash took.
 pub(crate) struct LostPage {
     /// Its pipeline, which is gone.
@@ -258,6 +309,7 @@ impl ConstellationWebView {
             is_private,
             compile_share: NEXT_COMPILE_SHARE.fetch_add(1, Ordering::Relaxed),
             opened_by_page: false,
+            opened_with_noopener: None,
             load_status: LoadStatus::Started,
             user_content_manager_id,
             active_top_level_pipeline_id: None,
@@ -267,6 +319,7 @@ impl ConstellationWebView {
             browsing_context_group,
             focused_browsing_context_id,
             hovered_browsing_context_id: None,
+            last_activation: None,
             session_history: JointSessionHistory::new(),
             session_history_traversal_request_queue: Default::default(),
             ongoing_history_traversal_request: None,
@@ -325,6 +378,7 @@ impl ConstellationWebView {
             id: self.webview_id,
             theme: Cell::new(self.theme),
             has_system_focus: Cell::new(self.has_system_focus),
+            closable_by_script: self.opened_with_noopener.is_some(),
         }
     }
 
@@ -413,10 +467,24 @@ impl ConstellationWebView {
                     return;
                 };
 
+                // Whether the newly hovered frame lies inside the one that was hovered.
+                let moving_into_child_frame = std::iter::successors(
+                    newly_hovered_browsing_context_id,
+                    |browsing_context_id| {
+                        let parent = browsing_contexts
+                            .get(browsing_context_id)?
+                            .parent_pipeline_id?;
+                        Some(pipelines.get(&parent)?.browsing_context_id)
+                    },
+                )
+                .skip(1)
+                .any(|ancestor_id| ancestor_id == old_hovered_context_id);
+
                 let mut synthetic_mouse_leave_event = event.clone();
                 synthetic_mouse_leave_event.event.event =
                     InputEvent::MouseLeftViewport(MouseLeftViewportEvent {
                         focus_moving_to_another_iframe,
+                        moving_into_child_frame,
                     });
 
                 let _ = pipeline
@@ -430,6 +498,22 @@ impl ConstellationWebView {
 
         if let InputEvent::MouseLeftViewport(_) = &event.event.event {
             update_hovered_browsing_context(None, false);
+            // The pointer has left the documents around the hovered one too: tell each.
+            let parent_of = |pipeline_id: &PipelineId| {
+                pipelines
+                    .get(pipeline_id)
+                    .and_then(|pipeline| browsing_contexts.get(&pipeline.browsing_context_id))
+                    .and_then(|browsing_context| browsing_context.parent_pipeline_id)
+            };
+            for parent_id in std::iter::successors(parent_of(&pipeline_id), |id| parent_of(id)) {
+                if let Some(parent) = pipelines.get(&parent_id) {
+                    let _ = parent.event_loop.send(ScriptThreadMessage::SendInputEvent(
+                        self.webview_id,
+                        parent_id,
+                        event.clone(),
+                    ));
+                }
+            }
             return true;
         }
 
@@ -440,6 +524,9 @@ impl ConstellationWebView {
         // The first process records what kind of act of the user this is, for this page: it lets
         // the page write to the clipboard for a while, and read it once (docs/design/
         // process-broker.md, checks 5 and 28).
+        if is_activating(&event.event.event) {
+            self.last_activation = Some((pipeline.id, event.event.id));
+        }
         pipeline
             .event_loop
             .note_input_event(pipeline.id, &event.event.event);
@@ -1011,6 +1098,7 @@ mod tests {
                     point_in_viewport: point,
                     external_scroll_id: ExternalScrollId(0, pipeline_id.into()),
                     touch_action: TouchAction::Auto,
+                    blocks: Default::default(),
                 }),
                 pressed_mouse_buttons: Default::default(),
                 active_keyboard_modifiers: Default::default(),

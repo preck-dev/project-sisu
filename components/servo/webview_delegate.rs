@@ -19,6 +19,7 @@ use paint_api::rendering_context::RenderingContext;
 use servo_base::generic_channel::{GenericSender, SendError};
 use servo_base::id::{CursorId, PipelineId};
 use servo_constellation_traits::{EmbedderToConstellationMessage, NavigationRequestNumber};
+use servo_url::ImmutableOrigin;
 use tokio::sync::mpsc::UnboundedSender as TokioSender;
 use tokio::sync::oneshot::Sender;
 use url::Url;
@@ -409,6 +410,7 @@ pub struct ContextMenu {
     pub(crate) position: DeviceIntRect,
     pub(crate) items: Vec<ContextMenuItem>,
     pub(crate) element_info: ContextMenuElementInformation,
+    pub(crate) selected_text: Option<String>,
     pub(crate) response_sent: bool,
     pub(crate) constellation_proxy: ConstellationProxy,
 }
@@ -432,6 +434,12 @@ impl ContextMenu {
         &self.element_info
     }
 
+    /// The beginning of the text that was marked where this menu was asked for, if the page lets
+    /// it be copied. It is the page's words.
+    pub fn selected_text(&self) -> Option<&str> {
+        self.selected_text.as_deref()
+    }
+
     /// Resolve the context menu by activating the given context menu action.
     pub fn items(&self) -> &[ContextMenuItem] {
         &self.items
@@ -443,8 +451,24 @@ impl ContextMenu {
             .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                 self.id,
                 EmbedderControlResponse::ContextMenu(Some(action)),
+                None,
             ));
         self.response_sent = true;
+    }
+
+    /// As [`Self::select`], for a choice that the user has just made in the embedder's menu. It
+    /// counts as an act of the user on the page that the menu is of: the number that is returned
+    /// is what [`CreateNewWebViewRequest::activation_reaching_asker`] then gives.
+    pub fn select_for_user(mut self, action: ContextMenuAction) -> InputEventId {
+        let input = InputEventId::of_an_action();
+        self.constellation_proxy
+            .send(EmbedderToConstellationMessage::EmbedderControlResponse(
+                self.id,
+                EmbedderControlResponse::ContextMenu(Some(action)),
+                Some(input),
+            ));
+        self.response_sent = true;
+        input
     }
 
     /// Tell Servo that the context menu was dismissed with no selection.
@@ -453,6 +477,7 @@ impl ContextMenu {
             .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                 self.id,
                 EmbedderControlResponse::ContextMenu(None),
+                None,
             ));
         self.response_sent = true;
     }
@@ -465,6 +490,7 @@ impl Drop for ContextMenu {
                 .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                     self.id,
                     EmbedderControlResponse::ContextMenu(None),
+                    None,
                 ));
         }
     }
@@ -521,11 +547,25 @@ impl SelectElement {
 
     /// Resolve the prompt with the options that have been selected by calling [`Self::select`] previously.
     pub fn submit(mut self) {
+        self.respond(None);
+    }
+
+    /// As [`Self::submit`], for a choice that the user has just made in the embedder's list. It
+    /// counts as an act of the user on the page that holds the `<select>`: the number that is
+    /// returned is what [`CreateNewWebViewRequest::activation_reaching_asker`] then gives.
+    pub fn submit_for_user(mut self) -> InputEventId {
+        let input = InputEventId::of_an_action();
+        self.respond(Some(input));
+        input
+    }
+
+    fn respond(&mut self, input: Option<InputEventId>) {
         self.response_sent = true;
         self.constellation_proxy
             .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                 self.id,
                 EmbedderControlResponse::SelectElement(self.selected_options()),
+                input,
             ));
     }
 }
@@ -537,6 +577,7 @@ impl Drop for SelectElement {
                 .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                     self.id,
                     EmbedderControlResponse::SelectElement(self.selected_options()),
+                    None,
                 ));
         }
     }
@@ -583,6 +624,7 @@ impl ColorPicker {
             .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                 self.id,
                 EmbedderControlResponse::ColorPicker(self.current_color),
+                None,
             ));
     }
 }
@@ -594,6 +636,7 @@ impl Drop for ColorPicker {
                 .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                     self.id,
                     EmbedderControlResponse::ColorPicker(self.current_color),
+                    None,
                 ));
         }
     }
@@ -757,7 +800,27 @@ impl SimpleDialog {
 }
 
 impl SimpleDialog {
-    fn id(&self) -> EmbedderControlId {
+    /// The origin of the document that asks, serialized. An opaque origin is `"null"`.
+    pub fn origin(&self) -> &str {
+        match self {
+            SimpleDialog::Alert(alert_dialog) => &alert_dialog.origin,
+            SimpleDialog::Confirm(confirm_dialog) => &confirm_dialog.origin,
+            SimpleDialog::Prompt(prompt_dialog) => &prompt_dialog.origin,
+        }
+    }
+
+    /// The page at the top of the tree that the asking document is in: the document itself,
+    /// unless a frame asks.
+    pub fn page(&self) -> PipelineId {
+        match self {
+            SimpleDialog::Alert(alert_dialog) => alert_dialog.page,
+            SimpleDialog::Confirm(confirm_dialog) => confirm_dialog.page,
+            SimpleDialog::Prompt(prompt_dialog) => prompt_dialog.page,
+        }
+    }
+
+    /// The id of this dialog, which says which document asks.
+    pub fn id(&self) -> EmbedderControlId {
         match self {
             SimpleDialog::Alert(alert_dialog) => alert_dialog.id,
             SimpleDialog::Confirm(confirm_dialog) => confirm_dialog.id,
@@ -771,31 +834,43 @@ impl From<SimpleDialogRequest> for SimpleDialog {
         match simple_dialog_request {
             SimpleDialogRequest::Alert {
                 id,
+                origin,
+                page,
                 message,
                 response_sender,
             } => Self::Alert(AlertDialog {
                 id,
+                origin,
+                page,
                 message,
                 response_sender,
                 response_sent: false,
             }),
             SimpleDialogRequest::Confirm {
                 id,
+                origin,
+                page,
                 message,
                 response_sender,
             } => Self::Confirm(ConfirmDialog {
                 id,
+                origin,
+                page,
                 message,
                 response_sender,
                 response_sent: false,
             }),
             SimpleDialogRequest::Prompt {
                 id,
+                origin,
+                page,
                 message,
                 default,
                 response_sender,
             } => Self::Prompt(PromptDialog {
                 id,
+                origin,
+                page,
                 message,
                 current_value: default,
                 response_sender,
@@ -811,6 +886,8 @@ impl From<SimpleDialogRequest> for SimpleDialog {
 /// Pressing "Ok" always causes the DOM API to return `undefined`.
 pub struct AlertDialog {
     id: EmbedderControlId,
+    origin: String,
+    page: PipelineId,
     message: String,
     response_sender: GenericSender<AlertResponse>,
     response_sent: bool,
@@ -843,6 +920,8 @@ impl AlertDialog {
 /// "Cancel" will send `false`.
 pub struct ConfirmDialog {
     id: EmbedderControlId,
+    origin: String,
+    page: PipelineId,
     message: String,
     response_sender: GenericSender<ConfirmResponse>,
     response_sent: bool,
@@ -885,6 +964,8 @@ impl Drop for ConfirmDialog {
 /// [`Self::set_current_value`].
 pub struct PromptDialog {
     id: EmbedderControlId,
+    origin: String,
+    page: PipelineId,
     message: String,
     current_value: String,
     response_sender: GenericSender<PromptResponse>,
@@ -937,10 +1018,28 @@ impl PromptDialog {
 /// Refer to the documentation of [`WebViewDelegate::request_create_new`] for more information.
 pub struct CreateNewWebViewRequest {
     pub(crate) servo: Servo,
+    pub(crate) activation: Option<InputEventId>,
+    pub(crate) asker: Option<ImmutableOrigin>,
     pub(crate) responder: AutomaticResponder<Option<NewWebViewDetails>>,
 }
 
 impl CreateNewWebViewRequest {
+    /// The user's last click or key press, if it counts for the page that asks: it was on that
+    /// page, in a frame below it, or on a page of the same origin around it. It is the number
+    /// that [`crate::WebView::notify_input_event`] or
+    /// [`crate::Servo::forward_accessibility_action`] gave for it, so that an embedder that
+    /// blocks popups can tell it from a later one. Says nothing of when that was.
+    pub fn activation_reaching_asker(&self) -> Option<InputEventId> {
+        self.activation
+    }
+
+    /// The origin of the page or frame that asks, as an address, by what the first process
+    /// knows of it. `None` for an opaque origin, as a sandboxed frame has.
+    pub fn asker_origin(&self) -> Option<Url> {
+        let origin = self.asker.as_ref().filter(|origin| origin.is_tuple())?;
+        Url::parse(&origin.ascii_serialization()).ok()
+    }
+
     /// Returns a [`WebViewBuilder`] that can be used to create a new auxiliary [`WebView`].
     pub fn builder(self, rendering_context: Rc<dyn RenderingContext>) -> WebViewBuilder {
         WebViewBuilder::new_for_create_request(&self.servo, rendering_context, self.responder)

@@ -332,6 +332,9 @@ def main() -> int:
                     f"--webdriver={webdriver}",
                     "--pref",
                     "dom_webassembly_boa_enabled=true",
+                    # A frame of another site has shared workers only where the first site is excepted.
+                    "--pref",
+                    f"network_cookies_third_party_allowed_sites={HOSTS[0]}",
                     "about:blank",
                 ],
                 stdout=output,

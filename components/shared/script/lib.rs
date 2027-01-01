@@ -31,15 +31,16 @@ use malloc_size_of_derive::MallocSizeOf;
 use media::WindowGLContext;
 use net_traits::ResourceThreads;
 use net_traits::response::PendingRedirect;
+use net_traits::third_party::Above;
 use paint_api::{CrossProcessPaintApi, PinchZoomInfos};
 use pixels::PixelFormat;
 use profile_traits::mem;
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use servo_base::Epoch;
 #[cfg(feature = "devtools")]
 use servo_base::generic_channel::GenericCallback;
-use servo_base::generic_channel::{GenericReceiver, GenericSender};
+use servo_base::generic_channel::{GenericReceiver, GenericSender, note_lone_message};
 use servo_base::id::{
     BrowsingContextId, HistoryStateId, LCPCandidateID, PipelineId, PipelineNamespaceId,
     PipelineNamespaceRequest, ScriptEventLoopId, ServiceWorkerId, ServiceWorkerRegistrationId,
@@ -77,6 +78,9 @@ pub struct WebViewState {
     /// Whether or not the `WebView` has system focus. More than one `WebView` may have
     /// system focus at one time.
     pub has_system_focus: Cell<bool>,
+    /// A page opened this `WebView` with `noopener`: its pages have no opener, and script may
+    /// close it all the same (<https://html.spec.whatwg.org/multipage/#script-closable>).
+    pub closable_by_script: bool,
 }
 
 /// The initial data required to create a new `Pipeline` attached to an existing `ScriptThread`.
@@ -112,6 +116,12 @@ pub struct NewPipelineInfo {
     /// `load_data.url`: the network answered the navigation of another process with it (issue
     /// #941).
     pub redirect: Option<Box<PendingRedirect>>,
+    /// What the pages above this one are (`net_traits::third_party`).
+    pub above: Box<Above>,
+    /// Whether the person's exception holds for the site at the top above this page, for a
+    /// content process, which does not have the list (`net_traits::third_party::excepts`).
+    /// `false` with one process, which reads the list itself.
+    pub excepted: bool,
 }
 
 /// The history state of the entry that a document is shown for, sent to a document that may
@@ -192,6 +202,13 @@ pub struct LeftPage {
     pub pipeline_id: PipelineId,
 }
 
+/// The data of a `postMessage`, written as it is. The message is an event of its own, so it says
+/// that it may be dropped alone (`note_lone_message`).
+fn posted<T: Serialize, S: Serializer>(data: &T, serializer: S) -> Result<S::Ok, S::Error> {
+    note_lone_message();
+    data.serialize(serializer)
+}
+
 /// Messages sent to the `ScriptThread` event loop from the `Constellation`, `Paint`, and (for
 /// now) `Layout`.
 #[derive(Deserialize, IntoStaticStr, Serialize)]
@@ -235,7 +252,7 @@ pub enum ScriptThreadMessage {
     /// The part of this frame's viewport that the person can see, as the page that embeds the
     /// frame says, in the frame's own coordinates. Sent only to a frame whose parent runs in
     /// another script thread.
-    SetVisiblePart(PipelineId, Option<Rect<f32, CSSPixel>>),
+    SetVisiblePart(PipelineId, Option<Rect<f32, CSSPixel>>, bool),
     /// Window switched from fullscreen mode.
     ExitFullScreen(PipelineId),
     /// Notifies the script that the document associated with this pipeline should 'unload'.
@@ -302,6 +319,7 @@ pub enum ScriptThreadMessage {
         /// <https://html.spec.whatwg.org/multipage/#dom-messageevent-origin>
         source_origin: ImmutableOrigin,
         /// The data to be posted.
+        #[serde(serialize_with = "posted")]
         data: Box<StructuredSerializedData>,
     },
     /// Updates the current pipeline ID of a given iframe.
@@ -434,6 +452,9 @@ pub enum ScriptThreadMessage {
     ForwardAccessibilityAction(PipelineId, ActionRequest),
     /// Force a garbage collection in this script thread.
     TriggerGarbageCollection,
+    /// Drop what the script engine keeps of the scripts that it has read, in all of the process:
+    /// the user clears the cache.
+    ForgetReadScripts,
     /// Inform the `ScriptThread` that the embedder has indicated that the network has gone
     /// online or offline.
     SetNetworkOnlineState(bool),

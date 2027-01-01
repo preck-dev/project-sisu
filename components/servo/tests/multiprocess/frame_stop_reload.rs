@@ -8,8 +8,9 @@
 //! (issue #1322).
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -95,14 +96,6 @@ addEventListener('load', () => {
 });
 </script>"#;
 
-/// A first page of the frame that asks for two others, one after the other, while its own
-/// image keeps it loading.
-const STILL_LOADING: &str = r#"<!DOCTYPE html><title>frame</title><img src='/long-image'><script>
-parent.postMessage('go', '*');
-location.href = '/a';
-setTimeout(() => location.href = '/b', 500);
-</script>"#;
-
 /// A first page of the frame that asks for one answered with 204 in its `load` handler, and
 /// whose own `load` ends only after the question was asked, while that waits for its answer.
 const LOADS_WHILE_ASKING: &str = r#"<!DOCTYPE html><title>frame</title><script>
@@ -121,9 +114,60 @@ addEventListener('load', () => setTimeout(() => location.href = '/nothing', 100)
 /// Answers a message of the page around it.
 const SIBLING: &str = "<script>onmessage = () => parent.postMessage('pong', '*')</script>";
 
-/// Not a script: the frame's first page is `STILL_LOADING`, and the page that it goes to has
-/// an image that takes a while.
+/// Not a script: the frame's first page is `ASKS_WHEN_TOLD`, and the page that it goes to has
+/// an image.
 const WHILE_LOADING_TO_SLOW: &str = "while-loading-to-slow";
+
+/// A first page of the frame that asks for one page, and for `/b` when the page around it
+/// says so, while its own image keeps it loading.
+const ASKS_WHEN_TOLD: &str = r#"<!DOCTYPE html><title>frame</title><img src='/long-image'><script>
+onmessage = () => location.href = '/b';
+location.href = '/a-slow';
+</script>"#;
+
+/// Tells the frame to ask for its next page, and stays busy until the server answers
+/// `/while-busy`.
+const BUSY_UNTIL_LET_GO: &str = r#"
+frame.contentWindow.postMessage('ask', '*');
+const request = new XMLHttpRequest();
+request.open('GET', '/while-busy', false);
+request.send();
+"#;
+
+/// Paths that the server leaves unanswered until the test lets each one go.
+#[derive(Clone, Default)]
+struct Held(Arc<(Mutex<HashSet<&'static str>>, Condvar)>);
+
+impl Held {
+    fn new(paths: &[&'static str]) -> Held {
+        Held(Arc::new((
+            Mutex::new(paths.iter().copied().collect()),
+            Condvar::new(),
+        )))
+    }
+
+    fn let_go(&self, path: &str) {
+        self.0.0.lock().unwrap().remove(path);
+        self.0.1.notify_all();
+    }
+
+    /// For the server. The limit only keeps a test that failed from hanging. The server may
+    /// share its threads with the browser, so this one gives its other work away first.
+    fn wait(&self, path: &str) {
+        if !self.0.0.lock().unwrap().contains(path) {
+            return;
+        }
+        tokio::task::block_in_place(|| {
+            let held = self.0.0.lock().unwrap();
+            drop(
+                self.0
+                    .1
+                    .wait_timeout_while(held, Duration::from_secs(60), |held| held.contains(path))
+                    .unwrap(),
+            );
+        });
+    }
+}
 
 /// The paths that were asked of the server.
 type Asked = Arc<Mutex<Vec<String>>>;
@@ -131,12 +175,23 @@ type Asked = Arc<Mutex<Vec<String>>>;
 const RELOAD: &str = "location.reload()";
 /// Not a script: the frame's first page is `RELOADS_IN_ITS_LOAD`.
 const IN_ITS_LOAD: &str = "in-its-load";
-/// Not a script: the frame's first page is `STILL_LOADING`.
+/// Not a script: the frame's first page is `ASKS_WHEN_TOLD`, and the page that it goes to is
+/// `/a`.
 const WHILE_LOADING: &str = "while-loading";
 /// Not a script: the frame's first page is `LOADS_WHILE_ASKING`.
 const WHILE_ASKING: &str = "while-asking";
 
 fn server(on_go: &'static str, then: &'static str, wait: u32, image: bool) -> (Server, Url, Asked) {
+    server_that_holds(on_go, then, wait, image, Held::default())
+}
+
+fn server_that_holds(
+    on_go: &'static str,
+    then: &'static str,
+    wait: u32,
+    image: bool,
+    held: Held,
+) -> (Server, Url, Asked) {
     let asked = Asked::default();
     let asked_here = asked.clone();
     let (server, url) = make_server(
@@ -148,32 +203,28 @@ fn server(on_go: &'static str, then: &'static str, wait: u32, image: bool) -> (S
                 asked.push(path.clone());
                 asked.iter().filter(|other| **other == path).count() - 1
             };
+            held.wait(&path);
             let body = match path.as_str() {
                 "/page" => PAGE
                     .replace("ON_GO", on_go)
                     .replace("IMAGE", if image { "<img src='/image'>" } else { "" }),
                 "/frame" if before == 0 && then == IN_ITS_LOAD => RELOADS_IN_ITS_LOAD.to_owned(),
-                "/frame" if before == 0 && then == WHILE_LOADING => STILL_LOADING.to_owned(),
+                "/frame" if before == 0 && then == WHILE_LOADING => {
+                    ASKS_WHEN_TOLD.replace("'/a-slow'", "'/a'")
+                },
                 "/frame" if before == 0 && then == WHILE_ASKING => LOADS_WHILE_ASKING.to_owned(),
                 "/frame" if before == 0 && then == WHILE_LOADING_TO_SLOW => {
-                    STILL_LOADING.replace("'/a'", "'/a-slow'")
+                    ASKS_WHEN_TOLD.to_owned()
                 },
                 "/a-asks" => {
                     thread::sleep(Duration::from_millis(1500));
                     ASKS_ONCE_LOADED.to_owned()
                 },
-                "/a-slow" => {
-                    thread::sleep(Duration::from_millis(1500));
-                    "<!DOCTYPE html><img src='/slow-image'>".to_owned()
-                },
-                "/slow-image" => {
-                    thread::sleep(Duration::from_secs(5));
-                    String::new()
-                },
-                "/a" => {
-                    thread::sleep(Duration::from_millis(1500));
-                    "<!DOCTYPE html><title>a</title>".to_owned()
-                },
+                "/a-slow" => "<!DOCTYPE html><img src='/slow-image'>".to_owned(),
+                // Says when it has loaded.
+                "/a" => "<!DOCTYPE html><title>a</title><script>\
+                         addEventListener('load', () => fetch('/a-loaded'))</script>"
+                    .to_owned(),
                 "/long-image" => {
                     thread::sleep(Duration::from_secs(10));
                     String::new()
@@ -309,6 +360,40 @@ fn log_while_loading(servo_test: &ServoTest, webview: &WebView) -> String {
         Some(Ok(JSValue::String(log))) => log,
         other => panic!("The log of the page gave {other:?}"),
     }
+}
+
+/// For a page of `ASKS_WHEN_TOLD`, in an order that no timer decides (issue #2386): the page
+/// around the frame answers the question about `second` and then stays busy while the frame
+/// asks for `/b`, until `second` is shown, which the request for `shown` tells. Returns when
+/// the busy page has got the question about `/b`.
+fn ask_for_b_while_the_page_around_is_busy(
+    servo_test: &ServoTest,
+    webview: &WebView,
+    navigations: &Navigations,
+    asked: &Asked,
+    held: &Held,
+    second: &str,
+    shown: &str,
+) {
+    let wait_until = |done: &dyn Fn() -> bool| {
+        let late = spin_for_at_most(servo_test, page_limit(Duration::from_secs(10)), || !done());
+        assert!(!late, "{:?}", asked.lock().unwrap());
+    };
+
+    // The server is asked for the second page, so the page around the frame has answered.
+    wait_until(&|| times(asked, second) == 1);
+    first_page_seen();
+    webview.evaluate_javascript(BUSY_UNTIL_LET_GO, |_| {});
+    wait_until(&|| navigations.0.borrow().iter().any(|path| path == "/b"));
+    // The question about the third page is on its way to the busy page, which gets this after
+    // it.
+    let has_the_question = Rc::new(RefCell::new(false));
+    let answered = has_the_question.clone();
+    webview.evaluate_javascript("true", move |_| *answered.borrow_mut() = true);
+    held.let_go(second);
+    wait_until(&|| times(asked, shown) == 1);
+    held.let_go("/while-busy");
+    wait_until(&|| *has_the_question.borrow());
 }
 
 /// Issue #1322: the person stops while the frame's reload waits for the page around it, which
@@ -597,12 +682,23 @@ fn test_a_204_leaves_the_next_load_the_frame_asked_for(multiprocess: bool) {
 /// `<iframe>` gets the second's `load`, and the page around it its own.
 fn test_an_unheard_page_ends_the_hold_of_the_page_before(multiprocess: bool) {
     let servo_test = browser(multiprocess);
-    // Busy from before the third page is asked for until after the second is shown.
-    let on_go = "setTimeout(() => busy(2500), 300);";
-    let (_server, page, asked) = server(on_go, WHILE_LOADING, 0, false);
-    let (webview, _navigations) = open(&servo_test, page);
+    let held = Held::new(&["/while-busy", "/a", "/long-image"]);
+    let (_server, page, asked) = server_that_holds("", WHILE_LOADING, 0, false, held.clone());
+    let (webview, navigations) = open(&servo_test, page);
 
+    ask_for_b_while_the_page_around_is_busy(
+        &servo_test,
+        &webview,
+        &navigations,
+        &asked,
+        &held,
+        "/a",
+        "/a-loaded",
+    );
+
+    held.let_go("/long-image");
     assert!(comes_true(&servo_test, &webview, "log.includes('window')"));
+    // Nothing more comes.
     spin_for_at_most(&servo_test, Duration::from_millis(500), || true);
     assert_eq!(log(&servo_test, &webview), "first window");
     assert_eq!(times(&asked, "/a"), 1);
@@ -643,21 +739,34 @@ fn test_a_page_shown_under_a_newer_question_gives_its_load_event(multiprocess: b
 /// Issue #1564: as above, but the page around the frame still loads, and the second page is
 /// still loading when the third turns out not to be made. That page's `load` waits for the
 /// second.
+///
+/// No timer decides the order (issue #2386): the page around the frame stays busy until the
+/// third page has been asked about and the second is shown.
 fn test_a_page_shown_under_a_newer_question_is_waited_for(multiprocess: bool) {
     let servo_test = browser(multiprocess);
-    let on_go = "setTimeout(() => busy(2500), 300);";
-    let (_server, page, asked) = server(on_go, WHILE_LOADING_TO_SLOW, 0, false);
-    let (webview, _navigations) = open(&servo_test, page);
+    let held = Held::new(&["/while-busy", "/a-slow", "/slow-image", "/long-image"]);
+    let (_server, page, asked) =
+        server_that_holds("", WHILE_LOADING_TO_SLOW, 0, false, held.clone());
+    let (webview, navigations) = open(&servo_test, page);
 
-    let late = spin_for_at_most(&servo_test, page_limit(Duration::from_secs(8)), || {
-        times(&asked, "/a-slow") == 0
-    });
-    assert!(!late, "{:?}", asked.lock().unwrap());
-    first_page_seen();
-    // The page around the frame is no longer busy, and the second page's image has not come.
-    spin_for_at_most(&servo_test, Duration::from_secs(4), || true);
+    // The second page asks for its image when it is shown.
+    ask_for_b_while_the_page_around_is_busy(
+        &servo_test,
+        &webview,
+        &navigations,
+        &asked,
+        &held,
+        "/a-slow",
+        "/slow-image",
+    );
+
+    // The first of these comes after the page has heard that the third is not made, and the
+    // second after what that started. The second page's image has not come.
+    assert_eq!(log_while_loading(&servo_test, &webview), "");
     assert_eq!(log_while_loading(&servo_test, &webview), "");
 
+    held.let_go("/slow-image");
+    held.let_go("/long-image");
     assert!(comes_true(&servo_test, &webview, "log.includes('window')"));
     assert_eq!(log(&servo_test, &webview), "first window");
     assert_eq!(times(&asked, "/b"), 0);

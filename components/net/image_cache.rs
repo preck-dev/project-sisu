@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
 use std::cmp::min;
-use std::collections::hash_map::Entry::{Occupied, Vacant};
+use std::collections::hash_map::Entry::{self, Occupied, Vacant};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::{mem, thread_local};
@@ -19,15 +19,15 @@ use mime::Mime;
 use net_traits::image_cache::{
     FontResolver, Image, ImageCache, ImageCacheFactory, ImageCacheResponseCallback,
     ImageCacheResponseMessage, ImageCacheResult, ImageLoadListener, ImageOrMetadataAvailable,
-    ImageResponse, PendingImageId, RasterizationCompleteResponse, RasterizationResult, VectorImage,
-    VectorImageNaturalSize,
+    ImageResponse, PendingImageId, RasterizationCompleteResponse, RasterizationResult,
+    SVG_PART_ATTRIBUTE, VectorImage, VectorImageContent, VectorImageNaturalSize, content_region,
 };
 use net_traits::request::CorsSettings;
 use net_traits::{FetchResponseMsg, Metadata, NetworkError};
 use paint_api::{CrossProcessPaintApi, ImageUpdate, SerializableImageData};
 use parking_lot::Mutex;
 use pixels::{
-    CorsStatus, DecodedRasterImage, ImageCodec, ImageFrame, ImageMetadata, PixelFormat,
+    CorsStatus, DecodedRasterImage, ImageCodec, ImageFrame, ImageMetadata, PixelData, PixelFormat,
     RasterImage, catch_decoder_panic, is_catching_decoder_panic, load_from_memory,
     svg_entities_are_within_limit, svg_entity_growth,
 };
@@ -37,12 +37,13 @@ use resvg::tiny_skia;
 use resvg::usvg::{self};
 use rustc_hash::{FxHashMap, FxHashSet};
 use servo_base::cross_process_instant::CrossProcessInstant;
+use servo_base::generic_channel::GenericSharedMemory;
 use servo_base::id::{PipelineId, WebViewId};
 use servo_base::threadpool::ThreadPool;
 use servo_url::{ImmutableOrigin, ServoUrl};
 use uuid::Uuid;
-use webrender_api::ImageKey as WebRenderImageKey;
 use webrender_api::units::DeviceIntSize;
+use webrender_api::{ImageDescriptor, ImageKey as WebRenderImageKey};
 
 use crate::image_cache::KeyCacheState::PipelineClosed;
 use crate::svg_circles::without_circles;
@@ -89,7 +90,11 @@ const FALLBACK_RIPPY: &[u8] = include_bytes!("resources/rippy.png");
 /// memory exhaustion. For example, the `/css/css-transforms/perspective-svg-001.html`
 /// test uses very large values for viewBox. Hence, we just clamp the maximum
 /// width/height of the pixmap allocated for rasterization.
-const MAX_SVG_PIXMAP_DIMENSION: u32 = 5000;
+const MAX_SVG_PIXMAP_DIMENSION: u32 = net_traits::image_cache::MAX_SVG_PIXMAP_DIMENSION as u32;
+
+/// The most pixels that the rasterized pictures of all inline SVGs of one page may have. A page
+/// chooses their sizes and their number. 4 bytes each, so this is 512 MiB.
+const MAX_INLINE_SVG_PAGE_AREA: u64 = 128 * 1024 * 1024;
 
 /// Rasterizing an SVG at this size panics, for the test of what happens then.
 #[cfg(feature = "test-util")]
@@ -124,7 +129,7 @@ fn parse_svg_document_in_memory(
     bytes: &[u8],
     usvg_options: Arc<usvg::Options>,
     font_resolver: Arc<dyn FontResolver>,
-) -> Result<(usvg::Tree, VectorImageNaturalSize), SvgError> {
+) -> Result<ParsedSvg, SvgError> {
     let image_string_href_resolver =
         Box::new(move |_: &str, _: &usvg::Options, _: &usvg::Resolvers| {
             // Do not try to load `href` in <image> as local file path.
@@ -211,7 +216,7 @@ fn parse_svg_tree(
     bytes: &[u8],
     usvg_options: &usvg::Options,
     resolvers: &usvg::Resolvers,
-) -> Result<(usvg::Tree, VectorImageNaturalSize), SvgError> {
+) -> Result<ParsedSvg, SvgError> {
     let invalid = |error: usvg::Error| SvgError::Invalid(error.to_string());
     // This is what `usvg::Tree::from_data` does as well.
     let text = std::str::from_utf8(bytes).map_err(|_| invalid(usvg::Error::NotAnUtf8Str))?;
@@ -230,7 +235,39 @@ fn parse_svg_tree(
     })?;
     let svg_tree = usvg::Tree::from_xmltree(drawn, usvg_options, resolvers).map_err(invalid)?;
     let natural_size = natural_size_of_svg_document(&document, &svg_tree);
-    Ok((svg_tree, natural_size))
+    let content = document
+        .root_element()
+        .has_attribute(SVG_PART_ATTRIBUTE)
+        .then(|| content_of_svg_tree(&svg_tree));
+    Ok((svg_tree, natural_size, content))
+}
+
+type ParsedSvg = (
+    usvg::Tree,
+    VectorImageNaturalSize,
+    Option<VectorImageContent>,
+);
+
+/// What has something in it, with strokes and filters.
+fn content_of_svg_tree(svg_tree: &usvg::Tree) -> VectorImageContent {
+    // There are no bounds for a tree that draws nothing.
+    let Some(bounds) = svg_tree.root().abs_layer_bounding_box() else {
+        return VectorImageContent {
+            left: 0.,
+            top: 0.,
+            right: 0.,
+            bottom: 0.,
+        };
+    };
+    // The rasterization scales from this size.
+    let size = svg_tree.size().to_int_size();
+    let (width, height) = (size.width() as f32, size.height() as f32);
+    VectorImageContent {
+        left: bounds.left() / width,
+        top: bounds.top() / height,
+        right: bounds.right() / width,
+        bottom: bounds.bottom() / height,
+    }
 }
 
 fn natural_size_of_svg_tree(svg_tree: &usvg::Tree) -> VectorImageNaturalSize {
@@ -302,11 +339,14 @@ fn decode_bytes_sync(
     let image = catch_decoder_panic(|| {
         if is_svg_document {
             match parse_svg_document_in_memory(bytes, usvg_options, font_resolver) {
-                Ok((svg_tree, natural_size)) => Ok(RasterOrVectorImage::Vector(VectorImageData {
-                    natural_size,
-                    svg_tree: Arc::new(svg_tree),
-                    cors_status: cors,
-                })),
+                Ok((svg_tree, natural_size, content)) => {
+                    Ok(RasterOrVectorImage::Vector(VectorImageData {
+                        natural_size,
+                        content,
+                        svg_tree: Arc::new(svg_tree),
+                        cors_status: cors,
+                    }))
+                },
                 Err(SvgError::Invalid(error)) => {
                     warn!("Error when parsing SVG data: {error}");
                     Err(None)
@@ -450,6 +490,7 @@ struct VectorImageData {
     #[conditional_malloc_size_of]
     svg_tree: Arc<usvg::Tree>,
     natural_size: VectorImageNaturalSize,
+    content: Option<VectorImageContent>,
     cors_status: CorsStatus,
 }
 
@@ -614,6 +655,11 @@ struct RasterizationTask {
     result: Option<RasterImage>,
     /// A message for the page's console, if the picture is not drawn. The first listener gets it.
     refusal: Option<String>,
+    /// The pixels that count towards [`MAX_INLINE_SVG_PAGE_AREA`], or 0 if this is not for an
+    /// inline SVG.
+    area: u64,
+    /// How many inline SVGs ask for this size, see `ImageCacheStore::inline_svg_sizes`.
+    users: u32,
 }
 
 /// Used for storing images that do not have a `WebRenderImageKey` yet.
@@ -734,6 +780,19 @@ struct ImageCacheStore {
     /// Maps a pending image id to a set of sizes for which that image was requested
     svg_rasterization_task_store: SvgRasterizationTaskStore,
 
+    /// The size at which each inline SVG last asked for each vector image.
+    inline_svg_sizes: FxHashMap<(PendingImageId, Uuid), DeviceIntSize>,
+
+    /// Rasterizations for inline SVGs that none of them asks for any more. They stay until
+    /// [`MAX_INLINE_SVG_PAGE_AREA`] needs their room.
+    stale_inline_svg_rasters: FxHashSet<(PendingImageId, DeviceIntSize)>,
+
+    /// The pixels of all rasterizations for inline SVGs, done or under way.
+    inline_svg_area: u64,
+
+    /// [`MAX_INLINE_SVG_PAGE_AREA`], or less in a test.
+    max_inline_svg_area: u64,
+
     /// The vector images that were too much work to draw at some size.
     refused_drawings: FxHashSet<PendingImageId>,
 
@@ -753,6 +812,19 @@ struct ImageCacheStore {
     /// Main struct to handle the cache of `WebRenderImageKey` and
     /// images that do not have a key yet.
     key_cache: KeyCache,
+
+    /// Counts how often the web view was hidden or shown.
+    visibility_changes: u64,
+
+    /// Whether the web view has been hidden for long enough that pictures are given back.
+    releasing: bool,
+
+    /// The pictures that painting has a stand-in for, by their keys.
+    #[ignore_malloc_size_of = "Counted with the completed loads"]
+    released: FxHashMap<WebRenderImageKey, Arc<RasterImage>>,
+
+    /// Whether a picture was put back into painting since a screenshot last asked.
+    restored_since_screenshot: bool,
 }
 
 impl ImageCacheStore {
@@ -941,6 +1013,7 @@ impl ImageCacheStore {
             },
             LoadResult::LoadedVectorImage(vector_image) => {
                 self.vector_images.insert(key, vector_image.clone());
+                let content = vector_image.content.map(Box::new);
                 let natural_dimensions = vector_image.svg_tree.size().to_int_size();
                 let metadata = ImageMetadata {
                     width: natural_dimensions.width(),
@@ -954,6 +1027,7 @@ impl ImageCacheStore {
                     natural_size: vector_image.natural_size,
                     cors_status: vector_image.cors_status,
                     load_time: pending_load.response_end,
+                    content,
                 };
                 ImageResponse::Loaded(Image::Vector(vector_image), url.unwrap())
             },
@@ -975,6 +1049,50 @@ impl ImageCacheStore {
         for listener in pending_load.listeners {
             listener.respond_with_refusal(image_response.clone(), refusal.clone());
         }
+
+        // A picture that arrives after the others were given back goes the same way.
+        if self.releasing &&
+            let ImageResponse::Loaded(Image::Raster(image), _) = image_response &&
+            image.can_give_back_pixels()
+        {
+            let preview = image.preview_descriptor_and_data();
+            self.release_picture(image, preview);
+        }
+    }
+
+    /// Show `preview` in the place of `image`, and drop the decoded pixels.
+    fn release_picture(
+        &mut self,
+        image: Arc<RasterImage>,
+        preview: (ImageDescriptor, GenericSharedMemory),
+    ) {
+        let Some(key) = image.id else {
+            return;
+        };
+        image.pixels.give_back();
+        if let Entry::Vacant(entry) = self.released.entry(key) {
+            let (descriptor, data) = preview;
+            // The same key: whatever shows the picture goes on to show it.
+            self.paint_api
+                .update_image(key, descriptor, SerializableImageData::Raw(data), None);
+            entry.insert(image);
+        }
+    }
+
+    /// Put the picture of `key` back into painting, if it has a stand-in there and is shown.
+    fn restore_picture(&mut self, key: WebRenderImageKey) {
+        if self.releasing {
+            return;
+        }
+        let Some(image) = self.released.remove(&key) else {
+            return;
+        };
+        let (descriptor, data, _) = image.webrender_image_descriptor_and_data_for_frame(0);
+        self.paint_api
+            .update_image(key, descriptor, SerializableImageData::Raw(data), None);
+        // Nothing else asks for a frame on a page that does not change.
+        self.paint_api.generate_frame(vec![self.webview_id.into()]);
+        self.restored_since_screenshot = true;
     }
 
     fn remove_rasterized_vector_image(
@@ -986,6 +1104,7 @@ impl ImageCacheStore {
             .rasterized_vector_images
             .remove(&(*image_id, *device_size))
         {
+            self.forget_inline_svg_raster((*image_id, *device_size), &entry);
             if let Some(result) = entry.result {
                 if let Some(image_id) = result.id {
                     self.paint_api.update_images(
@@ -1010,6 +1129,53 @@ impl ImageCacheStore {
             // KeyCache that it was evicted.
             self.evict_image_from_keycache(image_id, device_size);
         }
+    }
+
+    /// Take a removed rasterization out of the count of the inline SVG pictures.
+    fn forget_inline_svg_raster(
+        &mut self,
+        key: (PendingImageId, DeviceIntSize),
+        task: &RasterizationTask,
+    ) {
+        self.inline_svg_area -= task.area;
+        self.stale_inline_svg_rasters.remove(&key);
+    }
+
+    /// The inline SVG `svg_id` does not ask for this image at its last size any more.
+    fn release_inline_svg_size(&mut self, image_id: PendingImageId, svg_id: Uuid) {
+        let Some(size) = self.inline_svg_sizes.remove(&(image_id, svg_id)) else {
+            return;
+        };
+        let Some(task) = self.rasterized_vector_images.get_mut(&(image_id, size)) else {
+            return;
+        };
+        // A task that was dropped after a panic and made anew has not counted this one.
+        task.users = task.users.saturating_sub(1);
+        if task.users == 0 && task.area > 0 {
+            self.stale_inline_svg_rasters.insert((image_id, size));
+        }
+    }
+
+    /// Whether the inline SVG pictures of the page may get `area` more pixels. Drops what none of
+    /// them asks for any more, if that makes room.
+    fn make_room_for_inline_svg(&mut self, area: u64) -> bool {
+        while self.inline_svg_area + area > self.max_inline_svg_area {
+            // One that is under way is left to arrive.
+            let Some((image_id, size)) = self
+                .stale_inline_svg_rasters
+                .iter()
+                .find(|key| {
+                    self.rasterized_vector_images
+                        .get(key)
+                        .is_some_and(|task| task.result.is_some())
+                })
+                .copied()
+            else {
+                return false;
+            };
+            self.remove_rasterized_vector_image(&image_id, &size);
+        }
+        true
     }
 
     /// Return a completed image if it exists, or None if there is no complete load
@@ -1090,11 +1256,19 @@ impl ImageCacheFactory for ImageCacheFactoryImpl {
                 completed_loads: HashMap::new(),
                 vector_images: FxHashMap::default(),
                 rasterized_vector_images: FxHashMap::default(),
+                inline_svg_sizes: Default::default(),
+                stale_inline_svg_rasters: Default::default(),
+                inline_svg_area: 0,
+                max_inline_svg_area: MAX_INLINE_SVG_PAGE_AREA,
                 broken_image_icon_image: OnceCell::new(),
                 paint_api: paint_api.clone(),
                 pipeline_id,
                 webview_id,
                 key_cache: KeyCache::new(),
+                visibility_changes: 0,
+                releasing: false,
+                released: FxHashMap::default(),
+                restored_since_screenshot: false,
                 svg_rasterization_task_store: SvgRasterizationTaskStore::default(),
                 refused_drawings: FxHashSet::default(),
             })),
@@ -1162,6 +1336,11 @@ impl ImageCache for ImageCacheImpl {
                 size: fontdb_size,
             },
         ]
+    }
+
+    #[cfg(feature = "test-util")]
+    fn set_max_inline_svg_area(&self, area: u64) {
+        self.store.lock().max_inline_svg_area = area;
     }
 
     #[cfg(feature = "test-util")]
@@ -1314,16 +1493,10 @@ impl ImageCache for ImageCacheImpl {
                 .insert(svg_id);
         }
 
-        // This early return relies on the fact that the result of image rasterization cannot
-        // ever be `None`. If that were the case we would need to check whether the entry
-        // in the `HashMap` was `Occupied` or not.
-        let entry = store
-            .rasterized_vector_images
-            .entry((image_id, requested_size))
-            .or_default();
-        if let Some(result) = entry.result.as_ref() {
-            return RasterizationResult::Image(result.clone());
-        }
+        // A part of an inline SVG is only rasterized where it has something.
+        let region = svg_id
+            .and(vector_image.content)
+            .map(|content| content_region(content, requested_size).1);
 
         let natural_size = vector_image.svg_tree.size().to_int_size();
         let natural_tinyskia_size = {
@@ -1356,6 +1529,58 @@ impl ImageCache for ImageCacheImpl {
             debug!("SVG natural size has zero dimension. Not returning image");
             return RasterizationResult::InvalidSvgParameters;
         }
+        if region.is_some_and(|region| region.is_empty()) {
+            return RasterizationResult::InvalidSvgParameters;
+        }
+
+        let key = (image_id, requested_size);
+        if let Some(svg_id) = svg_id &&
+            store.inline_svg_sizes.get(&(image_id, svg_id)) != Some(&requested_size)
+        {
+            store.release_inline_svg_size(image_id, svg_id);
+        }
+        if !store.rasterized_vector_images.contains_key(&key) {
+            let mut area = 0;
+            if svg_id.is_some() {
+                let (width, height) = region.map_or_else(
+                    || tinyskia_requested_size.dimensions(),
+                    |region| (region.width() as u32, region.height() as u32),
+                );
+                area = u64::from(width) * u64::from(height);
+                if !store.make_room_for_inline_svg(area) {
+                    debug!("The inline SVG pictures of the page are too large for one more");
+                    return RasterizationResult::InvalidSvgParameters;
+                }
+                store.inline_svg_area += area;
+            }
+            store.rasterized_vector_images.insert(
+                key,
+                RasterizationTask {
+                    area,
+                    ..Default::default()
+                },
+            );
+        }
+        let store_ref = &mut *store;
+        let entry = store_ref
+            .rasterized_vector_images
+            .get_mut(&key)
+            .expect("Inserted above");
+        if let Some(svg_id) = svg_id &&
+            store_ref
+                .inline_svg_sizes
+                .insert((image_id, svg_id), requested_size)
+                .is_none()
+        {
+            entry.users += 1;
+            store_ref.stale_inline_svg_rasters.remove(&key);
+        }
+        // This early return relies on the fact that the result of image rasterization cannot
+        // ever be `None`. If that were the case we would need to check whether the entry
+        // in the `HashMap` was `Occupied` or not.
+        if let Some(result) = entry.result.as_ref() {
+            return RasterizationResult::Image(result.clone());
+        }
 
         if store
             .svg_rasterization_task_store
@@ -1370,6 +1595,9 @@ impl ImageCache for ImageCacheImpl {
                 tinyskia_requested_size.width() as f32 / natural_size.width() as f32,
                 tinyskia_requested_size.height() as f32 / natural_size.height() as f32,
             );
+            let transform = region.map_or(transform, |region| {
+                transform.post_translate(-region.min.x as f32, -region.min.y as f32)
+            });
 
             // Some SVG documents, primarily ones created by fuzzers, can cause resvg to fail
             // assertions and panic. We catch any panics in `resvg::render` here so that we don't
@@ -1386,7 +1614,10 @@ impl ImageCache for ImageCacheImpl {
                 #[cfg(feature = "test-util")]
                 assert_ne!(requested_size, SIZE_THAT_PANICS, "wanted by a test");
 
-                let (mut width, mut height) = tinyskia_requested_size.dimensions();
+                let (mut width, mut height) = region.map_or_else(
+                    || tinyskia_requested_size.dimensions(),
+                    |region| (region.width() as u32, region.height() as u32),
+                );
                 let is_refused = svg_drawing_work(
                     &vector_image.svg_tree,
                     transform,
@@ -1416,7 +1647,7 @@ impl ImageCache for ImageCacheImpl {
                     metadata: ImageMetadata { width, height },
                     format: PixelFormat::RGBA8,
                     frames: vec![frame],
-                    bytes: Arc::new(bytes),
+                    pixels: PixelData::new(bytes),
                     id: None,
                     cors_status: vector_image.cors_status,
                     load_time: None,
@@ -1448,6 +1679,9 @@ impl ImageCache for ImageCacheImpl {
                     let task = store
                         .rasterized_vector_images
                         .remove(&(image_id, requested_size));
+                    if let Some(task) = &task {
+                        store.forget_inline_svg_raster((image_id, requested_size), task);
+                    }
 
                     // Remove the `image_id` from `vector_images` so the check at the top of this
                     // method will fail for subsequent calls and won't trigger rasterization
@@ -1494,6 +1728,7 @@ impl ImageCache for ImageCacheImpl {
         let mut inline_svg_users = self.inline_svg_users.lock();
         if let Some(users) = inline_svg_users.get_mut(&image_id) {
             users.remove(svg_id);
+            store.release_inline_svg_size(image_id, *svg_id);
             if !users.is_empty() {
                 return false;
             }
@@ -1606,6 +1841,9 @@ impl ImageCache for ImageCacheImpl {
                                 usvg_options,
                                 font_resolver,
                             );
+                            if let Ok(RasterOrVectorImage::Raster(image)) = &msg.image {
+                                image.pixels.keep_source(bytes, image_decoder);
+                            }
                             local_store.lock().handle_decoder(msg);
                         });
                     },
@@ -1644,6 +1882,77 @@ impl ImageCache for ImageCacheImpl {
     fn clear(&self) {
         self.store.lock().clear();
         *self.inline_svg_users.lock() = Default::default();
+    }
+
+    fn set_hidden(&self, hidden: bool) -> u64 {
+        let mut store = self.store.lock();
+        store.visibility_changes += 1;
+        if !hidden {
+            store.releasing = false;
+            // Each on its own, so that a large picture does not hold up the others.
+            for (&key, image) in &store.released {
+                let image = image.clone();
+                let store = self.store.clone();
+                self.thread_pool.spawn(move || {
+                    // Decode without the lock. Until it is taken, painting shows the stand-in.
+                    image.pixels.load();
+                    let mut store = store.lock();
+                    store.restore_picture(key);
+                    // Hidden for long again in the meantime.
+                    if store.releasing {
+                        image.pixels.give_back();
+                    }
+                });
+            }
+        }
+        store.visibility_changes
+    }
+
+    fn release_pictures(&self, hidden_since: u64) {
+        let store = self.store.clone();
+        self.thread_pool.spawn(move || {
+            let images: Vec<Arc<RasterImage>> = {
+                let mut store = store.lock();
+                if store.visibility_changes != hidden_since {
+                    return;
+                }
+                store.releasing = true;
+                store
+                    .completed_loads
+                    .values()
+                    .filter_map(|load| match &load.image_response {
+                        ImageResponse::Loaded(Image::Raster(image), _)
+                            if image.can_give_back_pixels() =>
+                        {
+                            Some(image.clone())
+                        },
+                        _ => None,
+                    })
+                    .collect()
+            };
+            for image in images {
+                let preview = image.preview_descriptor_and_data();
+                let mut store = store.lock();
+                if store.visibility_changes != hidden_since {
+                    return;
+                }
+                store.release_picture(image, preview);
+            }
+        });
+    }
+
+    fn restore_pictures_now(&self) -> bool {
+        let mut store = self.store.lock();
+        let keys: Vec<_> = store.released.keys().copied().collect();
+        for key in keys {
+            store.restore_picture(key);
+        }
+        std::mem::take(&mut store.restored_since_screenshot)
+    }
+
+    #[cfg(feature = "test-util")]
+    fn number_of_released_pictures(&self) -> usize {
+        self.store.lock().released.len()
     }
 
     fn get_broken_image_icon(&self) -> Option<Arc<RasterImage>> {
@@ -1722,9 +2031,14 @@ impl ImageCacheStore {
         self.vector_images = Default::default();
         self.rasterized_vector_images = Default::default();
         self.svg_rasterization_task_store = Default::default();
+        self.inline_svg_sizes = Default::default();
+        self.stale_inline_svg_rasters = Default::default();
+        self.inline_svg_area = 0;
         self.refused_drawings = Default::default();
         self.pending_loads = Default::default();
         self.key_cache = Default::default();
+        // Deleted above with the others.
+        self.released = Default::default();
 
         let _ = self.broken_image_icon_image.take();
     }

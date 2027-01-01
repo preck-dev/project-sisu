@@ -88,6 +88,8 @@ jobs:
   build:
     name: Linux part (build, smoke tests, window)
     needs: [changes]
+    outputs:
+      compared: ${{ steps.compare.outputs.compared }}
     if: ${{ needs.changes.outputs.build != 'false' && contains(needs.changes.outputs.parts, '"group":"build"') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -279,7 +281,7 @@ jobs:
       - name: Named access on window and document (tests/boa/window-proxy/run.py)
         if: ${{ !cancelled() && steps.build.conclusion == 'success' && github.job == 'build' }}
         timeout-minutes: 10
-        run: python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html dictionaries.html open.html circles.html returning.html third-thread.html wasm-frames.html ports.html
+        run: python3 tests/boa/window-proxy/run.py target/debug/servoshell named.html scripts.html dictionaries.html open.html circles.html returning.html third-thread.html wasm-frames.html ports.html module-errors.html
 
       # The page that the Boa part runs, on SpiderMonkey: both engines show the same (issue #1932).
       - name: The time zone (tests/boa/time-zone)
@@ -1181,6 +1183,16 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test merged_layers
 
+      # The page test of when a site's message boxes are counted anew (issue #2557,
+      # docs/checks.md): a load by the person that brings no new document leaves a stopped site
+      # stopped. It needs no display.
+      - name: Message boxes after a load with no new document (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test message_page
+
       # The page test of a minimised window (issue #990, docs/checks.md): the page is told that it
       # is hidden and keeps its size, no tab is shown meanwhile, and it is shown again. It needs
       # no display.
@@ -1190,6 +1202,15 @@ jobs:
           RUSTFLAGS: -D warnings
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test minimised_page
+
+      # The page test of the tabs that a page asks for (issue #2490, docs/checks.md): pages are
+      # clicked, ask for tabs and close them. It needs no display.
+      - name: The tabs that a page asks for (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test new_tabs_page
 
       # The page test of `--sandbox` on a system with neither a user namespace nor Landlock
       # (issue #1171, docs/checks.md): the test takes both away from itself with a system call
@@ -1224,6 +1245,15 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test pace_page
 
+      # The page test of the menu of the right mouse button and of a page's file field (issue
+      # #2492, docs/checks.md). It needs no display.
+      - name: A page's menu and its file field (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test page_menu_page
+
       # The page test of permission questions (issue #322, docs/checks.md): a page asks for
       # notifications from a server on the loopback address, with no click first and refused, then
       # after a click and with the question; each of the three answers is kept as it should be,
@@ -1234,6 +1264,15 @@ jobs:
           RUSTFLAGS: -D warnings
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test permission_page
+
+      # Issue #2444: with no file descriptor left the engine refuses the next private page, and the
+      # window shows its page that says so. It needs no display.
+      - name: A private window that is refused (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test private_refused_page
 
       # A second start on a folder that a window holds hands its address over and ends (issue
       # #1126, docs/checks.md). The test stands for the first window; no display is needed.
@@ -1629,31 +1668,50 @@ jobs:
           if-no-files-found: error
 
       # Each of the two parts that renders the build-check page uploads its pictures first and then looks for
-      # the other's, so the one that is later compares (docs/checks.md, "The required checks"). A draft's
-      # short run makes no Boa build.
+      # the other's, and only the other's: its own are on the disk. So the one that is later compares. GitHub may
+      # not hand out an upload of a moment ago, so a fetch that fails is tried again, and then the other's are
+      # "not there yet". The job `build-check-compared` compares if neither part did (issue #2428,
+      # docs/checks.md, "The required checks"). A draft's short run makes no Boa build.
       - name: Fetch the other build's build-check pictures
+        id: other
         if: ${{ !cancelled() && ((github.job == 'build' && steps.build.conclusion == 'success') || github.job == 'boa') && needs.changes.outputs.short != 'true' }}
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: build-check-*
-          merge-multiple: true
+          name: build-check-${{ github.job == 'boa' && 'spidermonkey' || 'boa' }}
           path: ${{ runner.temp }}/build-check-both
 
-      - name: The two builds render the build-check page alike (check-page.sh)
+      - name: Wait before the other build's pictures are fetched again
+        if: ${{ !cancelled() && steps.other.outcome == 'failure' }}
+        run: sleep 30
+
+      - name: Fetch the other build's build-check pictures again
+        id: other-again
+        if: ${{ !cancelled() && steps.other.outcome == 'failure' }}
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-check-${{ github.job == 'boa' && 'spidermonkey' || 'boa' }}
+          path: ${{ runner.temp }}/build-check-both
+
+      - name: The two builds render the build-check page alike (etc/ci/compare_build_check.sh)
+        id: compare
         if: ${{ !cancelled() && ((github.job == 'build' && steps.build.conclusion == 'success') || github.job == 'boa') && needs.changes.outputs.short != 'true' }}
         timeout-minutes: 10
+        env:
+          FETCHED: ${{ steps.other.outcome == 'success' || steps.other-again.outcome == 'success' }}
         run: |
           set -euo pipefail
-          check=docs/design/boa-swap/pictures/check-page.sh
+          own="$RUNNER_TEMP/build-check"
           pictures="$RUNNER_TEMP/build-check-both"
-          if [ ! -f "$pictures/spidermonkey.png" ] || [ ! -f "$pictures/boa.png" ]; then
-            echo "The other build has handed on no pictures yet. Its part compares them."
+          # A part whose own pictures are missing is red already.
+          if [ "$FETCHED" != true ] || [ ! -f "$own/${{ github.job == 'boa' && 'boa' || 'spidermonkey' }}.png" ]; then
+            echo "The other build's pictures are not there yet. Its part compares them, or the job after both."
             exit 0
           fi
-          bash "$check" same "$pictures/spidermonkey.png" "$pictures/boa.png"
-          bash "$check" same "$pictures/spidermonkey.png" "$pictures/boa-banned.png"
-          bash "$check" same "$pictures/spidermonkey-slots.png" "$pictures/boa-slots.png"
-          bash "$check" same "$pictures/spidermonkey-slots.png" "$pictures/boa-slots-banned.png"
+          cp "$own"/*.png "$pictures/"
+          bash etc/ci/compare_build_check.sh "$pictures"
+          echo "compared=true" >> "$GITHUB_OUTPUT"
 
       - name: Report the build cache
         if: ${{ always() }}
@@ -1729,12 +1787,46 @@ jobs:
   boa:
     name: Linux part (servoshell on Boa)
     needs: [changes]
+    outputs:
+      compared: ${{ steps.compare.outputs.compared }}
     if: ${{ needs.changes.outputs.build != 'false' && contains(needs.changes.outputs.parts, '"group":"boa"') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions: *part-permissions
     env: *part-env
     steps: *part-steps
+
+  # Runs only when both parts that render the build-check page passed and neither compared the two builds'
+  # pictures, so that no full run is green with nobody having compared (issue #2428). Both uploads have long
+  # ended by then: a picture that it cannot fetch turns it red.
+  build-check-compared:
+    name: Linux build-check pictures compared
+    needs: [changes, build, boa]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.boa.result == 'success' && needs.changes.outputs.short != 'true' && needs.build.outputs.compared != 'true' && needs.boa.outputs.compared != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the SpiderMonkey build's pictures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-check-spidermonkey
+          path: ${{ runner.temp }}/build-check-both
+
+      - name: Fetch the Boa build's pictures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-check-boa
+          path: ${{ runner.temp }}/build-check-both
+
+      - name: The two builds render the build-check page alike (etc/ci/compare_build_check.sh)
+        run: bash etc/ci/compare_build_check.sh "$RUNNER_TEMP/build-check-both"
 
   # Keeps only the newest store of each part (issue #592, docs/checks.md, "The build cache"). It runs only for a
   # push to dev and deletes nothing of a part that has no newer store. It is a job of its own so that no other

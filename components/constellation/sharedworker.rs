@@ -56,6 +56,13 @@ pub(crate) struct SharedWorkerManagerHandle {
     pub(crate) compile_share: ManagerShare,
 }
 
+// Wherever the constellation lets go of a manager, its pages are let go of too.
+impl Drop for SharedWorkerManagerHandle {
+    fn drop(&mut self) {
+        net_traits::third_party::worker_manager_ended(self.id);
+    }
+}
+
 struct ManagerExit {
     id: ScriptEventLoopId,
     sender: Sender<ScriptEventLoopId>,

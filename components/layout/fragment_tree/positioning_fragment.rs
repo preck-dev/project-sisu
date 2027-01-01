@@ -102,6 +102,21 @@ impl PositioningFragment {
         )
     }
 
+    /// What an inline SVG paints as one group, with the opacity of `style`.
+    pub(crate) fn new_group(
+        style: ServoArc<ComputedValues>,
+        content_size: PhysicalSize<Au>,
+        children: Vec<Fragment>,
+    ) -> Arc<Self> {
+        Self::new_with_base_fragment_info(
+            BaseFragmentInfo::anonymous(),
+            style,
+            content_size,
+            children,
+            false,
+        )
+    }
+
     /// An empty fragment that only adds its size to the scrollable overflow.
     pub(crate) fn new_scrollable_space(
         style: ServoArc<ComputedValues>,
@@ -163,6 +178,19 @@ impl PositioningFragment {
             self.scrollable_overflow_is_up_to_date
                 .store(true, Ordering::Release);
             rect
+        }
+    }
+
+    /// Give the fragment its place, as `BoxFragment::set_rect` does.
+    pub(crate) fn set_rect(&self, rect: PhysicalRect<Au>) {
+        let old_rect = self.base.rect();
+        self.base.set_rect(rect);
+        if rect.size != old_rect.size {
+            self.clear_scrollable_overflow();
+        } else {
+            let overflow = self.scrollable_overflow.get();
+            self.scrollable_overflow
+                .set(overflow.translate(rect.origin - old_rect.origin));
         }
     }
 

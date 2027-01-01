@@ -1,0 +1,111 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+   5.66 s  running: the loop itself
+   4.02 s  running: the other opcodes
+   3.06 s  running: calls and returns
+   0.51 s  running: the other built-ins themselves
+   0.48 s  running: a property is added
+   0.30 s  running: a read or write by key, the long way
+   0.27 s  running: a read by name that no cache answers
+   0.02 s  running: a write by name, the rest
+   0.01 s  running: instanceof
+
+the loop and the plain opcodes: 9.69 s of 18.59
+opcode                         in the loop  in calls of it      %
+GetPropertyByValue                    0.57            1.18   18.0
+GetName                               1.49            0.00   15.4
+the next opcode                       1.08            0.00   11.2
+to a handler                          0.67            0.05    7.5
+GetPropertyByName                     0.70            0.02    7.4
+SetPropertyByName                     0.00            0.43    4.4
+SetPropertyByValue                    0.05            0.34    4.0
+PushFromRegister                      0.25            0.00    2.6
+GetLengthProperty                     0.02            0.22    2.4
+GetPropertyByValuePush                0.00            0.21    2.1
+GetArgument                           0.20            0.00    2.0
+Add                                   0.02            0.18    2.0
+IteratorNext                          0.00            0.15    1.6
+StoreObjectWithKeys                   0.00            0.13    1.4
+CreateUnmappedArgumentsObject         0.00            0.12    1.3
+StrictEq                              0.02            0.10    1.3
+Move                                  0.12            0.00    1.2
+StoreNewArray                         0.00            0.11    1.2
+GetFunction                           0.00            0.10    1.1
+JumpIfNotGreaterThanOrEqual           0.00            0.09    0.9
+Inc                                   0.07            0.00    0.7
+LogicalAnd                            0.07            0.00    0.7
+PushTemporary                         0.06            0.00    0.6
+StoreLiteral                          0.00            0.06    0.6
+Eq                                    0.01            0.05    0.6
+NotEq                                 0.01            0.04    0.5
+GetNameGlobal                         0.00            0.05    0.5
+SetNameByLocator                      0.00            0.04    0.4
+StoreInt16                            0.04            0.00    0.4
+StrictNotEq                           0.01            0.03    0.4
+GetLocator                            0.00            0.04    0.4
+Pop                                   0.00            0.04    0.4
+BitOr                                 0.02            0.02    0.3
+StoreSmallArray                       0.00            0.03    0.3
+
+by kind of opcode
+properties and elements              3.78   39.0 %
+from one opcode to the next          1.81   18.7 %
+variables of outer functions         1.65   17.1 %
+numbers, tests, jumps, moves         1.17   12.1 %
+calls and returns                    0.72    7.4 %
+arrays, objects, functions made      0.55    5.7 %
+texts                                0.00    0.0 %
+
+1349 M opcodes, 22.3% of them to a handler; 22607 functions ran; 0.05 s have no opcode
+opcode                          M times  % steps  % to handler       s  ns each
+GetPropertyByValue                176.5     13.1          24.1    1.97     11.2
+GetName                           177.9     13.2           0.0    1.73      9.7
+GetPropertyByName                  72.8      5.4           3.5    0.82     11.2
+SetPropertyByName                  33.8      2.5         100.0    0.47     13.9
+SetPropertyByValue                 34.8      2.6          80.1    0.43     12.5
+PushFromRegister                   95.1      7.1           0.0    0.37      3.9
+GetArgument                        83.4      6.2           0.0    0.31      3.7
+GetLengthProperty                   4.0      0.3          90.4    0.24     60.9
+GetPropertyByValuePush             23.8      1.8          99.2    0.24     10.0
+Move                               69.7      5.2           0.0    0.21      3.0
+Add                                 3.5      0.3          71.0    0.20     57.8
+PushTemporary                      96.1      7.1           0.0    0.19      1.9
+IteratorNext                        0.3      0.0         100.0    0.15    571.4
+Inc                                56.5      4.2           0.0    0.15      2.6
+StoreObjectWithKeys                 0.8      0.1         100.0    0.14    159.6
+StrictEq                            8.1      0.6           0.0    0.13     16.4
+CreateUnmappedArgumentsObject       0.4      0.0         100.0    0.12    314.5
+JumpIfNotGreaterThanOrEqual        21.4      1.6         100.0    0.12      5.4
+StoreNewArray                       1.0      0.1         100.0    0.11    113.3
+StoreInt16                         50.9      3.8           0.0    0.10      2.1
+GetFunction                         0.6      0.0         100.0    0.10    176.2
+LogicalAnd                          9.5      0.7           0.0    0.08      8.7
+BitOr                              30.1      2.2           0.0    0.07      2.4
+Call                               54.7      4.1         100.0    0.07      1.3
+StoreLiteral                        2.6      0.2         100.0    0.06     23.9
+StoreInt8                          32.9      2.4           0.0    0.06      1.8
+Eq                                  1.0      0.1          73.4    0.05     57.0
+ShiftLeftInt                       19.8      1.5           0.0    0.05      2.7
+
+functions by their calls in the whole visit: share of the functions, of the opcodes, of the time
+called more than      1 times:  11458  50.7 %  99.4 %  99.4 %
+called more than     10 times:   5313  23.5 %  99.2 %  99.0 %
+called more than    100 times:   2000   8.8 %  98.6 %  98.0 %
+called more than   1000 times:    740   3.3 %  96.2 %  94.6 %
+called more than  10000 times:    221   1.0 %  89.2 %  85.4 %
+
+opcodes by the calls and rounds that the function had behind it when they ran: opcodes, time
+       up to 100:   0.9 %   1.8 %
+    101 to 1,000:   2.5 %   3.4 %
+ 1,001 to 10,000:   9.4 %  10.1 %
+     over 10,000:  87.2 %  84.7 %
+
+the functions with the most time: share of the time, of the bytecode, median calls
+  0.1% (23):  73.2 %   0.1 % (15 kB) 209251
+  1.0% (226):  92.1 %   3.7 % (456 kB) 18752
+  5.0% (1130):  98.9 %  20.4 % (2496 kB) 1477
+ 10.0% (2261):  99.5 %  36.9 % (4522 kB) 301

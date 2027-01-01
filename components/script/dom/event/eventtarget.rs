@@ -16,6 +16,7 @@ use std::sync::LazyLock;
 
 use deny_public_fields::DenyPublicFields;
 use dom_struct::dom_struct;
+use embedder_traits::ScriptBlocks;
 use js::context::JSContext;
 #[cfg(feature = "boa")]
 use js::jsapi::JSObject;
@@ -81,6 +82,8 @@ use crate::dom::element::Element;
 use crate::dom::errorevent::ErrorEvent;
 use crate::dom::event::{Event, EventBubbles, EventCancelable, EventComposed};
 use crate::dom::globalscope::GlobalScope;
+use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
+use crate::dom::html::form_controls::input_type::InputType;
 use crate::dom::html::htmlformelement::FormControlElementHelpers;
 use crate::dom::indexeddb::idbdatabase::IDBDatabase;
 use crate::dom::indexeddb::idbrequest::IDBRequest;
@@ -513,6 +516,7 @@ impl EventTarget {
         if let Some(interest) = self.interest_for_event_type(ty) {
             self.global().register_interest(interest);
         }
+        self.tell_layout_if_it_can_prevent_a_scroll(ty);
     }
 
     /// Notify the global about a listener being removed for a given event type.
@@ -520,6 +524,7 @@ impl EventTarget {
         if let Some(interest) = self.interest_for_event_type(ty) {
             self.global().unregister_interest(interest);
         }
+        self.tell_layout_if_it_can_prevent_a_scroll(ty);
     }
 
     /// Determine if there are any listeners for a given event type.
@@ -596,6 +601,68 @@ impl EventTarget {
         false
     }
 
+    /// Which scrolls the listeners of this target that are not passive could prevent.
+    pub(crate) fn blocked_scrolls(&self) -> ScriptBlocks {
+        // Most nodes have no listener at all.
+        if self.handlers.borrow().is_none() {
+            return Default::default();
+        }
+        ScriptBlocks {
+            wheel: self.has_non_passive_listener(&"wheel".into()),
+            touch: self.has_non_passive_listener(&"touchstart".into()) ||
+                self.has_non_passive_listener(&"touchmove".into()),
+        }
+    }
+
+    /// Tell layout what the listeners of this target can prevent, so that `Paint` waits for
+    /// script before it scrolls there (`docs/design/wheel-without-script.md`).
+    pub(crate) fn tell_layout_of_blocked_scrolls(&self) {
+        if let Some(window) = self.downcast::<Window>() {
+            tell_layout_of_window_and_document(window);
+            return;
+        }
+        let Some(node) = self.downcast::<Node>() else {
+            return;
+        };
+        if let Some(document) = self.downcast::<Document>() {
+            // The listeners of a document that is in no window hold nothing.
+            if document.window().Document() == DomRoot::from_ref(document) {
+                tell_layout_of_window_and_document(document.window());
+            }
+            return;
+        }
+        // A shadow root has no box: its listeners count for its host.
+        let element = match self.downcast::<ShadowRoot>() {
+            Some(shadow_root) => shadow_root.Host(),
+            None => match self.downcast::<Element>() {
+                Some(element) => DomRoot::from_ref(element),
+                // A text node has no listeners that an event starts at.
+                None => return,
+            },
+        };
+        let mut blocks = element.upcast::<EventTarget>().blocked_scrolls();
+        if let Some(shadow_root) = element.shadow_root() {
+            blocks = blocks.union(shadow_root.upcast::<EventTarget>().blocked_scrolls());
+        }
+        // A finger drags a slider's thumb and the page must stay, so a scroll from there waits
+        // for script like one under a listener. A wheel does not move the thumb.
+        if element
+            .downcast::<HTMLInputElement>()
+            .is_some_and(|input| matches!(*input.input_type(), InputType::Range(_)))
+        {
+            blocks.touch = true;
+        }
+        node.owner_window()
+            .layout()
+            .set_blocks_of_node(element.upcast::<Node>().to_opaque(), blocks);
+    }
+
+    fn tell_layout_if_it_can_prevent_a_scroll(&self, ty: &Atom) {
+        if matches!(&**ty, "wheel" | "touchstart" | "touchmove") {
+            self.tell_layout_of_blocked_scrolls();
+        }
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#event-handler-attributes:event-handlers-11>
     fn set_inline_event_listener(&self, ty: Atom, listener: &mut Option<InlineEventListener>) {
         let mut handlers = self.ensure_handlers();
@@ -616,6 +683,7 @@ impl EventTarget {
                     );
                 } else {
                     entries.remove(idx).borrow_mut().removed = true;
+                    drop(handlers);
                     self.notify_listener_removed(&ty);
                 }
             },
@@ -630,6 +698,7 @@ impl EventTarget {
                         passive: self.default_passive_value(&ty),
                         removed: false,
                     })));
+                    drop(handlers);
                     self.notify_listener_added(&ty)
                 }
             },
@@ -637,13 +706,14 @@ impl EventTarget {
     }
 
     pub(crate) fn remove_listener(&self, ty: &Atom, entry: &Rc<RefCell<EventListenerEntry>>) {
-        let mut handlers = self.handlers.borrow_mut();
+        let mut borrowed = self.handlers.borrow_mut();
 
-        if let Some(handlers) = handlers.as_mut() &&
+        if let Some(handlers) = borrowed.as_mut() &&
             let Some(entries) = handlers.get_mut(ty) &&
             let Some(position) = entries.iter().position(|e| *e == *entry)
         {
             entries.remove(position).borrow_mut().removed = true;
+            drop(borrowed);
             self.notify_listener_removed(ty);
         }
     }
@@ -1103,6 +1173,7 @@ impl EventTarget {
                 passive,
                 removed: false,
             })));
+            drop(handlers);
             self.notify_listener_added(&ty);
         }
     }
@@ -1119,8 +1190,8 @@ impl EventTarget {
             return;
         };
         let ty_atom = Atom::from(ty);
-        let mut handlers = self.handlers.borrow_mut();
-        if let Some(handlers) = handlers.as_mut() &&
+        let mut borrowed = self.handlers.borrow_mut();
+        if let Some(handlers) = borrowed.as_mut() &&
             let Some(entries) = handlers.get_mut(&ty_atom)
         {
             let phase = if options.capture {
@@ -1134,6 +1205,7 @@ impl EventTarget {
             {
                 // Step 2. Set listener’s removed to true and remove listener from eventTarget’s event listener list.
                 entries.remove(position).borrow_mut().removed = true;
+                drop(borrowed);
                 self.notify_listener_removed(&ty_atom);
             }
         }
@@ -1398,4 +1470,14 @@ impl OwnerWindow<crate::DomTypeHolder> for EventTarget {
     fn owner_window(&self) -> Option<DomRoot<Window>> {
         self.downcast::<Node>().map(|node| node.owner_window())
     }
+}
+
+/// Tell layout what the listeners of a window and of its document can prevent.
+fn tell_layout_of_window_and_document(window: &Window) {
+    let document = window.Document();
+    let blocks = window
+        .upcast::<EventTarget>()
+        .blocked_scrolls()
+        .union(document.upcast::<EventTarget>().blocked_scrolls());
+    window.layout().set_blocks_of_window_and_document(blocks);
 }

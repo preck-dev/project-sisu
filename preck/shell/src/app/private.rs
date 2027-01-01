@@ -109,42 +109,63 @@ impl App {
             engine.forget_private_at_close();
         }
     }
+}
 
-    /// The question over the whole window, which takes every press.
-    pub(super) fn close_question_layer<'a>(&self, focused: Stop) -> Element<'a, Message> {
-        let paint = self.paint;
-        let answer = |stop: Stop, words: &'static str| {
-            container(crate::animate::button(
-                paint,
-                button(text(words))
-                    .padding(look::PANEL_PADDING)
-                    .on_press(Message::CloseQuestion(stop)),
-                paint.button(),
-                true,
-            ))
-            .padding(look::RING_WIDTH + look::RING_GAP)
-            .style(paint.ring(focused == stop))
-        };
-        let card = container(
-            column![
-                text(words::PRIVATE_STILL_GOING),
-                row![
-                    answer(Stop::Keep, words::PRIVATE_KEEP),
-                    answer(Stop::Cancel, words::PRIVATE_CANCEL)
-                ]
-                .spacing(look::GAP)
-                .wrap(),
-            ]
-            .spacing(look::GAP),
-        )
-        .padding(look::PANEL_PADDING)
-        .max_width(420.0)
-        .style(paint.panel());
-        opaque(
-            container(card)
-                .padding(look::GAP)
-                .center_x(Fill)
-                .center_y(Fill),
-        )
+const CARD_ID: &str = "close-question";
+
+fn answer_id(stop: Stop) -> widget::Id {
+    widget::Id::new(match stop {
+        Stop::Keep => "close-question-keep",
+        Stop::Cancel => "close-question-cancel",
+    })
+}
+
+/// The parts of the question whose place is asked for, while it is `open`, each with the id it
+/// has in Iced.
+pub(super) fn close_question_wanted(open: bool) -> Vec<(widget::Id, Part)> {
+    if !open {
+        return Vec::new();
     }
+    let mut parts = vec![(widget::Id::new(CARD_ID), Part::CloseQuestion)];
+    parts.extend([Stop::Keep, Stop::Cancel].map(|stop| (answer_id(stop), Part::CloseAnswer(stop))));
+    parts
+}
+
+/// The question over the whole window, which takes every press.
+pub(super) fn close_question_layer<'a>(paint: Paint, focused: Stop) -> Element<'a, Message> {
+    let answer = |stop: Stop, words: &'static str| {
+        container(crate::animate::button(
+            paint,
+            button(text(words))
+                .padding(look::PANEL_PADDING)
+                .on_press(Message::CloseQuestion(stop)),
+            paint.button(),
+            true,
+        ))
+        .id(answer_id(stop))
+        .padding(look::RING_WIDTH + look::RING_GAP)
+        .style(paint.ring(focused == stop))
+    };
+    let card = container(
+        column![
+            text(words::PRIVATE_STILL_GOING),
+            row![
+                answer(Stop::Keep, words::PRIVATE_KEEP),
+                answer(Stop::Cancel, words::PRIVATE_CANCEL)
+            ]
+            .spacing(look::GAP)
+            .wrap(),
+        ]
+        .spacing(look::GAP),
+    )
+    .id(CARD_ID)
+    .padding(look::PANEL_PADDING)
+    .max_width(420.0)
+    .style(paint.panel());
+    opaque(
+        container(card)
+            .padding(look::GAP)
+            .center_x(Fill)
+            .center_y(Fill),
+    )
 }

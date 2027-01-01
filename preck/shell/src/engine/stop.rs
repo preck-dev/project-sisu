@@ -17,6 +17,7 @@ impl Engine {
     pub fn stop(&self) {
         let view = self.view();
         view.webview.stop();
+        view.shared.message.stopped();
         self.forget_escape();
     }
 

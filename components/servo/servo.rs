@@ -28,7 +28,7 @@ use net::protocols::ProtocolRegistry;
 use net::resource_thread::new_resource_threads;
 #[cfg(feature = "multiprocess")]
 use net_traits::FetchThread;
-use net_traits::ResourceThreads;
+use net_traits::{CoreResourceMsg, ResourceThreads};
 use paint::{InitialPaintState, Paint};
 pub use paint_api::rendering_context::RenderingContext;
 use paint_api::{CrossProcessPaintApi, PaintMessage, PaintProxy};
@@ -52,7 +52,7 @@ use script::ServiceWorkerManager;
 use servo_background_hang_monitor::HangMonitorRegister;
 #[cfg(any(feature = "bluetooth", feature = "multiprocess"))]
 use servo_base::generic_channel::GenericSender;
-use servo_base::generic_channel::{self, GenericCallback, RoutedReceiver, SendError};
+use servo_base::generic_channel::{self, GenericCallback, GenericSend, RoutedReceiver, SendError};
 pub use servo_base::id::WebViewId;
 use servo_base::id::{EMBEDDER_PIPELINE_NAMESPACE_ID, PipelineId, PipelineNamespace};
 #[cfg(feature = "bluetooth")]
@@ -1073,9 +1073,14 @@ impl ServoInner {
                     webview.delegate().request_navigation(webview, request);
                 }
             },
-            ConstellationToEmbedderMsg::AllowOpeningWebView(webview_id, response_sender) => {
+            ConstellationToEmbedderMsg::AllowOpeningWebView(
+                webview_id,
+                activation,
+                asker,
+                response_sender,
+            ) => {
                 if let Some(webview) = self.get_webview_handle(webview_id) {
-                    webview.request_create_new(response_sender);
+                    webview.request_create_new(activation, asker, response_sender);
                 }
             },
             ConstellationToEmbedderMsg::WebViewClosed(webview_id) => {
@@ -1338,10 +1343,14 @@ impl Servo {
         let new_private_session_threads: NewPrivateSessionThreads = {
             let mem_profiler_chan = mem_profiler_chan.clone();
             Box::new(move |session| {
-                (
-                    private_resource_thread_factory.spawn(),
-                    new_private_storage_threads(mem_profiler_chan.clone(), session),
-                )
+                let resource_threads = private_resource_thread_factory.spawn()?;
+                let Some(storage_threads) =
+                    new_private_storage_threads(mem_profiler_chan.clone(), session)
+                else {
+                    let _ = resource_threads.send(CoreResourceMsg::RetirePrivateSession);
+                    return None;
+                };
+                Some((resource_threads, storage_threads))
             })
         };
 
@@ -1518,10 +1527,19 @@ impl Servo {
     /// with a particular [`accesskit::TreeId`] and [`accesskit::NodeId`], determine which document
     /// contains the tree matching the [`accesskit::TreeId`] and forward the [`ActionRequest`]
     /// there, so that it can find the appropriate node to take the click action on.
-    pub fn forward_accessibility_action(&self, action_request: ActionRequest) {
+    ///
+    /// A click is an act of the user: it gets a number, which is returned, as an input event
+    /// does (see `CreateNewWebViewRequest::activation_reaching_asker`).
+    pub fn forward_accessibility_action(
+        &self,
+        action_request: ActionRequest,
+    ) -> Option<InputEventId> {
+        let input =
+            (action_request.action == accesskit::Action::Click).then(InputEventId::of_an_action);
         self.0.constellation_proxy.send(
-            EmbedderToConstellationMessage::ForwardAccessibilityAction(action_request),
+            EmbedderToConstellationMessage::ForwardAccessibilityAction(action_request, input),
         );
+        input
     }
 
     pub(crate) fn paint<'a>(&'a self) -> Ref<'a, Paint> {
@@ -2143,12 +2161,17 @@ fn register_system_memory_reporter_for_event_loop(
     // Register the system memory reporter, which will run on its own thread. It never needs to
     // be unregistered, because as long as the memory profiler is running the system memory
     // reporter can make measurements.
-    let callback = GenericCallback::new(|message| {
+    let callback = match GenericCallback::new(|message| {
         if let Ok(request) = message {
             profile::system_reporter::collect_reports(request);
         }
-    })
-    .expect("Could not create memory reporter callback");
+    }) {
+        Ok(callback) => callback,
+        Err(error) => {
+            warn!("No memory reports of a content process: {error}");
+            return;
+        },
+    };
     new_event_loop_info
         .initial_script_state
         .memory_profiler_sender

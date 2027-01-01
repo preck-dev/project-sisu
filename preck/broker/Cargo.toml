@@ -77,6 +77,8 @@ webxr-api = { workspace = true }
 [dev-dependencies]
 app_units = { workspace = true }
 cookie = { workspace = true }
+# A message for a script port, as the first process sends it (tests/port_messages.rs).
+script_traits = { workspace = true }
 # The inventory (tests/inventory.rs) matches the messages of channels that no rule reads.
 devtools_traits = { workspace = true }
 servo-bluetooth-traits = { workspace = true }

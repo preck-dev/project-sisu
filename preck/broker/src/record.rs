@@ -24,11 +24,12 @@ use std::time::{Duration, Instant};
 
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use http::{HeaderMap, Method};
-use net_traits::pub_domains::{reg_suffix, registered_domain_name};
+use net_traits::pub_domains::{Site, reg_suffix, registered_domain_name};
 use net_traits::request::{
     PreloadId, PreloadedResources, RequestBody, RequestId, UnreadableListener, UnreadableReport,
 };
 use net_traits::response::PendingRedirect;
+use net_traits::third_party::{self, Above};
 use net_traits::{BlobTokenRevocationRequest, CoreResourceMsg};
 use preck_media::Page;
 use servo_base::Epoch;
@@ -138,10 +139,14 @@ const MOST_SERVICE_WORKER_REGISTRATIONS: usize = 1024;
 /// namespace that the constellation, which counts them up from 0, gives to nothing.
 fn new_page_of_unknown_numbers() -> PipelineId {
     static NEXT: AtomicU32 = AtomicU32::new(1);
-    PipelineId {
+    let page = PipelineId {
         namespace_id: PipelineNamespaceId(u32::MAX),
         index: Index::new(NEXT.fetch_add(1, Ordering::Relaxed)).expect("fewer than 2^32 processes"),
-    }
+    };
+    // No page of a tab: it gets no cookies, and no request of it waits for a note.
+    let no_site = ImmutableOrigin::new_opaque();
+    third_party::note_page(page, Above::Nothing.with(&no_site), false);
+    page
 }
 
 /// The `keepalive` requests of one process that are passed on after its record was closed.
@@ -510,6 +515,8 @@ struct Released {
     is_frame: bool,
     in_tab: InTab,
     page: Option<PageAddress>,
+    /// The origins that it may have been of ([`ProcessRecord::has_a_page_with_cookies_of`]).
+    origins: Vec<ImmutableOrigin>,
     at: Instant,
 }
 
@@ -973,6 +980,8 @@ struct Held {
     /// The namespace of the pipeline and browsing context numbers that the process makes for
     /// itself, for the iframes of its own pages. No other process has it.
     own_namespace: Option<u32>,
+    /// Whether the process is that of private pages.
+    private_session: bool,
     /// The namespaces that the constellation has given to threads of the process since, each on a
     /// request of the process (check 64).
     given_namespaces: HashSet<u32>,
@@ -1593,6 +1602,114 @@ impl ProcessRecord {
         })
     }
 
+    /// Whether a page of the process gets the cookies of `url` (`net_traits::third_party`):
+    /// judged by the page's own site, the one of the address that the first process put it at or
+    /// that the network answered it with, and by what is above it. One that was closed a moment
+    /// ago counts. For a service worker's manager, a page that registered its worker counts.
+    pub fn has_a_page_with_cookies_of(&self, url: &ServoUrl) -> bool {
+        let private = self.held().private_session;
+        !third_party::refuses(private) ||
+            self.has_a_page_that(|page, origin| {
+                third_party::cookies_allowed(Some(page), Some(origin), url, private)
+            })
+    }
+
+    /// Whether `may` holds for a page of the process and an origin that it may be of: the pages
+    /// that [`Self::has_a_page_with_cookies_of`] counts.
+    fn has_a_page_that(&self, may: impl Fn(PipelineId, &ImmutableOrigin) -> bool) -> bool {
+        let held = self.held();
+        held.pipelines.iter().any(|(page, info)| {
+            Self::own_origins(&held, *page, info)
+                .iter()
+                .any(|origin| may(*page, origin))
+        }) || Self::released_within_grace(&held)
+            .any(|gone| gone.origins.iter().any(|origin| may(gone.pipeline, origin))) ||
+            held.service_workers_of.as_ref().is_some_and(|origin| {
+                third_party::pages_that_registered(origin)
+                    .into_iter()
+                    .any(|page| may(page, origin))
+            })
+    }
+
+    /// Whether the process shows the site of `origin` in embedded documents only, which have no
+    /// storage of it (`net_traits::third_party`). Judged by what it does show, so that a worker
+    /// whose pages have closed is not refused what is its own.
+    pub fn shows_only_embedded(&self, origin: &ImmutableOrigin) -> bool {
+        if !origin.is_tuple() {
+            return false;
+        }
+        if self.has_a_page_that(|page, own| third_party::has_storage_of(page, own, origin)) {
+            return false;
+        }
+        let site = Site::from_origin(origin);
+        let held = self.held();
+        let of_the_site =
+            |origins: &[ImmutableOrigin]| origins.iter().any(|own| Site::from_origin(own) == site);
+        held.pipelines
+            .iter()
+            .any(|(page, info)| of_the_site(&Self::own_origins(&held, *page, info))) ||
+            Self::released_within_grace(&held).any(|gone| of_the_site(&gone.origins))
+    }
+
+    /// Whether a page of the process may have the `blob:` URLs of `partition` for `origin`: the
+    /// site's own, unless the process shows the site only embedded; those of a site in the
+    /// address field, if it shows a page below that site.
+    pub fn has_blob_partition(&self, origin: &ImmutableOrigin, partition: &Option<Site>) -> bool {
+        let Some(top) = partition else {
+            return !self.shows_only_embedded(origin);
+        };
+        let held = self.held();
+        let below = |page| third_party::top_of(page).as_ref() == Some(top);
+        held.pipelines.keys().any(|page| below(*page)) ||
+            Self::released_within_grace(&held).any(|gone| below(gone.pipeline))
+    }
+
+    /// The origins that the page may be of, by the first process's own word.
+    fn own_origins(held: &Held, page: PipelineId, info: &HeldPipeline) -> Vec<ImmutableOrigin> {
+        if info
+            .sandboxing
+            .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
+        {
+            return Vec::new();
+        }
+        let mut origins = Vec::new();
+        for address in std::iter::once(&info.named_url).chain(&info.answered_urls) {
+            let Ok(url) = ServoUrl::parse(address) else {
+                continue;
+            };
+            if url.scheme() != "about" {
+                origins.push(url.origin());
+                continue;
+            }
+            origins.extend(
+                held.blank_pages
+                    .get(&page)
+                    .map(|blank| blank.origin.clone()),
+            );
+            origins.extend(
+                held.initiators
+                    .iter()
+                    .filter(|initiator| initiator.pipeline == page)
+                    .map(|initiator| initiator.origin.clone()),
+            );
+        }
+        origins
+    }
+
+    /// Whether a request that names `page` may take its cookies with it. A process with numbers
+    /// of its own is held to its pages by check 19. A worker's manager may name any page there,
+    /// so for cookies the page must be one that it was given, or one that registered its worker.
+    pub(crate) fn may_use_the_cookies_of_page(&self, page: PipelineId) -> bool {
+        if self.was_given_pipeline(page) {
+            return true;
+        }
+        let held = self.held();
+        held.own_namespace.is_some() ||
+            held.service_workers_of
+                .as_ref()
+                .is_some_and(|origin| third_party::pages_that_registered(origin).contains(&page))
+    }
+
     /// The constellation says which address is that of the tab that `pipeline` is in (check 45).
     /// It must be said before the pipeline is sent to the process.
     pub fn set_page_of(&self, pipeline: PipelineId, page: PageAddress) {
@@ -1823,6 +1940,11 @@ impl ProcessRecord {
     /// As [`release_pipeline`](ProcessRecord::release_pipeline), at a time that the caller says.
     pub fn release_pipeline_at(&self, pipeline: PipelineId, when: Instant) {
         let mut held = self.held();
+        let origins = held
+            .pipelines
+            .get(&pipeline)
+            .map(|info| Self::own_origins(&held, pipeline, info))
+            .unwrap_or_default();
         held.inputs.remove(&pipeline);
         held.frames.forget_those_of(pipeline.into());
         self.frames_changed.notify_all();
@@ -1862,6 +1984,7 @@ impl ProcessRecord {
                 is_frame: gone.is_frame,
                 in_tab: gone.in_tab,
                 page: gone.page,
+                origins,
                 at: when,
             });
             held.left_webviews.retain(|left| *left != gone.webview_id);
@@ -2239,6 +2362,16 @@ impl ProcessRecord {
     /// constellation gave it the namespace, and no other process has it.
     pub fn set_own_namespace(&self, namespace: PipelineNamespaceId) {
         self.held().own_namespace = Some(namespace.0);
+    }
+
+    /// The process is that of private pages (`net_traits::third_party::refuses`).
+    pub fn set_private_session(&self) {
+        self.held().private_session = true;
+    }
+
+    /// Whether [`Self::set_private_session`] was called.
+    pub(crate) fn is_private_session(&self) -> bool {
+        self.held().private_session
     }
 
     /// The process is the manager of the service workers of `origin`.

@@ -12,7 +12,7 @@ The router of the first process is one thread for every process. What it keeps o
 messages is bounded for each group, and channels made without one share a group, so that one
 process can hold up what the others are told (issue #1450). Every channel that a content process
 writes into is therefore made in that process's group (`ProcessRecord::router_group`, the
-`..._in_group` functions, `preck_broker::admit_callback` and `admit_relay`).
+`..._in_group` functions, `preck_broker::admit_callback`).
 
 This reads the `.rs` files under components/, ports/ and preck/, outside comments and string
 literals, for the ways of making a route without a group that `PATTERNS` names. components/script

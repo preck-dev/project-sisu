@@ -30,7 +30,7 @@ use std::thread;
 use crossbeam_channel::{Receiver, Select};
 use log::warn;
 use servo_base::generic_channel::{
-    self, GenericCallback, GenericReceiver, GenericSender, RoutedReceiver,
+    GenericCallback, GenericReceiver, GenericSender, RoutedReceiver,
 };
 use servo_base::id::{BrowsingContextId, WebViewId};
 use servo_url::ImmutableOrigin;
@@ -53,17 +53,20 @@ mod origin;
 mod storage_manager;
 
 pub trait ClientStorageThreadFactory {
-    fn new(storage_directory: &DataDirectory) -> Self;
+    fn new(storage_directory: &DataDirectory, channel: ClientStorageChannel) -> Self;
     /// A thread whose registry and databases are held in memory, for private pages.
-    fn in_memory() -> Self;
+    fn in_memory(channel: ClientStorageChannel) -> Self;
 }
 
 impl ClientStorageThreadFactory for ClientStorageThreadHandle {
-    fn new(storage_directory: &DataDirectory) -> ClientStorageThreadHandle {
+    fn new(
+        storage_directory: &DataDirectory,
+        channel: ClientStorageChannel,
+    ) -> ClientStorageThreadHandle {
         let storage_directory = storage_directory.subdirectory("client-storage-v1");
         std::fs::create_dir_all(&storage_directory)
             .expect("Failed to create ClientStorage storage directory");
-        spawn_client_storage_thread(move || {
+        spawn_client_storage_thread(channel, move || {
             SqliteEngine::new(storage_directory.clone()).unwrap_or_else(|error| {
                 warn!("Failed to initialize ClientStorage engine into storage dir: {error:?}");
                 SqliteEngine::memory(storage_directory).unwrap()
@@ -71,17 +74,23 @@ impl ClientStorageThreadFactory for ClientStorageThreadHandle {
         })
     }
 
-    fn in_memory() -> ClientStorageThreadHandle {
-        spawn_client_storage_thread(|| {
+    fn in_memory(channel: ClientStorageChannel) -> ClientStorageThreadHandle {
+        spawn_client_storage_thread(channel, || {
             SqliteEngine::without_files().expect("Failed to initialize ClientStorage in memory")
         })
     }
 }
 
+/// The channel to a client storage thread, made before the thread is started.
+type ClientStorageChannel = (
+    GenericSender<ClientStorageThreadMessage>,
+    GenericReceiver<ClientStorageThreadMessage>,
+);
+
 fn spawn_client_storage_thread(
+    (generic_sender, generic_receiver): ClientStorageChannel,
     engine: impl FnOnce() -> SqliteEngine + Send + 'static,
 ) -> ClientStorageThreadHandle {
-    let (generic_sender, generic_receiver) = generic_channel::channel().unwrap();
     let sender_clone = generic_sender.clone();
     thread::Builder::new()
         .name("ClientStorageThread".to_owned())
@@ -113,6 +122,8 @@ type ConnectionEvent = crate::connection::ConnectionEvent<ClientStorageProtocol>
 /// Something the client storage thread received.
 enum Event {
     Control(Option<ClientStorageThreadMessage>),
+    /// A message whose descriptors the system could not give to this process (issue #2399).
+    Unreadable(String),
     Connection(ConnectionEvent),
 }
 
@@ -179,7 +190,11 @@ where
         select.recv(&self.events);
         let operation = select.select();
         if operation.index() == control {
-            Event::Control(operation.recv(&self.receiver).ok().and_then(Result::ok))
+            match operation.recv(&self.receiver) {
+                Ok(Ok(message)) => Event::Control(Some(message)),
+                Ok(Err(error)) => Event::Unreadable(format!("{error:?}")),
+                Err(_) => Event::Control(None),
+            }
         } else {
             Event::Connection(
                 operation
@@ -194,6 +209,10 @@ where
             let message = match self.next_event() {
                 Event::Control(Some(message)) => message,
                 Event::Control(None) => break,
+                Event::Unreadable(error) => {
+                    warn!("A client storage message cannot be read: {error}");
+                    continue;
+                },
                 Event::Connection(ConnectionEvent::Request {
                     connection,
                     id,
@@ -450,8 +469,10 @@ mod tests {
     fn test_temporary_storage_directory_removed_on_drop() {
         let storage_directory = DataDirectory::temporary_with_fallback(None);
         let directory = storage_directory.path();
-        let handle =
-            <ClientStorageThreadHandle as ClientStorageThreadFactory>::new(&storage_directory);
+        let handle = <ClientStorageThreadHandle as ClientStorageThreadFactory>::new(
+            &storage_directory,
+            generic_channel::channel().expect("a channel"),
+        );
 
         // Shut the thread down the way the constellation does before Servo
         // drops its data directories: send Exit and wait for the reply.

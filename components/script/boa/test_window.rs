@@ -60,6 +60,7 @@ use profile_traits::mem::ProfilerMsg;
 pub use script_bindings::interface::{
     DefinitionPhase, observe_definition_of_all_interfaces as observe_definition,
 };
+use script_bindings::js::JS_IsExceptionPending;
 use script_bindings::reflector::DomObject;
 use script_traits::{InitialScriptState, NewPipelineInfo, ScriptThreadMessage, WebViewState};
 use servo_base::generic_channel::{self, GenericReceiver, GenericSender};
@@ -87,7 +88,7 @@ use crate::dom::bindings::codegen::Bindings::ServiceWorkerContainerBinding::{
 };
 use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
 use crate::dom::bindings::codegen::UnionTypes::TrustedScriptURLOrUSVString;
-use crate::dom::bindings::error::Error;
+use crate::dom::bindings::error::{Error, ErrorToJsval};
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::DomRoot;
@@ -102,6 +103,7 @@ use crate::dom::globalscope::GlobalScope;
 use crate::dom::promise::Promise;
 use crate::dom::window::Window;
 use crate::dom::windowproxy::{CreatorBrowsingContextInfo, WindowProxy};
+use crate::fetch::body::{FetchedData, run_json_data_algorithm};
 use crate::realms::enter_auto_realm;
 use crate::scripting::fetching_options::ScriptFetchOptions;
 use crate::scripting::script_module::fetch_inline_module_script;
@@ -364,6 +366,35 @@ impl RealWindow<'_> {
         container.waiting_for_a_test() == 1
     }
 
+    /// Reads a message that fails with an exception in the engine, a value nested too deeply, and gives whether
+    /// `structuredclone::read` and `structuredclone::read_or_clear` leave an exception pending.
+    ///
+    /// # Panics
+    /// If one of them reads the message.
+    pub fn exceptions_left_by_an_unreadable_message(&mut self) -> (bool, bool) {
+        let window = self.window.clone();
+        let mut realm = enter_auto_realm(&mut *self.cx, &*window);
+        let cx = &mut realm.current_realm();
+        // Version 1: tag 18 and the count 1 for each of the sets, one inside the other, and `true`.
+        let mut serialized = b"SCLN\x01\0\0\0".to_vec();
+        serialized.extend([18, 1, 0, 0, 0].repeat(60_000));
+        serialized.push(3);
+        let data = || StructuredSerializedData {
+            serialized: serialized.clone(),
+            ..Default::default()
+        };
+        rooted!(&in(cx) let mut result = UndefinedValue());
+        let global = window.upcast::<GlobalScope>();
+
+        assert!(structuredclone::read(cx, global, data(), result.handle_mut()).is_err());
+        let after_read = script_bindings::js::JS_IsExceptionPending(cx);
+        script_bindings::js::JS_ClearPendingException(cx);
+
+        assert!(structuredclone::read_or_clear(cx, global, data(), result.handle_mut()).is_err());
+        let after_read_or_clear = script_bindings::js::JS_IsExceptionPending(cx);
+        (after_read, after_read_or_clear)
+    }
+
     /// Whether `structuredclone::read` reads a message of `true` into this window when the message also has the
     /// table `side_object`: `"ports"`, `"offscreen_canvases"` or `"blobs"` with one entry, `"empty"` for ports and
     /// blobs with none, or no table. A transferred object that the bytes do not name is refused.
@@ -453,6 +484,55 @@ impl RealWindow<'_> {
             Err(Error::DataClone(_)) => false,
             Err(error) => panic!("{error:?}"),
         }
+    }
+
+    /// What the streams make of a chunk whose copy a stop ended: the copy's error as a value
+    /// (`Error::to_jsval`). Returns whether the value is undefined and no exception is left pending.
+    ///
+    /// # Panics
+    /// If the copy is not ended by the stop.
+    pub fn a_stopped_copy_as_a_value(&mut self) -> bool {
+        let window = self.window.clone();
+        let mut realm = enter_auto_realm(&mut *self.cx, &*window);
+        let cx = &mut realm.current_realm();
+        rooted!(&in(cx) let global = window.reflector().get_jsobject().get());
+        rooted!(&in(cx) let mut chunk = UndefinedValue());
+        let options = CompileOptionsWrapper::new(cx, c"stop-test".to_owned(), 1);
+        evaluate_script(
+            cx,
+            global.handle(),
+            "Array.from({ length: 1100 }, () => 0)",
+            chunk.handle_mut(),
+            options,
+        )
+        .expect("the chunk is made");
+        let thread = js::rust::ThreadSafeJSContext::current();
+        thread.request_interrupt_callback();
+        let copy = structuredclone::write(cx, chunk.handle(), None);
+        let Err(error @ Error::JSFailed) = copy else {
+            panic!("the copy was not stopped");
+        };
+        rooted!(&in(cx) let mut value = BooleanValue(true));
+        error.to_jsval(cx, window.upcast::<GlobalScope>(), value.handle_mut());
+        thread.take_interrupt_request();
+        value.is_undefined() && !JS_IsExceptionPending(cx)
+    }
+
+    /// Whether `Response.json()`'s parsing of a long text that a stop ends gives the undefined value and leaves no
+    /// exception pending. Without a stop it must give the parsed value.
+    pub fn a_stopped_json_body_ends_quietly(&mut self) -> bool {
+        let window = self.window.clone();
+        let mut realm = enter_auto_realm(&mut *self.cx, &*window);
+        let cx = &mut realm.current_realm();
+        let text = format!("[{}0]", "0,".repeat(1100));
+        let parsed = run_json_data_algorithm(cx, text.as_bytes());
+        assert!(matches!(parsed, Ok(FetchedData::Json(_))));
+        let thread = js::rust::ThreadSafeJSContext::current();
+        thread.request_interrupt_callback();
+        let stopped = run_json_data_algorithm(cx, text.as_bytes());
+        thread.take_interrupt_request();
+        matches!(stopped, Ok(FetchedData::JSException(value)) if value.handle().is_undefined()) &&
+            !JS_IsExceptionPending(cx)
     }
 
     /// The URL of the window's document.
@@ -638,10 +718,13 @@ impl Thread<'_> {
             script_thread.spawn_pipeline(
                 cx,
                 NewPipelineInfo {
+                    excepted: false,
+                    above: Default::default(),
                     webview_state: WebViewState {
                         id: webview_id,
                         theme: Cell::new(embedder_traits::Theme::Light),
                         has_system_focus: Cell::new(true),
+                        closable_by_script: false,
                     },
                     parent_info: None,
                     new_pipeline_id: pipeline_id,

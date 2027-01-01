@@ -397,7 +397,7 @@ fn test_a_change_of_the_proxy_closes_the_old_connections() {
     // A private session that starts later goes by the configuration of its own start.
     let (later_address, later) = server();
     set_proxy("manual", &format!("http://{later_address}"), "");
-    let session = factory.spawn().core_thread;
+    let session = factory.spawn().expect("a network thread").core_thread;
     let idle = fetch(&session, "http://session.invalid/idle");
     assert_eq!(end(&idle), Ok(()));
     assert!(request_of(&later).starts_with("GET http://session.invalid/idle "));

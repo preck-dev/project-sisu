@@ -140,6 +140,7 @@ impl EventLoop {
         ) = if opts::get().multiprocess {
             let admitted = preck_broker::admit(
                 format!("{event_loop_id:?}"),
+                is_private,
                 &resource_threads,
                 &storage_threads,
                 embedder_chan,

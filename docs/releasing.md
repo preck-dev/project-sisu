@@ -11,7 +11,7 @@ A release that publishes a ready-to-run build hands people a program, and not on
 How a release is cut and merged is in [`CONTRIBUTING.md`](../CONTRIBUTING.md#branches-and-releases). How its build is made and attached is in [checks/releases.md](checks/releases.md#releases). This page repeats neither.
 
 - **Every release publishes a build.** Since issue #234, publishing a release starts the workflow that attaches the Windows zip of the browser window. A pre-release gets the zip in the same way (`v0.2.0-rc.1` did), so the list is gone through for a pre-release too.
-- **The package** is what a person downloads: today the one zip, `shell-<version>-windows-x64.zip`. When a release has more than one package, each step is gone through for each of them.
+- **The package** is what a person downloads: the zip, `shell-<version>-windows-x64.zip`, and the Linux archive, `shell-<version>-linux-x86_64.tar.gz` ([checks/releases.md](checks/releases.md#the-linux-archive)). The commands on this page are written for the zip. When a release has more than one package, each step is gone through for each of them.
 - **Not every step can be ticked today.** Step 6 waits for texts that are not approved yet, step 7 for a reading that nobody has done yet, and steps 10 to 13 for the blocker's lists and their release check. [The table below](#what-cannot-be-ticked-today) says what each waits for. Until they can be ticked, no release passes this list.
 
 ## How to use it
@@ -60,6 +60,7 @@ Release checklist (docs/releasing.md) for <tag>
 - [ ] 16. `SECURITY.md` is right for this release
 - [ ] 17. Windows: a packet capture shows that with a proxy set nothing goes past it
 - [ ] 18. Every shape of WebAssembly module ends within the compiler's limits, on Linux and Windows
+- [ ] 19. Windows: with a graphics card, every menu and panel is drawn
 ```
 
 ## The licence steps
@@ -352,6 +353,23 @@ gh run view "$run" --repo "$repo" --json jobs --jq '.jobs[] | "\(.name): \(.conc
 
 A run takes about 20 minutes, once it has begun. The times of the first run are in [measurements/wasm-module-shapes.md](measurements/wasm-module-shapes.md).
 
+## The menus and panels
+
+### 19. Windows: with a graphics card, every menu and panel is drawn
+
+**Rule.** The released program, on a computer with a graphics card, draws each menu and panel, with the graphics renderer and with the processor's. The checks' machines have no card (issue #2348).
+
+**Shown by.** The script `etc/ci/check-menus-and-panels.ps1`, the same that the Windows check runs on every pull request, run on the released zip by somebody logged in to the desktop of a Windows computer with a graphics card. Set the display scale of the computer to 100 % first (Settings, System, Display, Scale): the script looks at places in real pixels, and at another scale it may fail although everything is drawn. Run it from a clone at the release's tag, so that its list of menus and panels is that of the program, and leave the mouse and the keyboard alone while it runs:
+
+```powershell
+git switch --detach v1.2.3                                # the tag of the release
+Expand-Archive shell-1.2.3-windows-x64.zip $env:TEMP\trial
+powershell -ExecutionPolicy Bypass -File etc\ci\check-menus-and-panels.ps1 -Shell $env:TEMP\trial\preck-shell.exe
+# must end with: every menu and panel is drawn
+```
+
+Write the name of the card and the last line down with the tick. A virtual machine with a card counts; say that its screen is virtual.
+
 ## What cannot be ticked today
 
 As of 11 December 2026; step 6 as of 25 December 2026.
@@ -362,7 +380,7 @@ As of 11 December 2026; step 6 as of 25 December 2026.
 | 7 | The files that came with Servo and travel in the package have not been gone through one by one | A person's reading |
 | 10 to 13 | The browser window has the blocker, and there is no list that may be shipped, no lists file, no job that builds one, no release check, no store and no component list | The follow-ups of the lists' specification, and the component list that the roadmap asks for |
 
-Steps 1 to 5, 8, 9, 14, 15, 16, 17 and 18 can be ticked today (step 3 for `preck-shell`, the only program in a package; step 2 once the release build has filled in the tag, which it does by itself).
+Steps 1 to 5, 8, 9, 14, 15, 16, 17, 18 and 19 can be ticked today (step 3 for `preck-shell`, the only program in a package; step 2 once the release build has filled in the tag, which it does by itself).
 
 ## Tried
 

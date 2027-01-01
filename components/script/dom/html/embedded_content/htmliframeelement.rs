@@ -14,8 +14,8 @@ use euclid::Rect;
 use html5ever::{LocalName, Prefix, local_name, ns};
 use js::context::{JSContext, NoGC};
 use js::rust::HandleObject;
-use net_traits::ReferrerPolicy;
 use net_traits::request::Destination;
+use net_traits::{ReferrerPolicy, third_party};
 use profile_traits::generic_channel::channel;
 use script_bindings::cell::DomRefCell;
 use script_bindings::domstring::TracedDOMString;
@@ -87,7 +87,7 @@ enum LazyLoadResumptionSteps {
 }
 
 /// A page, and what part of its frame it was told can be seen.
-type ToldVisiblePart = (PipelineId, Option<Rect<f32, CSSPixel>>);
+type ToldVisiblePart = (PipelineId, Option<Rect<f32, CSSPixel>>, bool);
 
 #[dom_struct]
 pub(crate) struct HTMLIFrameElement {
@@ -862,6 +862,13 @@ impl HTMLIFrameElement {
             .iframes()
             .note_document_tree_children_may_have_changed();
 
+        third_party::note_told_page(
+            new_pipeline_id,
+            third_party::above_a_child_of(pipeline_id, Some(creator_document.origin().immutable())),
+            ScriptThread::is_private(),
+            third_party::told_excepted(pipeline_id),
+        );
+
         // Step 3. Let browsingContext and document be the result of creating a new browsing context
         //   and document given element's node document, element, and group.
         let details = InitialBrowsingContextDetails {
@@ -1012,14 +1019,15 @@ impl HTMLIFrameElement {
         self.pipeline_id.get()
     }
 
-    /// Note that the page `pipeline_id` in this frame is being told `visible_part`. Returns
-    /// false if it was told that already.
+    /// Note that the page `pipeline_id` in this frame is being told `visible_part` and
+    /// `frame_hidden`. Returns false if it was told that already.
     pub(crate) fn note_told_visible_part(
         &self,
         pipeline_id: PipelineId,
         visible_part: Option<Rect<f32, CSSPixel>>,
+        frame_hidden: bool,
     ) -> bool {
-        let told = Some((pipeline_id, visible_part));
+        let told = Some((pipeline_id, visible_part, frame_hidden));
         self.told_visible_part.replace(told) != told
     }
 

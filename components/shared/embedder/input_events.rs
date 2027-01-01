@@ -21,6 +21,11 @@ impl InputEventId {
     fn new() -> Self {
         Self(INPUT_EVENT_ID.fetch_add(1, Ordering::Relaxed))
     }
+
+    /// A number for an act of the user that is no [`InputEvent`]: a press by an assistive tool.
+    pub fn of_an_action() -> Self {
+        Self::new()
+    }
 }
 
 impl From<InputEventId> for u64 {
@@ -315,6 +320,9 @@ impl MouseMoveEvent {
 #[derive(Clone, Copy, Debug, Default, Deserialize, MallocSizeOf, Serialize)]
 pub struct MouseLeftViewportEvent {
     pub focus_moving_to_another_iframe: bool,
+    /// The pointer went into a frame inside this document, so it has not left the elements
+    /// that it had entered here. Set by the constellation.
+    pub moving_into_child_frame: bool,
 }
 
 /// The type of input represented by a multi-touch event.

@@ -328,6 +328,10 @@ bitflags! {
         const IS_CONTAINER_TIMING_IGNORE = 1 << 15;
         /// Whether this is an HTML `<select>` element.
         const IS_SELECT_ELEMENT = 1 << 16;
+        /// The box of a `<foreignObject>` in an inline SVG, which holds the HTML in it.
+        const IS_SVG_FOREIGN_OBJECT = 1 << 17;
+        /// An inline SVG that is shown as one picture, without boxes of its own inside.
+        const IS_SVG_PICTURE_ONLY = 1 << 18;
     }
 }
 

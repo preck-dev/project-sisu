@@ -22,6 +22,7 @@ use icu_properties::props::{EnumeratedProperty, GeneralCategory};
 use log::debug;
 use malloc_size_of::MallocConditionalSizeOf;
 use malloc_size_of_derive::MallocSizeOf;
+use paint_api::UNUSED_KEY_NUMBER;
 use parking_lot::RwLock;
 use read_fonts::TableProvider;
 use read_fonts::collections::int_set::Domain;
@@ -849,13 +850,13 @@ impl Font {
         if let Some(key) = self.font_instance_key.read().get(&map_key) {
             return *key;
         }
-        *self
-            .font_instance_key
-            .write()
-            .entry(map_key)
-            .or_insert_with(|| {
-                font_context.create_font_instance_key(self, painter_id, extra_font_instance_flags)
-            })
+        let key =
+            font_context.create_font_instance_key(self, painter_id, extra_font_instance_flags);
+        // The key of an instance that was not made is not kept: it is asked for again.
+        if key.1 == UNUSED_KEY_NUMBER {
+            return key;
+        }
+        *self.font_instance_key.write().entry(map_key).or_insert(key)
     }
 
     /// Return the data for this `Font`. Note that this is currently highly inefficient for system

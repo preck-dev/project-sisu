@@ -158,7 +158,8 @@ impl MediaFrameRenderer {
                             .current_frame_holder
                             .as_mut() {
                                 holder.lock();
-                                sender.send(holder.get()).unwrap();
+                                // The player may be gone by now.
+                                let _ = sender.send(holder.get());
                             };
                     },
                     GLPlayerMsgForward::Unlock() => {
@@ -180,10 +181,10 @@ impl MediaFrameRenderer {
         })
         .expect("Could not create callback");
 
-        if let Some(glplayer_thread_sender) = &self.player_context.glplayer_thread_sender {
-            glplayer_thread_sender
-                .send(GLPlayerMsg::RegisterPlayer(callback))
-                .unwrap();
+        if let Some(glplayer_thread_sender) = &self.player_context.glplayer_thread_sender &&
+            let Err(error) = glplayer_thread_sender.send(GLPlayerMsg::RegisterPlayer(callback))
+        {
+            warn!("Could not register with the player thread: {error}");
         }
     }
 

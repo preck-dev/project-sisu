@@ -22,8 +22,13 @@ use net_traits::{
     FetchMetadata, FetchResponseMsg, FilteredMetadata, Metadata, NetworkError, ResourceFetchTiming,
     ResourceTimingType,
 };
-use paint_api::{CrossProcessPaintApi, PaintMessage, image_keys_in_a_batch};
-use pixels::{DecodedRasterImage, DefaultImageCodec, ImageCodec};
+use paint_api::{
+    CrossProcessPaintApi, ImageUpdate, PaintMessage, SerializableImageData, image_keys_in_a_batch,
+};
+use pixels::{
+    DecodedRasterImage, DefaultImageCodec, ImageCodec, ImageFrame, ImageMetadata, PixelFormat,
+    RasterImage,
+};
 // For dummy Font Resolver
 use resvg::usvg::Font;
 use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
@@ -31,6 +36,7 @@ use servo_base::threadpool::ThreadPool;
 use servo_url::ServoUrl;
 use uuid::Uuid;
 use webrender_api::ImageKey;
+use webrender_api::units::DeviceIntSize;
 
 use crate::mock_origin;
 
@@ -1444,7 +1450,7 @@ fn colors_of_squares(content: &str) -> [[u8; 4]; 4] {
     };
     [5, 15, 25, 35].map(|x| {
         let start = (5 * 40 + x) * 4;
-        image.bytes[start..start + 4].try_into().unwrap()
+        image.pixels.load()[start..start + 4].try_into().unwrap()
     })
 }
 
@@ -1951,7 +1957,7 @@ fn rasterize(
     else {
         panic!("Expected an image");
     };
-    let is_shown = image.bytes.iter().any(|byte| *byte != 0);
+    let is_shown = image.pixels.load().iter().any(|byte| *byte != 0);
     (image.metadata.width, is_shown, refusals)
 }
 
@@ -1975,4 +1981,373 @@ fn test_svg_that_is_too_much_work_to_draw_is_transparent() {
     assert_eq!(rasterize(&cache, image.id, 5_000), (1, false, vec![]));
     assert_eq!(rasterize(&cache, image.id, 200), (200, true, vec![]));
     assert_eq!(cache.number_of_rasterize_tasks(), 0);
+}
+
+/// A part of an inline SVG that draws a rectangle of 32 by 64 at 16, 32 in a picture of 128 by 128.
+const SVG_PART: &str = concat!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" data-svg-part="">"#,
+    r#"<rect x="16" y="32" width="32" height="64" fill="red"/></svg>"#,
+);
+
+fn wait_for_raster(
+    cache: &Arc<dyn ImageCache>,
+    key_receiver: &Receiver<u32>,
+    image_id: PendingImageId,
+    size: DeviceIntSize,
+    svg_id: Uuid,
+) -> RasterImage {
+    loop {
+        match cache.rasterize_vector_image(image_id, size, Some(svg_id)) {
+            RasterizationResult::Image(image) => return image,
+            RasterizationResult::InvalidSvgParameters => panic!("The picture was refused"),
+            RasterizationResult::PendingRasterization => {},
+        }
+        handle_pending_key_requests(cache, key_receiver);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn test_part_of_inline_svg_is_rasterized_only_where_it_has_something() {
+    let (cache, key_receiver) = create_test_image_cache();
+    let url = ServoUrl::parse("http://example.com/part.svg").unwrap();
+    let image_id = load_svg_source(&cache, &key_receiver, &url, SVG_PART.into());
+    let image = wait_for_raster(
+        &cache,
+        &key_receiver,
+        image_id,
+        DeviceIntSize::new(256, 256),
+        Uuid::from_u128(1),
+    );
+    // Twice the rectangle, and one pixel more on each side.
+    assert_eq!((image.metadata.width, image.metadata.height), (66, 130));
+    let pixel = |x: usize, y: usize| image.pixels.load()[(y * 66 + x) * 4 + 3];
+    assert_eq!(
+        (pixel(0, 0), pixel(1, 1), pixel(64, 128), pixel(65, 129)),
+        (0, 255, 255, 0)
+    );
+}
+
+#[test]
+fn test_inline_svg_pictures_of_a_page_have_a_bound() {
+    let (cache, key_receiver) = create_test_image_cache();
+    let url = ServoUrl::parse("http://example.com/image.svg").unwrap();
+    let image_id = load_svg(&cache, &key_receiver, &url);
+    let (first, second) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let size = |width| DeviceIntSize::new(width, 10);
+    cache.set_max_inline_svg_area(1500);
+
+    wait_for_raster(&cache, &key_receiver, image_id, size(100), first);
+    // There is no room beside what the first one shows.
+    assert!(matches!(
+        cache.rasterize_vector_image(image_id, size(90), Some(second)),
+        RasterizationResult::InvalidSvgParameters
+    ));
+    // The same picture takes no more room.
+    wait_for_raster(&cache, &key_receiver, image_id, size(100), second);
+    // While one of them shows it, it stays.
+    assert!(matches!(
+        cache.rasterize_vector_image(image_id, size(90), Some(second)),
+        RasterizationResult::InvalidSvgParameters
+    ));
+    // Nobody shows the old size any more, so it makes room for the new one.
+    wait_for_raster(&cache, &key_receiver, image_id, size(90), first);
+    wait_for_raster(&cache, &key_receiver, image_id, size(91), first);
+}
+
+#[test]
+fn test_evicted_inline_svg_picture_gives_its_room_back() {
+    let (cache, key_receiver) = create_test_image_cache();
+    let old_url = ServoUrl::parse("http://example.com/old.svg").unwrap();
+    let new_url = ServoUrl::parse("http://example.com/new.svg").unwrap();
+    let size = DeviceIntSize::new(100, 10);
+    let svg_id = Uuid::from_u128(1);
+    cache.set_max_inline_svg_area(1000);
+
+    let old_id = load_svg(&cache, &key_receiver, &old_url);
+    wait_for_raster(&cache, &key_receiver, old_id, size, svg_id);
+    let new_id = load_svg(&cache, &key_receiver, &new_url);
+    assert!(matches!(
+        cache.rasterize_vector_image(new_id, size, Some(svg_id)),
+        RasterizationResult::InvalidSvgParameters
+    ));
+    assert!(cache.evict_inline_svg_picture(&old_url, &mock_origin(), &svg_id));
+    wait_for_raster(&cache, &key_receiver, new_id, size, svg_id);
+}
+
+/// What painting is told.
+enum Told {
+    Image {
+        width: i32,
+        pixels: Vec<u8>,
+        is_new: bool,
+    },
+    Frame,
+}
+
+/// A decoder whose pictures the source names: `width frames`. A pixel's red is its column.
+struct NamedSizeCodec;
+
+impl ImageCodec for NamedSizeCodec {
+    fn decode_image(&self, buffer: &[u8]) -> Option<DecodedRasterImage> {
+        let mut words = std::str::from_utf8(buffer).ok()?.split(' ');
+        let width: u32 = words.next()?.parse().ok()?;
+        let count: usize = words.next()?.parse().ok()?;
+        let frame: Vec<u8> = (0..width * width)
+            .flat_map(|pixel| [(pixel % width) as u8, 0, 0, 255])
+            .collect();
+        let frames = (0..count)
+            .map(|n| ImageFrame {
+                delay: (count > 1).then_some(Duration::from_millis(100)),
+                byte_range: n * frame.len()..(n + 1) * frame.len(),
+                width,
+                height: width,
+            })
+            .collect();
+        Some(DecodedRasterImage {
+            metadata: ImageMetadata {
+                width,
+                height: width,
+            },
+            format: PixelFormat::RGBA8,
+            bytes: frame.repeat(count),
+            frames,
+            is_opaque: true,
+            loop_count: None,
+        })
+    }
+}
+
+struct Pictures {
+    cache: Arc<dyn ImageCache>,
+    keys: Receiver<u32>,
+    told: Receiver<Told>,
+    next_key: std::cell::Cell<u32>,
+}
+
+impl Pictures {
+    fn new() -> Self {
+        let (key_sender, keys) = unbounded();
+        let (sender, told) = unbounded();
+        let paint_api =
+            CrossProcessPaintApi::dummy_with_callback(Some(Box::new(
+                move |message| match message {
+                    PaintMessage::GenerateImageKeysForPipeline(_, _, waiting) => {
+                        let _ = key_sender.send(waiting);
+                    },
+                    PaintMessage::UpdateImages(_, updates) => {
+                        for update in updates {
+                            let (descriptor, data, is_new) = match update {
+                                ImageUpdate::AddImage(_, descriptor, data, _) => {
+                                    (descriptor, data, true)
+                                },
+                                ImageUpdate::UpdateImage(_, descriptor, data, _) => {
+                                    (descriptor, data, false)
+                                },
+                                _ => continue,
+                            };
+                            let SerializableImageData::Raw(memory) = data else {
+                                continue;
+                            };
+                            let _ = sender.send(Told::Image {
+                                width: descriptor.size.width,
+                                pixels: memory.to_vec(),
+                                is_new,
+                            });
+                        }
+                    },
+                    PaintMessage::GenerateFrame(_) => {
+                        let _ = sender.send(Told::Frame);
+                    },
+                    _ => {},
+                },
+            )));
+        let factory =
+            ImageCacheFactoryImpl::new(Arc::new(NamedSizeCodec), ResourceBytes::from_vec(vec![]));
+        let cache = factory.create(
+            TEST_WEBVIEW_ID,
+            TEST_PIPELINE_ID,
+            &paint_api,
+            Arc::new(DummyFontResolver::new()),
+        );
+        Pictures {
+            cache,
+            keys,
+            told,
+            next_key: Default::default(),
+        }
+    }
+
+    fn load(&self, name: &str, source: &str) -> Arc<RasterImage> {
+        let url = ServoUrl::parse(&format!("http://example.com/{name}")).unwrap();
+        let origin = mock_origin();
+        let ImageCacheResult::ReadyForRequest(id) =
+            self.cache
+                .get_cached_image_status(url.clone(), &origin, None)
+        else {
+            panic!("Expected ReadyForRequest");
+        };
+        for response in [
+            FetchResponseMsg::ProcessResponse(create_request_id(), Ok(create_test_metadata(None))),
+            FetchResponseMsg::ProcessResponseChunk(
+                create_request_id(),
+                source.as_bytes().to_vec().into(),
+            ),
+            FetchResponseMsg::ProcessResponseEOF(create_request_id(), Ok(()), create_timing()),
+        ] {
+            self.cache.notify_pending_response(id, response);
+        }
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            while let Ok(waiting) = self.keys.try_recv() {
+                let first = self.next_key.get();
+                let count = image_keys_in_a_batch(waiting, 10) as u32;
+                self.next_key.set(first + count);
+                let keys = (first..first + count)
+                    .map(|i| ImageKey::new(webrender_api::IdNamespace(42), i));
+                self.cache
+                    .dispatch_fill_key_cache_with_batch_of_keys(keys.collect());
+            }
+            if let Some(image) = self.cache.get_image(url.clone(), origin.clone(), None) {
+                return image.as_raster_image().expect("a raster image");
+            }
+            assert!(Instant::now() < deadline, "the picture was not loaded");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// The next change of an image that painting has.
+    fn update(&self) -> (i32, Vec<u8>) {
+        loop {
+            match self.told.recv_timeout(Duration::from_secs(30)) {
+                Ok(Told::Image {
+                    width,
+                    pixels,
+                    is_new: false,
+                }) => return (width, pixels),
+                Ok(_) => {},
+                Err(error) => panic!("painting was told of no change: {error}"),
+            }
+        }
+    }
+
+    fn wait_for_released(&self, count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while self.cache.number_of_released_pictures() != count {
+            assert!(Instant::now() < deadline, "not {count} pictures given back");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn hide_for_long(&self) {
+        let hidden_since = self.cache.set_hidden(true);
+        self.cache.release_pictures(hidden_since);
+    }
+}
+
+#[test]
+fn test_pictures_of_a_hidden_page_are_given_back_and_restored() {
+    let pictures = Pictures::new();
+    let image = pictures.load("large", "256 1");
+    let decoded = image.pixels.load();
+
+    pictures.hide_for_long();
+    let (width, preview) = pictures.update();
+    assert_eq!((width, preview.len()), (32, 32 * 32 * 4));
+    // The mean of the columns 0 to 7, and of 8 to 15.
+    assert_eq!(&preview[..8], &[3, 0, 0, 255, 11, 0, 0, 255]);
+    assert!(!image.pixels.is_held());
+    assert_eq!((image.metadata.width, image.metadata.height), (256, 256));
+    // A screenshot of a hidden page changes nothing.
+    assert!(!pictures.cache.restore_pictures_now());
+    assert_eq!(pictures.cache.number_of_released_pictures(), 1);
+
+    pictures.cache.set_hidden(false);
+    let (width, restored) = pictures.update();
+    assert_eq!(width, 256);
+    assert!(restored == *decoded);
+    assert_eq!(pictures.cache.number_of_released_pictures(), 0);
+    assert!(matches!(
+        pictures.told.recv_timeout(Duration::from_secs(30)),
+        Ok(Told::Frame)
+    ));
+}
+
+#[test]
+fn test_pixels_read_while_given_back_are_as_before() {
+    let pictures = Pictures::new();
+    let image = pictures.load("large", "256 1");
+    let decoded = image.pixels.load();
+    pictures.hide_for_long();
+    pictures.wait_for_released(1);
+
+    assert!(image.as_snapshot().as_raw_bytes() == decoded.as_slice());
+}
+
+#[test]
+fn test_pictures_are_whole_at_once_for_a_screenshot() {
+    let pictures = Pictures::new();
+    pictures.load("large", "256 1");
+    pictures.hide_for_long();
+    pictures.wait_for_released(1);
+    pictures.update();
+
+    pictures.cache.set_hidden(false);
+    assert!(pictures.cache.restore_pictures_now());
+    assert_eq!(pictures.cache.number_of_released_pictures(), 0);
+    assert_eq!(pictures.update().0, 256);
+    assert!(!pictures.cache.restore_pictures_now());
+}
+
+#[test]
+fn test_a_screenshot_is_told_of_pictures_that_came_back_before_it() {
+    let pictures = Pictures::new();
+    pictures.load("large", "256 1");
+    pictures.hide_for_long();
+    pictures.wait_for_released(1);
+
+    pictures.cache.set_hidden(false);
+    pictures.wait_for_released(0);
+    assert!(pictures.cache.restore_pictures_now());
+}
+
+#[test]
+fn test_page_shown_again_in_time_keeps_its_pictures() {
+    let pictures = Pictures::new();
+    let image = pictures.load("large", "256 1");
+    let hidden_since = pictures.cache.set_hidden(true);
+    pictures.cache.set_hidden(false);
+    pictures.cache.release_pictures(hidden_since);
+    // Nothing says when work that does nothing is done.
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(pictures.cache.number_of_released_pictures(), 0);
+    assert!(image.pixels.is_held());
+}
+
+#[test]
+fn test_small_and_animated_pictures_stay() {
+    let pictures = Pictures::new();
+    let small = pictures.load("small", "64 1");
+    let animated = pictures.load("animated", "256 2");
+    let large = pictures.load("large", "256 1");
+    pictures.hide_for_long();
+    pictures.wait_for_released(1);
+    // The pictures are taken one after another: give the others their time.
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(pictures.cache.number_of_released_pictures(), 1);
+    assert!(small.pixels.is_held());
+    assert!(animated.pixels.is_held());
+    assert!(!large.pixels.is_held());
+}
+
+#[test]
+fn test_picture_that_arrives_on_a_hidden_page_is_given_back() {
+    let pictures = Pictures::new();
+    pictures.load("first", "256 1");
+    pictures.hide_for_long();
+    pictures.wait_for_released(1);
+
+    let second = pictures.load("second", "256 1");
+    pictures.wait_for_released(2);
+    assert!(!second.pixels.is_held());
 }

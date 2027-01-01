@@ -158,6 +158,12 @@ jobs:
         timeout-minutes: 5
         run: python3 etc/ci/release_engine.py --self-test
 
+      - name: A trial of the release build reaches no release page (etc/ci/check_release_trial.py)
+        timeout-minutes: 5
+        run: |
+          python3 etc/ci/check_release_trial.py --self-test
+          python3 etc/ci/check_release_trial.py
+
       # What a release build runs so that no legal text is still to be written (issue #553).
       - name: Tests of the check of the legal texts (etc/ci/check_legal_texts.py)
         timeout-minutes: 5
@@ -197,6 +203,14 @@ jobs:
         run: |
           python3 etc/ci/check_router_groups.py --self-test
           python3 etc/ci/check_router_groups.py
+
+      # Reads source files only: a channel that cannot be made must not end the first process
+      # (issue #2399), so a new `unwrap` of one needs a line that says why it may stay.
+      - name: No unwrapped channel (etc/ci/check_channel_unwraps.py)
+        timeout-minutes: 5
+        run: |
+          python3 etc/ci/check_channel_unwraps.py --self-test
+          python3 etc/ci/check_channel_unwraps.py
 
       # Reads Cargo.toml files and source files only: a `#[test]` in a target that says
       # `test = false` is never compiled. The first command tries the check on made-up crates.

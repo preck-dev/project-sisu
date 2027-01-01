@@ -5,13 +5,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 use embedder_traits::{
-    AnimationState, InputEvent, InputEventAndId, InputEventId, InputEventResult,
-    PaintHitTestResult, Scroll, TouchAction, TouchEvent, TouchEventType, ViewportDetails,
-    WebViewPoint, WheelEvent,
+    AnimationState, InputEvent, InputEventAndId, InputEventId, InputEventResult, MouseButton,
+    MouseButtonAction, PaintHitTestResult, ScriptBlocks, Scroll, TouchAction, TouchEvent,
+    TouchEventType, ViewportDetails, WebViewPoint, WheelEvent,
 };
 use euclid::{Box2D, Rect, Scale, Size2D, Vector2D};
 use log::{debug, warn};
@@ -118,7 +118,14 @@ pub(crate) struct WebViewRenderer {
     /// A map of pending wheel events. These are events that have been sent to script,
     /// but are waiting for processing. When they are handled by script, they may trigger
     /// scroll events depending on whether `preventDefault()` was called on the event.
-    pending_wheel_events: FxHashMap<InputEventId, WheelEvent>,
+    pending_wheel_events: FxHashMap<InputEventId, (WheelEvent, Instant)>,
+    /// How long input that has just begun to wait for script waits at most, until the timer
+    /// for it is set.
+    new_script_wait: Option<Duration>,
+    /// The mouse buttons that were pressed on the page and not yet released, each with what
+    /// was hit and where the viewport of that document began. A release outside the page
+    /// hits nothing, and goes to the document of the press.
+    pressed_buttons: Vec<(MouseButton, PaintHitTestResult, DeviceVector2D)>,
     /// The scroll nodes that are on their way after a step of a wheel.
     scroll_glides: ScrollGlides,
     /// Whether the [`BaseRefreshDriver`] has an observer that moves them on.
@@ -186,6 +193,8 @@ impl WebViewRenderer {
             touch_handler: TouchHandler::new(webview_id),
             pending_scroll_zoom_events: Default::default(),
             pending_wheel_events: Default::default(),
+            new_script_wait: None,
+            pressed_buttons: Default::default(),
             scroll_glides: Default::default(),
             observing_scroll_glides: false,
             told_unfinished: Default::default(),
@@ -216,7 +225,7 @@ impl WebViewRenderer {
         self.set_webrender(document, drawing);
         self.pinch_zoom_property_binding_key = pinch_zoom_property_binding_key;
         self.observing_scroll_glides = false;
-        self.observe_scroll_glides();
+        self.observe_scroll_glides(false);
     }
 
     /// Takes up the document and the watch of a new WebRender.
@@ -511,11 +520,35 @@ impl WebViewRenderer {
         true
     }
 
+    /// The hit test result for a release outside the page of a button pressed on it.
+    fn release_outside_the_page(
+        &self,
+        event: &InputEvent,
+        point: DevicePoint,
+    ) -> Option<PaintHitTestResult> {
+        let InputEvent::MouseButton(button_event) = event else {
+            return None;
+        };
+        let size = self.rect.size();
+        let inside =
+            point.x >= 0. && point.y >= 0. && point.x < size.width && point.y < size.height;
+        if inside || button_event.action != MouseButtonAction::Up {
+            return None;
+        }
+        let (_, pressed_hit, origin) = self
+            .pressed_buttons
+            .iter()
+            .find(|(button, ..)| *button == button_event.button)?;
+        let mut hit = pressed_hit.clone();
+        hit.point_in_viewport = (point - *origin) / self.device_pixels_per_page_pixel();
+        Some(hit)
+    }
+
     fn dispatch_input_event_with_hit_testing(
         &mut self,
         render_api: &RenderApi,
         event: InputEventAndId,
-    ) -> bool {
+    ) -> Option<Option<(PipelineId, ScriptBlocks)>> {
         let event_point = event
             .event
             .point()
@@ -533,15 +566,29 @@ impl WebViewRenderer {
                     InputEvent::Touch(_) => self.touch_handler.get_hit_test_result_cache_value(),
                     _ => None,
                 }
-                .or_else(|| self.hit_test(render_api, point).into_iter().nth(0));
+                .or_else(|| self.hit_test(render_api, point).into_iter().nth(0))
+                .or_else(|| self.release_outside_the_page(&event.event, point));
                 if hit_test_result.is_none() {
                     warn!("Empty hit test result for input event, ignoring.");
-                    return false;
+                    return None;
                 }
                 hit_test_result
             },
             None => None,
         };
+
+        if let (InputEvent::MouseButton(button_event), Some(point), Some(hit)) =
+            (&event.event, event_point, &hit_test_result)
+        {
+            let button = button_event.button;
+            self.pressed_buttons
+                .retain(|(pressed, ..)| *pressed != button);
+            if button_event.action == MouseButtonAction::Down {
+                let scale = self.device_pixels_per_page_pixel();
+                let origin = point.to_vector() - (hit.point_in_viewport * scale).to_vector();
+                self.pressed_buttons.push((button, hit.clone(), origin));
+            }
+        }
 
         // For touch-down, capture the hit node's `touch-action` and scrollable axes
         // from the scroll tree, intersected with the hit test item's restriction, so
@@ -567,13 +614,24 @@ impl WebViewRenderer {
             }
         }
 
+        // What a scroll over this place waits for: the listeners there and around it.
+        let hit_place = hit_test_result.as_ref().map(|hit| {
+            let everywhere = self
+                .pipelines
+                .get(&hit.pipeline_id)
+                .map_or(ScriptBlocks::ALL, |details| details.blocks_everywhere);
+            (hit.pipeline_id, everywhere.union(hit.blocks))
+        });
+        if is_touch_down && let Some((_, blocks)) = hit_place {
+            self.touch_handler.note_touch_down_place(blocks.touch);
+        }
         if let Err(error) = self.embedder_to_constellation_sender.send(
             EmbedderToConstellationMessage::ForwardInputEvent(self.id, event, hit_test_result),
         ) {
             warn!("Sending event to constellation failed ({error:?}).");
-            false
+            None
         } else {
-            true
+            Some(hit_place)
         }
     }
 
@@ -587,12 +645,30 @@ impl WebViewRenderer {
             return self.on_touch_event(render_api, repaint_reason, touch_event, event_and_id.id);
         }
 
-        if let InputEvent::Wheel(wheel_event) = event_and_id.event {
-            self.pending_wheel_events
-                .insert(event_and_id.id, wheel_event);
-        }
+        let id = event_and_id.id;
+        let wheel_event = match event_and_id.event {
+            InputEvent::Wheel(wheel_event) => Some(wheel_event),
+            _ => None,
+        };
+        let sent = self.dispatch_input_event_with_hit_testing(render_api, event_and_id);
 
-        self.dispatch_input_event_with_hit_testing(render_api, event_and_id)
+        // A wheel that was not sent gets no answer and moves nothing.
+        if let Some(wheel_event) = wheel_event &&
+            let Some(place) = sent
+        {
+            // Where no script could prevent the scroll, it does not wait for script's answer,
+            // which comes late while script is busy.
+            let at_once = place.is_some_and(|(_, blocks)| !blocks.wheel);
+            if at_once {
+                self.scroll_by_wheel(wheel_event);
+            } else {
+                // The answer is handled on this thread, so never before this.
+                let deadline = self.begin_script_wait();
+                self.pending_wheel_events
+                    .insert(id, (wheel_event, deadline));
+            }
+        }
+        sent.is_some()
     }
 
     fn send_touch_event(
@@ -610,14 +686,26 @@ impl WebViewRenderer {
             id,
         };
 
-        let result = self.dispatch_input_event_with_hit_testing(render_api, input_event_and_id);
+        let result = self
+            .dispatch_input_event_with_hit_testing(render_api, input_event_and_id)
+            .is_some();
 
         // We only post-process events that are actually cancelable. Uncancelable ones
         // are processed immediately and can be ignored once they have been sent to the
         // Constellation. Moves within the slop are not post-processed either.
         if cancelable && !suppressed && result {
-            self.touch_handler
-                .add_pending_touch_input_event(id, event.touch_id, event_type);
+            // Only what may still hold a scroll back has a time limit.
+            let deadline = (matches!(event_type, TouchEventType::Down | TouchEventType::Move) &&
+                !self
+                    .touch_handler
+                    .move_allowed(self.touch_handler.current_sequence_id))
+            .then(|| self.begin_script_wait());
+            self.touch_handler.add_pending_touch_input_event(
+                id,
+                event.touch_id,
+                event_type,
+                deadline,
+            );
         }
 
         result
@@ -754,11 +842,17 @@ impl WebViewRenderer {
             sequence_id,
             event_type,
             touch_id,
+            ..
         } = pending_touch_input_event;
+
+        // A move that was allowed because script took too long stays allowed.
+        let too_late = self.touch_handler.scrolls_regardless(sequence_id);
 
         // A touch is left to the paint side only if neither script nor a
         // user agent widget processed it.
-        if result.intersects(InputEventResult::DefaultPrevented | InputEventResult::Consumed) {
+        if result.intersects(InputEventResult::DefaultPrevented | InputEventResult::Consumed) &&
+            !(too_late && matches!(event_type, TouchEventType::Move))
+        {
             debug!(
                 "Touch event {:?} in sequence {:?} prevented or consumed",
                 event_type, sequence_id
@@ -1028,8 +1122,9 @@ impl WebViewRenderer {
                 self.start_glide(render_api, step, now);
             }
             // The first picture moves already.
-            scroll_results.extend(self.advance_scroll_glides(now));
-            self.observe_scroll_glides();
+            let first = self.advance_scroll_glides(now);
+            self.observe_scroll_glides(!first.is_empty());
+            scroll_results.extend(first);
         }
 
         (pinch_zoom_result, scroll_results)
@@ -1107,7 +1202,7 @@ impl WebViewRenderer {
         let scale = self.device_pixels_per_page_pixel();
         let speed: LayoutVector2D = (speed / scale).cast_unit();
         self.scroll_glides.set_speed(speed, Instant::now());
-        self.observe_scroll_glides();
+        self.observe_scroll_glides(false);
     }
 
     pub(crate) fn stop_autoscroll(&mut self) {
@@ -1145,6 +1240,7 @@ impl WebViewRenderer {
                         external_scroll_id: node,
                         // Nothing was touched. No restriction.
                         touch_action: TouchAction::Auto,
+                        blocks: Default::default(),
                     },
                     external_scroll_id: node,
                     offset,
@@ -1207,8 +1303,9 @@ impl WebViewRenderer {
             self.scroll_glides
                 .go_by_key(pipeline_id, node, offset, destination, repeat, now);
             // The first picture moves already.
-            scroll_results.extend(self.advance_scroll_glides(now));
-            self.observe_scroll_glides();
+            let first = self.advance_scroll_glides(now);
+            self.observe_scroll_glides(!first.is_empty());
+            scroll_results.extend(first);
             return scroll_results;
         }
 
@@ -1232,6 +1329,7 @@ impl WebViewRenderer {
                 external_scroll_id: node,
                 // Nothing was touched. No restriction.
                 touch_action: TouchAction::Auto,
+                blocks: Default::default(),
             },
             external_scroll_id: node,
             offset,
@@ -1287,7 +1385,7 @@ impl WebViewRenderer {
         self.scroll_glides
             .go_for_script(pipeline_id, node, offset, destination, now);
         let scroll_results = self.advance_scroll_glides(now);
-        self.observe_scroll_glides();
+        self.observe_scroll_glides(false);
         scroll_results
     }
 
@@ -1326,21 +1424,28 @@ impl WebViewRenderer {
                 external_scroll_id: node,
                 // Nothing was touched. No restriction.
                 touch_action: TouchAction::Auto,
+                blocks: Default::default(),
             },
             external_scroll_id: node,
             offset,
         }]
     }
 
-    fn observe_scroll_glides(&mut self) {
+    /// With `moved`, the glides have just moved something that is to be painted: from rest,
+    /// that paint does not wait for the clock.
+    fn observe_scroll_glides(&mut self, moved: bool) {
         if self.observing_scroll_glides || self.scroll_glides.is_empty() {
             return;
         }
         self.observing_scroll_glides = true;
-        self.refresh_driver
-            .add_observer(Rc::new(GlideRefreshDriverObserver {
-                webview_id: self.id,
-            }));
+        let observer = Rc::new(GlideRefreshDriverObserver {
+            webview_id: self.id,
+        });
+        if moved {
+            self.refresh_driver.add_observer_starting_now(observer);
+        } else {
+            self.refresh_driver.add_observer(observer);
+        }
     }
 
     /// Whether to go on moving glides at the next frame. Asked by the observer of the
@@ -1478,6 +1583,7 @@ impl WebViewRenderer {
             external_scroll_id,
             // No display list hit test item. No restriction.
             touch_action: TouchAction::Auto,
+            blocks: Default::default(),
         };
 
         self.scroll_glides
@@ -1670,31 +1776,76 @@ impl WebViewRenderer {
                 );
         }
 
-        if let Some(wheel_event) = self.pending_wheel_events.remove(&id) &&
+        if let Some((wheel_event, _)) = self.pending_wheel_events.remove(&id) &&
             !result.contains(InputEventResult::DefaultPrevented)
         {
-            // A scroll delta for a wheel event is the inverse of the wheel delta.
-            let scroll_delta =
-                DeviceVector2D::new(-wheel_event.delta.x as f32, -wheel_event.delta.y as f32);
-            let scroll = Scroll::Delta(scroll_delta.into());
-            // With less motion the page jumps. So does a page that is zoomed in with two
-            // fingers, where a scroll first moves what of it is looked at.
-            if wheel_event.glide &&
-                scroll_glides_allowed() &&
-                self.pinch_zoom.zoom_factor().0 == 1.0
-            {
-                let point = wheel_event
-                    .point
-                    .as_device_point(self.device_pixels_per_page_pixel());
-                self.pending_scroll_zoom_events
-                    .push(ScrollZoomEvent::Glide(ScrollEvent {
-                        scroll,
-                        point,
-                        scroll_type: ScrollType::InputEvents,
-                    }));
-            } else {
-                self.notify_scroll_event(scroll, wheel_event.point);
+            self.scroll_by_wheel(wheel_event);
+        }
+    }
+
+    /// Note that input now waits for script, and return until when it does at most.
+    fn begin_script_wait(&mut self) -> Instant {
+        let limit = Duration::from_millis(pref!(input_event_script_wait_ms).max(0) as u64);
+        self.new_script_wait = Some(limit);
+        Instant::now() + limit
+    }
+
+    /// The time for which a timer is to be set, if input has begun to wait for script since
+    /// this was asked the last time.
+    pub(crate) fn take_new_script_wait(&mut self) -> Option<Duration> {
+        self.new_script_wait.take()
+    }
+
+    /// Scroll for the input that has waited for script for too long. What script answers
+    /// later no longer changes the scroll.
+    pub(crate) fn stop_waiting_for_script(
+        &mut self,
+        now: Instant,
+        repaint_reason: &Cell<RepaintReason>,
+    ) {
+        let mut late: Vec<_> = self
+            .pending_wheel_events
+            .iter()
+            .filter(|(_, (_, deadline))| *deadline <= now)
+            .map(|(id, (_, deadline))| (*deadline, *id))
+            .collect();
+        late.sort_by_key(|(deadline, _)| *deadline);
+        for (_, id) in late {
+            if let Some((wheel_event, _)) = self.pending_wheel_events.remove(&id) {
+                self.scroll_by_wheel(wheel_event);
             }
+        }
+
+        let allowed = self.touch_handler.allow_what_waited_too_long(now);
+        if !allowed.is_empty() {
+            self.pending_scroll_zoom_events.extend(allowed);
+            self.touch_handler
+                .add_touch_move_refresh_observer_if_necessary(
+                    self.refresh_driver.clone(),
+                    repaint_reason,
+                );
+        }
+    }
+
+    fn scroll_by_wheel(&mut self, wheel_event: WheelEvent) {
+        // A scroll delta for a wheel event is the inverse of the wheel delta.
+        let scroll_delta =
+            DeviceVector2D::new(-wheel_event.delta.x as f32, -wheel_event.delta.y as f32);
+        let scroll = Scroll::Delta(scroll_delta.into());
+        // With less motion the page jumps. So does a page that is zoomed in with two
+        // fingers, where a scroll first moves what of it is looked at.
+        if wheel_event.glide && scroll_glides_allowed() && self.pinch_zoom.zoom_factor().0 == 1.0 {
+            let point = wheel_event
+                .point
+                .as_device_point(self.device_pixels_per_page_pixel());
+            self.pending_scroll_zoom_events
+                .push(ScrollZoomEvent::Glide(ScrollEvent {
+                    scroll,
+                    point,
+                    scroll_type: ScrollType::InputEvents,
+                }));
+        } else {
+            self.notify_scroll_event(scroll, wheel_event.point);
         }
     }
 

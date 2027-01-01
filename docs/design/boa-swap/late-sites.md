@@ -8,6 +8,7 @@
 
 - **Status:** measured; nothing in the browser changes.
 - **Date:** 28 December 2026
+- **Measured again on 30 December,** with a newer Boa, and with a fault of these figures at 78 and 26: [late-sites-again.md](late-sites-again.md).
 - **Issue:** [#2237](https://github.com/preck-dev/project-sisu/issues/2237). The 17 target sites that were over 3 seconds later on Boa than on SpiderMonkey on a quiet machine ([gate.md, section 2.1](gate.md#21-line-3-the-differences-on-the-target-sites)).
 
 **In short.**
@@ -77,7 +78,7 @@ Boa's seconds over all 17 sites, taken apart further. A sample counts for the in
 
 | Order | Cause | Issue | Expected gain over the 17 sites |
 | --- | --- | --- | --- |
-| 1 | **Reading scripts,** 17.8 s against 7.5 | [#2249](https://github.com/preck-dev/project-sisu/issues/2249) | **1 to 2 s** from the first step (an estimate): modules, `eval` and `Function` were parsed whole, which is 2.5 s for sure. 10 s if Boa read as fast as SpiderMonkey. **The first step is in the browser since the pin to `bab3e1ad`:** 0.9 s less at 94, 0.6 s at 28, nothing at 78 ([boa-speed.md](../boa-speed.md), "Modules, `eval` and `Function` wait too") |
+| 1 | **Reading scripts,** 17.8 s against 7.5 | [#2249](https://github.com/preck-dev/project-sisu/issues/2249) | **1 to 2 s** from the first step (an estimate): modules, `eval` and `Function` were parsed whole, which is 2.5 s for sure. 10 s if Boa read as fast as SpiderMonkey. **The first step is in the browser since the pin to `bab3e1ad`:** 0.9 s less at 94, 0.6 s at 28, nothing at 78 ([boa-speed.md](../boa-speed.md), "Modules, `eval` and `Function` wait too"). **The second step is built in the fork, not yet in the pin:** at 78 the reading falls from 3.2 to 1.8 s in a replay ([same-text.md](same-text.md)) |
 | 2 | **Calls and returns,** 13.1 s | [#2245](https://github.com/preck-dev/project-sisu/issues/2245) | **About 8 s at most** (calculated): V8 without compilers spends 33 to 41 % of Boa's time on calls at 14, 26 and 57 |
 | 3 | **Collections,** 12.7 s against 1.4 | [#2250](https://github.com/preck-dev/project-sisu/issues/2250) | **About 3 s** (an estimate) from fewer full collections: their time was halved at three of six sites in a trial (below). Built since, with figures for the young ones too: [collector-waits.md](collector-waits.md) |
 
@@ -103,7 +104,7 @@ A build of the same fork in which the three limits that start a full collection 
 
 ## 4. How it was measured
 
-- **Builds:** servoshell, release, Linux x86-64. Boa: `dev` at `0190f6b0e7` with the fork at `2e919639`, which was the pin of `dev` at that commit (`263aa912` followed on the same day). SpiderMonkey: `dev` at `498513202f`. SpiderMonkey without its compilers is the same program with `js_disable_jit`, two visits for each site. Long collections in slices ([#2013](https://github.com/preck-dev/project-sisu/issues/2013)) are not in the pin.
+- **Builds:** servoshell, release, Linux x86-64. Boa: `dev` at `0190f6b0e7` with the fork at `2e919639`, which `dev` pinned about five hours later (`07a0773e46`; the commit itself pinned `554f5a71`). SpiderMonkey: `dev` at `498513202f`. SpiderMonkey without its compilers is the same program with `js_disable_jit`, two visits for each site. Long collections in slices ([#2013](https://github.com/preck-dev/project-sisu/issues/2013)) are not in the pin.
 - **Visits:** live, one at a time, the engines in turns. "Usable" is that of [`visit.py`](../../measurements/boa-sites/visit.py). The machine was shared (load 3 to 8), so the times are not those of the quiet run.
 - **Causes:** every script thread was sampled ([`until_usable.py`](../../measurements/boa-speed/pages/until_usable.py)). [`causes.py`](../../measurements/boa-speed/pages/causes.py) gives each sample to the innermost frame that says whose work it is. The page's thread is the script thread that ran the most.
 - **Limits of the method:** machine code cannot be unwound, so on SpiderMonkey what lies below it may be counted as running. Of Boa's 17.8 s of reading, 3.2 have a stack that is cut off, so it is open whether they belong to a module or a script.

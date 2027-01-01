@@ -189,7 +189,7 @@ pub fn suggest(
                     kind: Kind::History,
                     path: None,
                     tab: None,
-                    title: entry.name().to_owned(),
+                    title: entry.name().into_owned(),
                     url: entry.url.clone(),
                     shown: resting_form(&entry.url),
                     not_secure: entry.url.starts_with("http://"),

@@ -55,7 +55,10 @@ fn obtain_bottle_map(
 #[test]
 fn test_exit() {
     let storage_directory = DataDirectory::temporary_with_fallback(None);
-    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(&storage_directory);
+    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(
+        &storage_directory,
+        servo_base::generic_channel::channel().expect("a channel"),
+    );
 
     let (sender, receiver) = generic_channel::channel().unwrap();
     handle
@@ -72,7 +75,10 @@ fn test_exit() {
 fn test_workflow() {
     install_test_namespace();
     let storage_directory = DataDirectory::temporary_with_fallback(None);
-    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(&storage_directory);
+    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(
+        &storage_directory,
+        servo_base::generic_channel::channel().expect("a channel"),
+    );
 
     let url = ServoUrl::parse("https://example.com").unwrap();
 
@@ -138,7 +144,10 @@ fn test_workflow() {
 fn test_repeated_local_obtain_reuses_same_logical_rows() {
     install_test_namespace();
     let storage_directory = DataDirectory::temporary_with_fallback(None);
-    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(&storage_directory);
+    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(
+        &storage_directory,
+        servo_base::generic_channel::channel().expect("a channel"),
+    );
 
     let origin = ServoUrl::parse("https://example.com").unwrap().origin();
     let webview = Some(WebViewId::new(servo_base::id::TEST_PAINTER_ID));
@@ -192,7 +201,10 @@ fn test_repeated_local_obtain_reuses_same_logical_rows() {
 fn test_repeated_session_obtain_reuses_same_logical_rows() {
     install_test_namespace();
     let storage_directory = DataDirectory::temporary_with_fallback(None);
-    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(&storage_directory);
+    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(
+        &storage_directory,
+        servo_base::generic_channel::channel().expect("a channel"),
+    );
 
     let origin = ServoUrl::parse("https://example.com").unwrap().origin();
     let webview = Some(WebViewId::new(servo_base::id::TEST_PAINTER_ID));
@@ -247,7 +259,10 @@ fn test_repeated_session_obtain_reuses_same_logical_rows() {
 fn test_local_persistence_and_estimate() {
     install_test_namespace();
     let storage_directory = DataDirectory::temporary_with_fallback(None);
-    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(&storage_directory);
+    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(
+        &storage_directory,
+        servo_base::generic_channel::channel().expect("a channel"),
+    );
 
     let origin = ServoUrl::parse("https://example.com").unwrap().origin();
     let webview = WebViewId::new(servo_base::id::TEST_PAINTER_ID);
@@ -298,7 +313,10 @@ fn test_local_persistence_and_estimate() {
 fn test_storage_manager_operations_fail_for_opaque_origins() {
     install_test_namespace();
     let storage_directory = DataDirectory::temporary_with_fallback(None);
-    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(&storage_directory);
+    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(
+        &storage_directory,
+        servo_base::generic_channel::channel().expect("a channel"),
+    );
 
     let origin = ServoUrl::parse("data:text/plain,hello").unwrap().origin();
 
@@ -316,7 +334,10 @@ fn test_storage_manager_operations_fail_for_opaque_origins() {
 }
 
 fn start_thread(storage_directory: &DataDirectory) -> ClientStorageThreadHandle {
-    <ClientStorageThreadHandle as ClientStorageThreadFactory>::new(storage_directory)
+    <ClientStorageThreadHandle as ClientStorageThreadFactory>::new(
+        storage_directory,
+        servo_base::generic_channel::channel().expect("a channel"),
+    )
 }
 
 /// Opens a connection the way the constellation does once it approved the

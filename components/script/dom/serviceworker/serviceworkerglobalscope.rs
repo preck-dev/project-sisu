@@ -637,9 +637,12 @@ impl ServiceWorkerGlobalScope {
                     FrameType::None,
                     self.worker_id,
                 );
-                if let Ok(ports) =
-                    structuredclone::read(cx, scope.upcast(), *msg.data, message.handle_mut())
-                {
+                if let Ok(ports) = structuredclone::read_or_clear(
+                    cx,
+                    scope.upcast(),
+                    *msg.data,
+                    message.handle_mut(),
+                ) {
                     ExtendableMessageEvent::dispatch_jsval(
                         cx,
                         target,

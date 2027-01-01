@@ -166,7 +166,9 @@ impl PictureStyle {
     }
 
     /// Write the values into the nodes of a clone of the tree that they are for, in tree order.
-    pub(crate) fn apply(&self, cx: &mut JSContext, nodes: &[DomRoot<Node>]) {
+    /// The `<foreignObject>` elements at the places `laid_out` are left as they are, because
+    /// layout shows their content.
+    pub(crate) fn apply(&self, cx: &mut JSContext, nodes: &[DomRoot<Node>], laid_out: &[usize]) {
         for style in &self.elements {
             if let Some(element) = nodes
                 .get(style.index)
@@ -177,7 +179,9 @@ impl PictureStyle {
         }
         // After the styles, because the attributes go over to what takes the element's place.
         for foreign_object in &self.foreign_objects {
-            foreign_object.apply(cx, nodes);
+            if !laid_out.contains(&foreign_object.index()) {
+                foreign_object.apply(cx, nodes);
+            }
         }
     }
 }
@@ -240,6 +244,35 @@ impl ElementStyle {
             // Only the text of the attribute is used.
             set_style_attribute(cx, element, value.clone(), PropertyDeclarationBlock::new());
         }
+    }
+}
+
+/// Take the opacity off an element of a picture, after its styles have been written into it.
+pub(crate) fn make_opaque(cx: &mut JSContext, element: &Element) {
+    element.set_attribute(
+        cx,
+        &local_name!("opacity"),
+        AttrValue::String("1".to_owned()),
+    );
+    let Some(style) = element.get_attribute_string_value(&local_name!("style")) else {
+        return;
+    };
+    let (other_declarations, inline_properties) = split_inline_style(&style);
+    if inline_properties.contains(&"opacity") {
+        // The declarations that `ElementStyle::apply` wrote come first.
+        let written = style
+            .strip_suffix(other_declarations.as_str())
+            .unwrap_or_default();
+        let kept: String = written
+            .split_inclusive(';')
+            .filter(|declaration| !declaration.starts_with("opacity:"))
+            .collect();
+        set_style_attribute(
+            cx,
+            element,
+            kept + &other_declarations,
+            PropertyDeclarationBlock::new(),
+        );
     }
 }
 

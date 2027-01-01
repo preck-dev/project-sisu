@@ -218,6 +218,9 @@ pub(crate) enum OneshotTimerCallback {
     RefreshRedirectDue(RefreshRedirectDue),
     /// The `delay` of an `IntersectionObserver` held a target back, and that delay is over.
     IntersectionObserverDelayEnded,
+    /// The last display list held only what is near the visible area, and no other has
+    /// followed it for a while.
+    WholeDisplayListDue,
     /// <https://html.spec.whatwg.org/multipage/#run-steps-after-a-timeout>
     RunStepsAfterTimeout {
         /// Step 1. timerKey
@@ -245,6 +248,11 @@ impl OneshotTimerCallback {
             OneshotTimerCallback::IntersectionObserverDelayEnded => {
                 if let Some(window) = global.downcast::<Window>() {
                     window.Document().intersection_observer_delay_ended();
+                }
+            },
+            OneshotTimerCallback::WholeDisplayListDue => {
+                if let Some(window) = global.downcast::<Window>() {
+                    window.Document().whole_display_list_due();
                 }
             },
             OneshotTimerCallback::RunStepsAfterTimeout { completion, .. } => {

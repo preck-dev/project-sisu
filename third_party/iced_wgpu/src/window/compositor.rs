@@ -1,16 +1,17 @@
 //! Connect a window with a renderer.
-use crate::core::Color;
+use crate::core::{Color, Size};
 use crate::graphics::color;
 use crate::graphics::compositor;
 use crate::graphics::error;
 use crate::graphics::{self, Shell, Viewport};
 use crate::settings::{self, Settings};
+use crate::window::size;
 use crate::{Engine, Held, Renderer};
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use wgpu::rwh::{HasWindowHandle as _, RawWindowHandle};
 
@@ -23,6 +24,55 @@ static HOLD: OnceLock<fn(&mut Option<Instant>, isize) -> bool> = OnceLock::new()
 /// draw again. What it is given is the window's own, empty at first, and the window's handle.
 pub fn without_waiting(hold: fn(&mut Option<Instant>, isize) -> bool) {
     let _ = HOLD.set(hold);
+}
+
+/// What became of a picture of a window, for a program that measures.
+#[derive(Clone, Copy, Debug)]
+pub enum Picture {
+    /// The function of [`without_waiting`] said to leave it out.
+    HeldBack { window: isize },
+    /// It was handed to the screen.
+    HandedOver {
+        window: isize,
+        /// Waiting for a buffer of the surface to draw into.
+        wait: Duration,
+        /// Drawing the window into that buffer.
+        draw: Duration,
+        /// The call that hands the buffer over.
+        hand_over: Duration,
+        /// Direct3D 12 only: the swap chain's number of the last picture that the screen has
+        /// shown (`GetFrameStatistics`), which is an earlier one as a rule, and the number of
+        /// the screen's refresh at which it showed it.
+        on_screen: Option<(u32, u32)>,
+    },
+}
+
+static MEASURE: OnceLock<fn(Picture)> = OnceLock::new();
+
+/// From now on `told` hears what became of each picture.
+pub fn measure_pictures(told: fn(Picture)) {
+    let _ = MEASURE.set(told);
+}
+
+/// The swap chain's numbers of the last picture that the screen has shown and of the refresh
+/// that showed it.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn last_on_screen(surface: &wgpu::Surface<'_>) -> Option<(u32, u32)> {
+    use windows::Win32::Graphics::Dxgi::DXGI_FRAME_STATISTICS;
+
+    // SAFETY: the raw surface is only asked for its swap chain.
+    let chain = unsafe { surface.as_hal::<wgpu::hal::api::Dx12>() }?.swap_chain()?;
+    let mut statistics = DXGI_FRAME_STATISTICS::default();
+    // SAFETY: the swap chain is a counted reference, and only its counts are read. The first
+    // call after a change of the swap chain or of the screen is refused.
+    unsafe { chain.GetFrameStatistics(&mut statistics) }.ok()?;
+    Some((statistics.PresentCount, statistics.PresentRefreshCount))
+}
+
+#[cfg(not(windows))]
+fn last_on_screen(_surface: &wgpu::Surface<'_>) -> Option<(u32, u32)> {
+    None
 }
 
 /// The loss of the graphics device, for the program that draws: what it can ask about it and,
@@ -207,6 +257,9 @@ pub struct Surface {
     held: Option<Instant>,
     // The window, as Windows names it; 0 elsewhere.
     window: isize,
+    // The window is larger than the card allows, and its surface takes no smaller pictures:
+    // nothing is drawn until it has another size.
+    refused: bool,
 }
 
 /// A window graphics backend for iced powered by `wgpu`.
@@ -381,8 +434,7 @@ impl Compositor {
             .using_resolution(adapter.limits())];
 
         #[cfg(not(target_arch = "wasm32"))]
-        let limits =
-            [wgpu::Limits::default(), wgpu::Limits::downlevel_defaults()];
+        let limits = size::limits_to_ask(&adapter.limits());
 
         let limits = limits.into_iter().map(|limits| wgpu::Limits {
             max_bind_groups: 2,
@@ -515,8 +567,28 @@ pub fn present(
     background_color: Color,
     on_pre_present: impl FnOnce(),
 ) -> Result<(), compositor::SurfaceError> {
+    present_timed(
+        renderer,
+        surface,
+        viewport,
+        background_color,
+        on_pre_present,
+    )
+    .map(|_times| ())
+}
+
+/// [`present`], with the times of waiting for the buffer, drawing and handing over.
+fn present_timed(
+    renderer: &mut Renderer,
+    surface: &mut wgpu::Surface<'static>,
+    viewport: &Viewport,
+    background_color: Color,
+    on_pre_present: impl FnOnce(),
+) -> Result<[Duration; 3], compositor::SurfaceError> {
+    let started = Instant::now();
     match surface.get_current_texture() {
         Ok(frame) => {
+            let taken = Instant::now();
             let view = &frame
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
@@ -530,9 +602,10 @@ pub fn present(
 
             // Present the frame
             on_pre_present();
+            let drawn = Instant::now();
             frame.present();
 
-            Ok(())
+            Ok([taken - started, drawn - taken, drawn.elapsed()])
         }
         Err(error) => match error {
             wgpu::SurfaceError::Timeout => {
@@ -633,6 +706,7 @@ impl graphics::Compositor for Compositor {
             present_mode: self.settings.present_mode,
             held: None,
             window: handle,
+            refused: false,
         };
 
         if !surface.waiting && width > 0 && height > 0 {
@@ -674,19 +748,50 @@ impl graphics::Compositor for Compositor {
         // The first picture of a surface configured anew is not to be left out: there is none
         // before it.
         surface.held = None;
+
+        // A window that is larger than the card allows is drawn smaller. Direct3D 12 stretches
+        // the pictures over the window. Where a surface refuses them, that is no error that
+        // ends the program.
+        let device = &self.engine.device;
+        let window = Size::new(width, height);
+        let drawn =
+            size::drawn_size(window, device.limits().max_texture_dimension_2d);
+        let is_smaller = drawn != window;
+
+        if is_smaller {
+            device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            device.push_error_scope(wgpu::ErrorFilter::Validation);
+        }
+
         raw.configure(
-            &self.engine.device,
+            device,
             &wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: self.format,
                 present_mode: surface.present_mode,
-                width,
-                height,
+                width: drawn.width,
+                height: drawn.height,
                 alpha_mode: self.alpha_mode,
                 view_formats: vec![],
                 desired_maximum_frame_latency: 1,
             },
         );
+
+        surface.refused = false;
+
+        if is_smaller {
+            // Both are taken back, whatever the first one says.
+            let errors = [device.pop_error_scope(), device.pop_error_scope()]
+                .map(futures::executor::block_on);
+
+            for error in errors.into_iter().flatten() {
+                eprintln!(
+                    "iced_wgpu: a window of {width} x {height} pixels is too large for the \
+                     graphics card and is not drawn: {error}"
+                );
+                surface.refused = true;
+            }
+        }
     }
 
     fn information(&self) -> compositor::Information {
@@ -726,6 +831,10 @@ impl graphics::Compositor for Compositor {
             self.configure_surface(surface, size.width, size.height);
         }
 
+        if surface.refused {
+            return Ok(());
+        }
+
         // What was drawn into the renderer of a lost device is gone: draw again.
         if renderer.generation() != Some(self.generation) {
             *renderer = self.create_renderer();
@@ -739,6 +848,11 @@ impl graphics::Compositor for Compositor {
             )
             && !hold(&mut surface.held, surface.window)
         {
+            if let Some(told) = MEASURE.get() {
+                told(Picture::HeldBack {
+                    window: surface.window,
+                });
+            }
             return Ok(());
         }
 
@@ -746,10 +860,17 @@ impl graphics::Compositor for Compositor {
             return Err(compositor::SurfaceError::Lost);
         };
 
+        // As `configure_surface` has it.
+        let smaller = size::fitted(
+            viewport,
+            self.engine.device.limits().max_texture_dimension_2d,
+        );
+        let viewport = smaller.as_ref().unwrap_or(viewport);
+
         let taken = loss::due().then(|| self.engine.device.clone());
 
         let result = unless_lost(&self.engine.device, &self.lost, || {
-            present(renderer, raw, viewport, background_color, move || {
+            present_timed(renderer, raw, viewport, background_color, move || {
                 if let Some(device) = taken {
                     take_away(&device);
                 }
@@ -761,7 +882,7 @@ impl graphics::Compositor for Compositor {
         let lost = match &result {
             // wgpu panicked over a lost device.
             None => true,
-            Some(Ok(())) => false,
+            Some(Ok(_)) => false,
             // wgpu may tell of a loss only when the device is polled.
             Some(Err(_)) => {
                 let device = &self.engine.device;
@@ -778,8 +899,18 @@ impl graphics::Compositor for Compositor {
                 if result.is_ok() {
                     loss::shown(self.generation);
                 }
+                if let (Some(told), Ok([wait, draw, hand_over])) = (MEASURE.get(), &result) {
+                    let on_screen = last_on_screen(raw);
+                    told(Picture::HandedOver {
+                        window: surface.window,
+                        wait: *wait,
+                        draw: *draw,
+                        hand_over: *hand_over,
+                        on_screen,
+                    });
+                }
 
-                result
+                result.map(|_times| ())
             }
             _ => {
                 self.release(renderer, surface);

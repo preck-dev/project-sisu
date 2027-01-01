@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html>
+<meta charset="utf-8">
+<link rel="match" href="foreign-object-picture-bound-ref.html">
+<style>
+body { margin: 0; overflow: hidden }
+svg { display: block }
+</style>
+<title>The parts of the picture of one SVG have a bound by area</title>
+<!-- The two parts have 20 million pixels each, and only the first one fits. -->
+<svg width="4500" height="4500">
+  <rect width="4500" height="4500" fill="green"/>
+  <foreignObject width="100" height="100"><div style="height: 100px; background: blue"></div></foreignObject>
+  <rect width="4500" height="4500" fill="red"/>
+</svg>
+</html>

@@ -61,8 +61,8 @@ base64 = "0.23.0"
 base64ct = { version = "1.8", features = ["alloc"] }
 bitflags = "2.11"
 blurmock = "0.1.2"
-boa_engine = { git = "https://github.com/Preckster/boa", rev = "bab3e1ad8f0c1552950c2b3fe05a6df8e8e0a64c", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
-boa_gc = { git = "https://github.com/Preckster/boa", rev = "bab3e1ad8f0c1552950c2b3fe05a6df8e8e0a64c", features = ["crossbeam-channel"] }
+boa_engine = { git = "https://github.com/Preckster/boa", rev = "b28dcdbd0a3ef73db1f33195fca0521cac8d5058", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
+boa_gc = { git = "https://github.com/Preckster/boa", rev = "b28dcdbd0a3ef73db1f33195fca0521cac8d5058", features = ["crossbeam-channel"] }
 bpaf = "0.9.26"
 brotli = "9.1.1"
 btleplug = "0.13"
@@ -154,7 +154,7 @@ imsz = "0.4"
 indexmap = { version = "2.14.0", features = ["std"] }
 inventory = "0.3.24"
 # Our fork of ipc-channel 0.23.1. See docs/decisions/0004-windows-transport.md.
-ipc-channel = { git = "https://github.com/Preckster/ipc-channel", rev = "7d1c67d0796a9347ae717958b9f546ed6743af07" }
+ipc-channel = { git = "https://github.com/Preckster/ipc-channel", rev = "5d1d9943b48f0c0d1332c352a3bff732d8d021d1" }
 ipnet = "2"
 itertools = "0.16"
 jiff = "1.0.0"
@@ -266,14 +266,14 @@ rustls-webpki = { version = "0.103", default-features = false, features = ["std"
 schannel = "0.1"
 sea-query = { version = "1.0.1", default-features = false, features = ["backend-sqlite", "derive"] }
 seccompiler = { version = "0.5.0", default-features = false }
-selectors = { git = "https://github.com/Preckster/stylo", rev = "dc4a2864b2e539bb0dbdade991681b1159bd4e9f" }
+selectors = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
 serde = "1.0.228"
 serde_bytes = "0.11"
 serde_core = "1.0.226"
 serde_json = "1.0"
 serde_test = "1.0"
 serde_with = "3.13"
-servo_arc = { git = "https://github.com/Preckster/stylo", rev = "dc4a2864b2e539bb0dbdade991681b1159bd4e9f" }
+servo_arc = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
 sha1 = "0.11"
 sha2 = "0.11"
 sha3 = "0.12"
@@ -287,12 +287,12 @@ sponge-cursor = "0.1"
 stacker = "0.1"
 string_cache = "0.11"
 strum = { version = "0.28", features = ["derive"] }
-stylo = { git = "https://github.com/Preckster/stylo", rev = "dc4a2864b2e539bb0dbdade991681b1159bd4e9f" }
-stylo_atoms = { git = "https://github.com/Preckster/stylo", rev = "dc4a2864b2e539bb0dbdade991681b1159bd4e9f" }
-stylo_dom = { git = "https://github.com/Preckster/stylo", rev = "dc4a2864b2e539bb0dbdade991681b1159bd4e9f" }
-stylo_malloc_size_of = { git = "https://github.com/Preckster/stylo", rev = "dc4a2864b2e539bb0dbdade991681b1159bd4e9f" }
-stylo_static_prefs = { git = "https://github.com/Preckster/stylo", rev = "dc4a2864b2e539bb0dbdade991681b1159bd4e9f" }
-stylo_traits = { git = "https://github.com/Preckster/stylo", rev = "dc4a2864b2e539bb0dbdade991681b1159bd4e9f" }
+stylo = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
+stylo_atoms = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
+stylo_dom = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
+stylo_malloc_size_of = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
+stylo_static_prefs = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
+stylo_traits = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a817b69b746d700abe3e14c558221" }
 surfman = "0.14.0"
 svgtypes = "0.16"
 swapper = "0.1"
@@ -576,11 +576,11 @@ surfman = { path = "third_party/surfman" }
 # the window goes on (issue #1221; third_party/iced_wgpu/PRECK.md). It goes away with a
 # release of Iced that does this itself.
 iced_wgpu = { path = "third_party/iced_wgpu" }
-# Our fork of cssparser, pinned by full revision: 0.38.0, its newest release, with one
-# correction of Servo's that no release has yet (PRECK.md there). A patch, so that Stylo gets
-# the same copy. It goes away with the first release that has the correction. See
+# Our fork of cssparser, pinned by full revision: 0.38.0, its newest release, with two
+# corrections of Servo's that no release has yet (PRECK.md there). A patch, so that Stylo gets
+# the same copy. It goes away with the first release that has both. See
 # docs/decisions/0001-servo-fork-layout.md, "Our other forks have to move along".
-cssparser = { git = "https://github.com/Preckster/rust-cssparser", rev = "5792b30f5f851e172349cb97b34fff98aaf31590" }
+cssparser = { git = "https://github.com/Preckster/rust-cssparser", rev = "95951df30930d9c513c7197868f26321e3bc6a95" }
 # Our fork of mozangle, pinned by full revision: the branch `preck-0.7.1` of
 # Preckster/mozangle, which is mozangle 0.7.1 with a limit for the work of ANGLE's shader
 # translator (PRECK.md there). See docs/design/process-broker/1579-bounds-for-the-translation.md.

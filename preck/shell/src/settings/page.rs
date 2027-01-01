@@ -16,6 +16,7 @@ use super::profile::{Context, Lists, Profile, change, choose_mode};
 use super::reset::plan;
 use super::search::{self, Found};
 use super::tree::{Back, Cat, Control, Kind, MODE_SETTINGS, Mode, Thing, shown_things, thing};
+use super::window::{EXCEPTED, POPUPS};
 use super::{place, proxy, towns};
 use crate::strings::settings as words;
 
@@ -571,6 +572,8 @@ impl Page {
         let all: Vec<String> = match id {
             "site_data.keep_for_sites" => self.profile.lists.keep.clone(),
             "blocking.off_for_sites" => self.profile.lists.off_sites.clone(),
+            EXCEPTED => self.profile.lists.excepted.clone(),
+            POPUPS => self.profile.lists.popups.clone(),
             proxy::BYPASS => self.profile.lists.bypass.clone(),
             _ => self
                 .profile
@@ -1217,13 +1220,15 @@ impl Page {
                 match id {
                     "site_data.keep_for_sites" => self.profile.lists.keep.clear(),
                     "blocking.off_for_sites" => self.profile.lists.off_sites.clear(),
+                    EXCEPTED => self.profile.lists.excepted.clear(),
+                    POPUPS => self.profile.lists.popups.clear(),
                     proxy::BYPASS => self.profile.lists.bypass.clear(),
                     _ => self.profile.lists.answers.clear(),
                 }
                 self.undo = None;
                 self.revision += 1;
                 self.inside = 0;
-                if id == "blocking.off_for_sites" {
+                if id == "blocking.off_for_sites" || id == EXCEPTED {
                     self.after_act.retain(|(other, _)| *other != id);
                     self.after_act.push((id, words::PAGES_LINE.to_owned()));
                 }
@@ -1300,6 +1305,8 @@ impl Page {
                         (words::Q_OFFSITES_ALL_HEADING, words::Q_OFFSITES_ALL_BODY)
                     },
                     proxy::BYPASS => (words::Q_BYPASS_ALL_HEADING, words::Q_BYPASS_ALL_BODY),
+                    EXCEPTED => (words::Q_EXCEPTED_ALL_HEADING, words::Q_EXCEPTED_ALL_BODY),
+                    POPUPS => (words::Q_POPUPS_ALL_HEADING, words::Q_POPUPS_ALL_BODY),
                     _ => (words::Q_ANSWERS_ALL_HEADING, words::Q_ANSWERS_ALL_BODY),
                 };
                 self.question = Some(Question {
@@ -1380,6 +1387,8 @@ impl Page {
     pub fn take_window_lists(&mut self, from: &Lists) -> bool {
         let shown = &self.profile.lists;
         if shown.off_sites == from.off_sites &&
+            shown.excepted == from.excepted &&
+            shown.popups == from.popups &&
             shown.answers == from.answers &&
             shown.taken_back == from.taken_back
         {
@@ -1397,6 +1406,8 @@ impl Page {
             .chain(asked)
         {
             profile.lists.off_sites.clone_from(&from.off_sites);
+            profile.lists.excepted.clone_from(&from.excepted);
+            profile.lists.popups.clone_from(&from.popups);
             profile.lists.answers.clone_from(&from.answers);
             profile.lists.taken_back.clone_from(&from.taken_back);
         }
@@ -1434,6 +1445,12 @@ impl Page {
                 }
             },
             proxy::BYPASS => next.lists.bypass.retain(|site| site != row_text),
+            EXCEPTED => {
+                next.lists.excepted.retain(|site| site != row_text);
+                self.after_act.retain(|(other, _)| *other != id);
+                self.after_act.push((id, words::PAGES_LINE.to_owned()));
+            },
+            POPUPS => next.lists.popups.retain(|site| site != row_text),
             "blocking.off_for_sites" => {
                 next.lists.off_sites.retain(|site| site != row_text);
                 self.after_act.retain(|(other, _)| *other != id);

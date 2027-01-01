@@ -30,7 +30,7 @@ use net_traits::request::{
 };
 use net_traits::{CoreResourceMsg, FetchChannels};
 use preck_broker::storage::cache_storage_rule;
-use preck_broker::{ProcessRecord, admit_callback, admit_relay, resource};
+use preck_broker::{ProcessRecord, admit_callback, resource};
 use serde::{Deserialize, Serialize};
 use servo_base::generic_channel::{self, GenericCallback, GenericReceiver, GenericSharedMemory};
 use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
@@ -168,7 +168,9 @@ impl Caches {
         let (sender, databases) =
             generic_channel::channel::<ClientStorageThreadMessage>().expect("a channel");
         let caches = Caches {
-            thread: <CacheStorageThreadHandle as CacheStorageThreadFactory>::new(),
+            thread: <CacheStorageThreadHandle as CacheStorageThreadFactory>::new(
+                generic_channel::channel().expect("a channel"),
+            ),
             client_storage: ClientStorageThreadHandle::new(sender),
             databases,
         };
@@ -469,25 +471,21 @@ fn what_one_process_leaves_unfinished_holds_up_no_other_process() {
     );
     release.send(()).expect("the router");
 
-    // The honest process's channels: a callback, a relayed sender and the handle of a cache.
+    // The honest process's channels: a callback and the handle of a cache.
     let (heard, callback_received) = unbounded();
     let callback = admit_callback(&honest, move |message: Result<u32, _>| {
         let _ = heard.send(message.expect("a number"));
     })
     .expect("a callback");
-    let (target, port) = generic_channel::channel::<u32>().expect("a channel");
-    let relay = admit_relay(&honest, target);
     let honest_cache = handle_in(&caches.open(&honest, false));
 
-    // The other process: more handles of the same cache, callbacks and relayed senders than a
-    // group may have unfinished messages.
+    // The other process: more handles of the same cache and more callbacks
+    // than a group may have unfinished messages.
     let mut unfinished = Vec::new();
     for _ in 0..=MOST_OF_A_PROCESS {
         unfinished.push(raw(handle_in(&caches.open(&hostile, false))));
         let callback = admit_callback(&hostile, |_: Result<u32, _>| {}).expect("a callback");
         unfinished.push(raw(callback));
-        let (target, _port) = generic_channel::channel::<u32>().expect("a channel");
-        unfinished.push(raw(admit_relay(&hostile, target)));
     }
     stall(unfinished);
 
@@ -496,12 +494,6 @@ fn what_one_process_leaves_unfinished_holds_up_no_other_process() {
         callback_received.recv_timeout(WAIT),
         Ok(3),
         "the callback of the other process is not read"
-    );
-    relay.send(4).expect("sent");
-    assert_eq!(
-        port.try_recv_timeout(WAIT).ok(),
-        Some(4),
-        "the relayed sender of the other process is not read"
     );
     let (answer, answered) = GenericCallback::new_blocking().expect("a callback");
     honest_cache

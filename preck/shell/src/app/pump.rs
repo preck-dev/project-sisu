@@ -77,6 +77,22 @@ impl App {
             self.frames += 1;
             let image = started.elapsed();
             self.stats.record(timing, image, width, height);
+            if self.options.stats {
+                let rate = self.engine.as_ref().and_then(Engine::screen_rate);
+                self.stats.record_second(
+                    started,
+                    timing.paint,
+                    timing.read_back + image,
+                    rate,
+                    (width, height),
+                );
+                // What became of the pictures handed to the screen.
+                self.stats.take_handed();
+                // Asking for the screen's card walks the adapters: not at every picture.
+                if self.frames < 10 || self.frames.is_multiple_of(200) {
+                    self.stats.drawn_by(engine.drawn_by(self.stats.window()));
+                }
+            }
             if let Some(run) = self.smooth.as_deref_mut() {
                 run.page(
                     (width, height),
@@ -347,7 +363,7 @@ impl App {
                 match result {
                     Ok(()) => println!("preck-shell: the check passed"),
                     Err(reason) => {
-                        eprintln!("preck-shell: the check failed: {reason}");
+                        note!("preck-shell: the check failed: {reason}");
                         EXIT_CODE.store(1, Ordering::Relaxed);
                     },
                 }
@@ -405,7 +421,11 @@ impl App {
                     engine.mouse_moved(point.x * scale, point.y * scale);
                 }
             },
-            PageEvent::Left => {},
+            PageEvent::Left => {
+                if let Some(engine) = &self.engine {
+                    engine.mouse_left();
+                }
+            },
             PageEvent::PressedOutside => self.end_autoscroll(),
             PageEvent::Button {
                 button,
@@ -433,15 +453,37 @@ impl App {
                     mouse::Button::Forward => Some(PageButton::Forward),
                     mouse::Button::Other(_) => None,
                 };
+                // With Shift the person's menu comes on any page, also where the keyboard
+                // was not on the page when Shift went down.
+                let shift = (pressed && button == mouse::Button::Right && self.shift_held)
+                    .then(|| self.page_keys.shift_round_a_press())
+                    .flatten();
                 let id = match (&self.engine, page_button) {
-                    (Some(engine), Some(page_button)) => Some(engine.mouse_button(
-                        pressed,
-                        page_button,
-                        point.x * scale,
-                        point.y * scale,
-                    )),
+                    (Some(engine), Some(page_button)) => {
+                        let [down, up] = shift.map_or([None, None], |keys| keys.map(Some));
+                        if let Some(down) = down {
+                            engine.key(down);
+                        }
+                        let id = engine.mouse_button(
+                            pressed,
+                            page_button,
+                            point.x * scale,
+                            point.y * scale,
+                        );
+                        if let Some(up) = up {
+                            engine.key(up);
+                        }
+                        Some(id)
+                    },
                     _ => None,
                 };
+                if pressed &&
+                    matches!(button, mouse::Button::Left | mouse::Button::Right) &&
+                    let Some(input) = id &&
+                    let Some(engine) = &self.engine
+                {
+                    engine.give_leave(input, self.zoom.ctrl);
+                }
                 self.autoscroll_button(button, pressed, point, id);
                 return moved;
             },
@@ -490,6 +532,7 @@ impl App {
     pub(super) fn print_stats(&mut self) {
         if self.options.stats && !self.stats_printed {
             self.stats_printed = true;
+            self.stats.take_handed();
             print!("{}", self.stats.report());
         }
     }

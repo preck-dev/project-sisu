@@ -233,7 +233,7 @@ impl Actor for NodeActor {
                 request.reply_final(&msg)?
             },
             "getUniqueSelector" => {
-                let (tx, rx) = generic_channel::channel().unwrap();
+                let (tx, rx) = generic_channel::channel().ok_or(ActorError::Internal)?;
                 script_chan
                     .send(DevtoolScriptControlMsg::GetUniqueSelector(
                         pipeline_id,
@@ -257,7 +257,7 @@ impl Actor for NodeActor {
                     .as_str()
                     .ok_or(ActorError::BadParameterType)?;
 
-                let (tx, rx) = generic_channel::channel().unwrap();
+                let (tx, rx) = generic_channel::channel().ok_or(ActorError::Internal)?;
                 script_chan
                     .send(DevtoolScriptControlMsg::GetXPath(
                         pipeline_id,
@@ -280,7 +280,7 @@ impl Actor for NodeActor {
                     .as_str()
                     .ok_or(ActorError::BadParameterType)?;
 
-                let (tx, rx) = generic_channel::channel().unwrap();
+                let (tx, rx) = generic_channel::channel().ok_or(ActorError::Internal)?;
                 script_chan
                     .send(DevtoolScriptControlMsg::GetBackgroundColor(
                         pipeline_id,

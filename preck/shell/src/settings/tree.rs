@@ -207,12 +207,9 @@ impl Mode {
     }
 }
 
-/// The three settings that a mode gives a value to, which are on the page (rule EP4).
-pub const MODE_SETTINGS: [&str; 3] = [
-    "cookies.third_party",
-    "site_data.clear_on_close",
-    "connections.https_only",
-];
+/// The settings that a mode gives a value to, which are on the page (rule EP4). Cookies of
+/// embedded sites are not one: they are refused in both modes (issue #2390).
+pub const MODE_SETTINGS: [&str; 2] = ["site_data.clear_on_close", "connections.https_only"];
 
 /// The two checks of own requests (rule EA1: the file fixes these two, and no others).
 pub const CHECKS: [&str; 2] = ["updates.automatic", "blocking.update_lists"];
@@ -383,37 +380,37 @@ mod tests {
 
     #[test]
     fn every_thing_has_a_name_and_a_specification_that_asks_for_it() {
-        assert_eq!(THINGS.len(), 51);
+        assert_eq!(THINGS.len(), 54);
         for thing in THINGS.iter() {
             assert!(!thing.name.is_empty(), "{}", thing.id);
         }
     }
 
     #[test]
-    fn forty_nine_things_have_a_place_in_some_build() {
-        // Thirty-four settings, five lists and ten lines, buttons and pages (section 3.3).
-        assert_eq!(shown_things().count(), 49);
+    fn fifty_two_things_have_a_place_in_some_build() {
+        // Thirty-five settings, seven lists and ten lines, buttons and pages (section 3.3).
+        assert_eq!(shown_things().count(), 52);
         assert_eq!(
             shown_things()
                 .filter(|thing| thing.kind == Kind::Setting)
                 .count(),
-            34
+            35
         );
         assert_eq!(
             shown_things()
                 .filter(|thing| thing.kind == Kind::List)
                 .count(),
-            5
+            7
         );
     }
 
     #[test]
-    fn twenty_two_things_can_send_something_or_tell_a_site_something() {
-        assert_eq!(shown_things().filter(|thing| thing.can_leave()).count(), 22);
+    fn twenty_four_things_can_send_something_or_tell_a_site_something() {
+        assert_eq!(shown_things().filter(|thing| thing.can_leave()).count(), 24);
     }
 
     #[test]
-    fn a_mode_gives_values_to_three_settings_that_are_on_the_page() {
+    fn a_mode_gives_values_to_two_settings_that_are_on_the_page() {
         for id in MODE_SETTINGS {
             let setting = thing(id);
             assert!(

@@ -23,7 +23,7 @@ A service worker manager's painting channel applies **no rules**: it sets the gr
 
 **One without a group cannot be made by accident.** The `Style` check runs `etc/ci/check_router_groups.py`: every place outside `components/script` that makes a route or a set of receivers without a group, also under another name of the two types (`type`, `use .. as`), needs a line in `etc/ci/router_groups_allowed.txt` with the number of places and the reason. It reads words, so the truth of a reason is for the review.
 
-**Tests** (Linux): `preck/broker/tests/router_groups.rs`. One process leaves more messages unfinished than a group may have, in callbacks, relayed senders and cache handles; the other process's three are still read. The answers to `open` and to a `has` after it come in that order. The check's `--self-test` plants routes without a group.
+**Tests** (Linux): `preck/broker/tests/router_groups.rs`. One process leaves more messages unfinished than a group may have, in callbacks and cache handles; the other process's two are still read. The answers to `open` and to a `has` after it come in that order. The check's `--self-test` plants routes without a group.
 
 **What this does not do.** A channel that a thread reads by itself has no group; the channel to the Bluetooth thread is the first process's own sender in every content process.
 

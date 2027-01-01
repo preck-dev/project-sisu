@@ -22,7 +22,8 @@ use std::collections::{HashMap, HashSet};
 
 use accesskit::{NodeId, TreeId, TreeUpdate};
 
-/// How far ahead in a list of children the next match is looked for ([`compare`]).
+/// How far ahead [`next_match`] looks through two lists of children as they stand. Further on it
+/// notes where each child was seen.
 const LOOK_AHEAD: usize = 8;
 
 #[derive(Default)]
@@ -80,6 +81,45 @@ pub struct Gate {
     grafted: HashMap<TreeId, TreeId>,
 }
 
+/// Where two lists of children that differ at their start go on alike: how many of `before` and
+/// how many of `after` come first, or `None` if the lists share nothing from here on. The longer
+/// of the two is as short as can be, so finding it costs no more than what is then passed over.
+fn next_match(before: &[NodeId], after: &[NodeId]) -> Option<(usize, usize)> {
+    let end = before.len().max(after.len());
+    // Most changes are of a few children.
+    for far in 1..=LOOK_AHEAD.min(end) {
+        if let Some(node) = before.get(far) &&
+            let Some(put) = after.iter().take(far + 1).position(|other| other == node)
+        {
+            return Some((far, put));
+        }
+        if let Some(node) = after.get(far) &&
+            let Some(out) = before.iter().take(far + 1).position(|other| other == node)
+        {
+            return Some((out, far));
+        }
+    }
+    let seen = |list: &[NodeId]| -> HashMap<NodeId, usize> {
+        list.iter().copied().take(LOOK_AHEAD + 1).zip(0..).collect()
+    };
+    let (mut in_before, mut in_after) = (seen(before), seen(after));
+    for far in LOOK_AHEAD + 1..end {
+        if let Some(node) = before.get(far) {
+            if let Some(put) = in_after.get(node) {
+                return Some((far, *put));
+            }
+            in_before.insert(*node, far);
+        }
+        if let Some(node) = after.get(far) {
+            if let Some(out) = in_before.get(node) {
+                return Some((*out, far));
+            }
+            in_after.insert(*node, far);
+        }
+    }
+    None
+}
+
 /// Puts into `dropped` what of the list `before` is not kept where it was, and hands to `added`
 /// what of the list `after` is not one of the kept. What is kept is in both, in the same order;
 /// a node that changes its place among them is in both of the others.
@@ -96,18 +136,10 @@ fn compare(
             new += 1;
             continue;
         }
-        // A few were taken out here, or put in; failing that, one is in place of another.
-        let (out, put) = (1..=LOOK_AHEAD)
-            .find_map(|far| {
-                if before.get(old + far) == Some(&after[new]) {
-                    Some((far, 0))
-                } else if after.get(new + far) == Some(&before[old]) {
-                    Some((0, far))
-                } else {
-                    None
-                }
-            })
-            .unwrap_or((1, 1));
+        // Some were taken out here, or put in, or are in place of others.
+        let Some((out, put)) = next_match(&before[old..], &after[new..]) else {
+            break;
+        };
         dropped.extend(&before[old..old + out]);
         after[new..new + put].iter().copied().for_each(&mut added);
         old += out;
@@ -425,7 +457,7 @@ impl Gate {
 
 /// Names an update that was not handed over.
 pub fn left_out(why: &str) {
-    eprintln!("preck-shell: an update of the accessibility tree was left out: {why}");
+    note!("preck-shell: an update of the accessibility tree was left out: {why}");
 }
 
 #[cfg(test)]

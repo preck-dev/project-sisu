@@ -64,8 +64,9 @@ impl PrivateSessionThreads {
 }
 
 /// Starts the threads of a new private session, with nothing stored. The number is that of the
-/// session.
-pub type NewPrivateSessionThreads = Box<dyn FnMut(u64) -> (ResourceThreads, StorageThreads) + Send>;
+/// session. `None` if they cannot all be started; then none of them is left running.
+pub type NewPrivateSessionThreads =
+    Box<dyn FnMut(u64) -> Option<(ResourceThreads, StorageThreads)> + Send>;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

@@ -84,13 +84,29 @@ pub const Q_UF_YES: &str = "Switch to User-friendly";
 pub const Q_PUT_BACK: &str =
     "These settings, which you changed by hand, will follow the mode again: {settings}.";
 pub const G_SETS: &str = "What this mode sets";
-pub const THIRD_SAYS: &str = "Whether an embedded site, like a video, can keep cookies there.";
+pub const GROUP_EMBEDDED: &str = "Embedded sites";
+pub const THIRD_NAME: &str = "Cookies and data of embedded sites";
+pub const THIRD_SAYS: &str = "Whether a site shown inside another site, like an ad or a video, can use cookies and keep data there. Private windows always refuse it.";
+pub const THIRD_REFUSED: &str = "Refused";
+pub const THIRD_ALLOWED: &str = "Allowed";
+pub const EXCEPTED_NAME: &str = "Sites where embedded sites are allowed";
+pub const EXCEPTED_SAYS: &str = "On these sites, embedded sites can use cookies and keep data, because you allowed it in the panel of the site button.";
+pub const EXCEPTED_EMPTY: &str = "No site has an exception.";
+pub const Q_EXCEPTED_ALL_HEADING: &str =
+    "Remove all {n} sites from \"Sites where embedded sites are allowed\"?";
+pub const Q_EXCEPTED_ALL_BODY: &str = "Embedded sites will be refused cookies and data again on these sites. Pages that are open follow this after they are reloaded.";
+pub const GROUP_NEW_TABS: &str = "New tabs";
+pub const POPUPS_NAME: &str = "Sites that may open new tabs";
+pub const POPUPS_SAYS: &str = "On these sites, pages can open tabs without a click, because you allowed it in the panel of the site button. Clearing your answers to sites empties this list too.";
+pub const POPUPS_EMPTY: &str = "No site may open tabs without a click.";
+pub const Q_POPUPS_ALL_HEADING: &str =
+    "Remove all {n} sites from \"Sites that may open new tabs\"?";
+pub const Q_POPUPS_ALL_BODY: &str = "On these sites, a page will need a click again to open a tab.";
 pub const CLOSE_SAYS: &str =
     "Deleting them signs you out of every site except those you choose to keep.";
 pub const Q_CLOSE_HEADING: &str = "Delete cookies and site data at every close?";
 pub const Q_CLOSE_YES: &str = "Delete at every close";
 pub const HTTP_SAYS: &str = "Opens at once, or only after you agree.";
-pub const THIRD_PARTITIONED_DRAWN: &str = "Kept apart per site";
 pub const HTTPS_ONLY_DRAWN: &str = "Ask first";
 pub const G_KEEP: &str = "Sites to keep";
 pub const KEEP_SAYS: &str = "Cookies and site data of these sites are kept when the rest is deleted at close; what other sites shown inside them have stored is not.";
@@ -154,6 +170,8 @@ pub const PALETTE_AURORA_SAYS: &str =
     "Neutral greys with a violet accent. A little more playful and distinct.";
 pub const PALETTE_KAAMOS: &str = "Kaamos";
 pub const PALETTE_KAAMOS_SAYS: &str = "For OLED screens: true black with an ice blue. Named after the Finnish word for the polar night. Dark only.";
+pub const GRAPHICS_CARD_NAME: &str = "Draw pages with the graphics card";
+pub const GRAPHICS_CARD_SAYS: &str = "Makes scrolling smoother where the card's driver has been tried with this browser. Turn it off if pages look wrong or the browser ends by itself. It takes effect when you next start the browser.";
 pub const MOTION_PAGES_NAME: &str = "Ask websites for less motion";
 pub const MOTION_PAGES_SAYS: &str = "Asks every web page to show less motion, which not every page does. Every page can tell that you asked, and few people do, so it helps to recognise you.";
 pub const MOTION_PAGES_LEAVES: &str =
@@ -229,7 +247,7 @@ pub const RESET_WARN_TABS: &str = "The pages of your tabs will be loaded again a
 /// under.
 pub const RESET_WARN_SOURCE: &str = "Sites that you allowed to know your location while it came from this computer's location service will be asked again.";
 pub const RESET_BOX: &str = "Also put back the text size and the settings under Accessibility";
-pub const RESET_UNTOUCHED: &str = "Not touched: your protection mode ({mode}), history, bookmarks, downloads, passwords, cookies and what sites have stored, your answers to sites, and the lists \"Sites to keep\" and \"Sites where blocking is off\".";
+pub const RESET_UNTOUCHED: &str = "Not touched: your protection mode ({mode}), history, bookmarks, downloads, passwords, cookies and what sites have stored, your answers to sites, and the lists \"Sites to keep\", \"Sites where blocking is off\", \"Sites where embedded sites are allowed\" and \"Sites that may open new tabs\".";
 pub const RESET_FIXED: &str =
     "Settings that are fixed in the file fixed-settings.json stay as they are.";
 pub const RESET_CHECKS: &str =
@@ -260,11 +278,9 @@ pub const NONE_VIDEO: &str = "This browser cannot play protected video yet.";
 pub const MODE_GROUP: &str = "Protection mode";
 pub const MODE_UF: &str = "User-friendly";
 pub const UF_1: &str = "You stay signed in to sites when you close the browser.";
-pub const UF_2: &str = "A site shown inside another site, such as an embedded video, cannot use its cookies to follow you from one site to the next.";
 pub const UF_3: &str = "A page without encryption opens, marked \"Not secure\".";
 pub const MODE_PF: &str = "Privacy first";
 pub const PF_1: &str = "Every time you close the browser, cookies and site data are deleted, so you are signed out of every site.";
-pub const PF_2: &str = "A site shown inside another site cannot store cookies at all.";
 pub const PF_3: &str = "A page without encryption opens only after you agree.";
 pub const PF_WARNING: &str = "Some sites will not work properly, and some logins will not be kept.";
 pub const CMP_EMBEDDED: &str = "Cookies of a site shown inside another site";

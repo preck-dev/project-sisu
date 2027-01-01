@@ -7,9 +7,11 @@
 # Release build (issue #234): when a release is published, a release build of the
 # browser window for Windows is made from the release's tag, zipped with the licence
 # texts and SOURCE.txt, started once from the unzipped copy, and attached to the
-# release together with a SHA-256 file. It can also be run by hand for a tag whose
-# release exists. A run by hand with `trial` builds the commit it is started from in the
-# same way, without a tag or a release, and attaches nothing (issue #2162).
+# release together with a SHA-256 file. A second job does the same for Linux (x86-64): an
+# archive made from the tag, tried in containers and attached with its SHA-256 file (issue
+# #2498). It can also be run by hand for a tag whose release exists. A run by hand with `trial` builds the commit it is started from in the
+# same way, without a tag or a release, and attaches nothing (issue #2162). It may name the
+# engine (`engine`), and keeps the zip for a few days as a result of the run (issue #2119).
 # See docs/checks.md, "Releases".
 
 name: Release build
@@ -27,13 +29,18 @@ on:
         description: "Try the build on the commit of the branch, as a release of its version: no tag, nothing attached"
         type: boolean
         default: false
+      engine:
+        description: "The engine of a trial. `as-released` is RELEASE_ENGINE of this file; a run for a tag takes no other"
+        type: choice
+        options: [as-released, boa, spidermonkey]
+        default: as-released
       plain:
         description: "Build once, without a recorded profile: about an hour sooner, and the program is slower"
         type: boolean
         default: false
 
 # The one permission that this workflow needs more than the others: to attach files to
-# a release. Nothing else is granted. The token is given (as GH_TOKEN) only to the two
+# a release. Nothing else is granted. The token is given (as GH_TOKEN) only to the four
 # steps that run `gh`, never to the steps that run the build, whose scripts and build
 # scripts come from the tag and its dependencies.
 permissions:
@@ -41,8 +48,9 @@ permissions:
 
 # One build of a tag at a time. A second one (a re-run, say) waits for the first and then
 # replaces its files, so that the zip and its checksum always belong together.
+# A trial attaches nothing, so trials of different kinds need not wait for each other.
 concurrency:
-  group: release-build-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  group: release-build-${{ github.event.release.tag_name || inputs.tag || github.ref }}${{ inputs.trial && format('-trial-{0}-{1}', inputs.engine, inputs.plain) || '' }}
   cancel-in-progress: false
 
 # Cargo tries a download that breaks off this often again (docs/checks.md, "Downloads that break off").
@@ -56,9 +64,10 @@ jobs:
   windows:
     name: Windows zip of the browser window
     runs-on: windows-2022
-    # The window is built twice (issue #561). On Boa the job took 186 minutes in a trial
-    # (issue #2162; docs/checks.md, "Releases").
-    timeout-minutes: 240
+    # The window is built twice (issue #561). On Boa the job took 186 minutes in one trial
+    # (issue #2162) and was cut off at 240, a few minutes short, in another (issue #2119, run
+    # 52803232757; docs/checks.md, "Releases"). GitHub ends a job at 360 in any case.
+    timeout-minutes: 330
     env:
       # Each download is checked against a SHA-256 sum before it is unpacked (the same
       # version as in build-windows.yml).
@@ -74,6 +83,18 @@ jobs:
       run:
         shell: pwsh
     steps:
+      # Only a trial may build with another engine than RELEASE_ENGINE, so that a choice made by
+      # hand never reaches a release page (etc/ci/check_release_trial.py).
+      - name: Take the engine of a trial
+        if: ${{ inputs.engine && inputs.engine != 'as-released' }}
+        env:
+          TRIAL: ${{ inputs.trial }}
+          TRIAL_ENGINE: ${{ inputs.engine }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TRIAL -ne 'true') { throw "Only a trial takes an engine: a release is built with RELEASE_ENGINE." }
+          "RELEASE_ENGINE=$env:TRIAL_ENGINE" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+
       # The tag comes from the release that was published, or from the input of a run by
       # hand. It is checked here, before anything is built, so that a mistyped tag fails
       # in seconds and not after forty minutes. It is passed as an environment variable
@@ -102,6 +123,8 @@ jobs:
           "TAG=$env:TAG_GIVEN" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
           "VERSION=$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
           "ASSET=shell-$version-windows-x64" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          # What the licence pages name as the place of the source.
+          "SOURCE_REF=$env:TAG_GIVEN" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
 
       - name: Check out the code at the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -118,7 +141,10 @@ jobs:
           $version = $line.Matches[0].Groups[1].Value
           "TAG=v$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
           "VERSION=$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
-          "ASSET=shell-$version-windows-x64" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          # Never the name of a published zip.
+          "ASSET=shell-$version-windows-x64-trial-$env:RELEASE_ENGINE" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          # No tag holds the source of a trial, so the licence pages name the commit.
+          "SOURCE_REF=$env:GITHUB_SHA" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
 
       # A tag from before the browser window and this script cannot be built by this
       # workflow, and should say so at once. Nor can a tag from before the window's
@@ -237,7 +263,7 @@ jobs:
         if: env.BOA == 'true'
         run: |
           $ErrorActionPreference = 'Stop'
-          & .\etc\ci\write-boa-licence-pages.ps1 -CompilerPage "$env:RUNNER_TEMP\LICENCES-preck-wasm-compiler.html" -Ref $env:TAG
+          & .\etc\ci\write-boa-licence-pages.ps1 -CompilerPage "$env:RUNNER_TEMP\LICENCES-preck-wasm-compiler.html" -Ref $env:SOURCE_REF
 
       # The licence page is compiled into the program, so the tag goes into it before the build
       # (issue #190; docs/releasing.md, step 2). The pages that are checked in say "named in the
@@ -246,10 +272,10 @@ jobs:
       - name: Put the tag into the licence pages
         run: |
           $ErrorActionPreference = 'Stop'
-          python etc\ci\licence_pages.py fill $env:TAG
+          python etc\ci\licence_pages.py fill $env:SOURCE_REF
           if ($LASTEXITCODE -ne 0) { throw 'putting the tag into the licence pages failed' }
-          if (-not (Select-String -Path preck\shell\LICENCES.html -SimpleMatch "at the tag or commit $($env:TAG).")) {
-            throw "preck\shell\LICENCES.html does not name the tag $env:TAG"
+          if (-not (Select-String -Path preck\shell\LICENCES.html -SimpleMatch "at the tag or commit $($env:SOURCE_REF).")) {
+            throw "preck\shell\LICENCES.html does not name $env:SOURCE_REF"
           }
 
       # A release build of the browser window only. Like the window's build in the Windows
@@ -304,6 +330,8 @@ jobs:
           "preck-shell.exe holds no copyright text of the C zlib"
 
       - name: Collect the program and what it needs to run
+        env:
+          TRIAL: ${{ inputs.trial }}
         run: |
           $ErrorActionPreference = 'Stop'
           $stage = Join-Path $env:RUNNER_TEMP 'release-stage'
@@ -320,17 +348,22 @@ jobs:
             $compiler = "`npreck-wasm-compiler.exe`n                   compiles WebAssembly for the window, which starts it itself"
             $pages = "`nLICENCES-preck-wasm-compiler.html`n                   the licences of the parts of preck-wasm-compiler.exe"
           }
+          $origin = "release $env:TAG, run $env:GITHUB_RUN_ID of the release build"
+          $from = "Built from commit $commit, the tag $env:TAG,`nby run $env:GITHUB_RUN_ID of the release build."
+          if ($env:TRIAL -eq 'true') {
+            $origin = "a trial build, run $env:GITHUB_RUN_ID of the release build"
+            $from = "A trial build, not a release. Built from commit $commit`nby run $env:GITHUB_RUN_ID of the release build."
+          }
           & .\etc\ci\collect-windows-build.ps1 -Stage $stage -TargetDir release `
             -Programs 'preck-shell.exe' `
             -Commit $commit `
-            -Origin "release $env:TAG, run $env:GITHUB_RUN_ID of the release build" `
+            -Origin $origin `
             @boa
 
           @"
           The browser window, version $env:VERSION, for Windows (64-bit)
 
-          Built from commit $commit, the tag $env:TAG,
-          by run $env:GITHUB_RUN_ID of the release build.
+          $from
 
           This program is unsigned. Windows may say "Windows protected your PC"
           (SmartScreen): choose "More info", then "Run anyway". It is an unfinished
@@ -399,13 +432,13 @@ jobs:
           if ($env:BOA -eq 'true') {
             $missing = 'preck-wasm-compiler.exe', 'LICENCES-preck-wasm-compiler.html' | Where-Object { -not (Test-Path "$unzipped\$_") }
             if ($missing) { throw "The zip of a release on Boa does not hold: $($missing -join ', ')" }
-            if (-not (Select-String -Path "$unzipped\LICENCES-preck-wasm-compiler.html" -SimpleMatch "at the tag or commit $($env:TAG).")) {
-              throw "LICENCES-preck-wasm-compiler.html in the zip does not name the tag $env:TAG"
+            if (-not (Select-String -Path "$unzipped\LICENCES-preck-wasm-compiler.html" -SimpleMatch "at the tag or commit $($env:SOURCE_REF).")) {
+              throw "LICENCES-preck-wasm-compiler.html in the zip does not name $env:SOURCE_REF"
             }
           }
           # The page of licences beside the program names this tag, and holds no placeholder (docs/releasing.md, step 2).
-          if (-not (Select-String -Path "$unzipped\LICENCES.html" -SimpleMatch "at the tag or commit $($env:TAG).") -or (Select-String -Path "$unzipped\LICENCES.html" -SimpleMatch 'PLACEHOLDER')) {
-            throw "LICENCES.html in the zip does not name the tag $env:TAG, or holds the word PLACEHOLDER"
+          if (-not (Select-String -Path "$unzipped\LICENCES.html" -SimpleMatch "at the tag or commit $($env:SOURCE_REF).") -or (Select-String -Path "$unzipped\LICENCES.html" -SimpleMatch 'PLACEHOLDER')) {
+            throw "LICENCES.html in the zip does not name $env:SOURCE_REF, or holds the word PLACEHOLDER"
           }
           if (Test-Path "$unzipped\servoshell.exe") { throw 'The zip holds servoshell.exe (the empty file that the build needs), which it must not' }
           # The program holds the engine that RELEASE_ENGINE names and not the other (issue #2209).
@@ -462,6 +495,18 @@ jobs:
           # must be refused without its compiler. From a copy: the zip's folder is left as it is.
           if ($env:BOA -eq 'true') { & .\etc\ci\check-boa-folder.ps1 -Folder $unzipped -Release }
 
+      # The one place where a trial leaves its zip (issue #2119).
+      - name: Keep the zip of a trial as a result of the run
+        if: ${{ inputs.trial }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ASSET }}
+          path: |
+            ${{ runner.temp }}\release-files\${{ env.ASSET }}.zip
+            ${{ runner.temp }}\release-files\${{ env.ASSET }}.zip.sha256
+          retention-days: 5
+          if-no-files-found: error
+
       # `--clobber` replaces a file of the same name, so that running this again after a
       # failure (or for the same tag a second time) leaves one zip and one checksum, from
       # the same run.
@@ -494,6 +539,161 @@ jobs:
           $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$env:TAG"
           "Attached $($names -join ', ') to $url" | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
 
+  # Issue #2498: the archive for Linux (x86-64). A job of its own, so that a failure of this one or
+  # of the zip for Windows does not keep the other from the release page. It builds in a container
+  # of the oldest system that the archive is for and tries it in containers of each system that
+  # it names (etc/ci/linux-release). Nothing is attached if a trial fails.
+  linux:
+    name: Linux archive of the browser window
+    runs-on: ubuntu-24.04
+    # Two builds with fat LTO, and the trials.
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # As in the first job.
+      - name: Take the engine of a trial
+        if: ${{ inputs.engine && inputs.engine != 'as-released' }}
+        env:
+          TRIAL: ${{ inputs.trial }}
+          TRIAL_ENGINE: ${{ inputs.engine }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TRIAL -ne 'true') { throw "Only a trial takes an engine: a release is built with RELEASE_ENGINE." }
+          "RELEASE_ENGINE=$env:TRIAL_ENGINE" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+
+      - name: Read the tag and check that its release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_GIVEN: ${{ github.event.release.tag_name || inputs.tag }}
+          TRIAL: ${{ inputs.trial }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TRIAL -eq 'true') {
+            if ($env:TAG_GIVEN) { throw "A trial takes no tag: leave the tag empty, or do not ask for a trial." }
+            "REF=$env:GITHUB_SHA" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+            exit 0
+          }
+          if ($env:TAG_GIVEN -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.]*)?$') {
+            throw "The tag '$env:TAG_GIVEN' is not of the form v1.2.3 (or v1.2.3-rc.1)."
+          }
+          $version = $env:TAG_GIVEN.Substring(1)
+          gh release view $env:TAG_GIVEN --repo $env:GITHUB_REPOSITORY --json tagName,isDraft,isPrerelease
+          if ($LASTEXITCODE -ne 0) { throw "The repository has no release for the tag '$env:TAG_GIVEN'. Publish the release first." }
+          "REF=refs/tags/$env:TAG_GIVEN" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "TAG=$env:TAG_GIVEN" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "VERSION=$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "ASSET=shell-$version-linux-x86_64" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "SOURCE_REF=$env:TAG_GIVEN" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+
+      - name: Check out the code at the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+
+      - name: Name a trial after the version of the program
+        if: ${{ inputs.trial }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $line = Select-String -Path preck/shell/Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1
+          if (-not $line) { throw 'preck/shell/Cargo.toml has no version' }
+          $version = $line.Matches[0].Groups[1].Value
+          "TAG=v$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "VERSION=$version" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "ASSET=shell-$version-linux-x86_64-trial-$env:RELEASE_ENGINE" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "SOURCE_REF=$env:GITHUB_SHA" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+
+      # The scripts are those of the commit of this workflow, so that a tag from before them can
+      # still be built by hand. They are put aside, so that the checkout of the tag stays as it is.
+      - name: Get the scripts of the Linux archive
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: release-tools
+          sparse-checkout: etc/ci
+          persist-credentials: false
+
+      - name: Put the scripts aside and check the tag
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Move-Item release-tools "$env:RUNNER_TEMP/release-tools"
+          $tools = "$env:RUNNER_TEMP/release-tools/etc/ci"
+          python3 "$tools/check_release_version.py" $env:TAG preck/shell/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "The tag $env:TAG does not name the version of the program" }
+          python3 "$tools/check_legal_texts.py" .
+          if ($LASTEXITCODE -ne 0) { throw "The tag $env:TAG has legal wording that is still to be written (issue #172)" }
+
+      # The runner's image carries much that the build does not use, and two builds need the room.
+      - name: Make room on the disk
+        timeout-minutes: 15
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/.ghcup /usr/share/swift /usr/lib/jvm
+          df -h /
+
+      # The link with fat LTO of the counting build takes more memory than the runner's 16 GB:
+      # without this the kernel stops rustc. The container uses the swap of the runner.
+      - name: Add swap for the link
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          sudo fallocate -l 16G /swap-link
+          sudo chmod 600 /swap-link
+          sudo mkswap /swap-link
+          if ($LASTEXITCODE -ne 0) { throw 'mkswap failed' }
+          sudo swapon /swap-link
+          if ($LASTEXITCODE -ne 0) { throw 'swapon failed' }
+          free -h
+          df -h /
+
+      - name: Build the archive and try it in containers (etc/ci/linux-release/archive.sh)
+        env:
+          PLAIN: ${{ inputs.plain }}
+          TRIAL: ${{ inputs.trial }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:REPOSITORY = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
+          $env:ORIGIN = "release $env:TAG, run $env:GITHUB_RUN_ID of the release build"
+          if ($env:TRIAL -eq 'true') { $env:ORIGIN = "a trial build, run $env:GITHUB_RUN_ID of the release build" }
+          bash "$env:RUNNER_TEMP/release-tools/etc/ci/linux-release/archive.sh" . "$env:RUNNER_TEMP/release-files" $env:TAG $env:SOURCE_REF $env:ASSET
+          if ($LASTEXITCODE -ne 0) { throw 'the Linux archive was not built, or a trial of it failed' }
+
+      - name: Keep the archive of a trial as a result of the run
+        if: ${{ inputs.trial }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ASSET }}
+          path: |
+            ${{ runner.temp }}/release-files/${{ env.ASSET }}.tar.gz
+            ${{ runner.temp }}/release-files/${{ env.ASSET }}.tar.gz.sha256
+            ${{ runner.temp }}/release-files/tests
+          retention-days: 5
+          if-no-files-found: error
+
+      - name: Attach the archive and the SHA-256 file to the release
+        if: ${{ !inputs.trial }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "$env:RUNNER_TEMP/release-files"
+          $names = @("$env:ASSET.tar.gz", "$env:ASSET.tar.gz.sha256")
+          if (Test-Path "$out/$env:ASSET.profdata") { $names += "$env:ASSET.profdata" }
+          gh release upload $env:TAG @($names | ForEach-Object { "$out/$_" }) --clobber --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
+          $assets = gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets[] | [.name, .size, .state] | @tsv'
+          if ($LASTEXITCODE -ne 0) { throw 'gh release view failed' }
+          foreach ($name in $names) {
+            $size = (Get-Item (Join-Path $out $name)).Length
+            if (-not ($assets | Where-Object { $_ -eq "$name`t$size`tuploaded" })) { throw "The release does not show $name as uploaded with $size bytes" }
+          }
+          if ("$env:ASSET.profdata" -notin $names -and ($assets | Where-Object { $_.StartsWith("$env:ASSET.profdata`t") })) {
+            gh release delete-asset $env:TAG "$env:ASSET.profdata" --yes --repo $env:GITHUB_REPOSITORY
+            if ($LASTEXITCODE -ne 0) { throw 'gh release delete-asset failed' }
+          }
+
   # Issue #621: a release build gives a child process only the variables of the release
   # list (no PATH, TEMP or TMP; docs/design/process-split.md, 3.7), and the checks of pull
   # requests are debug builds. So servoshell is built in release mode here too, and the
@@ -518,6 +718,17 @@ jobs:
       run:
         shell: pwsh
     steps:
+      # As in the first job.
+      - name: Take the engine of a trial
+        if: ${{ inputs.engine && inputs.engine != 'as-released' }}
+        env:
+          TRIAL: ${{ inputs.trial }}
+          TRIAL_ENGINE: ${{ inputs.engine }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TRIAL -ne 'true') { throw "Only a trial takes an engine: a release is built with RELEASE_ENGINE." }
+          "RELEASE_ENGINE=$env:TRIAL_ENGINE" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+
       - name: Check out the code at the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

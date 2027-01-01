@@ -215,7 +215,7 @@ impl ServiceWorkerContainer {
                 // in deserializeRecord.[[TransferredValues]], if any.
                 rooted!(&in(cx) let mut message_val = UndefinedValue());
                 if let Ok(ports) =
-                    structuredclone::read(cx, &global, message, message_val.handle_mut())
+                    structuredclone::read_or_clear(cx, &global, message, message_val.handle_mut())
                 {
                     // Step 4.5.6: Dispatch an event named message at destination, using MessageEvent, with its origin initialized to origin,
                     // the source attribute initialized to source,
@@ -409,6 +409,17 @@ impl ServiceWorkerContainer {
             },
         };
 
+        // An embedded document does not reach what its site registered, and registers nothing.
+        if client.is_embedded() {
+            promise.reject_error(
+                realm,
+                Error::Security(Some(
+                    "An embedded document has no service workers".to_owned(),
+                )),
+            );
+            return;
+        }
+
         // Step 6. Let storage key be the result of running obtain a storage key given client.
         let Some(storage_key) = client.obtain_storage_key() else {
             promise.reject_error(
@@ -531,6 +542,17 @@ impl ServiceWorkerContainerMethods<crate::DomTypeHolder> for ServiceWorkerContai
         // Step 7: Let promise be a new promise.
         // Note: done here so it can be used to handle failure of the below steps.
         let promise = Promise::new_in_realm(realm);
+
+        // An embedded document does not reach what its site registered, and registers nothing.
+        if global.is_embedded() {
+            promise.reject_error(
+                realm,
+                Error::Security(Some(
+                    "An embedded document has no service workers".to_owned(),
+                )),
+            );
+            return promise;
+        }
 
         // Step 2: Let client storage key be the result of running obtain a storage key given client.
         let Some(storage_key) = global.obtain_storage_key() else {

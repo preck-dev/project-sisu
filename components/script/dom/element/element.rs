@@ -2270,10 +2270,14 @@ impl Element {
             textarea.disabled_state_changed(cx.no_gc());
         }
 
-        if actually_disabled && (self.is::<HTMLInputElement>() || self.is::<HTMLSelectElement>()) {
-            self.owner_document()
-                .embedder_controls()
-                .hide_embedder_control_for_element(self);
+        if actually_disabled {
+            if let Some(select) = self.downcast::<HTMLSelectElement>() {
+                select.close_list(cx.no_gc());
+            } else if self.is::<HTMLInputElement>() {
+                self.owner_document()
+                    .embedder_controls()
+                    .hide_embedder_control_for_element(self);
+            }
         }
     }
 
@@ -5638,6 +5642,13 @@ impl VirtualMethods for Element {
                 self.upcast::<Node>()
                     .add_pending_accessibility_damage(cx.no_gc(), AccessibilityDamage::Node);
             },
+            local_name!("aria-hidden") => {
+                // It hides or shows the whole subtree, which only layout damage walks.
+                self.upcast::<Node>().add_pending_accessibility_damage(
+                    cx.no_gc(),
+                    AccessibilityDamage::Node | AccessibilityDamage::Layout,
+                );
+            },
             _ => {
                 // FIXME(emilio): This is pretty dubious, and should be done in
                 // the relevant super-classes.
@@ -5790,6 +5801,11 @@ impl VirtualMethods for Element {
         }
 
         self.fullscreen_removing_steps(cx);
+
+        self.owner_document()
+            .event_handler()
+            .hover_target_is_removed(cx, self, context.parent);
+        self.set_state(cx.no_gc(), ElementState::HOVER, false);
 
         self.unregister_current_id_and_name_attribute(cx);
 

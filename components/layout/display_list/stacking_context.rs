@@ -495,6 +495,10 @@ pub struct StackingContext {
     /// Child [`StackingContext`]s of this [`StackingContext`].
     pub(crate) children: Vec<StackingContext>,
 
+    /// The stacking contexts of `<foreignObject>` boxes in the `<svg>` elements that are painted
+    /// with this one. They are painted where their `<svg>` paints them.
+    pub(crate) foreign_objects: Vec<StackingContext>,
+
     /// The offset of the containing block, used to properly paint child fragments of this
     /// stacking context or stacking container.
     pub(crate) containing_block_origin: PhysicalPoint<Au>,
@@ -537,6 +541,7 @@ impl StackingContext {
             fragment: StackingContextFragments::Root,
             context_type: StackingContextType::StackingContext,
             children: Default::default(),
+            foreign_objects: Default::default(),
             containing_block_origin: Default::default(),
             scroll_tree_node_id,
             clip_id: ClipId::INVALID,
@@ -568,6 +573,7 @@ impl StackingContext {
             context_type,
             containing_block_origin: containing_block_offset,
             children: Default::default(),
+            foreign_objects: Default::default(),
             scroll_tree_node_id: spatial_id,
             clip_id,
             z_index,
@@ -806,6 +812,19 @@ impl BoxFragment {
         parent_stacking_context: &mut StackingContext,
         parent_info: &StackingContextParentInfo,
     ) {
+        let clipped;
+        let containing_block =
+            match self.build_svg_clips_if_necessary(stacking_context_tree, containing_block) {
+                Some(clip_id) => {
+                    clipped = ContainingBlock {
+                        clip_id,
+                        ..*containing_block
+                    };
+                    &clipped
+                },
+                None => containing_block,
+            };
+
         let reference_frame_data =
             match self.transform_reference_frame_data_if_necessary(&containing_block.rect) {
                 Some(reference_frame_data) => reference_frame_data,
@@ -846,7 +865,11 @@ impl BoxFragment {
             reference_frame_data.transform,
             reference_frame_data.kind,
         );
-        stacking_context_tree.bind_transform(self, new_spatial_id, &containing_block.rect);
+        // The transform of the box of a `<foreignObject>` does not come from its style, so no
+        // animation of the style can change it.
+        if self.svg_transform().is_none() {
+            stacking_context_tree.bind_transform(self, new_spatial_id, &containing_block.rect);
+        }
 
         // WebRender reference frames establish a new coordinate system at their
         // origin (the border box of the fragment). We need to ensure that any
@@ -883,6 +906,51 @@ impl BoxFragment {
             Some(reference_frame_info),
             parent_info,
         );
+    }
+
+    /// The clips that the box of a `<foreignObject>` gets from the `<svg>`. Each has a space of
+    /// its own, which need not be the one of the box.
+    fn build_svg_clips_if_necessary(
+        &self,
+        stacking_context_tree: &mut StackingContextTree,
+        containing_block: &ContainingBlock,
+    ) -> Option<ClipId> {
+        let origin = containing_block.rect.origin.to_webrender();
+        let mut clip_id = None;
+        for clip in self.svg_clips() {
+            let transform = clip.transform;
+            let spatial_id = stacking_context_tree.push_reference_frame(
+                origin,
+                origin,
+                containing_block.scroll_node_id,
+                wr::TransformStyle::Flat,
+                LayoutTransform::new_2d(
+                    transform.m11,
+                    transform.m12,
+                    transform.m21,
+                    transform.m22,
+                    transform.m31,
+                    transform.m32,
+                ),
+                wr::ReferenceFrameKind::Transform {
+                    is_2d_scale_translation: false,
+                    should_snap: false,
+                    paired_with_perspective: false,
+                },
+            );
+            clip_id = Some(stacking_context_tree.clip_store.add(
+                BorderRadius {
+                    top_left: clip.radius,
+                    top_right: clip.radius,
+                    bottom_left: clip.radius,
+                    bottom_right: clip.radius,
+                },
+                clip.rect,
+                spatial_id,
+                clip_id.unwrap_or(containing_block.clip_id),
+            ));
+        }
+        clip_id
     }
 
     fn build_stacking_context_tree_maybe_creating_stacking_context(
@@ -983,9 +1051,18 @@ impl BoxFragment {
             child_stacking_context.sort();
         }
 
-        parent_stacking_context
-            .children
-            .push(child_stacking_context);
+        // The box of a `<foreignObject>` is painted between two pictures of its `<svg>`, and not
+        // with the positioned boxes.
+        let siblings = if self
+            .base
+            .flags
+            .contains(FragmentFlags::IS_SVG_FOREIGN_OBJECT)
+        {
+            &mut parent_stacking_context.foreign_objects
+        } else {
+            &mut parent_stacking_context.children
+        };
+        siblings.push(child_stacking_context);
         parent_stacking_context
             .children
             .append(&mut stolen_children);
@@ -1018,6 +1095,8 @@ impl BoxFragmentWithStyle<'_> {
             .scroll_frame_size;
 
         let mut established_scroll_frame = containing_block.established_scroll_frame;
+        let mut has_overflow_frame_without_scroll_node = false;
+        let bindings_before = stacking_context_tree.moving.transform_bindings();
         // We want to skip leaving scroll frame for anonymous fragments,
         // because anonymous fragment belong to same node as its closest non-anonymous child.
         if established_scroll_frame && !self.base.is_anonymous() {
@@ -1038,6 +1117,8 @@ impl BoxFragmentWithStyle<'_> {
                 new_scroll_frame_size = Some(scroll_frame_data.scroll_frame_rect.size());
                 established_scroll_frame = true;
                 self.set_generated_scroll_tree_node_id(new_scroll_node_id);
+            } else {
+                has_overflow_frame_without_scroll_node = true;
             }
         }
 
@@ -1082,6 +1163,16 @@ impl BoxFragmentWithStyle<'_> {
                 stacking_context,
                 &parent_info_for_children,
             );
+        }
+
+        // A box inside that an animation moves can leave a box that has no scroll node.
+        if has_overflow_frame_without_scroll_node &&
+            stacking_context_tree.moving.transform_bindings() != bindings_before &&
+            self.style().establishes_scroll_container(self.base.flags)
+        {
+            stacking_context_tree
+                .moving
+                .note_box_without_scroll_node(self.box_fragment);
         }
     }
 
@@ -1186,6 +1277,14 @@ impl BoxFragmentWithStyle<'_> {
             return None;
         }
 
+        // The picture is cut off where it is painted, so a clip for each icon would do nothing.
+        // Only that clip can round the corners, though.
+        if self.base.flags.contains(FragmentFlags::IS_SVG_PICTURE_ONLY) &&
+            self.border_radius() == BorderRadius::zero()
+        {
+            return None;
+        }
+
         // Non-scrollable overflow path
         if overflow.x == ComputedOverflow::Clip || overflow.y == ComputedOverflow::Clip {
             let overflow_clip_margin = style.get_margin().overflow_clip_margin;
@@ -1260,6 +1359,21 @@ impl BoxFragmentWithStyle<'_> {
         );
 
         let tag = self.base.tag?;
+
+        // A box that nobody can scroll and that has nothing to scroll to needs no scroll node:
+        // script can only set offsets within what there is to scroll. A sticky box inside sticks
+        // to the nearest box with a scroll node, so then this one has to have one.
+        if overflow.x == ComputedOverflow::Hidden &&
+            overflow.y == ComputedOverflow::Hidden &&
+            !self.overflows_padding_box() &&
+            !self.holds_sticky_box()
+        {
+            return Some(OverflowFrameData {
+                clip_id,
+                scroll_frame_data: None,
+            });
+        }
+
         let external_scroll_id = wr::ExternalScrollId(
             tag.to_display_list_fragment_id(),
             stacking_context_tree.paint_info.pipeline_id,
@@ -1483,6 +1597,28 @@ impl BoxFragment {
         &self,
         containing_block_rect: &PhysicalRect<Au>,
     ) -> Option<ReferenceFrameData> {
+        if let Some(transform) = self.svg_transform() {
+            return Some(ReferenceFrameData {
+                origin: self
+                    .border_rect()
+                    .translate(containing_block_rect.origin.to_vector())
+                    .origin,
+                transform: LayoutTransform::new_2d(
+                    transform.m11,
+                    transform.m12,
+                    transform.m21,
+                    transform.m22,
+                    transform.m31,
+                    transform.m32,
+                ),
+                kind: wr::ReferenceFrameKind::Transform {
+                    is_2d_scale_translation: false,
+                    should_snap: false,
+                    paired_with_perspective: false,
+                },
+            });
+        }
+
         if !self.style().has_effective_transform(self.base.flags) {
             return None;
         }

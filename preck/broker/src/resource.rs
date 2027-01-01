@@ -20,14 +20,14 @@ use net_traits::fetch::headers::{get_decode_and_split_header_value, is_forbidden
 use net_traits::filemanager_thread::FileManagerThreadMsg;
 use net_traits::pub_domains::registered_domain_name;
 use net_traits::request::{
-    BodyChunkRequest, Destination, Origin, RedirectMode, Referrer, RequestBuilder, RequestClient,
-    RequestId, RequestMode, RequestPurpose, ResponseTainting, get_cors_unsafe_header_names,
-    is_cors_safelisted_method,
+    BodyChunkRequest, CredentialsMode, Destination, Origin, RedirectMode, Referrer, RequestBuilder,
+    RequestClient, RequestId, RequestMode, RequestPurpose, ResponseTainting,
+    get_cors_unsafe_header_names, is_cors_safelisted_method,
 };
 use net_traits::response::{PendingRedirect, ResponseInit};
 use net_traits::{
     CookieSource, CoreResourceMsg, FetchChannels, FetchResponseMsg, NetworkError,
-    ResourceFetchTiming, ResourceTimingType, WebSocketNetworkEvent,
+    ResourceFetchTiming, ResourceTimingType, WebSocketNetworkEvent, third_party,
 };
 use profile_traits::generic_callback::GenericCallback as ProfileCallback;
 use servo_base::generic_channel::{
@@ -37,6 +37,7 @@ use servo_base::generic_channel::{
 use servo_base::id::{CookieStoreId, HistoryStateId, PipelineId};
 use servo_url::{ImmutableOrigin, ServoUrl};
 
+use crate::answers::broken_off;
 use crate::budget::{DESCRIPTORS_OF_A_CHANNEL, DESCRIPTORS_OF_A_SENDER, MOST_WEBSOCKETS};
 use crate::gate::{Owed, gate_answering_notify};
 use crate::orb::OpaqueResponseBlocking;
@@ -54,16 +55,25 @@ fn cookies_of(
     message: &'static str,
     url: &ServoUrl,
 ) -> Result<(), Refused> {
-    if record.holds_site_of_url(url) {
-        return Ok(());
+    if !record.holds_site_of_url(url) {
+        return Err(Refused::new(
+            message,
+            format!(
+                "it asked for the cookies of {url}, whose site it does not hold (it holds {:?})",
+                record.sites()
+            ),
+        ));
     }
-    Err(Refused::new(
-        message,
-        format!(
-            "it asked for the cookies of {url}, whose site it does not hold (it holds {:?})",
-            record.sites()
-        ),
-    ))
+    // A process that holds the site only in frames of other sites. An honest page asks then
+    // only if an exception was removed since its load (`Document::may_use_cookies`).
+    if !record.has_a_page_with_cookies_of(url) {
+        // Not counted: a service worker that an embedded page registered asks for them.
+        return Err(Refused::asked_by_a_page(
+            message,
+            format!("it asked for the cookies of {url}, which only embedded pages of it show"),
+        ));
+    }
+    Ok(())
 }
 
 /// **Check 1, the source.** The source of a cookie message is the sender's to say. `HTTP` is what
@@ -380,6 +390,18 @@ fn say_what_the_first_process_knows(record: &ProcessRecord, message: &mut CoreRe
     if let Some(client) = &mut builder.client {
         client.top_level_url = page;
     }
+    // The network judges a request by the page that it names. One that names no page takes its
+    // cookies only if a page of the process has those of its address, and one that names a page
+    // that is not the process's to speak for takes none.
+    let has_its_cookies = match builder.pipeline_id {
+        None => record.has_a_page_with_cookies_of(&builder.url.url()),
+        Some(page) => {
+            builder.mode == RequestMode::Navigate || record.may_use_the_cookies_of_page(page)
+        },
+    };
+    if !has_its_cookies {
+        builder.credentials_mode = CredentialsMode::Omit;
+    }
     builder.user_activation = builder.mode == RequestMode::Navigate &&
         builder
             .pipeline_id
@@ -662,6 +684,11 @@ pub(crate) fn history_state_that_is_free(
 /// process writes is the one that decides whose file it reads. A process may make the request only
 /// if it holds that origin's site, and may claim an address only with a token that the first
 /// process gave it, for that file. Every address of the request counts (see [`addresses`]).
+///
+/// The network also goes by the page that the request names (`net_traits::third_party`), to keep
+/// apart what was made below different sites in the address field. So a process names none, or a
+/// tab's page, only if it shows the site as a site of its own, and otherwise a page it may speak
+/// for.
 fn blob_of_a_held_site(
     record: &ProcessRecord,
     message: &'static str,
@@ -681,6 +708,21 @@ fn blob_of_a_held_site(
                     claim.url(),
                     origin.ascii_serialization(),
                     record.sites()
+                ),
+            ));
+        }
+        let speaks_for_the_page = match builder.pipeline_id {
+            Some(page) if third_party::blob_partition(page, &origin).is_some() => {
+                builder.mode == RequestMode::Navigate || record.may_use_the_cookies_of_page(page)
+            },
+            _ => !record.shows_only_embedded(&origin),
+        };
+        if !speaks_for_the_page {
+            return Err(Refused::asked_by_a_page(
+                message,
+                format!(
+                    "it asked for {} in the name of a page that is not its",
+                    claim.url()
                 ),
             ));
         }
@@ -1734,12 +1776,60 @@ fn note_answer(record: &ProcessRecord, pipeline: PipelineId, response: &FetchRes
     }
 }
 
+/// The answer to a watched request, as far as its process has been given it. If the network's
+/// channel closes before the end of the answer was seen, the callback that holds this is dropped,
+/// and the request is ended in a network error: nothing else would end it, as the process does
+/// not see the channel close (issue #1656).
+struct Unended {
+    id: RequestId,
+    target: GenericCallback<FetchResponseMsg>,
+    /// Whether the request was passed on: a callback that could not be made is dropped too, and
+    /// its request is answered by the refusal.
+    passed_on: Arc<AtomicBool>,
+    responded: bool,
+    /// The end has been seen, or none is owed (a navigation that was taken away).
+    ended: bool,
+}
+
+impl Unended {
+    fn send(&mut self, message: FetchResponseMsg) {
+        self.responded |= matches!(message, FetchResponseMsg::ProcessResponse(..));
+        self.ended |= matches!(message, FetchResponseMsg::ProcessResponseEOF(..));
+        let _ = self.target.send(message);
+    }
+
+    /// No end follows. A gate that reads `target` waits for one if the request asked to be told
+    /// that it was passed on, and is told that none is owed by a second
+    /// [`FetchResponseMsg::Accepted`], which it does not pass on.
+    fn let_go(&mut self, accepted: bool) {
+        self.ended = true;
+        if accepted {
+            let _ = self.target.send(FetchResponseMsg::Accepted(self.id));
+        }
+    }
+}
+
+impl Drop for Unended {
+    fn drop(&mut self) {
+        if self.ended || !self.passed_on.load(Ordering::Relaxed) {
+            return;
+        }
+        let (response, end) = broken_off(self.id);
+        if !self.responded {
+            self.send(response);
+        }
+        self.send(end);
+    }
+}
+
 /// Put a callback of the first process between the network and `target`.
 fn watching(
     record: &Arc<ProcessRecord>,
     target: GenericCallback<FetchResponseMsg>,
     mut watching: Watching,
     live: LiveRequest,
+    id: RequestId,
+    accepted: bool,
 ) -> Result<GenericCallback<FetchResponseMsg>, SendError> {
     let record = Arc::clone(record);
     // The callback is a channel of the first process: two descriptors more for this request, as
@@ -1748,11 +1838,21 @@ fn watching(
         .answers()
         .hold_descriptors(DESCRIPTORS_OF_A_CHANNEL)
         .map_err(SendError::SerializationError)?;
-    GenericCallback::new(move |received: Result<FetchResponseMsg, SendError>| {
+    let passed_on = Arc::new(AtomicBool::new(false));
+    let mut answer = Unended {
+        id,
+        target,
+        passed_on: Arc::clone(&passed_on),
+        responded: false,
+        ended: false,
+    };
+    let callback = GenericCallback::new(move |received: Result<FetchResponseMsg, SendError>| {
         let _held = (&descriptors, &live);
         let Ok(response) = received else {
             return;
         };
+        // What a filter makes of the end is not looked at: the network has ended the answer.
+        let last = matches!(response, FetchResponseMsg::ProcessResponseEOF(..));
         match &mut watching {
             Watching::Navigation(navigation) => {
                 if navigation.taken_away {
@@ -1761,13 +1861,14 @@ fn watching(
                 note_answer(&record, navigation.pipeline, &response);
                 if leaves_for_another_site(&record, navigation, &response) {
                     navigation.taken_away = true;
+                    answer.let_go(accepted);
                     return;
                 }
-                let _ = target.send(response);
+                answer.send(response);
             },
             Watching::Opaque(blocking) => {
                 for out in blocking.feed(response) {
-                    let _ = target.send(out);
+                    answer.send(out);
                 }
             },
             Watching::Script(blocking) => {
@@ -1776,11 +1877,14 @@ fn watching(
                     record.script_answered(&metadata.metadata().final_url);
                 }
                 for out in blocking.feed(response) {
-                    let _ = target.send(out);
+                    answer.send(out);
                 }
             },
         }
-    })
+        answer.ended |= last;
+    })?;
+    passed_on.store(true, Ordering::Relaxed);
+    Ok(callback)
 }
 
 /// Where the network answers a prefetch: a callback of the first process that drops what it is
@@ -1894,6 +1998,8 @@ fn watch(record: &Arc<ProcessRecord>, message: CoreResourceMsg) -> Option<CoreRe
                 callback.clone(),
                 watch,
                 record.live_request(builder.id, builder.keep_alive),
+                builder.id,
+                builder.wants_acceptance,
             ) {
                 Ok(callback) => Some(CoreResourceMsg::Fetch(
                     builder,
@@ -1916,6 +2022,8 @@ fn watch(record: &Arc<ProcessRecord>, message: CoreResourceMsg) -> Option<CoreRe
                 callback.clone(),
                 watch,
                 record.live_request(builder.id, builder.keep_alive),
+                builder.id,
+                builder.wants_acceptance,
             ) {
                 Ok(callback) => Some(CoreResourceMsg::FetchRedirect(builder, answer, callback)),
                 Err(error) => unwatched(
@@ -1944,6 +2052,8 @@ fn watch(record: &Arc<ProcessRecord>, message: CoreResourceMsg) -> Option<CoreRe
                 callback.clone(),
                 answers,
                 record.live_request(builder.id, builder.keep_alive),
+                builder.id,
+                builder.wants_acceptance,
             ) {
                 Ok(callback) => Some(CoreResourceMsg::Fetch(
                     builder,
@@ -2102,6 +2212,12 @@ fn replace_body_stream(
 /// redirected POST would lose its body in a process that is split off.
 const BODY_STREAM: StreamOf<BodyChunkRequest> = StreamOf {
     bytes: 64,
+    // `Connect` holds the sender that the chunks are answered into, and a redirected request
+    // gets the receiver of its new stream.
+    descriptors: |request| match request {
+        BodyChunkRequest::Connect(_) | BodyChunkRequest::Extract(_) => 1,
+        BodyChunkRequest::Chunk => 0,
+    },
     follow: follow_body_stream,
 };
 
@@ -2268,7 +2384,8 @@ fn is_counted(message: &FileManagerThreadMsg) -> bool {
         FileManagerThreadMsg::ReadFile(..) |
         FileManagerThreadMsg::SetBlobURLPolicy(..) |
         FileManagerThreadMsg::GetTokenForFile(..) |
-        FileManagerThreadMsg::RevokeTokenForFile(..) => false,
+        FileManagerThreadMsg::RevokeTokenForFile(..) |
+        FileManagerThreadMsg::PartitionsOfBlob(..) => false,
     }
 }
 

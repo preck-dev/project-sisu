@@ -8,11 +8,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use app_units::{Au, MAX_AU};
 use data_url::DataUrl;
 use embedder_traits::ViewportDetails;
+use euclid::default::{Transform2D, Vector2D};
 use euclid::{Scale, Size2D};
-use layout_api::{IFrameSize, LayoutElement, LayoutImageDestination, LayoutNode, SVGElementData};
+use layout_api::{
+    IFrameSize, LayoutElement, LayoutImageDestination, LayoutNode, SVGElementData, SVGHtml,
+    SVGHtmlStep, SVGViewBox,
+};
 use malloc_size_of_derive::MallocSizeOf;
-use net_traits::image_cache::{Image, ImageOrMetadataAvailable, VectorImage};
+use net_traits::image_cache::{
+    Image, ImageOrMetadataAvailable, VectorImage, VectorImageContent, content_region,
+};
 use net_traits::request::InternalRequest;
+use rustc_hash::FxHashMap;
 use script::layout_dom::ServoLayoutNode;
 use servo_arc::Arc as ServoArc;
 use servo_base::cross_process_instant::CrossProcessInstant;
@@ -21,6 +28,7 @@ use servo_url::ServoUrl;
 use style::Zero;
 use style::attr::AttrValue;
 use style::computed_values::object_fit::T as ObjectFit;
+use style::dom::OpaqueNode;
 use style::logical_geometry::{LogicalAxis, WritingMode};
 use style::properties::ComputedValues;
 use style::url::ComputedUrl;
@@ -32,21 +40,93 @@ use style::values::specified::length::LengthPercentage;
 use url::Url;
 use web_atoms::local_name;
 use webrender_api::ImageKey;
+use webrender_api::units::{DeviceIntSize, LayoutPoint, LayoutRect, LayoutSize};
 
-use crate::SharedStyle;
-use crate::containing_block::{ConstraintSpace, ContainingBlock};
+use crate::containing_block::{ConstraintSpace, ContainingBlock, ContainingBlockSize};
 use crate::context::{LayoutContext, LayoutImageCacheResult};
 use crate::dom::NodeExt;
+use crate::formatting_contexts::IndependentFormattingContext;
 use crate::fragment_tree::{
-    BaseFragment, BaseFragmentInfo, CollapsedBlockMargins, Fragment, FragmentAndLogicalRect,
-    FragmentChildren, IFrameFragment, ImageFragment,
+    BaseFragment, BaseFragmentInfo, BoxFragment, CollapsedBlockMargins, Fragment,
+    FragmentAndLogicalRect, FragmentChildren, IFrameFragment, ImageFragment, PhysicalBoxSides,
+    PositioningFragment, SVGClip,
 };
 use crate::geom::{LogicalRect, LogicalVec2, PhysicalPoint, PhysicalRect, PhysicalSize};
 use crate::layout_box_base::{IndependentFormattingContextLayoutResult, LayoutBoxBase};
+use crate::positioned::PositioningContext;
 use crate::sizing::{
     ComputeInlineContentSizes, InlineContentSizesResult, LazySize, SizeConstraint,
 };
 use crate::style_ext::{AspectRatio, Clamp, ComputedValuesExt, LayoutStyle};
+use crate::{ArcRefCell, SharedStyle};
+
+/// The most pixels that the parts of the picture of one inline SVG may have together. A page
+/// chooses their size. The parts that do not fit are left out, from the last to be painted on.
+const MAX_INLINE_SVG_AREA: u64 = 32 * 1024 * 1024;
+
+/// Where the picture of a vector image goes, and what it is rasterized at.
+struct PicturePlace {
+    rect: PhysicalRect<Au>,
+    raster_size: DeviceIntSize,
+    /// How many pixels are rasterized.
+    area: u64,
+}
+
+impl PicturePlace {
+    /// The place of a picture that would fill `rect`, of which only `content` has something in it.
+    /// `None` if that is nothing.
+    fn new(
+        mut rect: PhysicalRect<Au>,
+        content: Option<VectorImageContent>,
+        scale: f32,
+    ) -> Option<Self> {
+        let raster_size = Size2D::new(
+            rect.width().scale_by(scale).to_px(),
+            rect.height().scale_by(scale).to_px(),
+        );
+        let mut area = raster_size.width.max(0) as u64 * raster_size.height.max(0) as u64;
+        // A part only covers what has something in it.
+        if let Some(content) = content {
+            let (full, region) = content_region(content, raster_size);
+            if region.is_empty() {
+                return None;
+            }
+            area = region.width() as u64 * region.height() as u64;
+            let along =
+                |length: Au, pixels: i32, full: i32| length.scale_by(pixels as f32 / full as f32);
+            rect = PhysicalRect::new(
+                PhysicalPoint::new(
+                    rect.origin.x + along(rect.width(), region.min.x, full.width),
+                    rect.origin.y + along(rect.height(), region.min.y, full.height),
+                ),
+                PhysicalSize::new(
+                    along(rect.width(), region.width(), full.width),
+                    along(rect.height(), region.height(), full.height),
+                ),
+            );
+        }
+        Some(Self {
+            rect,
+            raster_size,
+            area,
+        })
+    }
+}
+
+/// The raster to show and where: that of `image` if it is ready, and else that of `previous`, where
+/// `previous` belongs. `raster` is told whether it is asked for the previous picture.
+fn shown_picture<T>(
+    image: &VectorImage,
+    previous: Option<&VectorImage>,
+    place: impl Fn(&VectorImage) -> Option<PicturePlace>,
+    raster: impl Fn(&VectorImage, DeviceIntSize, bool) -> Option<T>,
+) -> Option<(T, PhysicalRect<Au>)> {
+    let show = |image: &VectorImage, is_previous| {
+        let place = place(image)?;
+        Some((raster(image, place.raster_size, is_previous)?, place.rect))
+    };
+    show(image, false).or_else(|| show(previous?, true))
+}
 
 #[derive(Debug, MallocSizeOf)]
 pub(crate) struct ReplacedContents {
@@ -162,6 +242,31 @@ pub(crate) struct VideoInfo {
     pub frame_load_time: Option<CrossProcessInstant>,
 }
 
+/// The `<foreignObject>` elements of an inline SVG, and the pictures that go between them.
+#[derive(Debug, MallocSizeOf)]
+pub(crate) struct SVGHtmlContent {
+    #[conditional_malloc_size_of]
+    pub html: std::sync::Arc<SVGHtml>,
+    /// The picture above each of the cuts of `html`.
+    pub pictures_above: Vec<Option<VectorImage>>,
+    /// The one before each of these, to show while it is not ready.
+    pub previous_pictures_above: Vec<Option<VectorImage>>,
+    /// The content of each of the boxes of `html`. They are made after the replaced contents, and
+    /// one is `None` if its element is gone.
+    pub boxes: Vec<Option<ArcRefCell<IndependentFormattingContext>>>,
+    /// The styles of the elements of the groups of `html`, which have their opacity.
+    #[ignore_malloc_size_of = "Shared with the elements"]
+    pub group_styles: FxHashMap<OpaqueNode, ServoArc<ComputedValues>>,
+}
+
+impl SVGHtmlContent {
+    pub(crate) fn contexts(
+        &self,
+    ) -> impl Iterator<Item = &ArcRefCell<IndependentFormattingContext>> {
+        self.boxes.iter().flatten()
+    }
+}
+
 #[derive(Debug, MallocSizeOf)]
 pub(crate) enum ReplacedContentKind {
     Image(ImageInfo),
@@ -175,6 +280,10 @@ pub(crate) enum ReplacedContentKind {
         /// Boxed because it is rarely there, to keep the enum small.
         previous_vector_image: Option<Box<VectorImage>>,
         has_viewbox: bool,
+        /// [`SVGElementData::follows_size`].
+        follows_size: bool,
+        /// What goes on the picture, if the element has HTML that can be shown.
+        html: Option<Box<SVGHtmlContent>>,
     },
     Audio,
 }
@@ -340,11 +449,49 @@ impl ReplacedContents {
             .and_then(|url| context.image_resolver.get_loaded_image_for_url(url))
             .map(|image| Box::new(to_vector_image(image)));
 
+        let html = svg_data.html.map(|html| {
+            let pictures_above = html
+                .cuts
+                .iter()
+                .map(|cut| {
+                    context
+                        .image_resolver
+                        .get_cached_image_for_url(
+                            node.opaque(),
+                            cut.picture_above.clone()?,
+                            LayoutImageDestination::BoxTreeConstruction,
+                            InternalRequest::Yes,
+                        )
+                        .ok()
+                        .map(to_vector_image)
+                })
+                .collect();
+            let previous_pictures_above = html
+                .cuts
+                .iter()
+                .map(|cut| {
+                    context
+                        .image_resolver
+                        .get_loaded_image_for_url(cut.previous_picture_above.clone()?)
+                        .map(to_vector_image)
+                })
+                .collect();
+            Box::new(SVGHtmlContent {
+                html,
+                pictures_above,
+                previous_pictures_above,
+                boxes: Vec::new(),
+                group_styles: Default::default(),
+            })
+        });
+
         (
             ReplacedContentKind::SVGElement {
                 vector_image,
                 previous_vector_image,
                 has_viewbox: svg_data.view_box_ratio.is_some(),
+                follows_size: svg_data.follows_size,
+                html,
             },
             natural_size,
         )
@@ -536,7 +683,7 @@ impl ReplacedContents {
         style: &ServoArc<ComputedValues>,
         size: PhysicalSize<Au>,
     ) -> Vec<FragmentAndLogicalRect> {
-        let (object_fit_size, mut rect) = self.calculate_fragment_rect(style, size);
+        let (object_fit_size, rect) = self.calculate_fragment_rect(style, size);
         let clip = PhysicalRect::new(PhysicalPoint::origin(), size);
 
         let base = BaseFragment::new(self.base_fragment_info, PhysicalSize::default());
@@ -658,69 +805,201 @@ impl ReplacedContents {
                 vector_image,
                 previous_vector_image,
                 has_viewbox,
+                follows_size,
+                html,
             } => {
-                let Some(vector_image) = vector_image.as_ref().or(previous_vector_image.as_deref())
-                else {
-                    return vec![];
-                };
-
-                if !has_viewbox {
-                    rect = PhysicalSize::new(
-                        vector_image
-                            .metadata
-                            .width
-                            .try_into()
-                            .map_or(MAX_AU, Au::from_px),
-                        vector_image
-                            .metadata
-                            .height
-                            .try_into()
-                            .map_or(MAX_AU, Au::from_px),
-                    )
-                    .into();
-                };
-
-                let scale = layout_context.style_context.device_pixel_ratio();
-                let raster_size = Size2D::new(
-                    rect.width().scale_by(scale.0).to_px(),
-                    rect.height().scale_by(scale.0).to_px(),
-                );
-
+                if *follows_size {
+                    layout_context.image_resolver.note_svg_size(
+                        self.base_fragment_info.tag.unwrap().node,
+                        (size.width.to_f32_px(), size.height.to_f32_px()),
+                    );
+                }
+                let vector_image = vector_image.as_ref().or(previous_vector_image.as_deref());
                 let tag = self.base_fragment_info.tag.unwrap();
-                layout_context
-                    .image_resolver
-                    .rasterize_vector_image(
-                        vector_image.id,
-                        raster_size,
-                        tag.node,
-                        vector_image.svg_id,
+                let scale = layout_context.style_context.device_pixel_ratio();
+                // Without a `viewBox` each picture has a size of its own, and one unit is one pixel.
+                let picture_rect = |image: &VectorImage| {
+                    if *has_viewbox {
+                        return rect;
+                    }
+                    PhysicalSize::new(
+                        image.metadata.width.try_into().map_or(MAX_AU, Au::from_px),
+                        image.metadata.height.try_into().map_or(MAX_AU, Au::from_px),
                     )
-                    .or_else(|| {
-                        layout_context
-                            .image_resolver
-                            .rasterized_vector_image(previous_vector_image.as_ref()?, raster_size)
-                    })
-                    .and_then(|image| image.id)
-                    .map(|image_key| {
-                        FragmentAndLogicalRect::new(
-                            Fragment::Image(Arc::new(ImageFragment {
-                                base,
-                                style: style.clone().into(),
-                                selected_style: self.selected_style.clone(),
-                                clip,
-                                image_key: Some(image_key),
-                                showing_broken_image_icon: false,
-                                url: None,
-                                load_time: None,
-                                natural_width: self.natural_size.width,
-                                natural_height: self.natural_size.height,
-                                selected: self.selected.clone(),
-                            })),
-                            logical_rect(rect),
-                        )
-                    })
+                    .into()
+                };
+                let place = |image: &VectorImage| {
+                    PicturePlace::new(
+                        picture_rect(image),
+                        image.content.as_deref().copied(),
+                        scale.0,
+                    )
+                };
+                let mut area_left = MAX_INLINE_SVG_AREA;
+                let mut picture =
+                    |image: &VectorImage, previous: Option<&VectorImage>, base: BaseFragment| {
+                        // Counted whether it is ready or not, so that the same parts are left out
+                        // each time.
+                        if image.content.is_some() {
+                            area_left = area_left.checked_sub(place(image)?.area)?;
+                        }
+                        let resolver = &layout_context.image_resolver;
+                        let (raster, rect) =
+                            shown_picture(image, previous, place, |image, size, is_previous| {
+                                if is_previous {
+                                    resolver.rasterized_vector_image(image, size)
+                                } else {
+                                    resolver.rasterize_vector_image(
+                                        image.id,
+                                        size,
+                                        tag.node,
+                                        image.svg_id,
+                                    )
+                                }
+                            })?;
+                        raster.id.map(|image_key| {
+                            FragmentAndLogicalRect::new(
+                                Fragment::Image(Arc::new(ImageFragment {
+                                    base,
+                                    style: style.clone().into(),
+                                    selected_style: self.selected_style.clone(),
+                                    clip,
+                                    image_key: Some(image_key),
+                                    showing_broken_image_icon: false,
+                                    url: None,
+                                    load_time: None,
+                                    natural_width: self.natural_size.width,
+                                    natural_height: self.natural_size.height,
+                                    selected: self.selected.clone(),
+                                })),
+                                logical_rect(rect),
+                            )
+                        })
+                    };
+
+                let mut fragments: Vec<_> = vector_image
+                    .and_then(|image| picture(image, previous_vector_image.as_deref(), base))
                     .into_iter()
-                    .collect()
+                    .collect();
+                let Some(content) = html else {
+                    return fragments;
+                };
+
+                // What percentages refer to, and what takes the user units to the content box.
+                let (viewport, to_content_box) = match content.html.view_box {
+                    Some(view_box) if *has_viewbox => (
+                        (view_box.width, view_box.height),
+                        view_box_transform(&view_box, rect),
+                    ),
+                    _ => (
+                        (size.width.to_f32_px(), size.height.to_f32_px()),
+                        Transform2D::identity(),
+                    ),
+                };
+                let [a, b, c, d, e, f] = content.html.root_transform;
+                let to_content_box = to_content_box.then(&Transform2D::new(a, b, c, d, e, f));
+                // What was painted before each group that is open.
+                let mut open_groups = Vec::new();
+                for (index, cut) in content.html.cuts.iter().enumerate() {
+                    match cut.step {
+                        SVGHtmlStep::Box(box_index) => {
+                            let html_box = &content.html.boxes[box_index];
+                            let [a, b, c, d, e, f] = html_box.transform;
+                            let x = html_box.x.resolve(viewport.0);
+                            let y = html_box.y.resolve(viewport.1);
+                            let width = html_box.width.resolve(viewport.0);
+                            let height = html_box.height.resolve(viewport.1);
+                            let transform = Transform2D::translation(x, y)
+                                .then(&Transform2D::new(a, b, c, d, e, f))
+                                .then(&to_content_box);
+                            // Large numbers and small ones can multiply to more than a number
+                            // can hold.
+                            let is_finite =
+                                transform.to_array().iter().all(|value| value.is_finite());
+                            // A box with a clip that cannot be shown is left out.
+                            let clips: Option<Box<[SVGClip]>> = html_box
+                                .clips
+                                .iter()
+                                .map(|clip| {
+                                    SVGClip::new(
+                                        clip,
+                                        viewport,
+                                        LayoutRect::from_origin_and_size(
+                                            LayoutPoint::new(x, y),
+                                            LayoutSize::new(width, height),
+                                        ),
+                                        &to_content_box,
+                                    )
+                                })
+                                .collect();
+                            if let Some(context) =
+                                content.boxes.get(box_index).and_then(Option::as_ref) &&
+                                let Some(clips) = clips &&
+                                is_finite
+                            {
+                                let box_size = PhysicalSize::new(
+                                    Au::from_f32_px(width),
+                                    Au::from_f32_px(height),
+                                );
+                                fragments.push(FragmentAndLogicalRect::new(
+                                    layout_foreign_object(
+                                        layout_context,
+                                        &context.borrow(),
+                                        box_size,
+                                        transform,
+                                        clips,
+                                    ),
+                                    logical_rect(PhysicalRect::new(
+                                        PhysicalPoint::origin(),
+                                        box_size,
+                                    )),
+                                ));
+                            }
+                        },
+                        SVGHtmlStep::GroupStart(_) => {
+                            open_groups.push((std::mem::take(&mut fragments), cut.node));
+                        },
+                        SVGHtmlStep::GroupEnd => {
+                            if let Some((before, node)) = open_groups.pop() {
+                                let in_group = std::mem::replace(&mut fragments, before);
+                                match content.group_styles.get(&node) {
+                                    Some(group_style) => {
+                                        let writing_mode = style.writing_mode;
+                                        let logical_size =
+                                            LogicalVec2::from_physical_size(&size, writing_mode);
+                                        let group = PositioningFragment::new_group(
+                                            group_style.clone(),
+                                            size,
+                                            FragmentChildren(in_group).into_physical_fragments(
+                                                writing_mode,
+                                                logical_size,
+                                            ),
+                                        );
+                                        fragments.push(FragmentAndLogicalRect::new(
+                                            Fragment::Positioning(group),
+                                            logical_rect(PhysicalRect::new(
+                                                PhysicalPoint::origin(),
+                                                size,
+                                            )),
+                                        ));
+                                    },
+                                    None => fragments.extend(in_group),
+                                }
+                            }
+                        },
+                    }
+                    let previous = content
+                        .previous_pictures_above
+                        .get(index)
+                        .and_then(Option::as_ref);
+                    let current = content.pictures_above.get(index).and_then(Option::as_ref);
+                    if let Some(image) = current.or(previous) {
+                        let base =
+                            BaseFragment::new(self.base_fragment_info, PhysicalSize::default());
+                        fragments.extend(picture(image, previous, base));
+                    }
+                }
+                fragments
             },
             ReplacedContentKind::Audio => vec![],
         }
@@ -835,6 +1114,32 @@ impl ReplacedContents {
         }
     }
 
+    pub(crate) fn is_svg_picture_only(&self) -> bool {
+        matches!(
+            self.kind,
+            ReplacedContentKind::SVGElement { html: None, .. }
+        )
+    }
+
+    pub(crate) fn svg_html_mut(&mut self) -> Option<&mut SVGHtmlContent> {
+        match &mut self.kind {
+            ReplacedContentKind::SVGElement { html, .. } => html.as_deref_mut(),
+            _ => None,
+        }
+    }
+
+    /// The boxes of the HTML in the `<foreignObject>` elements of an inline SVG.
+    pub(crate) fn foreign_objects(
+        &self,
+    ) -> impl Iterator<Item = &ArcRefCell<IndependentFormattingContext>> {
+        match &self.kind {
+            ReplacedContentKind::SVGElement { html, .. } => html.as_deref(),
+            _ => None,
+        }
+        .into_iter()
+        .flat_map(SVGHtmlContent::contexts)
+    }
+
     /// Set whether or not this [`ReplacedContents`] is selected. Returns `true` if anything
     /// changed.
     pub(crate) fn set_selection(&self, selected: bool) -> bool {
@@ -865,6 +1170,72 @@ impl ComputeInlineContentSizes for ReplacedContents {
     }
 }
 
+/// What takes the user units of an SVG with a `viewBox` to the place where its picture is, `rect`.
+///
+/// <https://svgwg.org/svg2-draft/coords.html#ComputingAViewportsTransform>
+fn view_box_transform(view_box: &SVGViewBox, rect: PhysicalRect<Au>) -> Transform2D<f32> {
+    let width = rect.size.width.to_f32_px();
+    let height = rect.size.height.to_f32_px();
+    let mut scale = (width / view_box.width, height / view_box.height);
+    let mut offset = (rect.origin.x.to_f32_px(), rect.origin.y.to_f32_px());
+    if let Some(align) = view_box.align {
+        let both = if view_box.slice {
+            scale.0.max(scale.1)
+        } else {
+            scale.0.min(scale.1)
+        };
+        scale = (both, both);
+        offset.0 += (width - view_box.width * both) * align.0;
+        offset.1 += (height - view_box.height * both) * align.1;
+    }
+    Transform2D::translation(-view_box.x, -view_box.y)
+        .then_scale(scale.0, scale.1)
+        .then_translate(Vector2D::new(offset.0, offset.1))
+}
+
+/// Lay out the content of a `<foreignObject>` in a box of this size.
+fn layout_foreign_object(
+    layout_context: &LayoutContext,
+    context: &IndependentFormattingContext,
+    size: PhysicalSize<Au>,
+    transform: Transform2D<f32>,
+    clips: Box<[SVGClip]>,
+) -> Fragment {
+    let style = context.style();
+    let logical_size = LogicalVec2::from_physical_size(&size, style.writing_mode);
+    let containing_block = ContainingBlock {
+        size: ContainingBlockSize::new(
+            logical_size.inline,
+            SizeConstraint::Definite(logical_size.block),
+        ),
+        style,
+    };
+    let mut positioning_context = PositioningContext::default();
+    let layout = context.layout(
+        layout_context,
+        &mut positioning_context,
+        &containing_block,
+        &(&containing_block).into(),
+        None,
+        &LazySize::intrinsic(),
+    );
+    let mut fragment = BoxFragment::new(
+        context.base_fragment_info(),
+        style.clone(),
+        layout.fragments,
+        size,
+        PhysicalBoxSides::default(),
+        None,
+    );
+    fragment.set_svg_transform(transform);
+    fragment.set_svg_clips(clips);
+    positioning_context.layout_collected_children(layout_context, &mut fragment);
+
+    let fragment = Fragment::Box(Arc::new(fragment));
+    context.base.set_fragment(fragment.clone());
+    fragment
+}
+
 fn try_to_parse_image_data_url(string: &str) -> Option<Url> {
     if !string.starts_with("data:") {
         return None;
@@ -885,4 +1256,95 @@ fn try_to_parse_image_data_url(string: &str) -> Option<Url> {
     }
 
     Url::parse(string).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use net_traits::image_cache::PendingImageId;
+    use pixels::{CorsStatus, ImageMetadata};
+
+    use super::*;
+
+    fn rect(x: i32, y: i32, width: i32, height: i32) -> PhysicalRect<Au> {
+        PhysicalRect::new(
+            PhysicalPoint::new(Au::from_px(x), Au::from_px(y)),
+            PhysicalSize::new(Au::from_px(width), Au::from_px(height)),
+        )
+    }
+
+    /// The edges lie inside pixels, so that how they are rounded in `f32` does not matter.
+    const SMALL: VectorImageContent = VectorImageContent {
+        left: 0.105,
+        top: 0.205,
+        right: 0.295,
+        bottom: 0.395,
+    };
+    const LARGE: VectorImageContent = VectorImageContent {
+        left: 0.0,
+        top: 0.0,
+        right: 1.0,
+        bottom: 1.0,
+    };
+
+    fn image(id: u64, content: Option<VectorImageContent>) -> VectorImage {
+        VectorImage {
+            id: PendingImageId(id),
+            svg_id: None,
+            metadata: ImageMetadata {
+                width: 100,
+                height: 100,
+            },
+            natural_size: Default::default(),
+            cors_status: CorsStatus::Safe,
+            load_time: None,
+            content: content.map(Box::new),
+        }
+    }
+
+    fn place(image: &VectorImage) -> Option<PicturePlace> {
+        PicturePlace::new(
+            rect(10, 10, 100, 100),
+            image.content.as_deref().copied(),
+            1.0,
+        )
+    }
+
+    /// The id and place of what is shown, when the pictures with the ids in `ready` are rasterized.
+    fn shown(
+        image: &VectorImage,
+        previous: Option<&VectorImage>,
+        ready: &[u64],
+    ) -> Option<(u64, PhysicalRect<Au>)> {
+        shown_picture(image, previous, place, |image, _, _| {
+            ready.contains(&image.id.0).then_some(image.id.0)
+        })
+    }
+
+    #[test]
+    fn a_part_is_placed_where_it_has_something() {
+        let whole = place(&image(1, None)).unwrap();
+        assert_eq!(whole.rect, rect(10, 10, 100, 100));
+        assert_eq!(whole.area, 10_000);
+        // One pixel more on each side, for smooth edges.
+        let part = place(&image(1, Some(SMALL))).unwrap();
+        assert_eq!(part.rect, rect(19, 29, 22, 22));
+        assert_eq!(part.area, 22 * 22);
+        assert_eq!(part.raster_size, whole.raster_size);
+    }
+
+    #[test]
+    fn the_previous_picture_stays_where_it_was() {
+        let small = image(1, Some(SMALL));
+        let large = image(2, Some(LARGE));
+        let whole = image(3, None);
+        let small_rect = rect(19, 29, 22, 22);
+        let full_rect = rect(10, 10, 100, 100);
+
+        assert_eq!(shown(&large, Some(&small), &[1]), Some((1, small_rect)));
+        assert_eq!(shown(&small, Some(&large), &[2]), Some((2, full_rect)));
+        assert_eq!(shown(&small, Some(&whole), &[3]), Some((3, full_rect)));
+        assert_eq!(shown(&whole, Some(&small), &[1]), Some((1, small_rect)));
+        assert_eq!(shown(&large, Some(&small), &[1, 2]), Some((2, full_rect)));
+        assert_eq!(shown(&large, None, &[]), None);
+    }
 }

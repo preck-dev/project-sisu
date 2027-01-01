@@ -77,10 +77,12 @@ mod find;
 mod group_menu;
 mod menu;
 mod notice;
+mod page_message;
 mod pages;
 mod panel;
 mod question;
 mod report;
+mod select;
 mod settings;
 mod sidebar;
 mod suggestions;
@@ -95,6 +97,8 @@ use self::menu::{menu_button_node, menu_nodes};
 pub use self::menu::{menu_stop_node, menu_stop_of};
 use self::notice::notice_nodes;
 pub use self::notice::{line_button_node, line_button_of, ours_button_node, ours_button_of};
+use self::page_message::page_message_nodes;
+pub use self::page_message::{page_message_node, page_message_stop_of};
 pub use self::pages::{
     BookmarksTree, HistoryTree, Star, bookmarks_item_of, bookmarks_node, history_item_of,
     history_node,
@@ -106,6 +110,8 @@ pub use self::question::{answer_node, answer_of};
 use self::question::{notification_nodes, question_nodes};
 use self::report::report_nodes;
 pub use self::report::report_radio_of;
+use self::select::select_nodes;
+pub use self::select::{select_option_node, select_option_of};
 use self::settings::settings_nodes;
 pub use self::settings::{SettingsTree, settings_item_of, settings_node};
 use self::sidebar::sidebar_nodes;
@@ -283,6 +289,19 @@ const TAB_MENU_WINDOW: u64 = 1 << 32;
 /// The menu of a group, and its controls from [`GROUP_MENU_STOP`] on.
 pub const GROUP_MENU: NodeId = NodeId(38);
 const GROUP_MENU_STOP: u64 = 870_000;
+/// The drop-down list of a `<select>`, its groups and its options: a page may give it very many,
+/// so their numbers are far above the others and below [`TAB_MENU_WINDOW`].
+pub const SELECT: NodeId = NodeId(75);
+/// The box of a page's `alert`, `confirm` or `prompt`, its words and its controls.
+pub const MESSAGE: NodeId = NodeId(4);
+const MESSAGE_TEXT: NodeId = NodeId(5);
+const MESSAGE_FIELD: NodeId = NodeId(6);
+const MESSAGE_TICK: NodeId = NodeId(7);
+const MESSAGE_CANCEL: NodeId = NodeId(8);
+const MESSAGE_ACCEPT: NodeId = NodeId(9);
+const SELECT_GROUP: u64 = 2_000_000_000;
+const SELECT_OPTION: u64 = 3_000_000_000;
+const SELECT_SPAN: u64 = 1_000_000_000;
 pub const DOWNLOADS_PANEL: NodeId = NodeId(84);
 const DOWNLOADS_PANEL_LIST: NodeId = NodeId(85);
 pub const DOWNLOADS_PAGE: NodeId = NodeId(86);
@@ -364,6 +383,9 @@ pub fn node_of(focus: Focus) -> NodeId {
         Focus::MenuButton => MENU_BUTTON,
         Focus::Menu(None) => MENU,
         Focus::Menu(Some(stop)) => menu_stop_node(stop),
+        Focus::Message(stop) => page_message_node(stop),
+        Focus::Select(None) => SELECT,
+        Focus::Select(Some(option)) => select_option_node(option),
         Focus::TabMenu(None) => TAB_MENU,
         Focus::TabMenu(Some(stop)) => tab_menu_stop_node(stop),
         Focus::GroupMenu(None) => GROUP_MENU,
@@ -428,6 +450,16 @@ pub fn focus_of(node: NodeId, tabs: usize) -> Option<Focus> {
     }
     if let Some(stop) = menu_stop_of(node) {
         return Some(Focus::Menu(Some(stop)));
+    }
+    if let Some(stop) = page_message_stop_of(node) {
+        return Some(Focus::Message(stop));
+    }
+    if node == SELECT {
+        return Some(Focus::Select(None));
+    }
+    // Before the menus, whose numbers have no upper end.
+    if let Some(option) = select_option_of(node) {
+        return Some(Focus::Select(Some(option)));
     }
     if node == TAB_MENU {
         return Some(Focus::TabMenu(None));
@@ -601,6 +633,13 @@ pub enum Part {
     Menu,
     MenuLine,
     MenuStop(crate::menu::Stop),
+    /// The box of a page's message and a control of it.
+    PageMessage,
+    PageMessageStop(crate::page_message::Stop),
+    /// The open drop-down list of a `<select>` and an option of it.
+    SelectList,
+    SelectOption(usize),
+    SelectGroup(usize),
     /// The open menu of a tab and an entry of it.
     TabMenu,
     TabMenuStop(crate::tab_menu::Stop),
@@ -613,11 +652,16 @@ pub enum Part {
     Downloads,
     DownloadsPanel,
     DownloadsPanelStop(usize),
+    /// The row with this number of the downloads panel.
+    DownloadsPanelRow(usize),
     DownloadsPage,
     DownloadsPageStop(usize),
     /// The page of ours for a failed load, and its button with this number.
     Ours,
     OursButton(usize),
+    /// The question before the last private window closes, and one of its two answers.
+    CloseQuestion,
+    CloseAnswer(close_question::Stop),
 }
 
 /// Where the parts are, in Iced's logical pixels from the top left of the window's content.
@@ -755,6 +799,10 @@ pub struct State {
     /// The menu, while it is open, and whether its button carries the dot.
     pub menu: Option<crate::menu::Menu>,
     pub menu_dot: bool,
+    /// The drop-down list of the page's `<select>`, while it is open.
+    pub select: Option<crate::select::List>,
+    /// The box of the shown page's `alert`, `confirm` or `prompt`.
+    pub page_message: Option<crate::page_message::Shown>,
     /// The menu of a tab, while it is open.
     pub tab_menu: Option<crate::tab_menu::TabMenu>,
     /// The menu of a group of tabs, while it is open.
@@ -899,6 +947,12 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
     }
     if state.menu.is_some() {
         window_children.push(MENU);
+    }
+    if state.page_message.is_some() {
+        window_children.push(MESSAGE);
+    }
+    if state.select.is_some() {
+        window_children.push(SELECT);
     }
     if state.tab_menu.is_some() {
         window_children.push(TAB_MENU);
@@ -1238,6 +1292,12 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
     if let Some(menu) = &state.menu {
         menu_nodes(menu, layout, &mut nodes);
     }
+    if let Some(shown) = &state.page_message {
+        page_message_nodes(shown, layout, &mut nodes);
+    }
+    if let Some(list) = &state.select {
+        select_nodes(list, layout, &mut nodes);
+    }
     if let Some(menu) = &state.tab_menu {
         tab_menu_nodes(menu, layout, &mut nodes);
     }
@@ -1248,7 +1308,7 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
     find_nodes(state, layout, &mut nodes);
     report_nodes(state, layout, &mut nodes);
     if state.close_question.is_some() {
-        close_question_nodes(&mut nodes);
+        close_question_nodes(layout, &mut nodes);
     }
 
     TreeUpdate {
@@ -1268,20 +1328,30 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
 }
 
 /// The question before closing: a modal dialog with its sentence as its name, and two buttons.
-fn close_question_nodes(nodes: &mut Vec<(NodeId, Node)>) {
+fn close_question_nodes(layout: &Layout, nodes: &mut Vec<(NodeId, Node)>) {
     let mut question = Node::new(Role::AlertDialog);
     question.set_label(strings_downloads::PRIVATE_STILL_GOING);
     question.set_modal();
     question.set_children(vec![CLOSE_KEEP, CLOSE_CANCEL]);
+    set_bounds(&mut question, layout, Part::CloseQuestion);
     nodes.push((CLOSE_QUESTION, question));
-    for (id, name) in [
-        (CLOSE_KEEP, strings_downloads::PRIVATE_KEEP),
-        (CLOSE_CANCEL, strings_downloads::PRIVATE_CANCEL),
+    for (id, name, stop) in [
+        (
+            CLOSE_KEEP,
+            strings_downloads::PRIVATE_KEEP,
+            close_question::Stop::Keep,
+        ),
+        (
+            CLOSE_CANCEL,
+            strings_downloads::PRIVATE_CANCEL,
+            close_question::Stop::Cancel,
+        ),
     ] {
         let mut button = Node::new(Role::Button);
         button.set_label(name);
         button.add_action(Action::Click);
         button.add_action(Action::Focus);
+        set_bounds(&mut button, layout, Part::CloseAnswer(stop));
         nodes.push((id, button));
     }
 }

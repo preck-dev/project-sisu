@@ -92,6 +92,7 @@ impl Blobs {
                     buf,
                     true,
                     self.origin.clone(),
+                    None,
                 ));
                 id
             },
@@ -104,6 +105,7 @@ impl Blobs {
                     id,
                     sender,
                     self.origin.clone(),
+                    None,
                 ));
                 receiver.recv().unwrap().unwrap();
                 id
@@ -148,6 +150,7 @@ impl Blobs {
             type_string.to_owned(),
             sender,
             self.origin.clone(),
+            None,
         ));
         receiver.recv().unwrap().unwrap()
     }
@@ -421,6 +424,7 @@ fn a_slice_holds_its_parent_as_long_as_it_is_needed() {
             id,
             blobs.origin.clone(),
             sender,
+            None,
         ));
         receiver.recv().unwrap().unwrap();
     };

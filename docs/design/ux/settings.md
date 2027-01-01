@@ -12,6 +12,8 @@
 - **Changed:** 11 December 2026, with the specification of own requests (issue [#233](https://github.com/Preckster/project-sisu/issues/233)): the two checks are off in a new profile until a qualified lawyer's written answer exists. What changed is listed under [Changed with own requests](#changed-with-own-requests), and each place is marked "(changed with own requests, #233)" where it stands
 - **Changed:** 11 December 2026, with [the specification of the blocker's lists](../blocker-lists.md) (follow-up 7 of its section 14, issue #222): rule EP7, and the row of the string `lists_failed` in section 12, each marked "(changed with the blocker's lists, #222)"
 - **Changed:** 22 December 2026, with [the design of proxy settings](../proxy.md) (issue #539): the group "Network" under General, marked "(changed with the proxy, #539)" where it stands. The model that printed the tables was not run again, so what is said of its counts and drawings is of the page without this group
+- **Changed:** 30 December 2026, with issue #2390: `cookies.third_party` is refused or allowed, the same in both modes, and has a list of exceptions, `cookies.third_party_sites`, both in the group "Embedded sites". So a mode gives values to two settings of the page, not three. The model's tables and drawings elsewhere in this document were not run again
+- **Changed:** 31 December 2026, with issue [#2511](https://github.com/preck-dev/project-sisu/issues/2511): the list `windows.popup_sites`, "Sites that may open new tabs", in the group "New tabs" of Privacy and protection ([rule NT7 of new tabs](new-tabs.md#when-a-tab-may-be-opened)). The counts of things and lists in this document are those of before it.
 - **Changed:** 24 December 2026, with issue #852: the setting `accessibility.motion_pages`, "Ask websites for less motion", marked "(changed with #852)" where it stands. It decides part of EY1: a page can be told of less motion, only when the person turns this on. The model was not run again
 - **Issue:** [#79](https://github.com/Preckster/project-sisu/issues/79)
 - **Builds on:** [the UX direction](../ux-direction.md), section 5.9 and the owner's decisions 1 to 4 and 7 of its section 7; [the specification of the first-run screen](../first-run.md), sections 7, 8 and 15; [the specification of the requests the browser makes on its own](../own-requests.md), sections 9, 10 and 14; and the specifications of [the address field](address-field.md), [the site button](site-button.md) and [permission prompts](permission-prompts.md), each in its section "Settings this specification needs"
@@ -235,6 +237,8 @@ Privacy and protection
     (Not shown: not shown until there is a protection to describe (rule FP6 of the first-run screen))  [choice, `fingerprinting.protection`]
   Sites to keep
     Sites to keep  [list, `site_data.keep_for_sites`]
+  New tabs
+    Sites that may open new tabs  [list, `windows.popup_sites`]
   Blocking
     Block ads and trackers  [switch, `blocking.enabled`]
     Sites where blocking is off  [list, `blocking.off_for_sites`]
@@ -267,6 +271,7 @@ Appearance
     Colours  [choice, `appearance.theme`]
     Text size of the browser's own windows  [choice, `appearance.text_size`]
   Show the bookmarks bar  [choice, `appearance.bookmarks_bar`]
+  Draw pages with the graphics card  [switch, `appearance.graphics_card`]
 Keyboard
   Commands and their keys  [list, `keys.changed`]
 Accessibility
@@ -291,7 +296,7 @@ About
 Put all settings back  [button, at the end of General]
 ```
 
-Forty-nine things have a place on the page: thirty-four settings, five lists, and ten lines, buttons and pages (changed with the proxy, #539, the palette, #550, #852, #1126 and #1227). The button at the end of General is the last line of the tree and is not counted among them. A build shows those of the forty-nine that it can carry out ([EE10](#41-the-rules)). Two more have a place and are in no build yet. The tree names the kind of each thing; the tables of section 5 name its control.
+Fifty things have a place on the page: thirty-five settings, five lists, and ten lines, buttons and pages (changed with the proxy, #539, the palette, #550, #852, #1126, #1227 and #2541). The button at the end of General is the last line of the tree and is not counted among them. A build shows those of the fifty that it can carry out ([EE10](#41-the-rules)). Two more have a place and are in no build yet. The tree names the kind of each thing; the tables of section 5 name its control.
 
 ### 3.4 Beside the other browsers
 
@@ -399,8 +404,10 @@ The table that opens each of the sections 5.1 to 5.7 was printed by the model. "
 
 | Name | On the page | Its sentence | Usual value in User-friendly | In Privacy first | What leaves the computer | Asked for by |
 | --- | --- | --- | --- | --- | --- | --- |
-| `protection.mode` | Protection mode (choice) | The two paragraphs of the first-run screen, from the same strings (`uf_1` to `pf_warning`) | none: the person chose it | none: the person chose it | Nothing | [the first-run screen](../first-run.md#81-the-rules), rules FC1 to FC5 and FM11; [the site button](site-button.md#54-blocking), "Change mode" |
-| `cookies.third_party` | Cookies of a site shown inside another site (choice) | Whether an embedded site, like a video, can keep cookies there. | `partitioned`: Kept apart for each site it is shown in | `blocked`: Not stored and not sent | User-friendly: an embedded site gets back only the cookies it set while shown inside this same site. Privacy first: an embedded site gets no cookies. Nothing to the makers, in either | [the first-run screen](../first-run.md#81-the-rules), rule FC6 and section 15. Shown only in a build in which a test shows both values (rule FP4 of the first-run screen) |
+| `protection.mode` | Protection mode (choice) | The two paragraphs of the first-run screen, from the same strings (`uf_1` to `pf_warning`, without `uf_2` and `pf_2`: changed with #2390) | none: the person chose it | none: the person chose it | Nothing | [the first-run screen](../first-run.md#81-the-rules), rules FC1 to FC5 and FM11; [the site button](site-button.md#54-blocking), "Change mode" |
+| `cookies.third_party` | Cookies and data of embedded sites (choice) | Whether a site shown inside another site, like an ad or a video, can use cookies and keep data there. Private windows always refuse it. | `blocked`: Refused | `blocked`: Refused | Refused: an embedded site gets no cookies and keeps no data. Allowed: it can tell that it is the same person on every site that shows it. Nothing to the makers, in either | issue #2390 (changed with #2390: not set by the mode) |
+| `cookies.third_party_sites` | Sites where embedded sites are allowed (list) | On these sites, embedded sites can use cookies and keep data, because you allowed it in the panel of the site button. | empty | empty | Nothing to the makers. On the sites of the list, embedded sites get their cookies | issue #2390 |
+| `windows.popup_sites` | Sites that may open new tabs (list) | On these sites, pages can open tabs without a click, because you allowed it in the panel of the site button. Clearing your answers to sites empties this list too. | empty | empty | Nothing to the makers. A site on the list can open tabs without a click, and their pages are then loaded | [new tabs](new-tabs.md#when-a-tab-may-be-opened), rule NT7, issue #2511. "Remove" and "Remove all" as in EP5; removing counts at once, in open pages too. "Remove all" asks: "On these sites, a page will need a click again to open a tab." An empty list says "No site may open tabs without a click." A private window's answers are never on it |
 | `site_data.clear_on_close` | Cookies and site data on close (choice) | Deleting them signs you out of every site except those you choose to keep. | `off`: Kept | `on`: Deleted, except for sites you choose to keep | User-friendly: on a later visit a site gets its own cookies back, which is how it keeps a person signed in. Privacy first: after the browser was closed, a site gets no cookie from before. Nothing to the makers, in either | [the first-run screen](../first-run.md#81-the-rules), rule FC6 and section 15; [the UX direction](../ux-direction.md#59-settings), "what to clear and when". Shown as above |
 | `connections.https_only` | Pages without encryption (choice) | Opens at once, or only after you agree. | `off`: Opened, marked "Not secure" | `on`: Tried with encryption first; opened without it only after you agree | User-friendly: what goes to and from such a page can be read on the network on the way. Privacy first: the try with encryption goes to the same host that was asked for; nothing goes out without encryption until the person agrees. Nothing to the makers, in either | [the first-run screen](../first-run.md#81-the-rules), rule FC6 and section 15. Shown as above |
 | `fingerprinting.protection` | Not shown: not shown until there is a protection to describe (rule FP6 of the first-run screen) |  | `standard` | `strict` | Nothing | [the first-run screen](../first-run.md#73-the-rules), rule FP6 |
@@ -554,6 +561,7 @@ The drawing shows a person in User-friendly who had turned on, by hand, the aski
 | `appearance.theme` | Colours (choice) | Sets the colours of the browser's own windows; web pages are not changed. | `system`: The same as the system | `system`: The same as the system | Nothing | [the UX direction](../ux-direction.md#59-settings), section 5.9, "light, dark or the system's" |
 | `appearance.text_size` | Text size of the browser's own windows (choice) | Makes the text of tabs, menus, panels and the browser's own pages larger, on top of the size the system sets; it does not change web pages. | `100`: 100% | `100`: 100% | Nothing | [the UX direction](../ux-direction.md#59-settings), section 5.9, "text size" |
 | `appearance.bookmarks_bar` | Show the bookmarks bar (choice) | The bookmarks bar is a row of your bookmarks under the toolbar. | `new_tab`: On the new tab page only | `new_tab`: On the new tab page only | Nothing | [the UX direction](../ux-direction.md#52-layout), section 5.2: "unless the person asks for it always". Shown when the browser has bookmarks |
+| `appearance.graphics_card` | Draw pages with the graphics card (switch) | Makes scrolling smoother where the card's driver has been tried with this browser. Turn it off if pages look wrong or the browser ends by itself. It takes effect when you next start the browser. | `on`: On | `on`: On | Nothing | issue #2541. Shown on Windows and Linux |
 
 **EV0. The palette is one of four,** each with its name, one sentence and a small sample of its background, surface, raised and accent colours ([palette.md](palette.md#3-the-palettes-and-the-variants)). A new profile has Fjord. A change shows at once, without a restart. A value in the file that is not one of the four is Fjord. **Pages are not told which palette is on:** nothing of it reaches the engine, so it cannot help to tell one person from another; `etc/ci/check_pages_not_told_palette.py` holds this. While Windows has a contrast theme on, the page says that the system's colours are used.
 
@@ -909,7 +917,7 @@ Putting back sends nothing at that moment ([rule UO6 of own requests](../own-req
 
 **ER6. Text size and the settings under Accessibility are left alone unless the person asks.** When one of them has been changed, the question has a box, not ticked: "Also put back the text size and the settings under Accessibility". A person who needs large text or high contrast, and who puts everything back because something else went wrong, must not be left with a page they cannot read, and with an "Undo" they cannot find. Chrome leaves such settings out of its reset: "some settings like fonts or accessibility won't be deleted".[5] Firefox removes them and warns: "If you've made accessibility customizations to Firefox, you may need to add them back after refreshing."[6]
 
-**ER7. What it does not touch, said in the question, always:** "Not touched: your protection mode (Privacy first), history, bookmarks, downloads, passwords, cookies and what sites have stored, your answers to sites, and the lists "Sites to keep" and "Sites where blocking is off"." The mode is the one thing the person chose before anything else, and has no usual value to go back to ([rule FM2 of the first-run screen](../first-run.md#62-the-rules)). The three lists are the person's records, by the line that [rule FC10 of the first-run screen](../first-run.md#81-the-rules) draws; emptying the sites to keep would sign the person out of those sites at the next close. Each list has its own "Remove all" (EP5). The browser has no password manager at first, by the roadmap; "passwords" stands in the sentence for whatever the browser remembers of sign-ins ([rule FC10](../first-run.md#81-the-rules)), so that the sentence need not change when there is more. The record of the first-run screen, the system's choice of default browser and what the file fixes are not touched either; of the last the question says so when the file fixes something. When no setting carries the mark and no command has other keys, there is no question, and the page says "Nothing to put back: no setting has been changed."
+**ER7. What it does not touch, said in the question, always:** "Not touched: your protection mode (Privacy first), history, bookmarks, downloads, passwords, cookies and what sites have stored, your answers to sites, and the lists "Sites to keep", "Sites where blocking is off", "Sites where embedded sites are allowed" and "Sites that may open new tabs"." The mode is the one thing the person chose before anything else, and has no usual value to go back to ([rule FM2 of the first-run screen](../first-run.md#62-the-rules)). The four lists are the person's records, by the line that [rule FC10 of the first-run screen](../first-run.md#81-the-rules) draws; emptying the sites to keep would sign the person out of those sites at the next close. Each list has its own "Remove all" (EP5). The browser has no password manager at first, by the roadmap; "passwords" stands in the sentence for whatever the browser remembers of sign-ins ([rule FC10](../first-run.md#81-the-rules)), so that the sentence need not change when there is more. The record of the first-run screen, the system's choice of default browser and what the file fixes are not touched either; of the last the question says so when the file fixes something. When no setting carries the mark and no command has other keys, there is no question, and the page says "Nothing to put back: no setting has been changed."
 
 **ER8. "Undo".** Afterwards the line "The settings were put back." stands beside the button, with "Undo". It gives back every value exactly as it was, and stays until another setting is changed or the tab is closed. Supporting undo is on the same list of rules,[4] and it is the "reversible" of the W3C's criterion for changes to a person's data.[1] When the question listed nothing and the box was left as it was, the answer changes nothing: the line is "Nothing was put back.", and no "Undo" comes with it; one that was there from before stays.
 
@@ -935,7 +943,9 @@ A made-up profile: Privacy first, with deleting at close turned off by hand, ano
 | [ ] Also put back the text size and the settings under Accessibility       |
 | Not touched: your protection mode (Privacy first), history, bookmarks,     |
 | downloads, passwords, cookies and what sites have stored, your answers to  |
-| sites, and the lists "Sites to keep" and "Sites where blocking is off".    |
+| sites, and the lists "Sites to keep", "Sites where blocking is off",       |
+| "Sites where embedded sites are allowed" and "Sites that may open new      |
+| tabs".                                                                     |
 | The two checks under About and under Privacy and protection stay as you    |
 | set them.                                                                  |
 |                                              [ Cancel ]   [ Put all back ] |
@@ -1000,6 +1010,7 @@ Rows 7, 12 and 14 are the cases in which the question has no rows: only a settin
 | `appearance.theme` | Put back to its usual value |
 | `appearance.text_size` | Left alone, unless the box is ticked; then put back to its usual value |
 | `appearance.bookmarks_bar` | Put back to its usual value |
+| `appearance.graphics_card` | Put back to its usual value |
 | `keys.changed` | Put back to its usual value |
 | `accessibility.motion` | Left alone, unless the box is ticked; then put back to its usual value |
 | `accessibility.motion_pages` | Left alone, unless the box is ticked; then put back to its usual value |
@@ -1474,7 +1485,7 @@ A category's sentence (`privacy_says` to `about_says`) names only what the build
 | `reset_warn_engine` | What you search for will be sent to {engine}. | Under the row of `search.engine` |
 | `reset_warn_tabs` | The pages of your tabs will be loaded again at every start. | Not used today: the usual value of `startup.open` loads nothing. Kept for the day that changes |
 | `reset_box` | Also put back the text size and the settings under Accessibility | A box, not ticked, when one of those settings has been changed (ER6) |
-| `reset_untouched` | Not touched: your protection mode ({mode}), history, bookmarks, downloads, passwords, cookies and what sites have stored, your answers to sites, and the lists "Sites to keep" and "Sites where blocking is off". | Under the rows, always |
+| `reset_untouched` | Not touched: your protection mode ({mode}), history, bookmarks, downloads, passwords, cookies and what sites have stored, your answers to sites, and the lists "Sites to keep", "Sites where blocking is off", "Sites where embedded sites are allowed" and "Sites that may open new tabs". | Under the rows, always |
 | `reset_fixed` | Settings that are fixed in the file fixed-settings.json stay as they are. | Under that, when the file fixes a setting |
 | `reset_checks` | The two checks under About and under Privacy and protection stay as you set them. | Under that, where both checks are off by default in this profile, shown in this copy and not fixed by the file (EU6) |
 | `reset_check_updates` | The check for updates under About stays as you set it. | In its place, where that holds of the check for updates alone (EU6) |

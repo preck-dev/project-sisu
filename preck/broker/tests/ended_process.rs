@@ -77,6 +77,7 @@ fn a_blob() -> CoreResourceMsg {
         buffer,
         true,
         own().origin(),
+        None,
     ))
 }
 

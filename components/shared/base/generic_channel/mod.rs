@@ -28,10 +28,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 mod answers;
 pub use answers::{
-    ANSWER_OVERHEAD, AnswerJob, AnswerOutbox, AnswerPlace, AnswerScope, AnswerScopeGuard,
+    ANSWER_OVERHEAD, AnswerJob, AnswerOutbox, AnswerPlace, AnswerScope, AnswerScopeGuard, Carried,
     EndOfStream, LaterScope, MeasuredAnswer, StreamOf, answer_size, forward_ipc_stream,
-    measure_answer, note_held_region, note_port_message, proxy_ipc_sender, proxy_ipc_stream,
-    read_answers_through,
+    measure_answer, note_held_region, note_lone_message, note_port_message, proxy_ipc_sender,
+    proxy_ipc_stream, read_answers_through,
 };
 mod callback;
 pub use callback::GenericCallback;
@@ -40,7 +40,7 @@ pub use lazy_callback::{CallbackSetter, LazyCallback, lazy_callback};
 mod oneshot;
 mod shared_memory;
 pub use oneshot::{GenericOneshotReceiver, GenericOneshotSender, oneshot};
-pub use shared_memory::GenericSharedMemory;
+pub use shared_memory::{GenericSharedMemory, take_region_not_made};
 mod generic_channelset;
 pub use generic_channelset::{GenericReceiverSet, GenericSelectionResult};
 mod buffered;
@@ -146,6 +146,17 @@ fn serialize_generic_sender_variants<T: Serialize, S: Serializer>(
             let sender_clone_addr = Box::into_raw(Box::new(sender.clone())) as *mut _ as usize;
             s.serialize_newtype_variant("GenericSender", 1, "Crossbeam", &sender_clone_addr)
         },
+    }
+}
+
+impl<T: Serialize + Send + 'static> GenericSender<T> {
+    /// What a message of the size `measured` puts in flight when it is sent into this sender
+    /// (see [`Carried`]).
+    pub fn carried(&self, measured: &MeasuredAnswer) -> Option<Carried> {
+        match &self.0 {
+            GenericSenderVariants::Ipc(sender) => Carried::new(sender, measured, None),
+            GenericSenderVariants::Crossbeam(_) => None,
+        }
     }
 }
 
@@ -466,6 +477,13 @@ impl<T> GenericReceiver<T>
 where
     T: for<'de> Deserialize<'de> + Serialize,
 {
+    /// A receiver that nothing is sent to, for when the channel that was wanted could not be
+    /// made: every receive fails at once, as if the other end had gone.
+    pub fn dead() -> Self {
+        let (_, receiver) = crossbeam_channel::unbounded();
+        GenericReceiver(GenericReceiverVariants::Crossbeam(receiver))
+    }
+
     /// A receiver for a channel to another process, an IPC one in every mode. A plain
     /// `IpcReceiver` cannot be in an answer that the first process queues (see `answers`); this
     /// can.
@@ -669,6 +687,7 @@ where
                     // Serializing a receiver takes its descriptor out of it. The answer that is
                     // being measured is sent afterwards, so a measure serializes the place of the
                     // descriptor (an index, as in the message) and leaves the receiver as it is.
+                    answers::note_receiver();
                     return s.serialize_newtype_variant("GenericReceiver", 0, "Ipc", &0usize);
                 }
                 s.serialize_newtype_variant("GenericReceiver", 0, "Ipc", receiver)

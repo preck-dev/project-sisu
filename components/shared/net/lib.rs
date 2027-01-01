@@ -46,6 +46,7 @@ use servo_url::{ImmutableOrigin, ServoUrl};
 use uuid::Uuid;
 
 use crate::response::RedirectTaint;
+use crate::third_party::BlobPartition;
 pub use crate::turns::{MOST_FETCHES_AHEAD, MOST_FETCHES_AT_ONCE};
 use crate::turns::{Turns, goes_ahead};
 
@@ -74,6 +75,7 @@ pub mod quality;
 pub mod request;
 pub(crate) mod resource_fetch_timing;
 pub mod response;
+pub mod third_party;
 #[doc(hidden)]
 pub mod turns;
 pub use resource_fetch_timing::{
@@ -731,11 +733,22 @@ impl ResourceThreads {
         rel_pos: RelativePos,
         type_string: String,
         origin: ImmutableOrigin,
+        partition: BlobPartition,
         time_profiler: ProfilerChan,
     ) -> Option<Uuid> {
-        let (sender, receiver) = profile_generic_channel::channel(time_profiler).unwrap();
+        let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
+            log::warn!("A slice of a blob is not made: no channel could be made");
+            return None;
+        };
         let _ = self.core_thread.send(CoreResourceMsg::ToFileManager(
-            FileManagerThreadMsg::AddSlicedURLEntry(parent, rel_pos, type_string, sender, origin),
+            FileManagerThreadMsg::AddSlicedURLEntry(
+                parent,
+                rel_pos,
+                type_string,
+                sender,
+                origin,
+                partition,
+            ),
         ));
         receiver.recv().ok()?.ok()
     }
@@ -745,19 +758,32 @@ impl ResourceThreads {
         &self,
         id: Uuid,
         origin: ImmutableOrigin,
+        partition: BlobPartition,
         time_profiler: ProfilerChan,
     ) -> bool {
-        let (sender, receiver) = profile_generic_channel::channel(time_profiler).unwrap();
+        let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
+            log::warn!("A blob URL is not made valid: no channel could be made");
+            return false;
+        };
         let _ = self.core_thread.send(CoreResourceMsg::ToFileManager(
-            FileManagerThreadMsg::ActivateBlobURL(id, sender, origin),
+            FileManagerThreadMsg::ActivateBlobURL(id, sender, origin, partition),
         ));
         matches!(receiver.recv(), Ok(Ok(())))
     }
 
-    pub fn revoke_blob_url(&self, id: Uuid, origin: ImmutableOrigin, time_profiler: ProfilerChan) {
-        let (sender, receiver) = profile_generic_channel::channel(time_profiler).unwrap();
+    pub fn revoke_blob_url(
+        &self,
+        id: Uuid,
+        origin: ImmutableOrigin,
+        partition: BlobPartition,
+        time_profiler: ProfilerChan,
+    ) {
+        let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
+            log::warn!("A blob URL is not revoked: no channel could be made");
+            return;
+        };
         let _ = self.core_thread.send(CoreResourceMsg::ToFileManager(
-            FileManagerThreadMsg::RevokeBlobURL(id, origin, sender),
+            FileManagerThreadMsg::RevokeBlobURL(id, origin, sender, partition),
         ));
         let _ = receiver.recv();
     }
@@ -787,7 +813,10 @@ impl ResourceThreads {
     }
 
     pub fn cache_entries(&self) -> Vec<CacheEntryDescriptor> {
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("The cache is not listed: no channel could be made");
+            return Vec::new();
+        };
         let _ = self
             .core_thread
             .send(CoreResourceMsg::GetCacheEntries(sender));
@@ -801,7 +830,10 @@ impl ResourceThreads {
         // handling ever becomes asynchronous or involves sending messages
         // back to the originating thread, this code will need to be revisited
         // to avoid potential deadlocks.
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("The cache is not cleared: no channel could be made");
+            return;
+        };
         let _ = self
             .core_thread
             .send(CoreResourceMsg::ClearCache(Some(sender)));
@@ -809,14 +841,20 @@ impl ResourceThreads {
     }
 
     pub fn cookies(&self) -> Vec<SiteDescriptor> {
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("Cookies are not listed: no channel could be made");
+            return Vec::new();
+        };
         let _ = self.core_thread.send(CoreResourceMsg::ListCookies(sender));
         receiver.recv().unwrap_or_default()
     }
 
     pub fn clear_cookies_for_sites(&self, sites: &[&str]) {
         let sites = sites.iter().map(|site| site.to_string()).collect();
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("Cookies of sites are not cleared: no channel could be made");
+            return;
+        };
         let _ = self
             .core_thread
             .send(CoreResourceMsg::DeleteCookiesForSites(sites, sender));
@@ -824,7 +862,10 @@ impl ResourceThreads {
     }
 
     pub fn clear_cookies(&self) {
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("Cookies are not cleared: no channel could be made");
+            return;
+        };
         let _ = self
             .core_thread
             .send(CoreResourceMsg::DeleteCookies(None, Some(sender)));
@@ -832,7 +873,10 @@ impl ResourceThreads {
     }
 
     pub fn cookies_for_url(&self, url: ServoUrl, source: CookieSource) -> Vec<Cookie<'static>> {
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("The cookies of an address are not read: no channel could be made");
+            return Vec::new();
+        };
         let _ = self
             .core_thread
             .send(CoreResourceMsg::GetCookiesForUrl(url, sender, source));
@@ -845,7 +889,10 @@ impl ResourceThreads {
     }
 
     pub fn clear_session_cookies(&self) {
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("Session cookies are not cleared: no channel could be made");
+            return;
+        };
         let _ = self
             .core_thread
             .send(CoreResourceMsg::DeleteSessionCookies(sender));
@@ -867,7 +914,10 @@ impl ResourceThreads {
         cookie: Cookie<'static>,
         source: CookieSource,
     ) {
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("A cookie is not set: no channel could be made");
+            return;
+        };
         let _ = self.core_thread.send(CoreResourceMsg::SetCookieForUrl(
             url,
             Serde(cookie),
@@ -1375,7 +1425,7 @@ impl FetchThread {
     }
 
     /// Send a request to the network, or let the thread that waits send its own. The request
-    /// that no network thread took is given back: it has been answered and is over.
+    /// that could not be sent is given back: it has been answered and is over.
     fn start(&mut self, waiting: Waiting) -> Option<RequestId> {
         let fetch = match waiting {
             Waiting::Fetch(fetch) => *fetch,
@@ -1394,6 +1444,15 @@ impl FetchThread {
         } = fetch;
         let request_builder_id = request_builder.id;
         request_builder.wants_acceptance = generic_channel::use_ipc();
+
+        // The stream of the body is made now and not while the request waited (issue #2590).
+        if let Some(body) = &mut request_builder.body &&
+            !body.open()
+        {
+            self.keep_alive.remove(&request_builder_id);
+            Self::fail(request_builder_id, callback);
+            return Some(request_builder_id);
+        }
 
         // Only redirects have a `response_init` field.
         let message = match response_init {
@@ -1430,8 +1489,7 @@ impl FetchThread {
         self.start_all(next);
     }
 
-    /// Start those whose turn it now is. One that no network thread takes gives its turn to
-    /// the next.
+    /// Start those whose turn it now is. One that cannot be sent gives its turn to the next.
     fn start_all(&mut self, waiting: Vec<Waiting>) {
         let mut waiting = VecDeque::from(waiting);
         while let Some(next) = waiting.pop_front() {
@@ -1441,7 +1499,7 @@ impl FetchThread {
         }
     }
 
-    /// Answer a request that no network thread took.
+    /// Answer a request that could not be sent.
     fn fail(request_id: RequestId, mut callback: BoxedFetchCallback) {
         let error = NetworkError::ConnectionFailure;
         callback(FetchResponseMsg::ProcessResponse(
@@ -1516,6 +1574,13 @@ pub fn fetch_async(
     FetchThread::fetch_async(core_resource_thread, request, response_init, callback);
 }
 
+/// Whether a `keepalive` body of `length` bytes is more than may still be sent while `in_flight`
+/// bytes are on their way. An `in_flight` of `u64::MAX` says that a thread could not be asked, and
+/// then nothing more may be sent.
+pub fn keep_alive_quota_exceeded(length: u64, in_flight: u64) -> bool {
+    length.saturating_add(in_flight) > 64 * 1024
+}
+
 /// The bytes of the bodies of the `keepalive` requests of `page` that this process has asked for
 /// and that have not ended: those that wait for a turn too, which the network knows nothing of
 /// (issue #1684). The request of every [`fetch_async`] that this thread made before is counted.
@@ -1541,7 +1606,7 @@ pub fn keep_alive_bytes_of_page(page: PipelineId) -> u64 {
 /// and holds it until the [`Turn`] that is given back is dropped.
 pub fn send_blocking_fetch(
     core_resource_thread: &CoreResourceThread,
-    request: RequestBuilder,
+    mut request: RequestBuilder,
 ) -> Result<(GenericReceiver<FetchResponseMsg>, Turn), NetworkError> {
     let fetch_thread = FETCH_THREAD.get_or_init(FetchThread::spawn);
     let (go, turn_has_come) = unbounded();
@@ -1552,7 +1617,15 @@ pub fn send_blocking_fetch(
         .recv()
         .map_err(|_| NetworkError::ConnectionFailure)?;
     let turn = Turn(request.id);
-    let (action_sender, action_receiver) = GenericCallback::new_blocking().unwrap();
+    if let Some(body) = &mut request.body &&
+        !body.open()
+    {
+        return Err(NetworkError::ConnectionFailure);
+    }
+    let (action_sender, action_receiver) = GenericCallback::new_blocking().map_err(|error| {
+        log::warn!("A request fails: no channel for its answer: {error}");
+        NetworkError::ConnectionFailure
+    })?;
     core_resource_thread
         .send(CoreResourceMsg::Fetch(
             request,

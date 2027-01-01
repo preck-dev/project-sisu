@@ -115,7 +115,10 @@ mod card_tests;
 mod chrome;
 mod command;
 mod downloads;
+#[cfg(test)]
+mod embedded_tests;
 mod events;
+mod files;
 mod find;
 mod focus_keys;
 mod group_menu;
@@ -126,10 +129,14 @@ mod location;
 mod menu;
 mod motion;
 mod moved;
+#[cfg(test)]
+mod new_tabs_tests;
 mod notices;
 mod open_tabs;
 mod page_area;
 mod page_input;
+mod page_menu;
+mod page_message;
 mod permissions;
 mod places;
 mod private;
@@ -143,6 +150,11 @@ mod report;
 #[cfg(test)]
 mod restart_tests;
 mod reveal;
+#[cfg(test)]
+mod row_menu_tests;
+#[cfg(test)]
+mod scrolled_places_tests;
+mod select;
 mod settings_page;
 mod sidebar;
 mod site_panel;
@@ -241,6 +253,66 @@ struct Surveyed {
     look: u64,
 }
 
+/// A part that scrolls with places of the tree in it, besides the pages, the column of the
+/// sidebar, a site's question and the row of tabs, which have fields of their own in [`Survey`].
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum Area {
+    DownloadsPanel,
+    Menu,
+    TabMenu,
+    GroupMenu,
+    SitePanel,
+    Report,
+    Select,
+    PageMessage,
+}
+
+impl Area {
+    const ALL: [Area; 8] = [
+        Area::PageMessage,
+        Area::Select,
+        Area::DownloadsPanel,
+        Area::Menu,
+        Area::TabMenu,
+        Area::GroupMenu,
+        Area::SitePanel,
+        Area::Report,
+    ];
+
+    /// The id of what scrolls.
+    fn id(self) -> widget::Id {
+        match self {
+            Area::DownloadsPanel => widget::Id::new(download_view::PANEL_SCROLL_ID),
+            Area::Menu => widget::Id::new(menu_view::SCROLL_ID),
+            Area::Select => widget::Id::new(crate::select_view::SCROLL_ID),
+            Area::TabMenu => widget::Id::new(crate::tab_menu_view::SCROLL_ID),
+            Area::GroupMenu => widget::Id::new(crate::group_menu_view::SCROLL_ID),
+            Area::SitePanel => widget::Id::new(site_view::SCROLL_ID),
+            Area::Report => report_view::scroll_id(),
+            Area::PageMessage => widget::Id::new(page_message::SCROLL_ID),
+        }
+    }
+
+    /// The area that a part stands in, if it is one of these.
+    fn of(part: Part) -> Option<Area> {
+        match part {
+            Part::DownloadsPanelStop(_) | Part::DownloadsPanelRow(_) => Some(Area::DownloadsPanel),
+            Part::MenuLine | Part::MenuStop(_) => Some(Area::Menu),
+            Part::SelectOption(_) | Part::SelectGroup(_) => Some(Area::Select),
+            Part::TabMenuStop(_) => Some(Area::TabMenu),
+            Part::GroupMenuStop(_) => Some(Area::GroupMenu),
+            Part::PanelHeading | Part::PanelControl(_) => Some(Area::SitePanel),
+            // The page of a failed load has the same parts, and does not scroll.
+            Part::Ours | Part::OursButton(_) => Some(Area::Report),
+            // The buttons of the box do not scroll.
+            Part::PageMessageStop(
+                crate::page_message::Stop::Field | crate::page_message::Stop::Tick,
+            ) => Some(Area::PageMessage),
+            _ => None,
+        }
+    }
+}
+
 /// Walks Iced's widgets and notes where each of the parts that have an id is. Iced's own widgets
 /// know their place and say nothing about their name or role, so this is all the accessibility
 /// tree takes from Iced (`docs/design/accessibility-route.md`, section 5.2), apart from the
@@ -263,6 +335,8 @@ struct Survey {
     tab_scroll: f32,
     /// The same for a site's question, which scrolls in a low window.
     question_scroll: f32,
+    /// The same for each [`Area`] that Iced has told of.
+    areas: HashMap<Area, f32>,
 }
 
 impl Survey {
@@ -297,6 +371,9 @@ impl Survey {
                     Part::QuestionSentence | Part::QuestionAnswer(_) => self.question_scroll,
                     _ => moved,
                 };
+                let moved = Area::of(*part)
+                    .and_then(|area| self.areas.get(&area).copied())
+                    .unwrap_or(moved);
                 let moved_x = match part {
                     Part::Tab(_) | Part::Group(_) => self.tab_scroll,
                     _ => 0.0,
@@ -324,7 +401,7 @@ impl Operation<Surveyed> for Survey {
         self.note(id, bounds);
     }
 
-    /// The part of the settings page that scrolls, which Iced asks about before what is in it.
+    /// A part that scrolls, which Iced asks about before what is in it.
     fn scrollable(
         &mut self,
         id: Option<&widget::Id>,
@@ -348,6 +425,9 @@ impl Operation<Surveyed> for Survey {
         }
         if id == Some(&tab_view::scroll_id()) {
             self.tab_scroll = translation.x;
+        }
+        if let Some(area) = Area::ALL.into_iter().find(|area| id == Some(&area.id())) {
+            self.areas.insert(area, translation.y);
         }
     }
 
@@ -435,8 +515,6 @@ struct Access {
     page_tree: Option<TreeId>,
     /// Whether the engine's first tree of the page has been handed over.
     page_sent: bool,
-    /// How many tree updates of the page have been handed over.
-    page_updates: u64,
     /// AccessKit's reader, given what the adapter is given. Only the self-check has one: it is
     /// how it finds what a screen reader would find on systems that have no adapter.
     reader: Option<Reader>,
@@ -546,6 +624,8 @@ enum Message {
     QuestionSeen(u64),
     /// A site's question has scrolled.
     QuestionScrolled,
+    /// A page's message box has scrolled, in a low window.
+    PageMessageScrolled,
     /// The label that stands beside the site button while a question is open was pressed: the
     /// keyboard goes into the question (rule PK2).
     QuestionLabel,
@@ -641,7 +721,10 @@ enum Message {
     /// Whether Iced's find field has the keyboard, which is its own doing when it is clicked.
     FindFocused(bool),
     /// Ctrl was pressed or let go, which turns the wheel into zoom (`zoom.rs`).
-    CtrlHeld(bool),
+    ModifiersHeld {
+        ctrl: bool,
+        shift: bool,
+    },
     /// The downloads button was pressed: the panel opens, or closes if it was open.
     DownloadsButton,
     /// A button of the downloads panel was pressed, by its number among the panel's stops.
@@ -663,6 +746,21 @@ enum Message {
     /// The right button was pressed on the row of tabs.
     TabsContext,
     /// An entry of the menu of a tab was pressed.
+    /// An option of the drop-down list of the page's `<select>` was pressed, the list was
+    /// scrolled, and a press beside it (`app/select.rs`).
+    SelectPressed(usize),
+    SelectScrolled(f32),
+    LeaveSelect,
+    /// The system's file window for the request with this number was closed.
+    FilesChosen(u64, Option<Vec<std::path::PathBuf>>),
+    /// The box of a page's message (`app/page_message.rs`): answered with OK or Cancel, typed
+    /// into, ticked, and a press on the page beside it.
+    PageMessageAnswer(bool),
+    PageMessageTyped(String),
+    PageMessageTicked,
+    PageMessageBeside,
+    /// Whether the field of a `prompt` has the keyboard (`app/page_message.rs`).
+    PageMessageFocused(bool),
     TabMenuPressed(crate::tab_menu::Stop),
     /// A click outside the menu of a tab, which closes it.
     CloseTabMenu,
@@ -900,6 +998,18 @@ struct App {
     downloads_search: String,
     /// Whether the menu is open, and the line about an update (`app/menu.rs`).
     menu: menu::MenuState,
+    /// The drop-down list of the page's `<select>`, while it is open (`app/select.rs`), and the
+    /// key press that it took last, which the page is not given.
+    select: Option<select::Open>,
+    select_took: Option<Shortcut>,
+    /// The request for a file whose system window is open.
+    file_dialog: Option<u64>,
+    /// Whether Shift is held down, wherever the keyboard is.
+    shift_held: bool,
+    /// The address that the window which `wants_window` asks for is to load.
+    wants_address: Option<Url>,
+    /// The box of the shown page's `alert`, `confirm` or `prompt` (`app/page_message.rs`).
+    page_message: Option<crate::page_message::Shown>,
     /// The menu of a tab, while it is open (`app/tab_menu.rs`).
     tab_menu: Option<tab_menu::Open>,
     /// What the last download to end said, for the line at the foot of the page, until the next
@@ -956,7 +1066,7 @@ fn start_blocker(options: &Options) -> (Option<Hook>, SiteState, Option<Arc<Atom
     let (waiter, flag) = (blocker.clone(), failed.clone());
     std::thread::spawn(move || {
         if let State::NotWorking(why) = waiter.wait_for_start() {
-            eprintln!("preck-shell: the content blocker is not working, nothing is blocked: {why}");
+            note!("preck-shell: the content blocker is not working, nothing is blocked: {why}");
             flag.store(true, Ordering::SeqCst);
             wake();
         }
@@ -1007,7 +1117,7 @@ impl App {
             // A page of ours gives the tab its heading as its title (NA5), if it has one to give.
             Content::Web => match self.ours().as_ref().and_then(notice::Screen::title) {
                 Some(title) => strings::window_title(Some(title)),
-                None => strings::window_title(tab.page.title.as_deref()),
+                None => strings::window_title(tab.web_name().as_deref()),
             },
         }
     }
@@ -1056,6 +1166,10 @@ impl App {
             Some(top) => Task::batch([top, task]),
             None => task,
         };
+        // The drop-down list that the shown page waits for (`app/select.rs`).
+        let task = Task::batch([task, self.follow_select()]);
+        let task = Task::batch([task, self.follow_files()]);
+        let task = Task::batch([task, self.follow_page_message()]);
         // A control that had the keyboard may have gone (a button that was disabled).
         let task = match self.settle_focus() {
             Some(moved) => Task::batch([task, moved]),
@@ -1185,7 +1299,8 @@ impl App {
                 WAKE_PENDING.store(false, Ordering::SeqCst);
                 let second = self.take_second_starts();
                 let pumped = self.pump();
-                Task::batch([second, pumped, self.pump_middle()])
+                let tabs = self.pump_page_tabs();
+                Task::batch([second, pumped, tabs, self.pump_middle()])
             },
             Message::LoadStep => {
                 if matches!(self.load, Load::Loaded | Load::Stopped) &&
@@ -1200,7 +1315,8 @@ impl App {
             Message::Tick => {
                 self.redraws += 1;
                 let pumped = self.pump();
-                Task::batch([pumped, self.pump_middle()])
+                let tabs = self.pump_page_tabs();
+                Task::batch([pumped, tabs, self.pump_middle()])
             },
             Message::AddressEdited(typed) => self.type_address(typed),
             Message::TypingPaused(count) => {
@@ -1264,8 +1380,9 @@ impl App {
                 self.find_focused(focused);
                 Task::none()
             },
-            Message::CtrlHeld(held) => {
-                self.zoom.hold_ctrl(held);
+            Message::ModifiersHeld { ctrl, shift } => {
+                self.zoom.hold_ctrl(ctrl);
+                self.shift_held = shift;
                 Task::none()
             },
             Message::Pressed(command) => {
@@ -1293,6 +1410,18 @@ impl App {
             },
             Message::InMenu => Task::none(),
             Message::TabsContext => self.tabs_context(),
+            Message::SelectPressed(option) => self.select_press(option),
+            Message::SelectScrolled(offset) => self.select_scrolled(offset),
+            Message::LeaveSelect => self.leave_select(),
+            Message::FilesChosen(number, chosen) => self.files_chosen(number, chosen),
+            Message::PageMessageAnswer(accept) => self.answer_shown_message(accept),
+            Message::PageMessageTyped(value) => self.message_typed(&value),
+            Message::PageMessageTicked => self.message_ticked(),
+            Message::PageMessageBeside => self.message_pressed_beside(),
+            Message::PageMessageFocused(focused) => {
+                self.message_focused(focused);
+                Task::none()
+            },
             Message::TabMenuPressed(stop) => self.tab_menu_press(stop),
             Message::CloseTabMenu => self.close_tab_menu(),
             Message::GroupMenuPressed(stop) => self.group_menu_press(stop),
@@ -1306,8 +1435,10 @@ impl App {
                 self.permissions.seen(showing);
                 Task::none()
             },
-            Message::QuestionScrolled if self.access.attached => self.survey(),
-            Message::QuestionScrolled => Task::none(),
+            Message::QuestionScrolled | Message::PageMessageScrolled if self.access.attached => {
+                self.survey()
+            },
+            Message::QuestionScrolled | Message::PageMessageScrolled => Task::none(),
             Message::QuestionLabel => self.set_focus(Focus::Question(QuestionStop::Sentence)),
             Message::BlockedLabel => self.blocked_press(),
             Message::NotificationClose => {
@@ -1357,6 +1488,7 @@ impl App {
                 let address = operation::is_focused(ADDRESS_ID).map(Message::AddressFocused);
                 // The find bar's field is Iced's own as well: a click on it gives it the keyboard.
                 let address = Task::batch([address, self.find_probe(), self.group_name_probe()]);
+                let address = Task::batch([address, self.message_probe()]);
                 // The description is Iced's own field too: a click on it gives it the keyboard.
                 if self.tabs.active().content == Content::Report {
                     Task::batch([
@@ -1494,7 +1626,13 @@ impl App {
             },
             Message::Page(event) => {
                 let resized = matches!(event, PageEvent::Resized(_));
-                let task = self.page_event(event);
+                // The list stands where its `<select>` was at the size before.
+                let left = if resized {
+                    self.leave_select()
+                } else {
+                    Task::none()
+                };
+                let task = Task::batch([left, self.page_event(event)]);
                 // The page area changing size means the whole window has: look at it again.
                 if resized && self.access.attached {
                     Task::batch([task, self.survey()])
@@ -1508,7 +1646,8 @@ impl App {
                     self.apply_size();
                     self.publish_tree(false);
                 }
-                self.fit_window()
+                let left = self.leave_select();
+                Task::batch([left, self.fit_window()])
             },
             // Windows reports a minimised window as one of no size (issue #990). The size from
             // before stays, for the window and for the page.
@@ -1518,9 +1657,14 @@ impl App {
             Message::Minimised(minimised) => self.set_minimised(minimised),
             Message::WindowFocused => {
                 self.focused = true;
+                // A page that comes back from minimised is visible before it has the focus.
+                let shown = self.set_minimised(false);
+                if let Some(engine) = &self.engine {
+                    engine.set_window_focused(true);
+                }
                 // A question of this window appears again: its half second starts now (PQ10).
                 self.permissions.set_front(self.shows_a_site());
-                self.set_minimised(false)
+                shown
             },
             // Linux says nothing of the size: the window is asked when it loses the keyboard.
             // X11 reports the loss again when a window is mapped, so one that comes back
@@ -1528,6 +1672,9 @@ impl App {
             // tell a window, and the answer there is nothing.
             Message::WindowUnfocused => {
                 self.focused = false;
+                if let Some(engine) = &self.engine {
+                    engine.set_window_focused(false);
+                }
                 self.permissions.set_front(false);
                 self.end_autoscroll();
                 self.window_task(|id| {
@@ -1584,11 +1731,11 @@ impl App {
                     // AccessKit's adapter first: it must be attached before the window is shown.
                     let attached = bridge::install(id, window);
                     if own_title_bar && let Err(error) = frame::install(id, window) {
-                        eprintln!("preck-shell: the title bar: {error}");
+                        note!("preck-shell: the title bar: {error}");
                     }
                     // After the title bar, so that it sees each message first.
                     if let Err(error) = pointer_place::attach(window) {
-                        eprintln!("preck-shell: the pointer's place: {error}");
+                        note!("preck-shell: the pointer's place: {error}");
                     }
                     attached
                 })
@@ -1600,13 +1747,13 @@ impl App {
                 let attached = match result {
                     Ok(attached) => attached,
                     Err(error) => {
-                        eprintln!("preck-shell: no screen reader can read the window: {error}");
+                        note!("preck-shell: no screen reader can read the window: {error}");
                         false
                     },
                 };
                 self.access.attached = attached;
                 if attached {
-                    eprintln!("preck-shell: AccessKit's adapter is attached to the window");
+                    note!("preck-shell: AccessKit's adapter is attached to the window");
                 }
                 // The window was opened hidden for the adapter's sake. Show it now.
                 limit::step("showing the window");
@@ -1658,7 +1805,7 @@ impl App {
                 }
             },
             Message::Platform(FromPlatform::Activated) => {
-                eprintln!("preck-shell: an assistive tool asked for the window's tree");
+                note!("preck-shell: an assistive tool asked for the window's tree");
                 // Only now does the engine build the tree of the page (issue #119), and the
                 // window's tree is made again with the node that it hangs from, before
                 // anything of the page is handed over.

@@ -479,18 +479,31 @@ impl Node {
             ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH |
                 ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH_OF,
         );
+        // `:only-child` marks the parent as an edge selector does, and `:has()` files it
+        // under `NTH`. So the edge marks ask for both.
+        let has_edge_selector = flags.intersects(ElementSelectorFlags::HAS_EDGE_CHILD_SELECTOR);
+        let edge_states =
+            TSStateForInvalidation::NTH_EDGE_FIRST | TSStateForInvalidation::NTH_EDGE_LAST;
         if flags.intersects(ElementSelectorFlags::HAS_SLOW_SELECTOR) {
             // All children of this node need to be restyled when any child changes.
             self.dirty(no_gc, NodeDamage::Other);
             // Dirtying a shadow root styles only its host again.
             let is_shadow_root = self.is::<ShadowRoot>();
-            if has_nth_selector || is_shadow_root {
+            // Any of them can also have gained or lost its place at an end.
+            let mut states = TSStateForInvalidation::empty();
+            if has_nth_selector {
+                states |= TSStateForInvalidation::NTH;
+            }
+            if has_edge_selector {
+                states |= TSStateForInvalidation::NTH | edge_states;
+            }
+            if !states.is_empty() || is_shadow_root {
                 for child in self.children_unrooted(no_gc) {
                     if is_shadow_root && child.is::<Element>() {
                         child.dirty(no_gc, NodeDamage::Other);
                     }
-                    if has_nth_selector {
-                        invalidate_relative_selectors(&child, TSStateForInvalidation::NTH);
+                    if !states.is_empty() {
+                        invalidate_relative_selectors(&child, states);
                     }
                 }
             }
@@ -507,14 +520,9 @@ impl Node {
                     }
                 }
             }
-            if flags.intersects(ElementSelectorFlags::HAS_EDGE_CHILD_SELECTOR) &&
-                let Some(child) = mutation.modified_edge_element(no_gc)
-            {
+            if has_edge_selector && let Some(child) = mutation.modified_edge_element(no_gc) {
                 child.dirty(no_gc, NodeDamage::Other);
-                invalidate_relative_selectors(
-                    &child,
-                    TSStateForInvalidation::NTH_EDGE_FIRST | TSStateForInvalidation::NTH_EDGE_LAST,
-                );
+                invalidate_relative_selectors(&child, TSStateForInvalidation::NTH | edge_states);
             }
         }
 
@@ -2854,6 +2862,12 @@ impl Node {
             for descendant in nodes.iter() {
                 // Step 3.1. Set inclusiveDescendant’s node document to document.
                 descendant.set_owner_doc(document);
+
+                // A listener moves with its node, to the layout of another document.
+                let events = descendant.upcast::<EventTarget>();
+                if events.blocked_scrolls() != Default::default() {
+                    events.tell_layout_of_blocked_scrolls();
+                }
 
                 // Step 3.2. If inclusiveDescendant is a shadow root and if any of the following
                 // are true:

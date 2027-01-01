@@ -6,7 +6,7 @@
 
 [package]
 name = "preck-shell"
-version = "0.8.3"
+version = "0.9.0"
 authors = ["Preck.Dev"]
 repository = "https://github.com/preck-dev/project-sisu"
 description = "A minimal browser window: the engine in an Iced window, with an address bar, back, forward and reload."
@@ -184,6 +184,9 @@ windows = { workspace = true, features = [
     "Win32_UI_Controls",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
+    # The file window of a private window (`src/private_dialog.rs`, issue #2492).
+    "Win32_System_Com",
+    "Win32_UI_Shell_Common",
     "Win32_Graphics_Gdi",
     # Keeping the screen on while a page holds a wake lock (`src/keep_awake.rs`, issue #1152).
     "Win32_System_Power",
@@ -251,6 +254,12 @@ seccompiler = { workspace = true }
 [lints]
 workspace = true
 
+# The page test of a private window that is refused for want of file descriptors (issue #2444):
+# the window shows its page that says so. Linux.
+[[test]]
+name = "private_refused_page"
+required-features = ["window"]
+
 # The page test of the setting that asks websites for less motion (issue #852).
 [[test]]
 name = "less_motion_page"
@@ -299,6 +308,12 @@ required-features = ["window"]
 name = "site_button_page"
 required-features = ["window"]
 
+# The page test of when a site's message boxes are counted anew (issue #2557): a load by the
+# person that brings no new document leaves a stopped site stopped.
+[[test]]
+name = "message_page"
+required-features = ["window"]
+
 # The page test of the broken-site flow's engine side (issue #291): a host that cannot be found, a
 # connection that is refused and a certificate that has expired are each read from the engine's
 # own page for the failure, and a `mailto:` address that a page's link leads to is refused.
@@ -333,6 +348,12 @@ required-features = ["window"]
 name = "typing_page"
 required-features = ["window"]
 
+# The page test of a page larger than any texture (issue #2504): it is drawn smaller, and a
+# click, the wheel and the place of a field are where the window has them.
+[[test]]
+name = "large_page"
+required-features = ["window"]
+
 # The test that the program exports none of zlib's names (issue #1251).
 [[test]]
 name = "zlib_names"
@@ -342,6 +363,12 @@ required-features = ["window"]
 # engine, switched, one closed and opened again, and the tabs written for the next start.
 [[test]]
 name = "tabs_page"
+required-features = ["window"]
+
+# The page test of the tabs that a page asks for (issue #2490): a link with a target, a form,
+# `window.open`, what closes a tab, and what is refused.
+[[test]]
+name = "new_tabs_page"
 required-features = ["window"]
 
 # The page test of find in the page and zoom (issue #365): a word that appears three times is found
@@ -442,4 +469,9 @@ required-features = ["window"]
 # The test of the picture handed to the window as a shared texture (issue #1225, Windows).
 [[test]]
 name = "shared_picture"
+required-features = ["window"]
+
+# The page test of the menu of the right mouse button and of a page's file field (issue #2492).
+[[test]]
+name = "page_menu_page"
 required-features = ["window"]

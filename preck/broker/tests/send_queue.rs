@@ -63,7 +63,13 @@ fn number_of(message: &str) -> usize {
 #[test]
 fn check_f31_a_process_that_never_reads_its_port_does_not_stop_the_constellation() {
     let _one = ipc();
-    let hostile = ProcessRecord::quiet("never-reads-its-port");
+    let hostile = ProcessRecord::quiet_with_answer_bounds(
+        "never-reads-its-port",
+        AnswerBounds {
+            large_unsent_bytes: 0,
+            ..AnswerBounds::default()
+        },
+    );
     let honest = ProcessRecord::quiet("reads-its-port");
     let (hostile_port, _unread) = channel::<String>().expect("a channel");
     let (honest_port, honest_reads) = channel::<String>().expect("a channel");
@@ -141,20 +147,28 @@ fn check_f31_a_process_that_reads_its_port_gets_every_message_in_order() {
     assert_eq!(sender.dropped(), 0);
 }
 
-/// A port has no room for large answers (#1617): of three messages of 40 MiB into a port that is
-/// not read, the first is queued (the queue was empty) and the second stops the sender.
+/// A large message waits under the second bound, as an answer does (#1617, #2327): with that
+/// bound at 96 MiB, two messages of 40 MiB into a port that is not read are queued (the first
+/// into an empty queue) and the third stops the sender.
 #[test]
-fn check_1617_a_port_keeps_one_large_message() {
+fn check_1617_a_port_keeps_only_so_many_large_messages() {
     let _one = ipc();
-    let record = ProcessRecord::quiet("large-port");
+    let record = ProcessRecord::quiet_with_answer_bounds(
+        "large-port",
+        AnswerBounds {
+            large_unsent_bytes: 96 << 20,
+            ..AnswerBounds::default()
+        },
+    );
     let (port, _unread) = channel::<String>().expect("a channel");
     let sender = ProcessSender::new(&record, "test-port", port);
     let large = || "x".repeat(40 << 20);
     sender.send(large()).expect("the queue is empty");
+    sender.send(large()).expect("it waits its turn");
     for _ in 0..2 {
         assert!(matches!(sender.send(large()), Err(SendError::Disconnected)));
     }
-    assert_eq!(sender.unsent(), 1);
+    assert_eq!(sender.unsent(), 2);
     assert_eq!(sender.dropped(), 1);
 }
 
@@ -167,6 +181,7 @@ fn check_f31_a_port_that_is_dropped_from_never_resumes() {
         "port-resumes",
         AnswerBounds {
             unsent_bytes: 1 << 20,
+            large_unsent_bytes: 0,
             ..AnswerBounds::default()
         },
     );

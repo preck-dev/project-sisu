@@ -158,6 +158,11 @@ pub struct TakenBackNote {
 pub struct Lists {
     pub keep: Vec<String>,
     pub off_sites: Vec<String>,
+    /// The sites in the address field whose embedded sites keep their cookies
+    /// (`cookies.third_party_sites`): site names, as the engine compares them.
+    pub excepted: Vec<String>,
+    /// The sites that may open tabs without a click (`docs/design/ux/new-tabs.md`, NT7).
+    pub popups: Vec<String>,
     pub answers: Vec<Answer>,
     /// What was taken back and not answered since (rule PU6).
     pub taken_back: Vec<TakenBackNote>,
@@ -316,7 +321,7 @@ impl Profile {
         }
     }
 
-    /// The mode's three settings whose value the person changed by hand (rule EP2): a value set
+    /// The mode's settings whose value the person changed by hand (rule EP2): a value set
     /// by hand is always the value of the other mode.
     pub fn changed_in_mode(&self) -> Vec<&'static Thing> {
         MODE_SETTINGS
@@ -552,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn the_mode_gives_three_settings_their_values() {
+    fn the_mode_gives_its_settings_their_values() {
         let (context, profile) = uf();
         let privacy = profile.clone().in_mode(Mode::PrivacyFirst);
         assert_eq!(
@@ -560,6 +565,8 @@ mod tests {
             "off"
         );
         assert_eq!(privacy.in_force(&context, "site_data.clear_on_close"), "on");
+        // Refused in both modes (issue #2390).
+        assert_eq!(profile.in_force(&context, "cookies.third_party"), "blocked");
         assert_eq!(privacy.in_force(&context, "cookies.third_party"), "blocked");
         assert_eq!(privacy.in_force(&context, "connections.https_only"), "on");
     }

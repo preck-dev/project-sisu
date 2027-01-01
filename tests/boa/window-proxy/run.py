@@ -9,7 +9,8 @@
 #2030, #2056, #2057 and #2120). The Boa build loads all of them; the SpiderMonkey build loads named.html, scripts.html,
 dictionaries.html and ports.html, which are about code that both engines share, and wasm-frames.html, open.html,
 circles.html, returning.html and third-thread.html, whose
-lines say what the Boa build is to do as SpiderMonkey does.
+lines say what the Boa build is to do as SpiderMonkey does. It loads module-errors.html too: the engine tests are
+built with Boa only.
 blobs.html runs on SpiderMonkey too, in components/servo/tests/multiprocess/blob_slices_collected.rs.
 
     python3 tests/boa/window-proxy/run.py target/debug/servoshell [page ...]
@@ -34,6 +35,7 @@ PAGES = [
     ("named.html", "W632", 43, []),
     ("scripts.html", "W1866", 10, []),
     ("ports.html", "W1868", 6, []),
+    ("module-errors.html", "W2362", 5, []),
     ("dictionaries.html", "W1975", 6, []),
     ("imports.html", "W1820", 8, []),
     ("prototypes.html", "W1011", 18, []),

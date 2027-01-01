@@ -50,7 +50,7 @@ fn promote_as(
     };
     filemanager.handle_for_process(
         process,
-        FileManagerThreadMsg::PromoteMemory(id, buffer, url, origin.clone()),
+        FileManagerThreadMsg::PromoteMemory(id, buffer, url, origin.clone(), None),
     );
 }
 
@@ -65,6 +65,7 @@ fn slice(filemanager: &FileManager, process: u64, origin: &ImmutableOrigin, pare
             String::new(),
             sender,
             origin.clone(),
+            None,
         ),
     );
     receiver.recv().expect("an answer").expect("a slice")
@@ -88,7 +89,7 @@ fn activate(filemanager: &FileManager, process: u64, origin: &ImmutableOrigin, i
     let (sender, receiver) = generic_channel::channel().unwrap();
     filemanager.handle_for_process(
         process,
-        FileManagerThreadMsg::ActivateBlobURL(id, sender, origin.clone()),
+        FileManagerThreadMsg::ActivateBlobURL(id, sender, origin.clone(), None),
     );
     receiver.recv().expect("an answer").expect("a valid URL");
 }
@@ -97,7 +98,7 @@ fn revoke(filemanager: &FileManager, process: u64, origin: &ImmutableOrigin, id:
     let (sender, receiver) = generic_channel::channel().unwrap();
     filemanager.handle_for_process(
         process,
-        FileManagerThreadMsg::RevokeBlobURL(id, origin.clone(), sender),
+        FileManagerThreadMsg::RevokeBlobURL(id, origin.clone(), sender, None),
     );
     receiver.recv().expect("an answer").expect("a revoked URL");
 }

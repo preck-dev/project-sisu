@@ -176,6 +176,69 @@ pub struct PendingRedirect {
     pub url_list: Vec<ServoUrl>,
 }
 
+/// A `Content-Encoding` that the network component can unpack.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ContentCoding {
+    Brotli,
+    Deflate,
+    Gzip,
+    Zstd,
+}
+
+/// A whole body in the bytes that it came in, which the HTTP cache can keep in place of the
+/// unpacked ones (issue #2576).
+#[derive(Debug)]
+pub struct PackedBody {
+    pub coding: ContentCoding,
+    pub bytes: Box<[u8]>,
+    /// The length of the body when it is unpacked.
+    pub length: usize,
+}
+
+type PackedBodyTaker = Box<dyn FnOnce(std::sync::Arc<PackedBody>) + Send>;
+
+/// Hands the [`PackedBody`] of a [`Response`] to who asked for it. The body may end before or
+/// after it is asked for: the answer may be stored while it still arrives, or afterwards.
+#[derive(Default)]
+pub struct AsReceived(Mutex<Received>);
+
+#[derive(Default)]
+enum Received {
+    #[default]
+    Nothing,
+    Arrived(std::sync::Arc<PackedBody>),
+    Awaited(PackedBodyTaker),
+}
+
+impl AsReceived {
+    /// The body has ended, and these are the bytes that it came in.
+    pub fn arrived(&self, packed: PackedBody) {
+        let packed = std::sync::Arc::new(packed);
+        let mut received = self.0.lock();
+        if let Received::Awaited(take) =
+            std::mem::replace(&mut *received, Received::Arrived(packed.clone()))
+        {
+            take(packed);
+        }
+    }
+
+    /// Calls `take` with the bytes: now if the body has ended, and when it ends otherwise. It is
+    /// not called for a body that has no such bytes.
+    pub fn when_arrived(&self, take: impl FnOnce(std::sync::Arc<PackedBody>) + Send + 'static) {
+        let mut received = self.0.lock();
+        match &*received {
+            Received::Arrived(packed) => take(packed.clone()),
+            _ => *received = Received::Awaited(Box::new(take)),
+        }
+    }
+}
+
+impl std::fmt::Debug for AsReceived {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("AsReceived")
+    }
+}
+
 /// A [Response](https://fetch.spec.whatwg.org/#concept-response) as defined by the Fetch spec
 #[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
 pub struct Response {
@@ -191,6 +254,10 @@ pub struct Response {
     pub headers: HeaderMap,
     #[conditional_malloc_size_of]
     pub body: Arc<Mutex<ResponseBody>>,
+    /// The bytes that `body` came in, if they are packed. Stays in the network component.
+    #[serde(skip)]
+    #[ignore_malloc_size_of = "counted with the cache, which keeps it"]
+    pub as_received: std::sync::Arc<AsReceived>,
     pub cache_state: CacheState,
     pub tls_security_info: Option<TlsSecurityInfo>,
     pub referrer: Option<ServoUrl>,
@@ -245,6 +312,7 @@ impl Response {
             status: HttpStatus::default(),
             headers: HeaderMap::new(),
             body: Arc::new(Mutex::new(ResponseBody::Empty)),
+            as_received: Default::default(),
             cache_state: CacheState::None,
             tls_security_info: None,
             referrer: None,
@@ -313,6 +381,7 @@ impl Response {
             status: HttpStatus::new_error(),
             headers: HeaderMap::new(),
             body: Arc::new(Mutex::new(ResponseBody::Empty)),
+            as_received: Default::default(),
             cache_state: CacheState::None,
             tls_security_info: None,
             referrer: None,

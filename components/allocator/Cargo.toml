@@ -14,12 +14,12 @@ build = "build.rs"
 path = "lib.rs"
 
 [features]
-allocation-tracking = ["backtrace", "dep:rustc-hash", "log"]
+allocation-tracking = ["backtrace", "dep:rustc-hash"]
 use-jemalloc = ["dep:tikv-jemalloc-sys", "dep:tikv-jemallocator"]
 
 [dependencies]
 backtrace = { workspace = true, optional = true }
-log = { workspace = true, optional = true }
+log = { workspace = true }
 rustc-hash = { workspace = true, optional = true }
 
 [lints]

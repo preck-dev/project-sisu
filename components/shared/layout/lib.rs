@@ -35,7 +35,7 @@ use background_hang_monitor_api::BackgroundHangMonitorRegister;
 use bitflags::bitflags;
 pub use container_timing_record::ContainerTimingRecord;
 use embedder_traits::{
-    NamedCursor, ScriptToEmbedderChan, Theme, UntrustedNodeAddress, ViewportDetails,
+    NamedCursor, ScriptBlocks, ScriptToEmbedderChan, Theme, UntrustedNodeAddress, ViewportDetails,
 };
 use euclid::{Point2D, Rect};
 use fonts::{FontContext, WebFontDocumentContext, WebFontSetDifference};
@@ -224,6 +224,110 @@ pub struct SVGElementData<'dom> {
     pub width: Option<&'dom AttrValue>,
     pub height: Option<&'dom AttrValue>,
     pub svg_id: Uuid,
+    /// The HTML that layout lays out and paints between the parts of the picture.
+    pub html: Option<Arc<SVGHtml>>,
+    /// Without a `viewBox`, whether percentages in the picture refer to the size of the element,
+    /// which script then has to be told.
+    pub follows_size: bool,
+}
+
+/// The content of the `<foreignObject>` elements of an inline SVG that layout can show. The picture
+/// of the SVG ([`SVGElementData::source`]) has only what is painted below the first of them.
+#[derive(Clone, Debug, MallocSizeOf, PartialEq)]
+pub struct SVGHtml {
+    /// In the order in which they are painted.
+    pub boxes: Vec<SVGHtmlBox>,
+    /// What cuts the picture of the SVG into its parts, in the order in which it is painted.
+    pub cuts: Vec<SVGHtmlCut>,
+    /// The `viewBox` of the `<svg>` and its `preserveAspectRatio`.
+    pub view_box: Option<SVGViewBox>,
+    /// The `transform` attribute of the `<svg>` itself, as in [`SVGHtmlBox::transform`]. The
+    /// picture has it, applied to what the `viewBox` has put into place.
+    pub root_transform: [f32; 6],
+}
+
+/// One `<foreignObject>`.
+#[derive(Clone, Debug, MallocSizeOf, PartialEq)]
+pub struct SVGHtmlBox {
+    pub node: OpaqueNode,
+    /// The product of the `transform` attributes of the element and its ancestors, as the `a` to
+    /// `f` of the SVG `matrix()` function.
+    pub transform: [f32; 6],
+    pub x: SVGLength,
+    pub y: SVGLength,
+    pub width: SVGLength,
+    pub height: SVGLength,
+    /// The `clip-path`s of the element and its ancestors, which all apply.
+    pub clips: Vec<SVGHtmlClip>,
+}
+
+/// The shape of a `<clipPath>`: a rectangle whose corners can be rounded, which a circle and an
+/// ellipse are as well.
+#[derive(Clone, Copy, Debug, MallocSizeOf, PartialEq)]
+pub struct SVGHtmlClip {
+    /// What takes the shape to the user units of the `<svg>`, as in [`SVGHtmlBox::transform`].
+    pub transform: [f32; 6],
+    pub x: SVGLength,
+    pub y: SVGLength,
+    pub width: SVGLength,
+    pub height: SVGLength,
+    pub radius_x: SVGLength,
+    pub radius_y: SVGLength,
+    /// Whether the lengths are fractions of the box that is clipped (`objectBoundingBox`).
+    pub of_box: bool,
+}
+
+/// A place where the picture of an inline SVG is cut.
+#[derive(Clone, Debug, MallocSizeOf, PartialEq)]
+pub struct SVGHtmlCut {
+    /// The element of the box or of the group.
+    pub node: OpaqueNode,
+    pub step: SVGHtmlStep,
+    /// The picture of what is painted after this place and before the next one, if there is
+    /// anything.
+    pub picture_above: Option<ServoUrl>,
+    /// The one before it, which is shown until it can be.
+    pub previous_picture_above: Option<ServoUrl>,
+}
+
+/// What is at a [`SVGHtmlCut`].
+#[derive(Clone, Copy, Debug, MallocSizeOf, PartialEq)]
+pub enum SVGHtmlStep {
+    /// The box at this index of [`SVGHtml::boxes`].
+    Box(usize),
+    /// A group that is painted as a whole, with this opacity, begins. The pictures do not have it.
+    GroupStart(f32),
+    GroupEnd,
+}
+
+/// A length in the user units of an SVG.
+#[derive(Clone, Copy, Debug, MallocSizeOf, PartialEq)]
+pub enum SVGLength {
+    Number(f32),
+    /// A fraction of the size of the SVG's viewport, where 1 is all of it.
+    Fraction(f32),
+}
+
+impl SVGLength {
+    pub fn resolve(self, viewport_length: f32) -> f32 {
+        match self {
+            Self::Number(number) => number,
+            Self::Fraction(fraction) => fraction * viewport_length,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, MallocSizeOf, PartialEq)]
+pub struct SVGViewBox {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// Where the free space goes, from 0 (before the content) to 1 (after it), horizontally and
+    /// vertically. `None` stretches the two axes on their own.
+    pub align: Option<(f32, f32)>,
+    /// Whether the content covers the viewport instead of fitting into it.
+    pub slice: bool,
 }
 
 /// The address of a node known to be valid. These are sent from script to layout.
@@ -420,6 +524,22 @@ pub trait Layout {
 
     /// Marks that this layout needs to produce a new display list for rendering updates.
     fn set_needs_new_display_list(&self);
+
+    /// What the listeners of the window and the document can prevent now. The display lists
+    /// from now on say so.
+    fn set_blocks_of_window_and_document(&self, blocks: ScriptBlocks);
+
+    /// What the listeners of this node can prevent now, over it and its flat tree descendants.
+    /// The display lists from now on say so.
+    fn set_blocks_of_node(&self, node: OpaqueNode, blocks: ScriptBlocks);
+
+    /// How many boxes the last display list left out as too far from the visible area, for
+    /// tests.
+    fn left_out_of_last_list(&self) -> u32;
+
+    /// How long until the whole page is to be listed again, if the last display list held only
+    /// what is near the visible area. [`Self::set_needs_new_display_list`] asks for it then.
+    fn whole_list_due_in(&self) -> Option<Duration>;
 
     /// Marks that the next display list has to be sent to `Paint` even if it is the same as the
     /// last one, because what it names is drawn differently now, or `Paint` may not have the
@@ -684,7 +804,7 @@ pub enum ScrollContainerResponse {
     Element(UntrustedNodeAddress, AxesOverflow, WritingMode),
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum QueryMsg {
     BoxArea,
     BoxAreas,
@@ -779,6 +899,10 @@ pub struct ReflowResult {
     /// This is needed to support inline SVGs as the serialization needs to happen on
     /// the script thread.
     pub pending_svg_elements_for_serialization: Vec<UntrustedNodeAddress>,
+    /// The sizes of the content boxes of the `SVGSVGElement`s whose picture depends on it
+    /// ([`SVGElementData::follows_size`]) and that have been laid out. The last one of an element
+    /// counts.
+    pub svg_sizes: Vec<(UntrustedNodeAddress, (f32, f32))>,
     /// The list of iframes in this layout and their sizes, used in order
     /// to communicate them with the Constellation and also the `Window`
     /// element of their content pages. Returning None if incremental reflow
@@ -909,6 +1033,8 @@ pub struct ReflowRequest {
     pub viewport_details: ViewportDetails,
     /// The goal of this reflow.
     pub reflow_goal: ReflowGoal,
+    /// Whether the viewport is on its way somewhere, gliding where the page is drawn.
+    pub viewport_gliding: bool,
     /// The current window origin
     pub origin: ImmutableOrigin,
     /// The current animation timeline value.
@@ -1244,7 +1370,9 @@ mod test {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use pixels::{CorsStatus, ImageFrame, ImageMetadata, PixelFormat, RasterImage, Repeat};
+    use pixels::{
+        CorsStatus, ImageFrame, ImageMetadata, PixelData, PixelFormat, RasterImage, Repeat,
+    };
 
     use crate::ImageAnimationState;
 
@@ -1265,7 +1393,7 @@ mod test {
             },
             format: PixelFormat::BGRA8,
             id: None,
-            bytes: Arc::new(vec![1]),
+            pixels: PixelData::new(vec![1]),
             frames: image_frames,
             cors_status: CorsStatus::Unsafe,
             load_time: None,
@@ -1307,7 +1435,7 @@ mod test {
             },
             format: PixelFormat::BGRA8,
             id: None,
-            bytes: Arc::new(vec![1]),
+            pixels: PixelData::new(vec![1]),
             frames: image_frames,
             cors_status: CorsStatus::Unsafe,
             load_time: None,

@@ -154,7 +154,7 @@ fn paint() -> Paint {
 
 /// The room under the toolbar's line in a window of this size: what is above it is the row of
 /// tabs, the toolbar, the line and the window's edge.
-fn under_toolbar(window: Size) -> Size {
+pub(super) fn under_toolbar(window: Size) -> Size {
     let ring = look::RING_WIDTH + look::RING_GAP;
     let tabs = 2.0 * look::STRIP_PADDING + look::TAB_HEIGHT + 2.0 * ring;
     let toolbar = 2.0 * look::TOOLBAR_PADDING + look::FIELD_HEIGHT + 2.0 * look::RING_WIDTH;
@@ -165,7 +165,7 @@ fn under_toolbar(window: Size) -> Size {
 }
 
 /// The smallest window at a text size, in the window's own logical pixels.
-fn lowest(size: f32) -> Size {
+pub(super) fn lowest(size: f32) -> Size {
     let (width, height) = min_window(size);
     Size::new(width / size, height / size)
 }
@@ -377,6 +377,7 @@ fn the_tree_has_the_places_as_they_have_scrolled() {
         narrow: false,
         tab_scroll: 0.0,
         question_scroll: 0.0,
+        areas: Default::default(),
     };
     laid.element.as_widget_mut().operate(
         &mut laid.tree,
@@ -796,4 +797,49 @@ fn an_answer_has_no_tooltip_in_a_low_window() {
             .is_some();
         assert_eq!(shown, tips, "{window:?}");
     }
+}
+
+/// The question before the last private window closes has places for a screen reader: the card
+/// in the middle of the window and the two answers in it (issue #2371).
+#[test]
+fn the_question_before_closing_is_where_it_is_drawn() {
+    let room = lowest(1.0);
+    let mut laid = Laid::new(
+        private::close_question_layer(paint(), crate::close_question::Stop::Keep),
+        room,
+    );
+    let mut survey = Survey {
+        wanted: private::close_question_wanted(true),
+        found: Surveyed::default(),
+        scrolled: Default::default(),
+        scroll: 0.0,
+        side_scroll: 0.0,
+        side_items: Default::default(),
+        narrow: false,
+        tab_scroll: 0.0,
+        question_scroll: 0.0,
+        areas: Default::default(),
+    };
+    laid.element.as_widget_mut().operate(
+        &mut laid.tree,
+        Layout::new(&laid.node),
+        &laid.renderer,
+        &mut iced::advanced::widget::operation::black_box(&mut survey),
+    );
+    let place = |part| survey.found.parts[&part];
+    let card = place(Part::CloseQuestion);
+    assert!(card.x0 > 0.0 && card.x1 < f64::from(room.width), "{card:?}");
+    assert!(
+        card.y0 > 0.0 && card.y1 < f64::from(room.height),
+        "{card:?}"
+    );
+    for stop in [
+        crate::close_question::Stop::Keep,
+        crate::close_question::Stop::Cancel,
+    ] {
+        let answer = place(Part::CloseAnswer(stop));
+        assert!(answer.width() > 0.0 && answer.height() > 0.0, "{answer:?}");
+        assert_eq!(card.union(answer), card, "{answer:?} is not in the card");
+    }
+    assert!(private::close_question_wanted(false).is_empty());
 }

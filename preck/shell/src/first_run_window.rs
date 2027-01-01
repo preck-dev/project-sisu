@@ -119,7 +119,7 @@ struct FirstRun {
 pub fn run(options: Options) -> Result<u8, iced::Error> {
     if let Some(folder) = options.profile.as_deref().filter(|_| !options.no_profile) {
         let Some(claim) = one_screen::claim(folder) else {
-            eprintln!("preck-shell: first-run: the screen is already open for this profile");
+            note!("preck-shell: first-run: the screen is already open for this profile");
             return Ok(0);
         };
         // Nothing else sets it: the program runs one screen.
@@ -270,7 +270,7 @@ impl FirstRun {
                 .to_string();
             let context = settings_window::context();
             if let Err(error) = first_run::finish(folder, mode, &context, &date) {
-                eprintln!("preck-shell: first-run: not written: {error}");
+                note!("preck-shell: first-run: not written: {error}");
                 // The screen stays and says so (rule FM10).
                 self.screen.line = Some(format!(
                     "{}{}",
@@ -280,7 +280,7 @@ impl FirstRun {
                 return Task::none();
             }
         }
-        eprintln!("preck-shell: first-run: finished");
+        note!("preck-shell: first-run: finished");
         CODE.store(first_run::exit_code(mode), Ordering::Relaxed);
         allow_the_next_window_to_the_front();
         iced::exit()
@@ -334,7 +334,7 @@ impl FirstRun {
                 window::run(id, move |window| {
                     let attached = bridge::install(id, window);
                     if let Err(error) = pointer_place::attach(window) {
-                        eprintln!("preck-shell: the pointer's place: {error}");
+                        note!("preck-shell: the pointer's place: {error}");
                     }
                     attached
                 })
@@ -342,11 +342,11 @@ impl FirstRun {
             },
             Message::Attached(result) => {
                 self.attached = result.unwrap_or_else(|error| {
-                    eprintln!("preck-shell: no screen reader can read the window: {error}");
+                    note!("preck-shell: no screen reader can read the window: {error}");
                     false
                 });
                 self.publish();
-                eprintln!("preck-shell: first-run: the screen is open");
+                note!("preck-shell: first-run: the screen is open");
                 match self.window {
                     Some(id) if bridge::HIDE_UNTIL_INSTALLED => Task::batch([
                         window::set_mode(id, window::Mode::Windowed),
@@ -400,7 +400,7 @@ impl FirstRun {
                 Task::none()
             },
             Message::Called => {
-                eprintln!("preck-shell: first-run: another start asked for the screen");
+                note!("preck-shell: first-run: another start asked for the screen");
                 match self.window {
                     // Where the system does not let a window take the front, it marks it.
                     Some(id) => Task::batch([
@@ -419,7 +419,7 @@ impl FirstRun {
                 if let Some(path) = self.picture.take() &&
                     let Err(error) = crate::app::save_screenshot(&path, &screenshot)
                 {
-                    eprintln!("preck-shell: first-run: {error}");
+                    note!("preck-shell: first-run: {error}");
                     return iced::exit();
                 }
                 Task::none()

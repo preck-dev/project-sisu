@@ -13,7 +13,7 @@
 **In short.**
 
 - **The benchmark is frozen:** the scripts of the 99 heaviest of the 190 sites that were recorded on 23 December 2026. One command runs it (section 1). A first visit to all of them takes 306.4 s of processor time, so the goal is 3.1 s. (Steps 1 and 2 were measured on a first recording, which is lost; section 2.)
-- **Now: 5.2 times on a first visit, 5.1 on a later one and 2.7 on hot loops, all measured on 24 December 2026.** So 19, 20 and 38 times are missing. That is the fork with everything that was finished that day, built with the settings of the release. **The browser has all of it since that evening:** its pinned Boa parses functions at their first call and has `lean-calls` (pull request 1228), `plain-get` and `plain-add` (pull request 1299). Each of the last two saves about 1% of the instructions of nine of the 99 sites. The browser itself was not measured. **The figures are with the allocator jemalloc, which the published browser does not have** (section 1, "The allocator").
+- **Now: 5.2 times on a first visit, 5.1 on a later one and 2.7 on hot loops, all measured on 24 December 2026.** So 19, 20 and 38 times are missing. That is the fork with everything that was finished that day, built with the settings of the release. **The browser has all of it since that evening:** its pinned Boa parses functions at their first call and has `lean-calls` (pull request 1228), `plain-get` and `plain-add` (pull request 1299). Each of the last two saves about 1% of the instructions of nine of the 99 sites. The browser itself was not measured. **The figures are with the allocator jemalloc, which the published browser does not have.** On Linux, for a download add about 12% to the processor times of this benchmark (older measurement, no recorded profile) and 3 to 4% to a time of Boa from a replay. For Windows there is no correction: the only hint at the size is that the system's heap costs a small program with Boa about a quarter of its time, and that is not a correction for a page (section 1, "The allocator").
 - **Step 3, a function is checked and parsed only when it is called, brought 1.85 times** on top of the first two (section 8). The check of all scripts of the recording takes a tenth of the time that the parser needs for them.
 - **Parsing a script, with its check, is 27% of a first visit in that build**, and was 56% in the baseline of the same run. The rest is compiling and running, with what is parsed at a first call in it. So the next steps were the build settings and the interpreter (steps 4 and 5 of the plan). Both are begun: section 5 has what the build settings, the collector and cheaper calls gave, and a newer profile in which running is a little over half.
 - **The graphics card does not help** (section 9): about 4% of the work of the scripts, by our count, could be made to suit it, and the way there and back takes about as long as such a loop does as compiled code on the processor.
@@ -65,7 +65,9 @@ These rules were settled before the first baseline was taken.
 
 ### The allocator: not the one of the published browser
 
-**`preck-js-measure` allocates with jemalloc, and the published browser does not.** Of our programs only `servoshell` and `preck-js-measure` switch jemalloc on. `preck-shell`, the program that people get, has the system's allocator ([`licences-native.md`](../licences-native.md), section 2.2), and it is published for Windows only, where jemalloc is not built. The next paragraph, from 22 December, took `servoshell` for the browser.
+**The newest figures are at the end of this part, under "A download's allocator".**
+
+**`preck-js-measure` allocates with jemalloc, and the published browser does not.** Of our programs only `servoshell` and `preck-js-measure` switch jemalloc on. `preck-shell`, the program that people get, has the system's allocator ([`licences-native.md`](../licences-native.md), section 2.2), and it is published for Windows, where jemalloc is not built, and since release 0.8.3 also for Linux. The next paragraph, from 22 December, took `servoshell` for the browser.
 
 What that means for the figures: two builds are compared fairly, because both have the same allocator. The times are not those of `preck-shell`, and a change that allocates less may bring more there than here. Measured on 24 December 2026 on Linux, the same program with jemalloc and with the C library's allocator in turns, first visit, all 99 sites, three runs, on a machine that did other work:
 
@@ -162,6 +164,38 @@ A fourth run on 25 December 2026, on another of these machines, in the same way.
 The file is `allocator-windows-bounded.tsv`. The program is not in the repository.
 
 **What is left for Windows:** asking for fewer blocks where a profile shows many of them. That needs no unsafe code, but the two topics so far brought only 1 to 2% each on the packages and the loop together.
+
+### A download's allocator: add 3 to 4% to the replayed times on Linux (issue 2561, 1 January 2027)
+
+The downloads use the system's allocator: glibc's on Linux, the process heap on Windows. Boa allocates each object by itself, so figures taken with jemalloc could flatter it.
+
+**On Linux: a replayed figure of Boa taken with jemalloc is to be raised by 3 to 4% for a download,** in cycles and in time of the script thread. SpiderMonkey's rose by 2%, within the spread, so a comparison of the two engines hardly moves. The figures of `preck-js-measure` (the benchmark of section 1) are another matter: there the older measurement above found 12% more processor time with the C library's allocator, without a recorded profile and on other scripts.
+
+Replays of the recorded visits to positions 57 and 89, `servoshell` built with a recorded profile, once with jemalloc and once without (a stand-in for the download, which is the window and not `servoshell`), ten rounds, the order alternating. The source is `0737b8c9d2`; an AMD Ryzen 7 5800X that did other work (no visit began at a load above 10). Each side is one build, so the 95% ranges hold the spread of the visits, not that between two builds. glibc beside jemalloc, the mean of the differences within a round and its 95% range:
+
+| Engine, position | Script thread: cycles | time | instructions | All threads: cycles | time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Boa, 57 | +4.0% ± 2.4 | +3.4% ± 2.6 | +1.9% ± 0.0 | +4.2% ± 3.4 | +3.9% ± 3.4 |
+| Boa, 89 | +3.3% ± 2.7 | +3.4% ± 2.8 | +1.1% ± 0.1 | +4.7% ± 2.8 | +6.4% ± 3.5 |
+| SpiderMonkey, 89 | +2.0% ± 3.4 | +2.1% ± 3.1 | +0.7% ± 0.9 | -0.6% ± 5.5 | -3.8% ± 10.9 |
+
+With jemalloc the script thread took 53.9 G cycles and 11.6 s at 57 and 85.7 G and 18.7 s at 89 on Boa, and 12.1 G and 3.0 s at 89 on SpiderMonkey. Every visit is in [`allocator-download.tsv`](../measurements/boa-speed/allocator-download.tsv); [`allocator_sums.py`](../measurements/boa-speed/allocator_sums.py) makes the table's figures from it. The recordings are not in the repository. The source is from before glibc was told to give freed memory back after a load (pull request 2558), so what that costs is not in here.
+
+**On Windows there is no correction to give:** jemalloc is not built there, so no pair with and without it is possible. The only hint at the size is the finding above that the system's heap costs Boa about a quarter of its time: in a small program, free lists for the whole program made it 1.19 to 1.30 times as fast, and mimalloc 1.38. That is not a correction for a page. What was measured is our own test page on the process heap: 60,000 small records with texts, arrays and closures are built, then 90,000 of them replaced at random, in each of six tabs. One of GitHub's machines, the release profile without a recorded profile, the media stack left out, ten runs in turns, seconds, median (smallest to largest):
+
+| | Boa | SpiderMonkey |
+| --- | ---: | ---: |
+| Build the objects | 1.44 (1.43 to 1.58) | 0.24 (0.24 to 0.28) |
+| Replace them | 2.49 (2.47 to 2.64) | 0.36 (0.35 to 0.41) |
+| Both | 3.93 (3.91 to 4.18) | 0.61 (0.60 to 0.69) |
+
+Boa takes 6.4 times as long on this page. **The run does not say how much of that is the heap:** the collector, the making of the objects and the rest of the engine are all in it. The runs are in [`allocator-download-windows.tsv`](../measurements/boa-speed/allocator-download-windows.tsv), the program is [`windows_times.py`](../measurements/boa-speed/windows_times.py).
+
+**A heap of its own for collected objects, in Rust, in the fork: the figures speak for leaving it.**
+
+- On Linux, jemalloc in place of glibc's, for every block of the whole program, is worth 3 to 4% of Boa's script thread. We expect less from a heap for collected objects alone, as they are only a part of the blocks.
+- On Windows, free lists for the collector and the texts alone made a small program 1.08 times as fast, with lists too simple to be safe. Such simple lists for the whole program did make it 1.19 to 1.30 times as fast, and were dropped because they are not safe enough for the browser. Bounded lists for the whole program brought nothing (all above).
+- Not measured: a heap that also made the collector's marking and freeing cheaper, and the heap's share of the time on the test page above. A profile of that page on Windows would be the reason to look again.
 
 ## 2. The baseline
 
@@ -492,7 +526,7 @@ With ours, half of the sites gain 1.20 times or more on a first visit; the ends 
 | std/iter/trait.Iterator.html | 2.95 | 2.89 | 1.02 |
 | empty | 0.47 | 0.41 | not a result: one step of the clock is 0.016 s and the runs overlap |
 
-The program is smaller, too: 157.1 MB in place of 179.9 MB. The rule set before the measurement was: the release build gets the profile if the sum is at least 1.05 times less and is less in every run. On that measurement it does ([Releases](../checks/releases.md#releases)). Only Rust code gains: SpiderMonkey is C++ and is not counted. **Not measured:** a window drawn by a real graphics card, pages over HTTPS, and the whole browser on Boa, on either system: the first figures came from a spoiled profile and do not count, and the run that was to replace them on Linux was ended by its machine during the build. In the training behind this table the window left the animated pages early: `changes.html` had drawn 14 of its 120 frames, because a run for a picture ends ten pictures after the load. After this measurement the training was mended and widened (all frames, scrolling, HTTP, pictures, `wgpu`), because what it does not run the compiler takes for rare.
+The program is smaller, too: 157.1 MB in place of 179.9 MB. The rule set before the measurement was: the release build gets the profile if the sum is at least 1.05 times less and is less in every run. On that measurement it does ([Releases](../checks/releases.md#releases)). Only Rust code gains: SpiderMonkey is C++ and is not counted. **Not measured:** a window drawn by a real graphics card, pages over HTTPS, and the whole browser on Boa on Windows (a later [trial](#the-whole-browser-on-boa-with-the-profile-30-december-2026) there gave sizes and memory, no speed of scripts). For the whole browser on Boa the first figures came from a spoiled profile and do not count, and the run that was to replace them on Linux was ended by its machine during the build; Linux was [measured later](#the-whole-browser-on-boa-with-the-profile-30-december-2026). In the training behind this table the window left the animated pages early: `changes.html` had drawn 14 of its 120 frames, because a run for a picture ends ten pictures after the load. After this measurement the training was mended and widened (all frames, scrolling, HTTP, pictures, `wgpu`), because what it does not run the compiler takes for rare.
 
 **The second time, with the training that a release uses, the same seven pages gain 1.06 times.** The trial ran the release build's own step on Windows, with the profile and without, and then five runs in turns ([`step4-profile-trial.tsv`](../measurements/boa-speed/step4-profile-trial.tsv)). The pages need 39.9 s without and 37.7 s with the profile, 1.05 to 1.12 times less in each run; single pages gain 1.01 to 1.10 (the empty one is again not a result). That is just over the rule. Why it is less than 1.10 is not known: the machine was another one, which needed a quarter less time for the same pages, and the training had changed. Both programs passed the window's own check, drawn by the processor and by `wgpu`.
 
@@ -516,6 +550,50 @@ With `wgpu` there is no gain and no clear loss. The machine has no graphics card
 - **An ordinary check does not get slower:** nothing calls the tool but a person and the release build. No profile is in `Cargo.toml` or in `mach`.
 
 **A trap, which cost the first measurement.** With our first training the 99 sites gained only 1.04 to 1.07 times. The counting build had written a random number of 15 digits as the count of one place, the remainder of two BigInts. That was more than 99.99% of all counts, so the compiler took the rest of Boa for code that hardly runs. The training no longer takes such a remainder, and `build.py` stops when one place holds more than half of all counts. In the sound profiles that was 2 to 3% for Boa on Linux, 11% for Boa on Windows, and 20% for the window, where the processor filled rectangles pixel by pixel. After that our profile and the one from the sites overlap by 61%, before by 0.001%.
+
+#### The whole browser on Boa with the profile (30 December 2026)
+
+`servoshell` of `dev` at `717faf53b0` (Boa `7d0bee8d`), release, built twice on the same Linux machine: as it is, and with `etc/pgo/build.py`. The training holds none of the sites below. This is step 1 of [late-sites-again.md](boa-swap/late-sites-again.md), which calculated 10 to 16 s of 148 s.
+
+**Visits to real sites, until the page can be used.** The 12 slow sites that count there, three visits with each build in turns, on the quiet Google machine. Sum over the sites of the means, seconds, with the standard error from the spread of the visits ([`step4-whole-browser-visits.tsv`](../measurements/boa-speed/step4-whole-browser-visits.tsv); the same rounds held SpiderMonkey as `sm` and, without its compilers, `nojit`):
+
+| | Without the profile | With it | Difference |
+| --- | ---: | ---: | ---: |
+| Until usable | 161.0 ± 2.9 | 142.5 ± 3.2 | **18.6 ± 4.3 less, 1.13 times; less at all 12 sites** |
+| of it the page's thread computing | 100.9 | 88.5 | 12.4 ± 3.5 less, 1.14 times |
+
+The visits to position 14 take the two courses too (without the profile 26.9, 20.8 and 21.3 s, with it 17.6, 25.4 and 24.8 s), so its difference of 0.4 s is probably too small.
+
+For comparison, in the same rounds SpiderMonkey needed 94.2 ± 7.9 s, and 147.5 ± 11.5 s without its compilers (one of those visits never became usable and is left out). Visits of 40 s to positions 14, 26, 36 and 78, two with each build: the page's thread computes 58.3 s without and 51.1 s with the profile ([`step4-whole-browser-window.tsv`](../measurements/boa-speed/step4-whole-browser-window.tsv)). `causes.py` puts almost nothing under "other built-ins" for the build with the profile. Compare the two builds by their totals, not cause by cause.
+
+**Recorded sites, without a network.** Positions 14, 26, 57, 78, 89 and 99, eight replays with each build in turns. Time and memory are from the Google machine, which has no processor counters; instructions are from the same two programs and recordings on a second machine. Medians ([`step4-whole-browser-replays.tsv`](../measurements/boa-speed/step4-whole-browser-replays.tsv)):
+
+| Position | Busiest script thread, s | Its instructions, billions | Peak memory of all processes, MiB |
+| --- | ---: | ---: | ---: |
+| 14, short course (time: 1 and 4 replays; instructions: 2 and 6) | 22.7 and 21.0, 1.08 times | 184.8 and 173.2, 1.07 times | 1,833 and 1,793 |
+| 14, long course (time: 7 and 4 replays; instructions: 6 and 2) | 26.5 and 23.5, 1.13 times | 224.1 and 210.5, 1.07 times | 1,800 and 1,797 |
+| 26 | 10.3 and 9.3, 1.11 times | 99.1 and 89.5, 1.11 times | 1,105 and 1,110 |
+| 57 | 18.4 and 16.3, 1.13 times | 136.0 and 127.0, 1.07 times | 1,151 and 1,132 |
+| 78 | 7.9 and 7.1, 1.13 times | 38.8 and 34.0, 1.14 times | 2,495 and 2,486 |
+| 89 | 21.3 and 18.1, 1.17 times | 262.9 and 243.5, 1.08 times | 1,300 and 1,335 |
+| 99 | 39.3 and 36.5, 1.08 times | 140.8 and 128.7, 1.09 times | 2,093 and 2,096 |
+| **Sum, with 14's short course** | 120.0 and 108.3, **1.11 times** | 862 and 796, **1.08 times** | no difference |
+| **Sum, with 14's long course** | 123.7 and 110.7, **1.12 times** | 902 and 833, **1.08 times** | no difference |
+
+Each cell has the build without the profile first. Position 14 takes one of two courses, and the two builds took them in different numbers, so each course is compared by itself: a median over all eight replays would compare different work. Over all threads of the browser the instructions are 1.05 times fewer. The processor time of all threads shows no difference in the sum (668 and 664 s), because positions 14 and 99 keep drawing until the replay's limit of 120 s; at the other four it is 1.06 to 1.11 times less.
+
+**The frozen benchmark** (`preck-js-measure`, built both ways, 99 sites, five runs in turns, [`step4-whole-browser.tsv`](../measurements/boa-speed/step4-whole-browser.tsv)): first visit 40,703 ms without and 34,535 ms with the profile, **1.18 times** (1.17 to 1.18 in each run); hot loops 1,251 and 1,007 ms, 1.24 times (1.21 to 1.24). Counted once, it executes 1.14 times fewer instructions on a first visit and 1.16 times fewer in the hot loops ([`step4-whole-browser-counted.tsv`](../measurements/boa-speed/step4-whole-browser-counted.tsv)).
+
+**What it costs**, one build each on the Google machine while other jobs ran, so the seconds are rough:
+
+| `servoshell` on Linux | Without | With the profile |
+| --- | ---: | ---: |
+| Build, seconds | 2,150 | 4,695 (2,823 counting, 1,852 with the counts) |
+| Peak anonymous memory of the build's processes, GiB | 12.0 | 21.2 counting, 11.5 with the counts |
+| Program, MB | 195.3 | 177.7 |
+| Program without symbols, MB | 166.2 | 146.6 |
+
+**What follows.** The release workflow needs no change: it builds with `etc/pgo/build.py` whichever engine `RELEASE_ENGINE` names, and the training that was made for the window on SpiderMonkey also serves Boa. No check of a pull request records a profile, so none gets slower. **On Windows** recording and using a profile works with Boa too: a trial of the release build (issue #2119, run 52844362095, 30 December 2026) took 220 of its 330 minutes ([releases.md](../checks/releases.md#releases)). Against a trial without a profile (run 52803239295) the zip went from 85,532,121 to 78,181,267 bytes, the unpacked folder from 225,839,713 to 200,801,377 bytes, and the working set with one page from 167 to 158 MB (median of 10 runs each on a virtual machine). **Not measured** there: the speed of scripts and of scrolling.
 
 ### Step 5, the collector: it starts later and grows further
 
@@ -1318,7 +1396,7 @@ Issue 2298. The two caches that were not merged ([added properties](#adding-a-pr
 - **Added properties:** 3.6% fewer instructions at 100, where each round with the change is below each round without it (90.8 to 93.1 against 94.8 to 97.2). At 14 the instructions of one build differ by up to 7% between rounds, so nothing is shown there. **No time difference is shown at any of the four:** two runs of one build differ by more than the medians do.
 - **Members further up:** no position gains 3%. It stays out.
 
-So added properties go into the fork (fork pull request 209, on `preck-0.22` at `d6a839a2`); the browser gets the cache with the next move of its pin. Tests of the engine, the parser, the syntax tree, the runtime and the collector pass (2,927), Clippy of the engine is clean, five rules of the cache taken out in turn each make a test fail, and Test262 with `-O` passes the same 44,974 tests before and after. The figures above were measured on `0ed6a42e`, before the two topics that `preck-0.22` gained since.
+So added properties go into the fork (fork pull request 209, on `preck-0.22` at `d6a839a2`); in the browser since the pin to `52c01cd1` (29 December). Tests of the engine, the parser, the syntax tree, the runtime and the collector pass (2,927), Clippy of the engine is clean, five rules of the cache taken out in turn each make a test fail, and Test262 with `-O` passes the same 44,974 tests before and after. The figures above were measured on `0ed6a42e`, before the two topics that `preck-0.22` gained since.
 
 **Not done:** computed keys, the largest kind at 14 and 26.
 
@@ -1451,7 +1529,7 @@ So the functions that are never called are mostly not compiled any more, and the
 
 **The text is not held twice any more** (issue 2198, fork pull request 193): what is kept shares the text with the source of the script that was read first. Sites 78 and 89, the browser with the fork at `e9779dc741` and with the change, six visits of each in turns, median (smallest to largest) of the `rss` of all processes: 78: 3,050 MiB (3,047 to 3,090) before, 3,002 MiB (2,983 to 3,024) after; 89: 1,898 (1,880 to 1,925) and 1,889 (1,870 to 1,904), inside the spread. A counting build shows 47 MiB of shared text on 78 and 19 to 20 MiB on 89. The time until usable shows no difference: 15.0 s and 15.0 s on 78, 12.6 s and 11.5 s on 89. Test262 with `-O` (variant `ours`, without `Intl`): 43,947 passed before and 43,948 after; the one difference is `Atomics/notify/bigint/notify-all-on-loc.js`, which passed 12 of 12 times alone with the old engine.
 
-**The same function in another script is parsed again, and stays so.** Counted on the same builds, two visits of each site: on 78 about 26,700 of the parses at a call are of a function whose text the same content process had parsed as part of a *different* script (8.8 million code units, about 680 ms in all script threads together); on 89 about 400 (10 to 20 ms). A kept body cannot be used there as it is: it holds positions in its own script (for errors and `toString`) and the numbers of its inner functions in that script's table. Each would have to be rewritten in the copy, and the syntax tree has no way to change them, so the fork would need a walk over every kind of node, carried through each merge from upstream, where a mistake shows only as a wrong line or text in some scripts. The gain would be at most about 0.6 s of the script threads on one of the two sites (the parse less a copy of about 8 ns a code unit), and these bodies would need more room than the 4 Mi. Not built.
+**The same function in another script is parsed again.** (Since 29 December the fork copies its finished code instead: [same-text.md](boa-swap/same-text.md). What follows is why its syntax tree was not copied.) Counted on the same builds, two visits of each site: on 78 about 26,700 of the parses at a call are of a function whose text the same content process had parsed as part of a *different* script (8.8 million code units, about 680 ms in all script threads together); on 89 about 400 (10 to 20 ms). A kept body cannot be used there as it is: it holds positions in its own script (for errors and `toString`) and the numbers of its inner functions in that script's table. Each would have to be rewritten in the copy, and the syntax tree has no way to change them, so the fork would need a walk over every kind of node, carried through each merge from upstream, where a mistake shows only as a wrong line or text in some scripts. The gain would be at most about 0.6 s of the script threads on one of the two sites (the parse less a copy of about 8 ns a code unit), and these bodies would need more room than the 4 Mi. Not built.
 
 ### A property read with a computed key is remembered (issue 2086), 28 December 2026
 
@@ -1537,9 +1615,29 @@ The review found two faults in the build of the replays, both in `Function` and 
   | 2 | 1.08 (1.00 to 1.19) | 0.95 (0.93 to 1.09) | 0.96 (0.92 to 1.11) |
 
   The rule was set before: with 8 cores shorter by more than the runs differ, and with 2 cores not longer. The runs without it took 51 to 84 s with 8 cores, so 5% is far inside that, and with 2 cores the first paint is later. It is no better with only scripts from 50,000 bytes on. The run began with 24 sites; position 009 gave no times and is left out. The pages do not have the elements of the real ones, the machine did other work, and two runs without it were not compared with each other. Not tried: only `async` and `defer` scripts. The branch `topic/check-elsewhere` of the fork keeps it (fork pull request 101), but only the half of the engine. The other half, in the browser, is not in the repository. It had a fault when a page is stopped (`window.stop()`, `document.open()`) while a script is checked: the task that ends the check must be cancelled with the load, or it takes a script from an empty list. The mend, with the task on the networking task source, was written and never tested. The files are `check-elsewhere-clock.tsv` and `clock.py`.
+
+  **Calculated again on 31 December 2026 (issue 2471), nothing built.** `dev` at `c8088515f2` with lines that time each parse, built without a recorded profile; replays of positions 14, 57 and 78, three each, with 8 cores and no delay of a network. For most of the time spent reading, the gap between the request for a script and the start of its parse was longer than the parse (all of it at 14, about 80 % at 57, 97 % at 78), so the whole check is taken as what another thread could do. The check is counted in samples at 14 (one more replay) and 78 (three more): it is 10 to 11 % of "reading scripts" (which holds compiling too) at 14, and 15 to 20 % at 78 in the first 5 s. At 57 the whole parse stands for it. 89 was not replayed; its figure is 20 %, the highest of these shares, of "reading scripts" in the live visits.
+
+  | Position | The most that could move | Time until the page can be used | Share |
+  | --- | ---: | ---: | ---: |
+  | 14 | 0.10 to 0.18 s | 18 to 26 s | 1 % or less |
+  | 57 | 0.07 s | at least 14 s (the human check alone) | 0.5 % or less |
+  | 78 | 0.23 to 0.29 s | 4.3 to 5.4 s | 4 to 7 % |
+  | 89 | at most 0.03 s | 2.9 to 3.9 s | under 1 % |
+
+  Times until usable are from live visits (`until-usable-20261230*.tsv`; at 57 `small-arrays-visits.tsv`), so each share sets one measurement against another. By replay position 78 reaches the 3 % set for going on; by its live visits it does not. They spent 0.22 to 0.54 s on "reading scripts", of which 15 to 20 % is 0.7 to 2.3 % of the time until usable. The replay reads 1.4 to 1.5 s in its first 5 s, so its 4 to 7 % is too high. The branch would be merged only if the time until usable fell beyond the spread at two of the four positions, which these bounds give no reason to expect, so it was not brought up to date. For clicks and scrolling there is little in it either: the longest single parse was 28 ms.
 - **`fewer-passes`: 0.4% fewer instructions.** The search for a direct `eval` takes what blocks, loops and arrow functions know already, and private names are looked for only if one was read. Counted on all 99 sites on top of `plain-define`: 0.37% in the sum and 0.47% in the mean. The limit, set before, was a mean of 0.5%. The branch `topic/fewer-passes` of the fork keeps it; its tests and Test262 are clean.
 - **A shorter `realloc` in jemalloc: 1.2% fewer instructions on the 99 sites, dropped.** jemalloc's own takes 530 instructions for a small block, and vectors that grow call it 19 million times; a new block, a copy and a free take about 130. These counts come from profiles that are not in the repository. But the published browser does not have jemalloc (section 1), so nobody would have gained by it.
 - **mimalloc in place of jemalloc: not a result.** The first table had it 2 times faster than the C library's allocator. That was wrong: four of the ten sites had stopped early (why is not known: the first three scripts of one of them run to their end under the benchmark's cap on address space), and a program that stops early looks fast. Over the six sites that finished, it takes about 1.2 times less than the C library's allocator, which is what jemalloc brings there too. `bench.py` now leaves a site that one build does not finish out of every row and says so.
+- **Short ways for built-ins (issues 2382 and 2481): loops got about twice as fast by their instructions, the sites did not gain, not merged (31 December 2026).** Known names read from their remembered place, the flags of a regular expression, `instanceof`, `Array.from`, `test`, `slice`, `Object.keys` and `in` take a short way. One turn of a small loop with `test` went from 9,628 to 2,974 instructions, with `slice(1)` of four elements from 8,207 to 3,496, with `Object.keys` of five from 6,785 to 3,673 and with `in` from 965 to 584; their time was not measured. At the sites: replays of positions 100, 57 and 89, both builds with a recorded profile of their own, ten rounds in turns, the script threads. A round was done again above a load of 10, not of 6 as usual. The ranges are 95% ones of the mean difference.
+
+  | Position | CPU cycles, before | with the change | instructions |
+  | --- | ---: | ---: | ---: |
+  | 100 | 63.4 G | -2.2% ± 4.5 | -2.8% |
+  | 57 | 53.5 G | **+3.8% ± 2.3** | +1.3% |
+  | 89 | 83.7 G | +3.2% ± 3.8 | +3.4% |
+
+  No position got faster beyond the spread and 57 got slower beyond it. Loops that got about twice as fast did not help the sites, where instructions rose by 1.3% at 57 and 3.4% at 89. Why they rose is not proven. The two programs show that the compiler inlined the ordinary property read, which the change does not touch, differently. The branch `topic/cheap-builtins` of the fork keeps it (fork pull request 212). At the measured commit, `7180e6d3`, its tests passed and Test262 lost nothing.
 
 ### Calls and returns, step by step (issue 1961), 26 December 2026
 
@@ -2047,3 +2145,196 @@ These two alone would be reasons to be careful, also if it were faster.
 The same wish, more work at once, is better served on the processor: the collector of #1942, cheaper calls, and vector instructions inside our own built-in functions where a profile shows a long input, as in the search for a text. Nothing of this needs the card. **Look at the question again if** WebGPU is switched on for pages, which then use the card by their own choice, or if Boa gets a compiler and a site that matters spends its time in loops over millions of numbers.
 
 The scripts that counted and their tables are not in the repository.
+
+## Cached reads and writes by name, within the loop (issue 2404), 30 December 2026
+
+Positions are those of [the list of target sites](../compatibility-target-sites.csv). Figures from replays of recorded visits; the counts from a build with counters that is not merged.
+
+### What one cached read consists of
+
+Instructions of one read in `Context::run_simple`, stepped one by one (`boa_engine` alone, release with line tables, not `trace`). The three totals are the same before and after the change.
+
+| Step of `a.b`, a data property that the object itself has | Instructions |
+| --- | ---: |
+| operands, the place's cache, the object from its register | 34 |
+| borrow the object | 23 |
+| borrow the cache, find the entry, compare the shape, ask whether it is still there | 48 |
+| read the slot, count the reference to the value | 17 |
+| give the object back | 17 |
+| write the register, drop the old value | 14 |
+| go to the next instruction | 13 |
+| **all** | **166** |
+
+| Step of `a[i]` | dense array | typed array (`Uint8Array`) |
+| --- | ---: | ---: |
+| operands, the key is a whole number, the value is an object | 36 | 36 |
+| what kind of object, borrow it (and the buffer) | 12 | 27 |
+| find the element: bounds, buffer bytes, element type | 17 | 37 |
+| make the number a value | (in the line above) | 13 |
+| give back | 11 | 8 |
+| write the register, drop the old value | 11 | 11 |
+| go to the next instruction | 13 | 13 |
+| **all** | **100** | **145** |
+
+In `a.b` about a quarter is the cache and the shape. The borrow flags of the object and the cache, and counting references, are a large part of the rest. No change for that is made here.
+
+### How often the caches answer
+
+Before the change, one replay of each. "Loop" is within `run_simple`; "handler" is answered by a cache in the opcode's handler; "not" had no answer from a cache.
+
+| Position | Reads by name | loop / handler / not | Reads by key | loop / handler / not | Writes by name | handler / not |
+| --- | ---: | --- | ---: | --- | ---: | --- |
+| 14 | 17.2 million | 90 / 7 / 3 % | 12.0 million | 75 / 21 / 4 % | 6.3 million | 99 / 1 % |
+| 57 | 6.1 million | 79 / 20 / 1 % | 37.6 million | 83 / 9 / 8 % | 1.6 million | 99 / 1 % |
+| 89 | 20.4 million | 19 / 48 / 33 % | 60.4 million | 98.4 / 1.2 / 0.4 % | 3.4 million | 23 / 77 % |
+| 95 | 8.0 million | 86 / 11 / 3 % | 28.8 million | 73 / 26 / 1 % | 0.4 million | 92 / 8 % |
+
+Places that read by name, by the number of shapes they saw (places, and how many of the reads ran there):
+
+| Position | 1 | 2 to 4 | 5 to 16 | more |
+| --- | --- | --- | --- | --- |
+| 14 | 59,015 (16.1 million) | 2,909 (0.41) | 1,397 (0.47) | 383 (0.20) |
+| 57 | 19,026 (5.65 million) | 1,158 (0.28) | 183 (0.01) | 54 (0.01) |
+| 89 | 44,027 (13.3 million) | 2,539 (0.52) | 504 (0.11) | 945 (6.40) |
+| 95 | 27,807 (4.92 million) | 2,629 (2.85) | 587 (0.08) | 72 (0.09) |
+
+Cycles of the reads and writes by name that no cache answered, in millions (time stamp counter, with part of the counters' own work): 14: 1,475 and 374; 57: 238 and 66; 89: 6,135 and 5,325; 95: 1,001 and 353. At 89, 6.0 million reads and 1.7 million writes of them are at places with too many shapes, with an own property: the table of `keyed-cache` can answer those.
+
+**Position 28** (recorded the same day) is another case: of 5.1 million reads by name, 1.84 million find their property two or more prototypes up, where our caches stop, and they take most of the cycles of the reads that no cache answers. This change does not serve them. The fork's `topic/cached-further-up` does ([measured before](#members-found-further-up-the-prototypes-without-a-walk-issue-2130-27-december-2026), not at this position).
+
+### What was changed, and by replay
+
+The fork's `named-in-the-loop`: `o.x = v` that changes an own value, and a method of a text, are answered within the loop; a place with too many shapes asks the table of `keyed-cache`. "Three topics" is the same with `cheap-builtins` (fork pull request 212) and `fixed-names`. Script thread, each round against the build before in the same round; the runs are in [`cached-reads-visits.tsv`](../measurements/boa-speed/cached-reads-visits.tsv).
+
+| Position | This change: instructions | time | Three topics: instructions | time |
+| --- | --- | --- | --- | --- |
+| 89 | -8.3, -8.5, -8.5 % | -1.6, +0.1, +3.0 % | -9.0, -9.5, -9.2 % | -10.4, -9.9, -7.5 % |
+| 57 | +0.1, +0.3, +0.3 % | +11.9, +9.0, -5.0 % | -2.0, -2.1, -2.2 % | -4.0, -0.7, -12.4 % |
+| 14, rounds 1 and 3 | -0.5, +1.9 % | +6.3, -1.0 % | -3.5, -3.0 % | -0.8, -8.4 % |
+
+Round 2 of position 14 is left out: the run of the build before took another course (185 G instructions, the other rounds 228 and 222 G). Test262 with `-O`, without `trace`, is the same before and after: 43,947 passed, 8,154 failed, 1,477 ignored.
+
+**What does not help, or is not settled.**
+
+- At 89 the change alone takes 8% fewer instructions and no less time. With the three topics the time fell by about a tenth in these rounds; the later ones below show that this was chance, or where the compiler put the code.
+- Alone, it has more mispredicted indirect branches (57: 12 to 17%, 14: 9%, 89: 8 to 11%). The three topics hold the same code and have none of that, so it looks like where the compiler puts the code; this is not shown. The time of 57 alone is within the spread of the rounds.
+- At 14 and 57 the change alone brings no gain that can be told.
+- Position 95 is not among the replays for instructions: its page never comes to rest.
+- An add that a cache entry knows is answered within the loop too, so that a refused one is not asked twice. Setters, and adds for which the chain of prototypes has to be looked at again, stay in the handler: looking at it can give prototypes new shapes, which the loop must not do. The replays above are of the state before this, with every add in the handler.
+
+**Position 28 by replay**, three rounds, the same three programs. The change alone takes 0.4, 0.3 and 0.3% fewer instructions, the three topics 2.4, 2.3 and 2.4%. The times of these rounds say nothing: the machine was busy (load 7 to 19).
+
+**The tree that would land** (the three topics, the cached add in the loop, and fork pull request 213), three rounds beside the build before:
+
+| Position | instructions | time | mispredicted indirect branches |
+| --- | --- | --- | --- |
+| 89 | -8.9, -8.9, -8.5 % | +1.5, +7.7, -9.8 % | +7.8, +17.0, +9.2 % |
+| 57 | -1.4, -1.5, -1.5 % | +7.7, -0.5, +2.8 % | +14.4, +10.6, +14.5 % |
+| 14 | +18.6, -2.5, -16.7 % | +17.2, -11.3, -16.5 % | |
+
+The work is saved, the time is not shown to be. Round 2 of 89 ran on a busy machine (load 19 to 23). At 14 rounds 1 and 3 each compare a short course of the page with a long one; round 2 is the only fair pair. Both builds are without a recorded profile.
+
+### Built with a recorded profile: not taken, 31 December 2026
+
+The tree that would land and the build before it, both built with a recorded profile as the downloads are, five rounds in turns. The means of the three rounds of each position whose visits ended with a load below 6 (the load is read at the end of a visit, not at its beginning). One other replay ran beside some of them: at 89 in rounds 3 and 4, two of the three used; at 57 in round 4. Round 1 of 89 had none beside it and says the same (78.9 and 78.8 G cycles).
+
+| Position | before: s / G cycles | with the change: s / G cycles | instructions |
+| --- | --- | --- | --- |
+| 57 | 11.48 / 53.1 | 11.31 / 52.4 | -2.6% |
+| 89 | 17.76 / 80.3 | 17.73 / 80.8 | -8.7% |
+
+The loss at 57 is gone. At 89 22 G fewer instructions save no cycle. **The change is not taken** (fork pull request 214 stays a draft).
+
+### Where the cycles go at 57 and 89
+
+Counters of the script thread, the build before (with a profile), mean of three visits; an AMD Ryzen 7 5800X. The counters, the samples and the scripts that read them are not in the repository. The time of one kind of wait is the count times a usual cost of this processor (mispredicted branch 18 cycles, load from the second cache 12, third 46, memory 350, address translation from the second table 7, table walk 40). **These are rough and overlap: they are upper bounds, not parts of a sum.** The two rows on operations held back are counted in cycles by the processor itself, not estimated.
+
+| | 57 | 89 |
+| --- | ---: | ---: |
+| Cycles, G | 54.9 | 80.3 |
+| Instructions, G | 103 | 262 |
+| Instructions per cycle | 1.9 | 3.3 |
+| Indirect branches, G (about one for each opcode that is not joined to another) | 1.54 | 4.60 |
+| Cycles for each of them | 36 | 17 |
+| Mispredicted branches: G, share of cycles | 0.40, 13% | 0.22, 5% |
+| of them indirect, G | 0.33 | 0.08 |
+| Front end had nothing to hand on | 15% | 7% |
+| Data from the second cache, the third, memory | 13%, 9%, 12% | 5%, 4%, 7% |
+| Data address translation | 8% | 2% |
+| Operations held back, the schedulers were full: G cycles, share | 5.9, 11% | 6.8, 8.5% |
+| Operations held back, no room in registers or load and store queues | 3% | 2% |
+
+- **89 is bound by the work in the core.** None of the waits for branches, the front end or data outside the core is large. The loop of the machine holds 63% of the samples of cycles (70% with the change).
+- **At 89 full schedulers are the largest wait counted, and the change raises it:** from 6.8 to 9.5 G cycles (8.5 to 11%), higher in all three rounds. At 57 it goes from 5.9 to 5.5 G (11 to 10%). Full schedulers mean operations waiting to run, as they do behind a chain of results; the counter does not name what they wait for.
+- **57 waits.** Mispredicted indirect branches, data beyond the first cache and the front end are each more than a tenth. In the samples of mispredicted branches, `Context::run` has 61%, a call 9%; within the loop "go to the next instruction" has 9.5%, `GetName` and the jumps to handlers 9% each.
+- **The saved work at 89 was not what set the pace.** With the change, property reads fall from 19 to 12% of the samples, and the share of "go to the next instruction" rises from 14 to 23%. The samples gather on the one instruction after the load from the jump table (8 to 14%). This shows where the processor's waiting is counted, not its cause. By reading the machine code, the place in the bytecode stays in a processor register on this way, so the loads of one dispatch should not wait for those of the one before. One visit with each program for the samples.
+- **Not looked at:** loads that could not take their data from a store just before them: 2.5 G such events at 89 (1.9 G with the change), about 0.5 for each indirect branch. The registers of the machine live in memory, so this can matter; where they happen was not sampled, and their cost is not known here.
+
+**What kind of change can save time.** At 89, probably one that shortens a chain of work in which each step waits for the last, not one that removes instructions beside it: fewer instructions saved nothing, and the schedulers were full more often. This is a guess, not a result; which chain it is, is not known. At 57, also probably: fewer mispredicted indirect branches and data that stays nearer. A count of instructions does not tell either.
+
+**The cheapest trial of whether the dispatch sets the pace** (made since: [the next section](#what-sets-the-pace-of-the-loop-two-trials-issue-2453-31-december-2026)). Make the chain longer by a known amount: four additions of zero, each on the result of the one before, between the load of the opcode's byte and the load from the jump table (inline assembly, in a throwaway branch only). Build it and the unchanged tree with a profile, replay 89 five times each in turns. At 4.6 G dispatches this is 18 G more cycles, a fifth of all, if the chain sets the pace. The extra instructions alone cost about 3 G (4%) on a core that takes six in a cycle. A rise near a fifth: every cycle taken out of the dispatch is worth about 6% at 89, so try loading the next handler's address early or joining opcodes. A rise near 4% or less: loading the next handler's address early is not worth trying. This says nothing on joined opcodes, which also save the decoding of operands and mispredicted branches; the trial measures neither.
+
+## What sets the pace of the loop: two trials (issue 2453), 31 December 2026
+
+Positions 57 and 89, replays of the recorded visits, an AMD Ryzen 7 5800X. Three programs, each built with its own recorded profile: the tree with the Boa of fork pull request 213 (**before**), and two throwaway changes to that Boa, which are not merged. Every visit is in [loop-trials.tsv](../measurements/boa-speed/loop-trials.tsv). The traces, the samples and the scripts that read them are not in the repository.
+
+- **Longer chain:** the trial described above, four additions of zero between the load of the opcode's byte and the load from the jump table (seen in the machine code).
+- **Frame in place:** an ordinary call writes its call frame straight into its place in the list of frames. Before, the frame is put together on the stack and then copied. The engine's tests pass with it.
+
+### Loads that could not take their data from a store
+
+The processor's counter for such loads (event `0x24`, mask `0x02`), script thread, three visits: **2.5 G at 89** and **1.6 G at 57**.
+
+**Where they are.** Samples on this counter were tried first. They fall like samples of cycles (at 89, 57% in the loop, most on the instruction after the load from the jump table), so they seem to be taken some way after the load, and they were not used. Instead, short windows of the script thread were run one instruction at a time, and each load was compared with the stores of the 100 instructions before it. A small program on the same processor showed the rule that was applied: a stored value is handed on only if the load begins where the one store begins and is no wider.
+
+**This finds only a part of what the counter counts:** 3.5 for a thousand instructions at 89, about 0.9 G of the 2.5 G, and 4.4 at 57, about 0.45 G of the 1.6 G. The rest has no known place. The counter may count one load more than once; this was not checked. These traces are of one visit for each position, with an earlier build with a profile.
+
+| Share of the loads found, by function | 57 | 89 |
+| --- | ---: | ---: |
+| A call (`handle_call`) | 34% | 6% |
+| The C library (copies) | 17% | 27% |
+| `ordinary_get` | 9% | below 1% |
+| The parser, many functions | 4% | 26% |
+| The browser's timers and messages | below 1% | 25% |
+| The loop itself (`Context::run`) | 2% | 0.7% |
+
+By opcode (the last one dispatched in the window; approximate, since the script that reads the traces also counts a jump through a table on a value's type as a dispatch): at 57 a call 35%, `GetFunction` 12%, `GetPropertyByValue` 10%, none 30%; at 89 none 87% (outside the loop, mostly parsing, timers and messages), a call 6%, `GetFunction` 2%.
+
+| Where | What does not fit |
+| --- | --- |
+| A call | The frame is stored on the stack in fields of 4 and 8 bytes and then copied with loads of 8 and 16: a value written in two halves and read in one |
+| Timers and messages | 8 bytes stored, 16 loaded; 16 stored, 8 loaded from the middle; 16 stored, 16 loaded a few bytes beside |
+| C library | 32 bytes stored, 32 loaded 8 to 24 bytes beside |
+| Parser | 16 bytes stored, 4 or 8 loaded from inside them |
+
+A value of JavaScript is one word of 8 bytes in this build, and the loop's loads and stores of registers showed almost none of these. Because the samples could not place the events and the traces find only a part, this does not rule the registers out.
+
+**The trial mends a call**, the largest place in the engine at 57. At 89 it is not: the parser, the timers and messages and the C library's copies are each much larger. Traced at 57, the share of `handle_call` falls from 35% to 12% of the loads found, and all loads found from 4.8 to 3.7 for a thousand instructions. The counter falls from 1.57 to 1.34 G at 57 (all three visits lower). At 89 no visible fall was to be expected, since a call's 6% of the 0.9 G found is about 0.05 G. The counter rose there, from 2.49 to 2.82 with the change (2.61 to 3.05); why is not known.
+
+### Results
+
+Cycles of the script thread in G, five rounds in turns, the order rotating, each round begun at a load of 6 or lower. The interval is of the differences within a round (95%).
+
+| | 57 | 89 |
+| --- | ---: | ---: |
+| Before | 56.4 (51.6 to 59.6) | 88.6 (85.5 to 89.7) |
+| Longer chain | 55.5, -1.6% ± 9.9 | 90.2, +1.8% ± 4.5 |
+| Frame in place | 52.8, -6.5% ± 7.6 | 86.0, -2.9% ± 6.0 |
+
+**The load was not even.** It was 6 or lower when each round began, but at the end of a visit it was on average higher for the unchanged program in these five rounds: at 57, 8.7 before, 5.2 with the longer chain and 6.2 with the frame in place; at 89, 7.4, 5.8 and 6.0. That favours both changes.
+
+The three visits that counted failed loads also give cycles, with every counter on and at a lower load (1.4 to 4.2 at the end of a visit): the frame in place took -2.3% at 57 and -3.3% at 89, and was lower in 3 of 3 pairs at each.
+
+Times move the same way (the frame in place: -6.7% at 57, -2.8% at 89). The longer chain runs 15.0 G more instructions at 89; the frame in place runs as many as before.
+
+**The frame in place was then run for five more rounds**, against the unchanged program only, the two in turns. Over all ten: -3.1% ± 7.5 at 57 (lower in 8 of 10) and -2.0% ± 4.4 at 89 (lower in 7 of 10). In the last round other work on the machine started after the round had begun (load up to 18, one visit at 73 G cycles). Without that round, chosen after seeing it: -6.2% ± 3.7 at 57 and -3.3% ± 3.7 at 89.
+
+**The dispatch does not set the pace at 89.** The 15.0 G more instructions are four for each of about 3.7 G dispatches. If the dispatch set the pace, the longer chain would have cost about as many cycles, 15 G or 17%. It cost 1.6 G, with an upper end of about 6%. At 57 the trial cannot tell: the same count expects 7% (4.1 G), and the result is -1.6% ± 9.9. By the reading fixed above, loading the next handler's address early is not worth trying. Joined opcodes are not judged by this.
+
+**The frame in place shows no gain beyond the spread** in the rounds as planned. It does what it was made for (fewer failed loads in a call, at 57), and the cycles lean the expected way.
+
+### What is worth building
+
+**Build the call frame in its place, and measure it again; it is a small change with a modest gain to expect: about 2% to 6% of the script's cycles at 57, and 0% to 1% at 89.** The figure for 89 is from the places found: about 0.05 G loads at some 14 cycles each is under 1% of the cycles there. The -2.9% measured at 89 is within the spread. Neither figure is proven: by the rule for a change of speed (cycles fall beyond the spread at a site and rise nowhere), the first five rounds would not land it. The kind of change is a value or a record written once, where it is read, without a copy in between. It should not be expected to help where no calls are made.
+
+**The next suspect at 89** is the way of a value from one opcode to the next through the registers in memory: a store and, a few instructions later, a load that waits for it, also when the value is handed on. This is a guess. The traces do not measure it, since such loads do not fail. A trial would keep the result of one opcode in a processor register for the next in one frequent pair, and read the cycles.

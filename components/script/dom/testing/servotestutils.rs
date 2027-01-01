@@ -20,6 +20,7 @@ use webrender_api::ExternalScrollId;
 
 use crate::dom::bindings::codegen::Bindings::ServoTestUtilsBinding::ServoTestUtilsMethods;
 use crate::dom::bindings::inheritance::Castable;
+use crate::dom::cut_off_drawing_threads;
 use crate::dom::dompoint::DOMPoint;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::layoutresult::LayoutResult;
@@ -85,6 +86,17 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
         )
     }
 
+    fn LeftOutOfLastList(global: &GlobalScope) -> u32 {
+        global.as_window().layout().left_out_of_last_list()
+    }
+
+    fn HighlightNode(global: &GlobalScope, node: Option<&Node>) {
+        #[cfg(feature = "devtools")]
+        global.as_window().Document().highlight_dom_node(node);
+        #[cfg(not(feature = "devtools"))]
+        let _ = (global, node);
+    }
+
     fn Js_backtrace(_: &GlobalScope) {
         println!("Current JS stack:");
         let rust_stack = Backtrace::new();
@@ -97,6 +109,10 @@ impl ServoTestUtilsMethods<crate::DomTypeHolder> for ServoTestUtils {
 
     fn StateNoSandboxingFlags(_: &GlobalScope) {
         state_no_sandboxing_flags();
+    }
+
+    fn CutOffDrawingThreads(_: &GlobalScope) {
+        cut_off_drawing_threads();
     }
 
     fn TurnOnServiceWorkersHere(_: &GlobalScope) {

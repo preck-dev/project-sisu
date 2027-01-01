@@ -12,6 +12,8 @@
 //! It is also the test of the screen wake lock in the window (issue #1152): the screen is kept on
 //! while the shown page holds a lock, and only then. A delegate that counts stands for the system.
 //!
+//! And it is the test of the window's focus (issue #2581), with one window and with two.
+//!
 //! The engine starts once in a process, so this is one test.
 
 use std::io::{BufRead, BufReader, Write};
@@ -25,6 +27,7 @@ mod processes;
 
 use dpi::PhysicalSize;
 use preck_shell::engine::Engine;
+use preck_shell::window_kind::WindowKind;
 use servo::{WakeLockDelegate, WakeLockType};
 use url::Url;
 
@@ -33,12 +36,21 @@ const PAGE: &str = r#"<!doctype html>
 var told = [];
 document.addEventListener('visibilitychange', () => told.push(document.visibilityState));
 addEventListener('resize', () => told.push('resize ' + innerWidth + 'x' + innerHeight));
-</script></head><body></body></html>"#;
+var born = document.hasFocus();
+var heard = [];
+addEventListener('focus', () => heard.push('focus'));
+addEventListener('blur', () => heard.push('blur'));
+</script></head><body><input id="field"></body></html>"#;
 
 /// What the page says of itself: whether it is visible, its size, and what it was told since
 /// this was last asked.
 const SAY: &str = "document.visibilityState + ' ' + innerWidth + 'x' + innerHeight + ' [' + \
                    told.splice(0).join() + ']'";
+
+/// Whether the page has the focus, which element of it has the keyboard, and the `focus` and
+/// `blur` that its window got since this was last asked.
+const FOCUS: &str = "document.hasFocus() + ' ' + document.activeElement.id + ' [' + \
+                     heard.splice(0).join() + ']'";
 
 /// What the engine asked of the system, in order.
 #[derive(Clone, Default)]
@@ -140,8 +152,13 @@ fn load(engine: &Engine) {
 
 /// What the page in front says, after it has had time to be told.
 fn say(engine: &Engine) -> String {
+    read(engine, SAY)
+}
+
+/// What `script` gives in the page in front, after it has had time to be told.
+fn read(engine: &Engine, script: &str) -> String {
     spin_for(engine, Duration::from_millis(500));
-    engine.read(SAY);
+    engine.read(script);
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(60) {
         engine.spin();
@@ -208,7 +225,76 @@ fn a_page_in_a_minimised_window_is_hidden_and_keeps_its_size() {
     lock(&engine);
     wait_for_system(&engine, &system, "on off on");
     // Nor once another tab is in front.
-    let other = engine.open_tab(address);
+    let other = engine.open_tab(address.clone());
     engine.select_tab(other);
     wait_for_system(&engine, &system, "on off on off");
+
+    focus_of_windows(&mut engine, address);
+}
+
+/// The focus of the window (issue #2581): the shown page of the window in front has it, and no
+/// other page. The calls are those that the window makes for what the system says.
+fn focus_of_windows(engine: &mut Engine, address: Url) {
+    load(engine);
+    read(engine, "document.getElementById('field').focus(); 'done'");
+    read(engine, FOCUS);
+    assert_eq!(read(engine, FOCUS), "true field []");
+
+    // Another program comes to the front, and goes again.
+    engine.set_window_focused(false);
+    assert_eq!(read(engine, FOCUS), "false field [blur]");
+    engine.set_window_focused(false);
+    assert_eq!(read(engine, FOCUS), "false field []");
+    engine.set_window_focused(true);
+    assert_eq!(read(engine, FOCUS), "true field [focus]");
+
+    // With the keyboard in the address line, the page is not told that it has it.
+    engine.set_has_keyboard(false);
+    assert_eq!(read(engine, FOCUS), "false field [blur]");
+    engine.set_window_focused(false);
+    engine.set_window_focused(true);
+    assert_eq!(read(engine, FOCUS), "false field []");
+    engine.set_has_keyboard(true);
+    assert_eq!(read(engine, FOCUS), "true field [focus]");
+
+    // A tab that was never in front has no focus, and none is given to it by showing it in a
+    // window that has none.
+    let behind = engine.open_tab(address.clone());
+    let started = Instant::now();
+    while !engine.page_of(behind).is_some_and(|page| page.loaded) {
+        assert!(started.elapsed() < Duration::from_secs(90), "not loaded");
+        spin_for(engine, Duration::from_millis(50));
+    }
+    engine.set_window_focused(false);
+    engine.select_tab(behind);
+    load(engine);
+    assert_eq!(read(engine, "String(born)"), "false");
+    assert_eq!(read(engine, FOCUS), "false  []");
+
+    // Minimised, and back without the focus: still none. Then the focus comes.
+    engine.set_minimised(true);
+    assert_eq!(read(engine, FOCUS), "false  []");
+    engine.set_minimised(false);
+    assert_eq!(read(engine, FOCUS), "false  []");
+    engine.set_window_focused(true);
+    assert_eq!(read(engine, FOCUS), "true  [focus]");
+
+    // Two windows: only the one in front has a page with the focus.
+    let second = engine
+        .another_window(
+            PhysicalSize::new(800, 600),
+            1.0,
+            address,
+            WindowKind::Ordinary,
+        )
+        .expect("a second window");
+    engine.set_window_focused(false);
+    load(&second);
+    read(&second, FOCUS);
+    assert_eq!(read(&second, FOCUS), "true  []");
+    assert_eq!(read(engine, FOCUS), "false  [blur]");
+    second.set_window_focused(false);
+    engine.set_window_focused(true);
+    assert_eq!(read(&second, FOCUS), "false  [blur]");
+    assert_eq!(read(engine, FOCUS), "true  [focus]");
 }

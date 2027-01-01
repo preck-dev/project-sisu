@@ -3,9 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::any::Any;
+use std::cell::Cell;
 use std::fmt;
 use std::ops::Deref;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use ipc_channel::ipc::IpcSharedMemory;
 use malloc_size_of::MallocSizeOf;
@@ -21,10 +22,91 @@ pub struct GenericSharedMemory(GenericSharedMemoryVariant, Option<Held>);
 
 type Held = Arc<dyn Any + Send + Sync>;
 
-#[derive(Clone)]
 enum GenericSharedMemoryVariant {
     Ipc(IpcSharedMemory),
     InProcess(Arc<Vec<u8>>),
+    /// With more than one process, the bytes of a region that could not be made or copied (at
+    /// the limit on open descriptors). They are read here as any other. The first send that can
+    /// make the region makes it, and every later send of this value or a clone copies that one.
+    NoRegion(Arc<Fallback>),
+}
+
+/// See [`GenericSharedMemoryVariant::NoRegion`].
+struct Fallback {
+    /// Kept also once the region is made: a reader may still borrow them.
+    bytes: Arc<Vec<u8>>,
+    /// What is read and sent from the moment it is there.
+    region: OnceLock<IpcSharedMemory>,
+}
+
+impl Fallback {
+    fn new(bytes: Arc<Vec<u8>>) -> Arc<Self> {
+        Arc::new(Fallback {
+            bytes,
+            region: OnceLock::new(),
+        })
+    }
+
+    fn bytes(&self) -> &[u8] {
+        match self.region.get() {
+            Some(region) => region,
+            None => self.bytes.as_slice(),
+        }
+    }
+
+    /// The one region of these bytes, made now if there is none yet.
+    fn region(&self) -> std::io::Result<&IpcSharedMemory> {
+        if let Some(region) = self.region.get() {
+            return Ok(region);
+        }
+        let made = IpcSharedMemory::try_from_bytes(&self.bytes)?;
+        // Another thread may have been first: its region is the one, and this one is closed.
+        Ok(self.region.get_or_init(|| made))
+    }
+}
+
+impl Clone for GenericSharedMemoryVariant {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Ipc(memory) => match memory.try_clone() {
+                Ok(copy) => Self::Ipc(copy),
+                Err(error) => no_region(&error, copy_of(memory)),
+            },
+            Self::InProcess(bytes) => Self::InProcess(bytes.clone()),
+            Self::NoRegion(fallback) => Self::NoRegion(fallback.clone()),
+        }
+    }
+}
+
+thread_local! {
+    /// Set when a message of this thread was not written because a region in it could not be
+    /// made or copied.
+    static REGION_NOT_MADE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether a send of this thread has failed for a region that could not be made, since this was
+/// last asked. The channel is as it was then: nothing of the message was written.
+pub fn take_region_not_made() -> bool {
+    REGION_NOT_MADE.with(|flag| flag.replace(false))
+}
+
+/// The bytes on the heap, which needs no descriptor. Without the memory for them the thread
+/// panics, as it did when there was none for the region; an allocation that fails by itself
+/// would end the process, and a page chooses some of the lengths.
+fn copy_of(bytes: &[u8]) -> Vec<u8> {
+    let mut copy = Vec::new();
+    copy.try_reserve_exact(bytes.len())
+        .expect("memory for shared bytes");
+    copy.extend_from_slice(bytes);
+    copy
+}
+
+fn no_region(error: &std::io::Error, bytes: Vec<u8>) -> GenericSharedMemoryVariant {
+    log::warn!(
+        "No shared memory for {} bytes: {error}. They stay in this process.",
+        bytes.len()
+    );
+    GenericSharedMemoryVariant::NoRegion(Fallback::new(Arc::new(bytes)))
 }
 
 impl AsRef<[u8]> for GenericSharedMemory {
@@ -41,6 +123,7 @@ impl Deref for GenericSharedMemory {
         match &self.0 {
             GenericSharedMemoryVariant::Ipc(ipc_shared_memory) => ipc_shared_memory,
             GenericSharedMemoryVariant::InProcess(items) => items.as_slice(),
+            GenericSharedMemoryVariant::NoRegion(fallback) => fallback.bytes(),
         }
     }
 }
@@ -50,37 +133,44 @@ impl MallocSizeOf for GenericSharedMemory {
         match &self.0 {
             GenericSharedMemoryVariant::Ipc(_) => 0,
             GenericSharedMemoryVariant::InProcess(items) => items.size_of(ops),
+            GenericSharedMemoryVariant::NoRegion(fallback) => fallback.bytes.size_of(ops),
         }
     }
 }
 
 impl GenericSharedMemory {
+    /// None of the constructors panics when a region cannot be made:
+    /// its bytes stay in this process.
     pub fn from_bytes(bytes: &[u8]) -> Self {
-        if use_ipc() {
-            GenericSharedMemory(
-                GenericSharedMemoryVariant::Ipc(IpcSharedMemory::from_bytes(bytes)),
-                None,
-            )
+        let variant = if use_ipc() {
+            match IpcSharedMemory::try_from_bytes(bytes) {
+                Ok(memory) => GenericSharedMemoryVariant::Ipc(memory),
+                Err(error) => no_region(&error, copy_of(bytes)),
+            }
         } else {
-            GenericSharedMemory(
-                GenericSharedMemoryVariant::InProcess(Arc::new(bytes.to_owned())),
-                None,
-            )
-        }
+            GenericSharedMemoryVariant::InProcess(Arc::new(bytes.to_owned()))
+        };
+        GenericSharedMemory(variant, None)
     }
 
     pub fn from_byte(data: u8, length: usize) -> Self {
-        if use_ipc() {
-            GenericSharedMemory(
-                GenericSharedMemoryVariant::Ipc(IpcSharedMemory::from_byte(data, length)),
-                None,
-            )
+        let filled = || {
+            let mut bytes = Vec::new();
+            bytes
+                .try_reserve_exact(length)
+                .expect("memory for shared bytes");
+            bytes.resize(length, data);
+            bytes
+        };
+        let variant = if use_ipc() {
+            match IpcSharedMemory::try_from_byte(data, length) {
+                Ok(memory) => GenericSharedMemoryVariant::Ipc(memory),
+                Err(error) => no_region(&error, filled()),
+            }
         } else {
-            GenericSharedMemory(
-                GenericSharedMemoryVariant::InProcess(Arc::new(vec![data; length])),
-                None,
-            )
-        }
+            GenericSharedMemoryVariant::InProcess(Arc::new(vec![data; length]))
+        };
+        GenericSharedMemory(variant, None)
     }
 
     /// Build a `GenericSharedMemory` from a `Vec<u8>`.
@@ -89,28 +179,36 @@ impl GenericSharedMemory {
     /// allocating a new Arc. Prefer over `Self::from_bytes` if ownership is
     /// transferred.
     pub fn from_vec(bytes: Vec<u8>) -> Self {
-        if use_ipc() {
-            GenericSharedMemory(
-                GenericSharedMemoryVariant::Ipc(IpcSharedMemory::from_bytes(&bytes)),
-                None,
-            )
+        let variant = if use_ipc() {
+            match IpcSharedMemory::try_from_bytes(&bytes) {
+                Ok(memory) => GenericSharedMemoryVariant::Ipc(memory),
+                Err(error) => no_region(&error, bytes),
+            }
         } else {
-            GenericSharedMemory(GenericSharedMemoryVariant::InProcess(Arc::new(bytes)), None)
-        }
+            GenericSharedMemoryVariant::InProcess(Arc::new(bytes))
+        };
+        GenericSharedMemory(variant, None)
     }
 
     /// Build a `GenericSharedMemory` from an `Arc<Vec<u8>>`.
     ///
     /// In single-process mode this allows creating shared memory without copying.
     pub fn from_arc_vec(arc: Arc<Vec<u8>>) -> Self {
-        if use_ipc() {
-            GenericSharedMemory(
-                GenericSharedMemoryVariant::Ipc(IpcSharedMemory::from_bytes(&arc)),
-                None,
-            )
+        let variant = if use_ipc() {
+            match IpcSharedMemory::try_from_bytes(&arc) {
+                Ok(memory) => GenericSharedMemoryVariant::Ipc(memory),
+                Err(error) => {
+                    log::warn!(
+                        "No shared memory for {} bytes: {error}. They stay in this process.",
+                        arc.len()
+                    );
+                    GenericSharedMemoryVariant::NoRegion(Fallback::new(arc))
+                },
+            }
         } else {
-            GenericSharedMemory(GenericSharedMemoryVariant::InProcess(arc), None)
-        }
+            GenericSharedMemoryVariant::InProcess(arc)
+        };
+        GenericSharedMemory(variant, None)
     }
 
     /// Free operation in single process mode.
@@ -121,6 +219,10 @@ impl GenericSharedMemory {
                 Arc::new(ipc_shared_memory.to_vec())
             },
             GenericSharedMemoryVariant::InProcess(arc) => arc,
+            GenericSharedMemoryVariant::NoRegion(fallback) => match fallback.region.get() {
+                Some(region) => Arc::new(region.to_vec()),
+                None => fallback.bytes.clone(),
+            },
         }
     }
 
@@ -141,6 +243,12 @@ impl GenericSharedMemory {
             },
             GenericSharedMemoryVariant::InProcess(arc) => mutator(
                 Arc::get_mut(arc)
+                    .expect("Arc just created from bytes")
+                    .as_mut_slice(),
+            ),
+            GenericSharedMemoryVariant::NoRegion(fallback) => mutator(
+                Arc::get_mut(fallback)
+                    .and_then(|fallback| Arc::get_mut(&mut fallback.bytes))
                     .expect("Arc just created from bytes")
                     .as_mut_slice(),
             ),
@@ -165,6 +273,23 @@ impl GenericSharedMemory {
             GenericSharedMemoryVariant::InProcess(arc) => Arc::get_mut(arc)
                 .expect("Arc just created from bytes")
                 .as_mut_slice(),
+            GenericSharedMemoryVariant::NoRegion(fallback) => {
+                // A copy of a region shares its memory and may be written; here it gets its
+                // own.
+                if Arc::get_mut(fallback).is_none() {
+                    *fallback = Fallback::new(Arc::new(copy_of(fallback.bytes())));
+                }
+                let fallback = Arc::get_mut(fallback).expect("it is this value's own");
+                match fallback.region.get_mut() {
+                    Some(region) => {
+                        #[expect(unsafe_code)]
+                        unsafe {
+                            region.deref_mut()
+                        }
+                    },
+                    None => Arc::make_mut(&mut fallback.bytes).as_mut_slice(),
+                }
+            },
         }
     }
 }
@@ -183,11 +308,25 @@ impl Serialize for GenericSharedMemory {
                 answers::note_region(memory.len());
                 if answers::measuring() {
                     // Serializing a region copies it (a new descriptor and a new mapping), which
-                    // panics without descriptors left. A measure serializes the place of the
+                    // fails without descriptors left. A measure serializes the place of the
                     // region (an index, as in the message) and leaves the region alone.
                     return s.serialize_newtype_variant("GenericSharedMemory", 0, "Ipc", &0usize);
                 }
                 s.serialize_newtype_variant("GenericSharedMemory", 0, "Ipc", memory)
+                    .inspect_err(|_| not_sent(memory.len()))
+            },
+            GenericSharedMemoryVariant::NoRegion(fallback) => {
+                let length = fallback.bytes.len();
+                answers::note_region(length);
+                if answers::measuring() {
+                    return s.serialize_newtype_variant("GenericSharedMemory", 0, "Ipc", &0usize);
+                }
+                let memory = fallback.region().map_err(|error| {
+                    not_sent(length);
+                    serde::ser::Error::custom(error)
+                })?;
+                s.serialize_newtype_variant("GenericSharedMemory", 0, "Ipc", memory)
+                    .inspect_err(|_| not_sent(memory.len()))
             },
             GenericSharedMemoryVariant::InProcess(arc) => {
                 if use_ipc() {
@@ -203,6 +342,11 @@ impl Serialize for GenericSharedMemory {
             },
         }
     }
+}
+
+fn not_sent(length: usize) {
+    REGION_NOT_MADE.with(|flag| flag.set(true));
+    log::warn!("A message is not sent: no shared memory for {length} bytes of it.");
 }
 
 struct GenericSharedMemoryVisitor {}

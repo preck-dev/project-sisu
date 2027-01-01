@@ -13,8 +13,8 @@ use crossbeam_channel::Sender;
 use dpi::PhysicalSize;
 use embedder_traits::{
     EventLoopWaker, InputEvent, InputEventAndId, InputEventId, InputEventResult,
-    PaintHitTestResult, ScreenshotCaptureError, Scroll, TouchAction, ViewportDetails, WebViewPoint,
-    WebViewRect,
+    PaintHitTestResult, ScreenshotCaptureError, ScriptBlocks, Scroll, TouchAction, ViewportDetails,
+    WebViewPoint, WebViewRect,
 };
 use euclid::{Point2D, Rect, Scale, Size2D};
 use gleam::gl::RENDERER;
@@ -297,6 +297,8 @@ pub(crate) struct Painter {
     /// Wakes the event loop when a frame may have waited [`CANVAS_IMAGE_WAIT`] for its canvas
     /// images.
     canvas_image_timer: CanvasImageTimer,
+    /// Wakes the event loop when input has waited for script for too long.
+    script_wait_timer: ScriptWaitTimer,
 
     /// The channel on which messages can be sent to the constellation.
     embedder_to_constellation_sender: Sender<EmbedderToConstellationMessage>,
@@ -437,6 +439,10 @@ impl Painter {
             webrender_gl,
             last_mouse_move_position: None,
             frame_delayer: FrameDelayer::new(opts::get().multiprocess),
+            script_wait_timer: ScriptWaitTimer {
+                event_loop_waker: paint.event_loop_waker.clone_box(),
+                timer_refresh_driver: (*timer_refresh_driver).clone(),
+            },
             canvas_image_timer: CanvasImageTimer {
                 event_loop_waker: paint.event_loop_waker.clone_box(),
                 timer_refresh_driver: (*timer_refresh_driver).clone(),
@@ -472,6 +478,11 @@ impl Painter {
     }
 
     pub(crate) fn perform_updates(&mut self) {
+        let now = Instant::now();
+        for webview_renderer in self.webview_renderers.values_mut() {
+            webview_renderer.stop_waiting_for_script(now, &self.needs_repaint);
+        }
+
         let mut need_zoom = false;
         let scroll_offset_updates: Vec<_> = self
             .webview_renderers
@@ -1118,6 +1129,7 @@ impl Painter {
                     point_in_viewport: Point2D::from_untyped(item.point_in_viewport.to_untyped()),
                     external_scroll_id,
                     touch_action: TouchAction::decode(item.tag.1),
+                    blocks: ScriptBlocks::decode(item.tag.1),
                 }
             })
             .collect()
@@ -1527,6 +1539,7 @@ impl Painter {
         let starting_epoch = Epoch(0);
         let details = webview_renderer.ensure_pipeline_details(pipeline_id.into());
         details.display_list_epoch = Some(starting_epoch);
+        details.forget_list();
         self.embedded_pages.remove(pipeline_id);
 
         self.record
@@ -1826,6 +1839,13 @@ impl Painter {
 
         let old_scale = webview_renderer.device_pixels_per_page_pixel();
         let pipeline_id = display_list_info.pipeline_id;
+        if webview_renderer
+            .pipelines
+            .get(&pipeline_id.into())
+            .is_some_and(|details| details.has_list(display_list_info.list_number))
+        {
+            return;
+        }
         let left_out = match self.embedded_pages.install(
             pipeline_id,
             &display_list_info.iframes,
@@ -1836,6 +1856,12 @@ impl Painter {
                 return warn!("The display list of {pipeline_id:?} {reason}");
             },
         };
+        // Their lists leave the scene below, and are to be taken when they come again.
+        for page in &left_out {
+            if let Some(details) = webview_renderer.pipelines.get_mut(&(*page).into()) {
+                details.forget_list();
+            }
+        }
         let details = webview_renderer.ensure_pipeline_details(pipeline_id.into());
 
         details.install_new_scroll_tree_and_iframes(
@@ -1843,6 +1869,7 @@ impl Painter {
             display_list_info.iframes,
         );
         details.viewport_scale = Some(display_list_info.viewport_details.hidpi_scale_factor);
+        details.blocks_everywhere = display_list_info.blocks_everywhere;
         details.list_number = display_list_info.list_number;
         // The new list says its own values: those that were given to the old one must go.
         let had_updated_values = !std::mem::take(&mut details.updated_values).is_empty();
@@ -2332,6 +2359,7 @@ impl Painter {
         webview_id: WebViewId,
         event: InputEventAndId,
     ) -> bool {
+        let script_wait_timer = &self.script_wait_timer;
         self.webview_renderers
             .get_mut(&webview_id)
             .is_some_and(|webview_renderer| {
@@ -2351,7 +2379,15 @@ impl Painter {
                     _ => {},
                 }
 
-                webview_renderer.notify_input_event(&self.webrender_api, &self.needs_repaint, event)
+                let sent = webview_renderer.notify_input_event(
+                    &self.webrender_api,
+                    &self.needs_repaint,
+                    event,
+                );
+                if let Some(wait) = webview_renderer.take_new_script_wait() {
+                    script_wait_timer.schedule(wait);
+                }
+                sent
             })
     }
 
@@ -2534,6 +2570,21 @@ impl CanvasImageTimer {
                 event_loop_waker.wake();
             }),
         );
+    }
+}
+
+/// Wakes the event loop, so that [`Painter::perform_updates`] looks at how long input has
+/// waited for script.
+struct ScriptWaitTimer {
+    event_loop_waker: Box<dyn EventLoopWaker>,
+    timer_refresh_driver: Rc<TimerRefreshDriver>,
+}
+
+impl ScriptWaitTimer {
+    fn schedule(&self, after: Duration) {
+        let event_loop_waker = self.event_loop_waker.clone_box();
+        self.timer_refresh_driver
+            .queue_timer(after, Box::new(move || event_loop_waker.wake()));
     }
 }
 

@@ -301,11 +301,20 @@ where
                     state.inside = true;
                     shell.publish((self.on_event)(PageEvent::Moved(point)));
                 },
-                None if state.inside => {
+                // In a drag the pointer is still the page's: the leave waits for the release.
+                None if state.inside && state.held.is_empty() => {
                     state.inside = false;
                     shell.publish((self.on_event)(PageEvent::Left));
                 },
                 None => {},
+            },
+            // Out of the window there is no move to say so. A drag and the scroll sign keep
+            // the pointer for the page.
+            Event::Mouse(mouse::Event::CursorLeft)
+                if state.inside && state.held.is_empty() && self.sign.is_none() =>
+            {
+                state.inside = false;
+                shell.publish((self.on_event)(PageEvent::Left));
             },
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
                 if let Some(point) = cursor.position_in(bounds) {
@@ -333,6 +342,15 @@ where
                         pressed: false,
                         point,
                     }));
+                }
+                // A drag that ended outside the page leaves it now, after the button.
+                if state.inside &&
+                    state.held.is_empty() &&
+                    self.sign.is_none() &&
+                    !cursor.position().is_some_and(|at| bounds.contains(at))
+                {
+                    state.inside = false;
+                    shell.publish((self.on_event)(PageEvent::Left));
                 }
             },
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {

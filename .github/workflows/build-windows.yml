@@ -559,6 +559,31 @@ jobs:
           .\etc\ci\check-title-bar.ps1 -Shell target\debug\preck-shell.exe -Uia target\debug\uia-dump.exe
           if ($LASTEXITCODE -ne 0) { throw 'check-title-bar.ps1 failed' }
 
+      # A menu that UI Automation reads can still be missing from the screen (issue #2348). The
+      # program is packed as the download is, and each menu and panel is opened and looked at in a
+      # picture, drawn by the graphics renderer on the runner's software adapter and then by the
+      # processor (issue #2354, docs/checks/build/windows.md).
+      - name: The menus and panels in a picture of the screen (check-menus-and-panels.ps1)
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'window' }}
+        timeout-minutes: 15
+        # Windows PowerShell, as on the computer of a release's trial.
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP 'menus-and-panels-program'
+          & .\etc\ci\collect-windows-build.ps1 -Stage $stage -TargetDir debug -Programs 'preck-shell.exe' `
+            -Commit $env:GITHUB_SHA -Origin "run $env:GITHUB_RUN_ID of the Windows build and test workflow"
+          .\etc\ci\check-menus-and-panels.ps1 -Shell "$stage\preck-shell.exe" -Out "$env:RUNNER_TEMP\menus-and-panels"
+
+      - name: Keep the pictures of the menus and panels (kept for 14 days)
+        if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'window' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preck-shell-menus-and-panels-${{ github.sha }}
+          path: ${{ runner.temp }}\menus-and-panels\*\*.png
+          retention-days: 14
+          if-no-files-found: warn
+
       # The page of settings (issue #285), opened by its address with a profile folder of its own,
       # and a picture of it: the window must start on it, draw it and end. The picture is kept
       # with the others below.
@@ -941,6 +966,26 @@ jobs:
             'dump'
           )
 
+          # "Allow on this site" and "Refuse again" in the panel (issue #2442): the page is
+          # loaded again each time, and the keyboard stays on the button.
+          $embeddedProfile = Join-Path $env:RUNNER_TEMP 'uia-embedded-profile'
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $embeddedProfile
+          $server = Start-PageServer 8734
+          try {
+            Wait-PageServer 'http://127.0.0.1:8734/embedded.html'
+            Read-Window 'embedded' @('--profile', $embeddedProfile, 'http://localhost:8734/embedded.html') @(
+              'sleep', '3000',
+              'expand', 'Site information', 'sleep', '1500',
+              'invoke', 'Allow on this site', 'sleep', '3000',
+              'expect-focused', 'Button', 'Refuse again',
+              'invoke', 'Refuse again', 'sleep', '3000',
+              'expect-focused', 'Button', 'Allow on this site',
+              'dump'
+            )
+          } finally {
+            Stop-PageServer $server 8734
+          }
+
           # The page of settings (docs/design/ux/settings.md, issue #285): a window page that the
           # program draws itself, opened by its address with a profile folder of its own. Its tree
           # is below the group `Page` and is compared with the file, as the window's controls are
@@ -982,6 +1027,21 @@ jobs:
             'select', 'About',
             'expect', 'Button', 'Check for updates automatically',
             'expect-bounds-inside', 'Button', 'Check for updates automatically',
+            'dump'
+          )
+
+          # A site that may open tabs by itself, kept from before (issue #2511): it is listed
+          # under Privacy and protection, and its "Remove" takes it away.
+          $popupsProfile = Join-Path $env:RUNNER_TEMP 'uia-popups-profile'
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $popupsProfile
+          New-Item -ItemType Directory -Force $popupsProfile | Out-Null
+          [IO.File]::WriteAllText((Join-Path $popupsProfile 'settings.json'),
+            '{"form": 1, "mode": "user-friendly", "lists": {"windows.popup_sites": ["example.org"]}}')
+          Read-Window 'popup-sites' @('--profile', $popupsProfile, 'about:settings') @(
+            'select', 'Privacy and protection',
+            'expect', 'Button', 'Remove example.org',
+            'invoke', 'Remove example.org', 'sleep', '1500',
+            'expect', 'Text', 'No site may open tabs without a click.',
             'dump'
           )
 
@@ -1114,6 +1174,99 @@ jobs:
             'expect', 'Text', 'Copied. Nothing was sent.',
             'dump'
           )
+
+          # The list of a `<select>` (docs/design/ux/select.md, issue #2491). The engine asks for
+          # it on a press of the pointer only, so the press is made as a person makes it, in the
+          # middle of the window, where the large control of the page is. The list is then a
+          # `List` of `ListItem`s with a `Group` for the group of the page, the keyboard on the
+          # chosen one; choosing through UI Automation reaches the page, which says so.
+          $server = Start-PageServer 8736
+          try {
+            Wait-PageServer 'http://127.0.0.1:8736/select.html'
+            Read-Window 'select' 'http://127.0.0.1:8736/select.html' @(
+              'expect-heading', 'Nothing chosen',
+              'focus', 'Page'
+            ) -Between {
+              param($shell)
+              Add-Type -Namespace Preck -Name Pointer -MemberDefinition @'
+                [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr window, out Edges edges);
+                public struct Edges { public int Left, Top, Right, Bottom; }
+                [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+                [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, System.UIntPtr extra);
+          '@
+              $shell.Refresh()
+              $edges = New-Object Preck.Pointer+Edges
+              [void][Preck.Pointer]::GetWindowRect($shell.MainWindowHandle, [ref]$edges)
+              [void][Preck.Pointer]::SetCursorPos([int](($edges.Left + $edges.Right) / 2), [int](($edges.Top + $edges.Bottom) / 2))
+              Start-Sleep -Milliseconds 500
+              [Preck.Pointer]::mouse_event(2, 0, 0, 0, [System.UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 100
+              [Preck.Pointer]::mouse_event(4, 0, 0, 0, [System.UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 2000
+            } -Then @(
+              'expect', 'List', 'Choices',
+              'expect', 'Group', 'Stone fruit',
+              'expect', 'ListItem', 'Banana',
+              'expect-bounds', 'ListItem', 'Cherry',
+              'expect-focused', 'ListItem', 'Apple',
+              'dump',
+              'select', 'Cherry', 'sleep', '1500',
+              'expect-heading', 'Chosen: Cherry',
+              'dump'
+            )
+          } finally {
+            Stop-PageServer $server 8736
+          }
+
+          # The box of a page's `prompt` (docs/design/ux/page-messages.md, issue #2491): a
+          # dialog named by the site, with the field and the two buttons. A name typed and
+          # accepted through UI Automation reaches the page, which says so.
+          $server = Start-PageServer 8736
+          try {
+            Wait-PageServer 'http://127.0.0.1:8736/messages.html'
+            Read-Window 'message' 'http://127.0.0.1:8736/messages.html#prompt' @(
+              'sleep', '3000',
+              'expect', 'Window', '127.0.0.1:8736 says',
+              'expect-bounds', 'Window', '127.0.0.1:8736 says',
+              'expect', 'Edit', 'Your answer',
+              'expect', 'Button', 'Cancel',
+              'expect', 'Button', 'OK',
+              'dump',
+              'set-value', 'Your answer', 'Grace', 'sleep', '500',
+              'invoke', 'OK', 'sleep', '1500',
+              'expect-heading', 'prompt: Grace',
+              'dump'
+            )
+            # Asked while the page is read, before the engine has announced it: the box is
+            # there all the same.
+            Read-Window 'message-inline' 'http://127.0.0.1:8736/messages.html#inline' @(
+              'sleep', '3000',
+              'expect', 'Text', 'Asked while the page was read',
+              'invoke', 'OK', 'sleep', '1500',
+              'expect-heading', 'inline: answered',
+              'dump'
+            )
+            # Under the box the page is read and no more (issue #2557): a press on a link of the
+            # page and a request for the keyboard are made through UI Automation and reach
+            # nothing. The keyboard stays in the box, and once it is answered the link has not
+            # written its mark. Then the control: the same press, with no box, writes it. The
+            # page asks late, so that its tree is read first.
+            Read-Window 'message-under' 'http://127.0.0.1:8736/message-under.html' @(
+              'expect', 'Hyperlink', 'Mark the page',
+              'expect', 'Edit', 'Your answer',
+              'invoke', 'Mark the page', 'sleep', '500',
+              'focus', 'Mark the page', 'sleep', '500',
+              'expect-focused', 'Edit', 'Your answer',
+              'invoke', 'OK', 'sleep', '1500',
+              'expect-heading', 'prompt: Ada',
+              'forbid', 'The link was pressed',
+              'invoke', 'Mark the page', 'sleep', '1500',
+              'expect-heading', 'The link was pressed',
+              'dump'
+            )
+          } finally {
+            Stop-PageServer $server 8736
+          }
 
           # The window started with "the tabs from last time" (issue #344, rule TB11 of
           # docs/design/ux/tabs.md): the step above ran the page test of the tabs, which left a

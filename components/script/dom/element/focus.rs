@@ -17,7 +17,7 @@ use xml5ever::{local_name, ns};
 
 use crate::dom::Node;
 use crate::dom::bindings::codegen::Bindings::HTMLOrSVGOrMathMLElementBinding::FocusOptions;
-use crate::dom::bindings::root::UnrootedDom;
+use crate::dom::bindings::root::{DomRoot, UnrootedDom};
 use crate::dom::document::focus::FocusableAreaKind;
 use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::focus::FocusTrigger;
@@ -26,16 +26,22 @@ use crate::dom::window::scrolling_box::{ScrollAxisState, ScrollRequirement};
 
 impl Element {
     /// Whether this element is, or is inside of, an SVG element whose content is not shown, such as
-    /// `<defs>`. The computed `display` of these is not `none`.
-    fn is_in_hidden_svg_content(&self, no_gc: &NoGC) -> bool {
-        self.upcast::<Node>()
-            .inclusive_ancestors_unrooted(no_gc, ShadowIncluding::Yes)
-            .any(|ancestor| {
-                ancestor.downcast::<Element>().is_some_and(|element| {
-                    *element.namespace() == ns!(svg) &&
-                        svg_element_hides_its_content(element.local_name())
-                })
+    /// `<defs>`. The computed `display` of these is not `none`. The content of a `<foreignObject>`
+    /// is shown if layout has laid it out.
+    fn is_in_hidden_svg_content(&self, cx: &mut JSContext) -> bool {
+        let ancestors: Vec<_> = self
+            .upcast::<Node>()
+            .inclusive_ancestors_unrooted(cx.no_gc(), ShadowIncluding::Yes)
+            .filter_map(|ancestor| ancestor.downcast::<Element>().map(DomRoot::from_ref))
+            .filter(|element| {
+                *element.namespace() == ns!(svg) &&
+                    svg_element_hides_its_content(element.local_name())
             })
+            .collect();
+        ancestors.iter().any(|element| {
+            &**element.local_name() != "foreignObject" ||
+                element.upcast::<Node>().border_box(cx).is_none()
+        })
     }
 
     /// <https://html.spec.whatwg.org/multipage/#focusable-area>
@@ -55,7 +61,7 @@ impl Element {
             !self.has_css_layout_box_deprecated(cx) ||
             self.is_actually_disabled() ||
             node.is_inert(cx) ||
-            self.is_in_hidden_svg_content(cx.no_gc())
+            self.is_in_hidden_svg_content(cx)
         {
             return Default::default();
         }

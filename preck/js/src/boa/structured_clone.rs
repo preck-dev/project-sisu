@@ -25,6 +25,11 @@
 //! against the bytes that are left before memory is taken for it, a count only bounds a loop that reads at least one
 //! byte each time round, and every other wrong byte is an error too. The one reservation beyond the input is a
 //! resizable buffer's `maxByteLength`, up to the engine's limit for a buffer, as the sender's own buffer had.
+//!
+//! **A stop** of the thread's script (`Context::interrupt_flag`, issue 855) ends a large copy too, in both
+//! directions: every property, map entry and set entry of the whole value is one step, and the engine looks at
+//! the flag at every 1024th. The transferred objects are not steps: once the value is written, all of them are
+//! detached, and when it is read, all of them are received before the first step.
 
 use std::collections::HashMap;
 
@@ -297,6 +302,7 @@ fn serialize_with_transfer(
         host,
         bytes: MAGIC.to_vec(),
         seen: HashMap::new(),
+        steps: 0,
     };
     writer.bytes.extend(VERSION.to_le_bytes());
     let header = writer.bytes.len();
@@ -331,6 +337,7 @@ fn deserialize(bytes: &[u8], context: &mut Context, host: &mut dyn Host) -> Resu
         host,
         bytes,
         objects: Vec::new(),
+        steps: 0,
     }
     .message(context)
 }
@@ -358,6 +365,15 @@ struct Writer<'h> {
     /// The number of every object that was written. The map keeps them alive, so that an object that a getter made
     /// and dropped cannot give its address, and with it its number, to another.
     seen: HashMap<JsObject, u32>,
+    /// The properties and entries so far.
+    steps: u64,
+}
+
+/// Counts one property or entry, and ends the copy if the host has asked for a stop.
+fn step(steps: &mut u64, context: &Context) -> JsResult<()> {
+    context.check_interrupt_every(*steps)?;
+    *steps += 1;
+    Ok(())
 }
 
 impl Writer<'_> {
@@ -479,6 +495,7 @@ impl Writer<'_> {
             self.byte(tag::MAP);
             self.u32(entries.len())?;
             for (key, value) in entries {
+                step(&mut self.steps, context)?;
                 self.value(&key, context)?;
                 self.value(&value, context)?;
             }
@@ -491,6 +508,7 @@ impl Writer<'_> {
             self.byte(tag::SET);
             self.u32(entries.len())?;
             for value in entries {
+                step(&mut self.steps, context)?;
                 self.value(&value, context)?;
             }
         } else if object.is::<Error>() {
@@ -684,6 +702,7 @@ impl Writer<'_> {
                     .is_some_and(|descriptor| descriptor.enumerable() == Some(true))
         });
         for key in keys {
+            step(&mut self.steps, context)?;
             if !object.has_own_property(key.clone(), context)? {
                 continue;
             }
@@ -711,6 +730,8 @@ struct Reader<'a, 'h> {
     bytes: &'a [u8],
     /// The objects in the order of their numbers. `None` while a view waits for its buffer.
     objects: Vec<Option<JsObject>>,
+    /// The properties and entries so far.
+    steps: u64,
 }
 
 impl<'a> Reader<'a, '_> {
@@ -925,6 +946,7 @@ impl<'a> Reader<'a, '_> {
                 let map = JsMap::new(context);
                 self.number(map.clone());
                 for _ in 0..self.u32()? {
+                    step(&mut self.steps, context)?;
                     let key = self.value(context)?;
                     let value = self.value(context)?;
                     map.set(key, value, context)?;
@@ -935,6 +957,7 @@ impl<'a> Reader<'a, '_> {
                 let set = JsSet::new(context);
                 self.number(set.clone());
                 for _ in 0..self.u32()? {
+                    step(&mut self.steps, context)?;
                     let value = self.value(context)?;
                     set.add(value, context)?;
                 }
@@ -990,6 +1013,7 @@ impl<'a> Reader<'a, '_> {
 
     fn properties(&mut self, object: &JsObject, context: &mut Context) -> Result<(), Stop> {
         while self.flag()? {
+            step(&mut self.steps, context)?;
             let name = self.string()?;
             // An array has its own, which a property of the data cannot be.
             if object.is_array() && name == js_string!("length") {
@@ -1079,6 +1103,10 @@ fn define_hidden(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use boa_engine::error::{EngineError, RuntimeLimitError};
     use boa_engine::{Context, NativeFunction, Source, js_string};
 
     use super::*;
@@ -1603,6 +1631,125 @@ mod tests {
                 deserialize(&bytes, context, &mut NoHost),
                 Err(Stop::DataClone(_))
             ));
+        });
+    }
+
+    fn interrupted<T>(result: Result<T, Stop>) -> bool {
+        matches!(result, Err(Stop::Js(error)) if matches!(
+            error.as_engine(),
+            Some(EngineError::RuntimeLimit(RuntimeLimitError::Interrupted))
+        ))
+    }
+
+    /// Values with more than 1024 properties and entries, each of one kind of loop only, and one whose many small
+    /// arrays reach that only together.
+    #[test]
+    fn a_stop_ends_a_large_copy_in_both_directions() {
+        in_the_mode(|| {
+            for make in [
+                "Array.from({ length: 1100 }, (_, i) => i)",
+                "Object.fromEntries(Array.from({ length: 1100 }, (_, i) => ['k' + i, i]))",
+                "new Map(Array.from({ length: 1100 }, (_, i) => [i, i]))",
+                "new Set(Array.from({ length: 1100 }, (_, i) => i))",
+                "Array.from({ length: 100 }, () => Array.from({ length: 20 }, () => 0))",
+            ] {
+                let context = &mut new_context();
+                let value = eval(context, make);
+                let bytes = serialize(&value, context, &mut NoHost)
+                    .unwrap_or_else(|_| panic!("{make} is not written"));
+                context.interrupt_flag().store(true, Ordering::SeqCst);
+                assert!(
+                    interrupted(serialize(&value, context, &mut NoHost)),
+                    "{make}: written to the end"
+                );
+                assert!(
+                    interrupted(deserialize(&bytes, context, &mut NoHost)),
+                    "{make}: read to the end"
+                );
+                // The context goes on, and the copy is what it was.
+                context.interrupt_flag().store(false, Ordering::SeqCst);
+                let copy = deserialize(&bytes, context, &mut NoHost)
+                    .unwrap_or_else(|_| panic!("{make} is not read"));
+                assert!(
+                    serialize(&copy, context, &mut NoHost).is_ok_and(|again| again == bytes),
+                    "{make}: another copy"
+                );
+            }
+        });
+    }
+
+    /// Asks for the stop when it is given its object, which is in the middle of a copy.
+    struct Stops(Arc<AtomicBool>);
+
+    // SAFETY: `read` holds the object's only root until it returns.
+    unsafe impl Host for Stops {
+        fn write(
+            &mut self,
+            _cx: &mut JSContext,
+            _object: *mut JSObject,
+        ) -> Option<Result<HostObject, CloneError>> {
+            self.0.store(true, Ordering::SeqCst);
+            Some(Ok(HostObject {
+                interface: 1,
+                name_space: 1,
+                index: 1,
+            }))
+        }
+
+        fn read(
+            &mut self,
+            cx: &mut JSContext,
+            _object: HostObject,
+        ) -> Result<*mut JSObject, CloneError> {
+            self.0.store(true, Ordering::SeqCst);
+            let object = ObjectInitializer::new(&mut cx.state().ctx).build();
+            Ok(object_to_raw(&object))
+        }
+    }
+
+    #[test]
+    fn a_stop_that_comes_during_a_copy_ends_it() {
+        in_the_mode(|| {
+            let context = &mut new_context();
+            let mut host = Stops(context.interrupt_flag());
+            // The symbol after the 1100 numbers would be refused if the writer came to it.
+            let value = eval(
+                context,
+                "[{}, ...Array.from({ length: 1100 }, () => 0), Symbol()]",
+            );
+            assert!(interrupted(serialize(&value, context, &mut host)));
+
+            context.interrupt_flag().store(false, Ordering::SeqCst);
+            // An array of one object of the host's and then a wrong byte, after 1100 numbers.
+            let mut bytes = message(&[tag::ARRAY, 0, 0, 0, 0]);
+            let property = |bytes: &mut Vec<u8>, value: &[u8]| {
+                bytes.extend([tag::PROPERTY, 1, 0, 0, 0, 0, b'a']);
+                bytes.extend_from_slice(value);
+            };
+            property(&mut bytes, &[&[tag::HOST][..], &[0; 12]].concat());
+            for _ in 0..1100 {
+                property(&mut bytes, &[tag::NULL]);
+            }
+            property(&mut bytes, &[200]);
+            assert!(interrupted(deserialize(&bytes, context, &mut host)));
+        });
+    }
+
+    #[test]
+    fn a_stopped_copy_detaches_nothing() {
+        in_the_mode(|| {
+            let context = &mut new_context();
+            let transfer = list(context, "var a = new ArrayBuffer(1); [a]");
+            let value = eval(context, "[a, ...Array.from({ length: 1100 }, () => 0)]");
+            context.interrupt_flag().store(true, Ordering::SeqCst);
+            assert!(interrupted(serialize_with_transfer(
+                &value,
+                &transfer,
+                context,
+                &mut NoHost
+            )));
+            context.interrupt_flag().store(false, Ordering::SeqCst);
+            assert!(eval(context, "a.byteLength === 1").to_boolean());
         });
     }
 

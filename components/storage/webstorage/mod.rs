@@ -21,7 +21,7 @@ use profile_traits::mem::{
 use profile_traits::path;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
-use servo_base::generic_channel::{self, GenericReceiver, GenericSender};
+use servo_base::generic_channel::{GenericReceiver, GenericSender, ReceiveError};
 use servo_base::id::WebViewId;
 use servo_base::threadpool::ThreadPool;
 use servo_base::{read_json_from_file, write_json_to_file};
@@ -39,6 +39,10 @@ pub trait WebStorageThreadFactory {
         storage_directory: Option<PathBuf>,
         mem_profiler_chan: MemProfilerChan,
         reporter_name: String,
+        channel: (
+            GenericSender<WebStorageThreadMsg>,
+            GenericReceiver<WebStorageThreadMsg>,
+        ),
     ) -> Self;
 }
 
@@ -47,8 +51,11 @@ impl WebStorageThreadFactory for GenericSender<WebStorageThreadMsg> {
         storage_directory: Option<PathBuf>,
         mem_profiler_chan: MemProfilerChan,
         reporter_name: String,
+        (chan, port): (
+            GenericSender<WebStorageThreadMsg>,
+            GenericReceiver<WebStorageThreadMsg>,
+        ),
     ) -> GenericSender<WebStorageThreadMsg> {
-        let (chan, port) = generic_channel::channel().unwrap();
         let chan2 = chan.clone();
         thread::Builder::new()
             .name("WebStorageManager".to_owned())
@@ -242,7 +249,17 @@ impl WebStorageManager {
 impl WebStorageManager {
     fn start(&mut self) {
         loop {
-            match self.port.recv().unwrap() {
+            // A message whose descriptors the system could not give to this process cannot be
+            // read (issue #2399). Who sent it hears no answer; the thread goes on.
+            let message = match self.port.recv() {
+                Ok(message) => message,
+                Err(ReceiveError::Disconnected) => break,
+                Err(error) => {
+                    warn!("A web storage message cannot be read: {error:?}");
+                    continue;
+                },
+            };
+            match message {
                 WebStorageThreadMsg::Length(sender, storage_type, webview_id, url) => {
                     self.length(sender, storage_type, webview_id, url)
                 },

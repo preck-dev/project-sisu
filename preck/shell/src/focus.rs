@@ -101,6 +101,12 @@ pub enum Focus {
     /// The downloads button, after the address field (rule DL5 of `docs/design/ux/downloads.md`),
     /// there from the first download of the window.
     Downloads,
+    /// The open drop-down list of the page's `<select>`, on one of its options
+    /// (`docs/design/ux/select.md`). `None` in a list with no option that can be chosen.
+    Select(Option<usize>),
+    /// A control of the box of a page's `alert`, `confirm` or `prompt`
+    /// (`docs/design/ux/page-messages.md`), where the page is in the round of Tab.
+    Message(crate::page_message::Stop),
     /// A button of the open downloads panel, by its place among the panel's stops
     /// (`download_page::Screen::stops`). While the panel is open Tab goes round them and nothing
     /// else, as it does in the site button's panel (rule DL6).
@@ -128,6 +134,13 @@ impl Focus {
     /// window's own pages, or else the page itself. A button that cannot be pressed is left out,
     /// as browsers leave out a disabled button.
     pub fn order(state: &State) -> Vec<Focus> {
+        if let Some(list) = &state.select {
+            return list
+                .enabled()
+                .into_iter()
+                .map(|option| Focus::Select(Some(option)))
+                .collect();
+        }
         if let Some(menu) = &state.group_menu {
             return menu
                 .stops()
@@ -208,7 +221,10 @@ impl Focus {
                     .flat_map(|side| side.entries())
                     .map(Focus::Side),
             )
-            .chain(if state.page_stops == 0 {
+            .chain(if let Some(shown) = &state.page_message {
+                // The page waits for its box: the box is where the page was.
+                shown.stops().into_iter().map(Focus::Message).collect()
+            } else if state.page_stops == 0 {
                 vec![Focus::Page]
             } else {
                 (0..state.page_stops).map(Focus::Stop).collect()
@@ -248,6 +264,11 @@ impl Focus {
         }
         if let Focus::Menu(None) = self &&
             state.menu.is_some()
+        {
+            return self;
+        }
+        if let Focus::Select(None) = self &&
+            state.select.is_some()
         {
             return self;
         }
@@ -300,6 +321,18 @@ impl Focus {
                 .map_or(Focus::Tab(state.active_tab), |_| {
                     Focus::GroupMenu(Some(GroupMenuStop::Name))
                 }),
+            // The box has gone: the keyboard is in the page. Or it has changed, and what had
+            // the keyboard is not there.
+            Focus::Message(_) => state
+                .page_message
+                .as_ref()
+                .map_or(Focus::Page, |shown| Focus::Message(shown.first())),
+            // The drop-down list has gone: the keyboard is in the page. Or what had it in the
+            // list is no longer offered.
+            Focus::Select(_) => state
+                .select
+                .as_ref()
+                .map_or(Focus::Page, |list| Focus::Select(list.current)),
             // The menu of a tab has gone: the keyboard is on the shown tab. Or what had it in
             // the menu is no longer offered.
             Focus::TabMenu(_) => state
@@ -342,7 +375,11 @@ impl Focus {
             // The page has the keyboard, but the window's own page has nothing of it to show:
             // the page is where the keyboard is when nothing else is, and Tab goes on from there
             // into the page's first stop.
-            Focus::Page => Focus::Page,
+            // A page that waits for its box has no keyboard: the box has it.
+            Focus::Page => state
+                .page_message
+                .as_ref()
+                .map_or(Focus::Page, |shown| Focus::Message(shown.first())),
         }
     }
 
@@ -428,14 +465,14 @@ impl Focus {
     /// interface to the page.
     pub fn switched(self) -> Focus {
         match self {
-            Focus::Page | Focus::Stop(_) => Focus::Address,
+            Focus::Page | Focus::Stop(_) | Focus::Message(_) => Focus::Address,
             _ => Focus::Page,
         }
     }
 
     /// Whether the control is part of the interface and not the page.
     pub fn is_interface(self) -> bool {
-        !matches!(self, Focus::Page | Focus::Stop(_))
+        !matches!(self, Focus::Page | Focus::Stop(_) | Focus::Message(_))
     }
 
     /// The command of the button, if this is one.

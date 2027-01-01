@@ -94,8 +94,9 @@ use servo_bluetooth_traits::BluetoothRequest;
 use servo_canvas_traits::webgl::WebGLChan;
 use servo_config::pref;
 use servo_constellation_traits::{
-    LoadData, LoadOrigin, ScreenshotReadinessResponse, ScriptToConstellationMessage,
-    ScriptToConstellationSender, StructuredSerializedData, WindowSizeType,
+    LoadData, LoadOrigin, RemoteFocusOperation, ScreenshotReadinessResponse,
+    ScriptToConstellationMessage, ScriptToConstellationSender, StructuredSerializedData,
+    WindowSizeType,
 };
 use servo_geometry::DeviceIndependentIntRect;
 use servo_url::{ImmutableOrigin, MutableOrigin, OriginSnapshot, ServoUrl};
@@ -376,6 +377,10 @@ pub(crate) struct Window {
     #[ignore_malloc_size_of = "plain numbers"]
     visible_part: ToldVisiblePart,
 
+    /// Whether the frame that leads to this window is hidden, as a parent page that runs in
+    /// another script thread said.
+    hidden_by_embedder: Cell<bool>,
+
     /// The viewport at the time of the last "run the resize steps".
     ///
     /// This allows us to detect ABA changes, and suppress firing the event in that case.
@@ -506,6 +511,9 @@ pub(crate) struct Window {
     /// those values will cause the marker to be set to false.
     #[conditional_malloc_size_of]
     layout_marker: DomRefCell<Rc<Cell<bool>>>,
+
+    /// Whether an inline SVG has got other HTML for layout since the last query began.
+    new_svg_html: Cell<bool>,
 
     /// <https://dom.spec.whatwg.org/#window-current-event>
     current_event: MutNullableDom<Event>,
@@ -1131,10 +1139,14 @@ impl Window {
 
         // Step 2: If window's relevant settings object's origin and window's relevant settings
         // object's top-level origin are not same origin-domain, then return true.
-        //
-        // TODO: This check doesn't work currently because it seems that comparing two
-        // opaque domains doesn't work between GlobalScope::top_level_creation_url and
-        // Document::origin().
+        // The documents' origins are compared, without `document.domain`: a frame of another
+        // origin shows nothing over the tab.
+        let document = self.Document();
+        if !self.is_top_level() &&
+            document.top_level_origin().as_ref() != Some(document.origin().immutable())
+        {
+            return true;
+        }
 
         // Step 3: If window's relevant agent's event loop's termination nesting level is nonzero,
         // then optionally return true.
@@ -1148,6 +1160,23 @@ impl Window {
 
         // Step 5: Return false.
         false
+    }
+
+    /// The page that a dialog of this window belongs to: the one at the top of the tree that its
+    /// document is in, and `None` if it shows none. It is found by the document's own ancestors,
+    /// not by what the tab shows now, so that a frame of a page that was left names that page.
+    /// A frame with an ancestor in another script thread cannot name it and shows none.
+    fn page_of_a_simple_dialog(&self) -> Option<PipelineId> {
+        if self.cannot_show_simple_dialogs() {
+            return None;
+        }
+        let mut page = self.pipeline_id();
+        let mut parent = self.parent_info;
+        while let Some(pipeline) = parent {
+            parent = ScriptThread::find_window(pipeline)?.parent_info;
+            page = pipeline;
+        }
+        Some(page)
     }
 
     /// <https://html.spec.whatwg.org/multipage/#notify-the-close-watcher-manager-about-user-activation>
@@ -1434,9 +1463,9 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
     /// <https://html.spec.whatwg.org/multipage/#dom-alert>
     fn Alert(&self, mut message: DOMString) {
         // Step 1: If we cannot show simple dialogs for this, then return.
-        if self.cannot_show_simple_dialogs() {
+        let Some(page) = self.page_of_a_simple_dialog() else {
             return;
-        }
+        };
 
         // Step 2 is handled in the other variant of this method.
         //
@@ -1470,6 +1499,13 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Alert {
             id: self.Document().embedder_controls().next_control_id(),
+            origin: self
+                .Document()
+                .origin()
+                .immutable()
+                .ascii_serialization()
+                .into_owned(),
+            page,
             message: String::from(message),
             response_sender: sender,
         };
@@ -1493,9 +1529,9 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
     /// <https://html.spec.whatwg.org/multipage/#dom-confirm>
     fn Confirm(&self, mut message: DOMString) -> bool {
         // Step 1: If we cannot show simple dialogs for this, then return false.
-        if self.cannot_show_simple_dialogs() {
+        let Some(page) = self.page_of_a_simple_dialog() else {
             return false;
-        }
+        };
 
         // Step 2: Set message to the result of normalizing newlines given message.
         message.normalize_newlines();
@@ -1509,6 +1545,13 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Confirm {
             id: self.Document().embedder_controls().next_control_id(),
+            origin: self
+                .Document()
+                .origin()
+                .immutable()
+                .ascii_serialization()
+                .into_owned(),
+            page,
             message: String::from(message),
             response_sender: sender,
         };
@@ -1542,9 +1585,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
     /// <https://html.spec.whatwg.org/multipage/#dom-prompt>
     fn Prompt(&self, mut message: DOMString, default: DOMString) -> Option<DOMString> {
         // Step 1: If we cannot show simple dialogs for this, then return null.
-        if self.cannot_show_simple_dialogs() {
-            return None;
-        }
+        let page = self.page_of_a_simple_dialog()?;
 
         // Step 2: Set message to the result of normalizing newlines given message.
         message.normalize_newlines();
@@ -1560,6 +1601,13 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             ProfiledGenericChannel::channel(self.global().time_profiler_chan().clone()).unwrap();
         let dialog = SimpleDialogRequest::Prompt {
             id: self.Document().embedder_controls().next_control_id(),
+            origin: self
+                .Document()
+                .origin()
+                .immutable()
+                .ascii_serialization()
+                .into_owned(),
+            page,
             message: String::from(message),
             default: String::from(default),
             response_sender: sender,
@@ -1618,7 +1666,21 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         }
 
         // Step 3. If the allow focus steps given current's active document return false, then return.
-        // TODO: Implement this.
+        // The constellation decides it, when these steps ask it for the keyboard. It must know who
+        // asks: a window of another origin in this script thread asks in its own name, as through
+        // `DissimilarOriginWindow::Focus`.
+        if let Some(incumbent) = GlobalScope::incumbent() &&
+            let Some(asker) = incumbent.downcast::<Window>() &&
+            !asker.Document().origin().same_origin(&document.origin())
+        {
+            let _ = incumbent.script_to_constellation_chan().send(
+                ScriptToConstellationMessage::FocusRemoteBrowsingContext(
+                    self.window_proxy().browsing_context_id(),
+                    RemoteFocusOperation::Viewport,
+                ),
+            );
+            return;
+        }
 
         // Step 4. Run the focusing steps with current.
         document
@@ -1728,6 +1790,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             let is_script_closable = (self.is_top_level() && history_length == 1) ||
                 is_auxiliary ||
                 is_created_by_web_content ||
+                (self.is_top_level() && self.webview_state.closable_by_script) ||
                 pref!(dom_allow_scripts_to_close_windows);
 
             // TODO: rest of Step 3:
@@ -2886,6 +2949,12 @@ impl Window {
         // fires the scroll events. With less motion every scroll is instant.
         if self.scrolls_smoothly(cx, behavior, element) {
             self.prepare_to_glide(cx, scroll_id);
+            // A list that was cut does not hold all that a gliding page passes: with the page
+            // marked as gliding, this builds a whole one before the glide starts.
+            if scroll_id.is_root() && self.layout().whole_list_due_in().is_some() {
+                let here = self.scroll_offset(cx);
+                self.reflow_for_scroll(cx, scroll_id, here);
+            }
             self.paint_api().smooth_scroll_node(
                 self.webview_id(),
                 self.pipeline_id(),
@@ -3234,6 +3303,10 @@ impl Window {
             viewport_details: self.viewport_details.get(),
             origin: self.origin().immutable().clone(),
             reflow_goal,
+            viewport_gliding: self
+                .gliding
+                .borrow()
+                .contains(&self.pipeline_id().root_scroll_id()),
             animation_timeline_value: document.current_animation_timeline_value(),
             animations: document.animation_manager().sets(),
             animating_images: document.animation_manager().animating_images(),
@@ -3269,6 +3342,7 @@ impl Window {
             reflow_result.pending_images,
             reflow_result.pending_rasterization_images,
             reflow_result.pending_svg_elements_for_serialization,
+            reflow_result.svg_sizes,
         );
 
         if let Some(candidate) = reflow_result.lcp_candidate {
@@ -3289,6 +3363,10 @@ impl Window {
         }
 
         document.update_animations_post_reflow();
+
+        // Not only after `BuiltDisplayList`: that says that a list was sent, and one that is cut
+        // can be the same as the last one.
+        document.plan_whole_display_list();
 
         if let Some(addresses) = reflow_result.scroll_box_nodes {
             self.process_scroll_box_nodes_post_reflow(addresses, &document);
@@ -3473,15 +3551,25 @@ impl Window {
 
     /// Trigger a reflow that is required by certain queries.
     pub(crate) fn layout_reflow(&self, cx: &mut JSContext, query_msg: QueryMsg) {
-        self.reflow(cx, ReflowGoal::LayoutQuery(query_msg));
+        self.new_svg_html.set(false);
+        self.reflow(cx, ReflowGoal::LayoutQuery(query_msg.clone()));
+        // Which HTML of an inline SVG is shown is found out after a reflow, so the query needs
+        // another one.
+        if self.new_svg_html.take() {
+            self.reflow(cx, ReflowGoal::LayoutQuery(query_msg));
+        }
+    }
+
+    pub(crate) fn note_new_svg_html(&self) {
+        self.new_svg_html.set(true);
     }
 
     /// Trigger a reflow in preparation for subsequent queries that don't perform a reflow.
     pub(crate) fn reflow_for_non_flushing_update_the_rendering_queries(&self, cx: &mut JSContext) {
-        self.reflow(
-            cx,
-            ReflowGoal::LayoutQuery(QueryMsg::FlushForUpdateTheRenderingQuery),
-        );
+        // As for a query that flushes, the HTML of an inline SVG may need another reflow. Without
+        // it the resize observers gather the old sizes, and nothing renders again after the new
+        // ones are there.
+        self.layout_reflow(cx, QueryMsg::FlushForUpdateTheRenderingQuery);
     }
 
     pub(crate) fn resolved_font_style_query(
@@ -4125,6 +4213,15 @@ impl Window {
         self.visible_part.set(part)
     }
 
+    pub(crate) fn hidden_by_embedder(&self) -> bool {
+        self.hidden_by_embedder.get()
+    }
+
+    /// Set [`Self::hidden_by_embedder`]. Returns whether it changed.
+    pub(crate) fn set_hidden_by_embedder(&self, hidden: bool) -> bool {
+        self.hidden_by_embedder.replace(hidden) != hidden
+    }
+
     pub(crate) fn add_resize_event(&self, event: ViewportDetails, event_type: WindowSizeType) {
         if self.viewport_details() == event {
             return;
@@ -4466,6 +4563,7 @@ impl Window {
         pending_images: Vec<PendingImage>,
         pending_rasterization_images: Vec<PendingRasterizationImage>,
         pending_svg_element_for_serialization: Vec<UntrustedNodeAddress>,
+        svg_sizes: Vec<(UntrustedNodeAddress, (f32, f32))>,
     ) {
         let pipeline_id = self.pipeline_id();
         let image_cache = self.image_cache();
@@ -4539,7 +4637,25 @@ impl Window {
                 DomRoot::downcast::<SVGSVGElement>(node).unwrap()
             })
             .collect();
-        for svg in &restyled_svgs {
+        // Pictures in which percentages refer to the size of the element, which layout has found.
+        // The last one that it found counts.
+        let mut sizes = FxHashMap::default();
+        for (node, size) in svg_sizes {
+            let node = unsafe { from_untrusted_node_address(node) };
+            sizes.insert(node.to_opaque(), (node, size));
+        }
+        let mut resized_svgs = Vec::new();
+        for (opaque, (node, size)) in sizes {
+            let svg = DomRoot::downcast::<SVGSVGElement>(node).unwrap();
+            if svg.set_viewport_size(size) &&
+                !restyled_svgs
+                    .iter()
+                    .any(|svg| svg.upcast::<Node>().to_opaque() == opaque)
+            {
+                resized_svgs.push(svg);
+            }
+        }
+        for svg in restyled_svgs.iter().chain(&resized_svgs) {
             update(cx, svg);
         }
 
@@ -4811,6 +4927,7 @@ impl Window {
             bluetooth_extra_permission_data: BluetoothExtraPermissionData::new(),
             unhandled_resize_event: Default::default(),
             visible_part: Default::default(),
+            hidden_by_embedder: Default::default(),
             viewport_details_at_last_resize_steps: Cell::new(viewport_details),
             viewport_details: Cell::new(viewport_details),
             gliding: Default::default(),
@@ -4843,6 +4960,7 @@ impl Window {
             throttled: Cell::new(false),
             webview_hidden: Cell::new(false),
             layout_marker: DomRefCell::new(Rc::new(Cell::new(true))),
+            new_svg_html: Cell::new(false),
             current_event: MutNullableDom::new(None),
             trusted_types: Default::default(),
             reporting_observer_list: Default::default(),
@@ -5047,7 +5165,7 @@ impl Window {
             let mut realm = AutoRealm::new(cx, NonNull::new(obj.get()).unwrap());
             let cx = &mut *realm;
             rooted!(&in(cx) let mut message_clone = UndefinedValue());
-            if let Ok(ports) = structuredclone::read(cx, this.upcast(), data, message_clone.handle_mut()) {
+            if let Ok(ports) = structuredclone::read_or_clear(cx, this.upcast(), data, message_clone.handle_mut()) {
                 // Step 7.6, 7.7
                 MessageEvent::dispatch_jsval(
                     cx,

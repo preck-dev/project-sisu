@@ -55,12 +55,15 @@ use net_traits::request::{
     RequestMode, RequestPurpose, ResponseTainting, ServiceWorkersMode, TraversableForUserPrompts,
     UnreadableReport, is_cors_non_wildcard_request_header_name, is_cors_safelisted_method,
 };
-use net_traits::response::{CacheState, RedirectTaint, Response, ResponseBody, ResponseType};
+use net_traits::response::{
+    AsReceived, CacheState, ContentCoding, PackedBody, RedirectTaint, Response, ResponseBody,
+    ResponseType,
+};
 use net_traits::{
     ConnectionTimingInfo, CookieSource, DOCUMENT_ACCEPT_HEADER_VALUE, DiscardFetch, NetworkError,
     RedirectEndValue, RedirectStartValue, ReferrerPolicy, ResourceAttribute, ResourceFetchTiming,
     ResourceFetchTimingContainer, ResourceTimeValue, ResourceTimingType, ServoCipherSuite,
-    ServoNamedGroup, ServoProtocolVersion, TlsSecurityInfo, TlsSecurityState,
+    ServoNamedGroup, ServoProtocolVersion, TlsSecurityInfo, TlsSecurityState, third_party,
 };
 use parking_lot::{Mutex, RwLock};
 use profile_traits::mem::{Report, ReportKind};
@@ -71,7 +74,7 @@ use rustc_hash::FxHashMap;
 use servo_arc::Arc as ServoArc;
 use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_base::generic_channel::GenericSharedMemory;
-use servo_base::id::HistoryStateId;
+use servo_base::id::{HistoryStateId, PipelineId};
 use servo_config::pref;
 use servo_url::origin::Scheme;
 use servo_url::{ImmutableOrigin, ServoUrl};
@@ -91,7 +94,7 @@ use crate::connector::{
 };
 use crate::cookie::ServoCookie;
 use crate::cookie_storage::CookieStorage;
-use crate::decoder::{Decoder, EndUnknown};
+use crate::decoder::{Decoder, EndUnknown, ReceivedBytes};
 #[cfg(feature = "devtools")]
 use crate::devtools::{
     body_for_devtools, prepare_devtools_request, send_request_to_devtools,
@@ -151,6 +154,8 @@ pub struct HttpState {
     pub verifier_for: fn(&ProxyConfig) -> VerifierChoice,
     pub override_manager: CertificateErrorOverrideManager,
     pub embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
+    /// Whether this is the state of private pages (`net_traits::third_party::refuses`).
+    pub is_private: bool,
 }
 
 /// Go over to another proxy configuration (rule XP10 of `docs/design/proxy.md`). Every
@@ -449,6 +454,53 @@ pub fn determine_requests_referrer(
         ReferrerPolicy::NoReferrerWhenDowngrade => {
             no_referrer_when_downgrade(referrer_source, current_url)
         },
+    }
+}
+
+/// Whether cookies go with `request` when it asks for `url`, and are taken from the answer
+/// (`net_traits::third_party`). Asked for each address of a redirect. `private` is
+/// [`HttpState::is_private`].
+pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl, private: bool) -> bool {
+    let document = match (&request.mode, &request.origin) {
+        (RequestMode::Navigate, _) => None,
+        (_, Origin::Origin(origin)) => Some(origin),
+        (_, Origin::Client) => request
+            .client
+            .as_ref()
+            .and_then(|client| match &client.origin {
+                Origin::Origin(origin) => Some(origin),
+                Origin::Client => None,
+            }),
+    };
+    // A page that asks without saying who it is: not judged by the pages above it alone.
+    if document.is_none() &&
+        request.mode != RequestMode::Navigate &&
+        request.pipeline_id.is_some() &&
+        third_party::refuses(private)
+    {
+        return false;
+    }
+    third_party::cookies_allowed(request.pipeline_id, document, url, private)
+}
+
+/// How long a request waits for the note of its page ([`third_party::awaits_note`]). A page that
+/// is never noted gets no cookies, after this long.
+const NOTE_WAIT: Duration = Duration::from_secs(2);
+
+/// Waits until the constellation has noted the page that asks, or [`NOTE_WAIT`].
+pub(crate) async fn wait_for_the_note(page: Option<PipelineId>) {
+    let Some(page) = page else {
+        return;
+    };
+    let until = tokio::time::Instant::now() + NOTE_WAIT;
+    loop {
+        // Listen before looking, so that a note between the two is not missed.
+        let noted = third_party::noted().notified();
+        tokio::pin!(noted);
+        noted.as_mut().enable();
+        if !third_party::awaits_note(page) || tokio::time::timeout_at(until, noted).await.is_err() {
+            return;
+        }
     }
 }
 
@@ -1753,7 +1805,9 @@ pub async fn http_redirect_fetch(
         if body.source_is_null() {
             return Response::network_error(NetworkError::ConnectionFailure);
         }
-        body.extract_source();
+        if !body.extract_source() {
+            return Response::network_error(NetworkError::ConnectionFailure);
+        }
     }
 
     // Steps 15-17 relate to timing, which is not implemented 1:1 with the spec.
@@ -1978,13 +2032,19 @@ async fn http_network_or_cache_fetch(
         // Substep 1
         // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
         // XXXManishearth http_loader has block_cookies: support content blocking here too
-        set_request_cookies(
-            &current_url,
-            &mut http_request.headers,
-            &context.state.cookie_jar,
-        );
+        wait_for_the_note(http_request.pipeline_id).await;
+        // An embedded site is not told a password either: it would name the person as well as a
+        // cookie does.
+        let may_identify = may_use_cookies(http_request, &current_url, context.state.is_private);
+        if may_identify {
+            set_request_cookies(
+                &current_url,
+                &mut http_request.headers,
+                &context.state.cookie_jar,
+            );
+        }
         // Substep 2
-        if !http_request.headers.contains_key(header::AUTHORIZATION) {
+        if may_identify && !http_request.headers.contains_key(header::AUTHORIZATION) {
             // Substep 3
             let mut authorization_value = None;
 
@@ -2175,7 +2235,12 @@ async fn http_network_or_cache_fetch(
     if response.status.try_code() == Some(StatusCode::UNAUTHORIZED) &&
         !cors_flag &&
         include_credentials &&
-        response.headers.contains_key(WWW_AUTHENTICATE)
+        response.headers.contains_key(WWW_AUTHENTICATE) &&
+        may_use_cookies(
+            &fetch_params.request,
+            &fetch_params.request.current_url(),
+            context.state.is_private,
+        )
     {
         // TODO: Step 14.1 Spec says requires testing on multiple WWW-Authenticate headers
 
@@ -2808,8 +2873,10 @@ async fn http_network_fetch(
                         Refusal::Changed.to_string(),
                     ));
                 }
-                if let Some(body) = request.body.as_mut() {
-                    body.extract_source();
+                if let Some(body) = request.body.as_mut() &&
+                    !body.extract_source()
+                {
+                    return Response::network_error(NetworkError::ConnectionFailure);
                 }
                 body = request.body.as_ref().map(|body| body.clone_stream());
                 let (sender, receiver) = unbounded_channel();
@@ -2996,9 +3063,18 @@ async fn http_network_fetch(
     let timing_ptr2 = fetch_params.timing_info.clone();
     let url2 = request.url();
     let gate = answering_road.map(|road| road.gate.clone());
+    // What the HTTP cache may keep packed is collected as it arrives.
+    let mut response_stream = response_stream;
+    let received = may_be_kept_packed(request, &response)
+        .then(|| response_stream.body_mut().keep_received())
+        .flatten()
+        .map(|(coding, bytes)| (coding, bytes, response.as_received.clone()));
     let aborted = response.aborted.clone();
     let end_unknown = response.end_unknown.clone();
+    let state = context.state.clone();
     spawn_task(async move {
+        let body = response_body.clone();
+        let (cut_off, unknown) = (aborted.clone(), end_unknown.clone());
         handle_response_stream(
             response_stream,
             url2,
@@ -3010,10 +3086,15 @@ async fn http_network_fetch(
             gate,
             aborted,
             end_unknown,
+            received,
             #[cfg(feature = "devtools")]
             devtools_context,
         )
-        .await
+        .await;
+        state.http_cache.trim(
+            &body,
+            cut_off.load(Ordering::Acquire) || unknown.load(Ordering::Acquire),
+        );
     });
 
     // TODO these substeps aren't possible yet
@@ -3033,14 +3114,18 @@ async fn http_network_fetch(
 
     // TODO this step isn't possible yet
     // Step 15
-    if credentials_flag {
+    if credentials_flag && may_use_cookies(request, &url, context.state.is_private) {
         set_cookies_from_headers(&url, &response.headers, &context.state.cookie_jar);
     }
-    context
-        .state
-        .hsts_list
-        .write()
-        .update_hsts_list_from_response(&url, &response.headers);
+    // An embedded site makes the browser keep nothing of it: a list of hosts that are asked
+    // over TLS from now on would name the person as a cookie does.
+    if may_use_cookies(request, &url, context.state.is_private) {
+        context
+            .state
+            .hsts_list
+            .write()
+            .update_hsts_list_from_response(&url, &response.headers);
+    }
 
     // TODO these steps
     // Step 16
@@ -3059,6 +3144,29 @@ async fn http_network_fetch(
     response
 }
 
+/// Whether the HTTP cache may keep the body of `response` in the bytes that it came in: text,
+/// which unpacked takes several times as much.
+fn may_be_kept_packed(request: &Request, response: &Response) -> bool {
+    let value_of = |name: header::HeaderName| {
+        response
+            .headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    };
+    let content_type = value_of(CONTENT_TYPE);
+    let essence = content_type.split(';').next().unwrap_or_default().trim();
+    request.method == Method::GET &&
+        request.cache_mode != CacheMode::NoStore &&
+        response.status == StatusCode::OK &&
+        !value_of(header::CACHE_CONTROL).contains("no-store") &&
+        (essence.starts_with("text/") ||
+            ["javascript", "ecmascript", "json", "xml"]
+                .iter()
+                .any(|kind| essence.ends_with(kind)))
+}
+
 /// How long the rest of a body that nobody takes may still arrive.
 const DISCARDED_BODY_TIME: Duration = Duration::from_secs(1);
 
@@ -3074,6 +3182,7 @@ async fn handle_response_stream(
     gate: Option<Gate>,
     aborted: ServoArc<AtomicBool>,
     end_unknown: ServoArc<AtomicBool>,
+    received: Option<(ContentCoding, ReceivedBytes, StdArc<AsReceived>)>,
     #[cfg(feature = "devtools")] devtools_context: ResponseDevtoolsContext,
 ) {
     let unclosed = response_stream.extensions().get::<EndUnknown>().cloned();
@@ -3197,7 +3306,20 @@ async fn handle_response_stream(
         // Marked before the body ends, as below.
         let unknown = unclosed.is_some_and(|unclosed| unclosed.0.load(Ordering::Acquire));
         end_unknown.store(unknown, Ordering::Release);
+        let length = completed_body.len();
         *body = ResponseBody::Done(completed_body);
+        // Handed over after the body has ended, and without its lock: the cache takes its own.
+        drop(body);
+        if let Some((coding, bytes, as_received)) = received && !unknown {
+            let bytes = std::mem::take(&mut *bytes.lock());
+            if bytes.len() < length {
+                as_received.arrived(PackedBody {
+                    coding,
+                    bytes: bytes.into_boxed_slice(),
+                    length,
+                });
+            }
+        }
         #[cfg(feature = "devtools")]
         send_response_values_to_devtools(
             Some(devtools_context.headers),

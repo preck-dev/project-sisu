@@ -12,9 +12,10 @@ Usage: until_usable.py OUT_DIR POSITIONS ROUNDS [ENGINE,ENGINE...]
 
 PRECK_HEADLESS, SERVOSHELL_SM and SERVOSHELL_BOA name the programs of the engines `sm` and `boa`, which are
 visited if none are named; SERVOSHELL_X is that of another engine `x`, such as a script that starts one of the
-two with a preference (`servoshell` must be in its name). "Usable" is that of ../../boa-sites/visit.py. The
-engines take turns, and the first one changes with each round. Needs root for the kernel's perf events
-(sampler.py).
+two with a preference (`servoshell` must be in its name). PRECK_HEADLESS_X is the starter for `x`, if it needs
+one of its own. "Usable" is that of ../../boa-sites/visit.py. The engines take turns, and the first one changes
+with each round. Needs root for the kernel's perf events (sampler.py); without it, the samples alone are taken
+by `sudo -n` (sample_root.py).
 
 Writes OUT_DIR/<position>-<engine>-<round>.json.gz: the times, the samples of every script thread, and four
 times a second how long each thread of the browser had run and had waited for a processor. A visit that is
@@ -26,6 +27,7 @@ import gzip
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -56,12 +58,33 @@ def threads(root: int) -> dict[str, tuple[str, int, int]]:
     return found
 
 
+class SamplerOfRoot:
+    """sampler.Sampler in a process of root, for a browser that is not root."""
+
+    def __init__(self, root: int, names: tuple[str, ...]) -> None:
+        self.command = ["sudo", "-n", sys.executable, str(HERE / "sample_root.py"), str(root), ",".join(names)]
+        self.samples: list = []
+        self.lost = 0
+        self.error = ""
+
+    def start(self) -> None:
+        self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        if self.process.stdout.readline() != "ready\n":
+            raise RuntimeError("the sampler did not start")
+
+    def stop(self) -> None:
+        told = json.loads(self.process.communicate("")[0])
+        self.samples, self.lost, self.error = told["samples"], told["lost"], told["error"]
+
+
 def one(engine: str, position: int, url: str, target: Path) -> None:
     os.environ["SERVOSHELL"] = os.environ[f"SERVOSHELL_{engine.upper()}"]
+    starter = os.environ.setdefault("PRECK_HEADLESS_ALL", os.environ["PRECK_HEADLESS"])
+    os.environ["PRECK_HEADLESS"] = os.environ.get(f"PRECK_HEADLESS_{engine.upper()}", starter)
     scratch = tempfile.mkdtemp(prefix="usable-")
     browser = look.Browser("ours", scratch)
     ended, series = threading.Event(), []
-    samples = sampler.Sampler(browser.process.pid, SCRIPTS)
+    samples = (SamplerOfRoot if os.geteuid() else sampler.Sampler)(browser.process.pid, SCRIPTS)
 
     def watch() -> None:
         while not ended.is_set():

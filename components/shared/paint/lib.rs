@@ -624,10 +624,14 @@ impl CrossProcessPaintApi {
         list: BuiltDisplayList,
     ) {
         let (display_list_data, display_list_descriptor) = list.into_data();
-        let (display_list_data_sender, display_list_data_receiver) =
-            generic_channel::channel().unwrap();
-        let (display_list_info_sender, display_list_info_receiver) =
-            generic_channel::channel().unwrap();
+        let (Some(data_channel), Some(info_channel)) =
+            (generic_channel::channel(), generic_channel::channel())
+        else {
+            warn!("A display list is dropped: no channel could be made");
+            return;
+        };
+        let (display_list_data_sender, display_list_data_receiver) = data_channel;
+        let (display_list_info_sender, display_list_info_receiver) = info_channel;
         if let Err(e) = self.0.send(PaintMessage::SendDisplayList {
             webview_id,
             display_list_descriptor,
@@ -678,7 +682,10 @@ impl CrossProcessPaintApi {
 
     /// Create a new image key. Blocks until the key is available.
     pub fn generate_image_key_blocking(&self, webview_id: WebViewId) -> Option<ImageKey> {
-        let (sender, receiver) = generic_channel::channel().unwrap();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            warn!("No image key: no channel could be made");
+            return None;
+        };
         self.0
             .send(PaintMessage::GenerateImageKey(webview_id, sender))
             .ok()?;
@@ -804,14 +811,17 @@ impl CrossProcessPaintApi {
         number_of_font_instance_keys: usize,
         painter_id: PainterId,
     ) -> (Vec<FontKey>, Vec<FontInstanceKey>) {
-        let (sender, receiver) = generic_channel::channel().expect("Could not create IPC channel");
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            warn!("No font keys: no channel could be made");
+            return (Vec::new(), Vec::new());
+        };
         let _ = self.0.send(PaintMessage::GenerateFontKeys(
             number_of_font_keys,
             number_of_font_instance_keys,
             sender,
             painter_id,
         ));
-        receiver.recv().unwrap()
+        receiver.recv().unwrap_or_default()
     }
 
     pub fn viewport(&self, webview_id: WebViewId, description: ViewportDescription) {
