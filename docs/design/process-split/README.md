@@ -198,6 +198,39 @@ Two answers differed from SpiderMonkey's:
 
 The other answers were the same. The ten small tabs, one round: 148, 199 and 195 MiB of private memory.
 
+### Repeated for the switch, 1 January 2027
+
+The same machine, a release build of the switch's branch (pull request #2623, SpiderMonkey, no recorded profile). The
+split is the default there and one process is `--one-process`. The lockdown was not tried. Another user of the
+processor was seen before the first run (63 % load); after the small pages it was 2 %.
+
+**Time to the first page**, from the start until the window has the page's title (looked at every 10 ms), ten runs
+each by turns: median 1,007 ms in one process (721 to 1,196, and 5,178 for the first run of all) and 908 ms with the
+split (651 to 1,218). The split was not slower by the median, so the limit of 100 ms more held in this run. Single
+runs of one mode differ by more than that limit.
+
+**Memory**, MiB in RAM of all processes, a shared page counted once; two rounds of small pages of different sites, one
+round of the ten websites:
+
+| | One process | Split | Split against one |
+| --- | ---: | ---: | ---: |
+| Small pages, 1 tab | 98, 101 | 107, 111 | 1.1 |
+| 5 tabs | 123, 126 | 172, 171 | 1.4 |
+| 10 tabs | 140, 140 | 231, 243 | 1.7 |
+| 20 tabs | 172, 169 | 351, 370 | 2.0 to 2.2 |
+| The ten websites, 1 tab | 266 | 289 | 1.1 |
+| 5 tabs | 931 | 1,059 | 1.1 |
+| 10 tabs | 1,303 | 1,461 | 1.1 |
+
+Ten tabs are inside the decided limit of twice one process. With twenty small tabs the split takes a little more than
+twice; the limit was decided for ten. With the split there was one process for the window and one for each small tab,
+and 16 processes with the ten websites.
+
+**Ten websites**, the same positions, opened as ten tabs, each looked at after 20 seconds: the titles were the same in
+both modes, the pictures (compared at a small size) show the same pages, no panic was written and the window answered
+at the end. `microsoftonline.com` showed "This page could not be loaded" in both modes. Switching, closing and
+reopening tabs was not repeated.
+
 ### Not covered
 
 Windows 10; a person at the computer; signing in; scrolling; a long session; downloads; printing; Linux (the lists
