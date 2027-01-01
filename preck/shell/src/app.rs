@@ -113,6 +113,7 @@ mod bookmarks_page;
 #[cfg(test)]
 mod card_tests;
 mod chrome;
+mod colour;
 mod command;
 mod downloads;
 #[cfg(test)]
@@ -761,6 +762,10 @@ enum Message {
     LeaveSelect,
     /// The system's file window for the request with this number was closed.
     FilesChosen(u64, Option<Vec<std::path::PathBuf>>),
+    /// The system's colour dialog for the request with this number was closed.
+    ColourChosen(u64, Option<[u8; 3]>),
+    /// A colour of the window's own box for a colour field was pressed.
+    PageMessageSwatch(u8),
     /// The box of a page's message (`app/page_message.rs`): answered with OK or Cancel, typed
     /// into, ticked, and a press on the page beside it.
     PageMessageAnswer(bool),
@@ -1014,7 +1019,7 @@ struct App {
     /// the page, or Enter in the address field. Until the key is let go, that press goes to
     /// nobody else.
     key_used: Option<String>,
-    /// The request for a file whose system window is open.
+    /// The request for a file, or on Windows for a colour, whose system window is open.
     file_dialog: Option<u64>,
     /// Whether Shift is held down, wherever the keyboard is.
     shift_held: bool,
@@ -1183,6 +1188,7 @@ impl App {
         // The drop-down list that the shown page waits for (`app/select.rs`).
         let task = Task::batch([task, self.follow_select()]);
         let task = Task::batch([task, self.follow_files()]);
+        let task = Task::batch([task, self.follow_colour()]);
         let task = Task::batch([task, self.follow_page_message()]);
         // A control that had the keyboard may have gone (a button that was disabled).
         let task = match self.settle_focus() {
@@ -1450,6 +1456,8 @@ impl App {
             Message::SelectScrolled(offset) => self.select_scrolled(offset),
             Message::LeaveSelect => self.leave_select(),
             Message::FilesChosen(number, chosen) => self.files_chosen(number, chosen),
+            Message::ColourChosen(number, chosen) => self.colour_chosen(number, chosen),
+            Message::PageMessageSwatch(at) => self.message_swatch(at),
             Message::PageMessageAnswer(accept) => self.answer_shown_message(accept),
             Message::PageMessageTyped(value) => self.message_typed(&value),
             Message::PageMessageTicked => self.message_ticked(),

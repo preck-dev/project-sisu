@@ -2510,8 +2510,16 @@ impl HTMLInputElement {
         cx: &mut JSContext,
         response: Option<RgbColor>,
     ) {
-        if let InputType::Color(ref color_input_type) = *self.input_type() {
-            color_input_type.handle_color_picker_response(cx, self, response)
+        let changed = match *self.input_type() {
+            InputType::Color(ref color_input_type) => {
+                color_input_type.handle_color_picker_response(cx, self, response)
+            },
+            _ => return,
+        };
+        // The events run the page's handlers, which may change the field's `type`: the borrow of
+        // `input_type` has ended by now.
+        if changed {
+            self.fire_value_change_events(cx, ValueChangeEvents::Input | ValueChangeEvents::Change);
         }
     }
 

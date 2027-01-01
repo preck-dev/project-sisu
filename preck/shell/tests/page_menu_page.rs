@@ -5,7 +5,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The page test of the menu of the right mouse button and of a page's file field (issue #2492,
-//! `docs/design/ux/page-menu.md`): pages of a server of its own on the loopback address are
+//! `docs/design/ux/page-menu.md`), and of its colour field (issue #2684): pages of a server of its own on the loopback address are
 //! pressed, as the window presses them, and what they ask the window for is answered as the
 //! window answers it. It needs no display. With `PRECK_SHELL_TEST_MULTIPROCESS` set it runs
 //! with the pages in content processes.
@@ -25,6 +25,7 @@ use preck_shell::download::{Action, State};
 use preck_shell::download_manager::Manager;
 use preck_shell::engine::{Engine, MenuAsk, PICTURE_WAIT, PageButton};
 use preck_shell::file_request::FileRequest;
+use preck_shell::page_message::{Kind, colour_of};
 use preck_shell::window_kind::WindowKind;
 use servo::{Code, ContextMenuAction, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey};
 use url::Url;
@@ -124,6 +125,21 @@ fn answer(mut stream: TcpStream) {
             "document.querySelector('input').onclick = () => setTimeout(() => { \
              window.open('/child'); document.title = 'asked'; }, 2000);",
         ),
+        "/colour" => page(
+            "colour",
+            "<input type=color value='#336699'>",
+            "const field = document.querySelector('input'); let heard = '';\
+             for (const type of ['input', 'change']) field.addEventListener(type, () => {\
+             heard += type + ' ' + field.value + ' '; document.title = heard.trim(); });",
+        ),
+        "/colour-around" => framing_page(&format!("http://localhost:{port}/colour-inside"))
+            .replace(
+                "type=file multiple hidden",
+                "type=color value='#020202' hidden",
+            ),
+        "/colour-inside" => inside_page()
+            .replace("<input type=file ", "<input type=color value='#010101' ")
+            .replace("say('got ' + await field.files[0].text())", "say('got')"),
         "/kinds" => page("kinds", "<input type=file accept='image/*,.pdf'>", ""),
         "/any" => page("any", "<input type=file accept='*/*'>", ""),
         // Where the event of a menu from the keyboard says it is, on a scrolled page.
@@ -459,6 +475,72 @@ fn a_press_counts_for_the_frames_that_it_reaches(
     engine.answer_select(list, Some(vec![1]), false);
     let asked = request("the field that the choice in the list clicks");
     engine.answer_files(asked.number, None);
+}
+
+/// The number and the current colour of what a colour field asks for: of the system's dialog on
+/// Windows, of the window's own box elsewhere.
+fn colour_request(engine: &Engine) -> (u64, [u8; 3]) {
+    wait_for(engine, "the colour request", |engine| {
+        if cfg!(windows) {
+            engine.take_colour_request()
+        } else {
+            let shown = engine.page_message()?;
+            assert_eq!(shown.kind, Kind::Colour);
+            Some((shown.number, colour_of(&shown.value).expect("a colour")))
+        }
+    })
+}
+
+/// A colour field opens its dialog for the frame that the press reaches, and the page hears of a
+/// colour that was chosen and of nothing else.
+fn a_colour_field_asks_the_window(engine: &Engine, address: &impl Fn(&str) -> Url) {
+    show(engine, address("colour"), "colour");
+    press(engine, PageButton::Left);
+    let (asked, current) = colour_request(engine);
+    assert_eq!(current, [0x33, 0x66, 0x99]);
+    assert!(engine.answer_colour(asked, Some([255, 0, 0])));
+    titled(engine, "input #ff0000 change #ff0000");
+    assert!(!engine.answer_colour(asked, None), "answered once");
+
+    // Closed with nothing chosen: nothing. The next choice shows that nothing came between.
+    press(engine, PageButton::Left);
+    let (asked, current) = colour_request(engine);
+    assert_eq!(current, [255, 0, 0]);
+    engine.answer_colour(asked, None);
+    work(engine, Duration::from_secs(1));
+    press(engine, PageButton::Left);
+    let (asked, _) = colour_request(engine);
+    engine.answer_colour(asked, Some([0, 0, 255]));
+    titled(
+        engine,
+        "input #ff0000 change #ff0000 input #0000ff change #0000ff",
+    );
+
+    // The frames that a press reaches are those of a file field.
+    show(engine, address("colour-around"), "ready");
+    press_at(engine, PageButton::Left, 100.0, 500.0);
+    let (asked, current) = colour_request(engine);
+    assert_eq!(current, [1, 1, 1], "the frame's");
+    engine.answer_colour(asked, None);
+    work(engine, Duration::from_secs(1));
+    press_at(engine, PageButton::Left, 100.0, 100.0);
+    titled(engine, "held");
+    press_at(engine, PageButton::Left, 600.0, 100.0);
+    titled(engine, "tried");
+    let (asked, current) = colour_request(engine);
+    assert_eq!(current, [2, 2, 2], "a frame of another site used the press");
+    engine.answer_colour(asked, None);
+
+    // A request that waits when the tab is left is gone on the way back.
+    show(engine, address("colour"), "colour");
+    press(engine, PageButton::Left);
+    let (asked, _) = colour_request(engine);
+    if !cfg!(windows) {
+        engine.select_tab(1);
+        engine.select_tab(0);
+        assert!(engine.page_message().is_none(), "it waited");
+        assert!(!engine.answer_colour(asked, None));
+    }
 }
 
 /// A press is one file dialog or one tab, not both (rule FF1): here one click asks for both.
@@ -805,6 +887,7 @@ fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
     titled(&engine, "500 true");
 
     file_requests_and_tabs(&mut engine, &address, &one);
+    a_colour_field_asks_the_window(&engine, &address);
     a_press_counts_for_the_frames_that_it_reaches(&engine, &address, &one);
     a_press_is_a_dialog_or_a_tab(&engine, &address);
     no_tab_after_the_dialog_of_a_click(&engine, &address);

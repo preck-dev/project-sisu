@@ -91,7 +91,13 @@ impl Engine {
                 view.shared.message.0.borrow_mut().in_the_back();
             }
         }
-        self.view().shared.message.0.borrow_mut().front()
+        let message = self.view().shared.message.0.borrow_mut().front();
+        // Without a colour dialog of the system's the box is also the one of a colour field.
+        if cfg!(windows) {
+            message
+        } else {
+            message.or_else(|| self.colour_box())
+        }
     }
 
     /// The text in the field of a `prompt`, and the tick of the box.

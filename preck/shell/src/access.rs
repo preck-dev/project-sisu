@@ -299,6 +299,8 @@ const MESSAGE_FIELD: NodeId = NodeId(6);
 const MESSAGE_TICK: NodeId = NodeId(7);
 const MESSAGE_CANCEL: NodeId = NodeId(8);
 const MESSAGE_ACCEPT: NodeId = NodeId(9);
+/// The first of the colours of the box for a colour field; the others follow it.
+const MESSAGE_SWATCH: u64 = 650_000;
 const SELECT_GROUP: u64 = 2_000_000_000;
 const SELECT_OPTION: u64 = 3_000_000_000;
 const SELECT_SPAN: u64 = 1_000_000_000;

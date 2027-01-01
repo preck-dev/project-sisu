@@ -76,6 +76,8 @@ pub use select::SelectAsk;
 
 mod file_picker;
 
+mod color_picker;
+
 mod page_menu;
 pub use page_menu::{MenuAsk, PICTURE_WAIT};
 mod location;
@@ -285,6 +287,8 @@ struct Shared {
     menu: page_menu::Menus,
     /// The file field whose dialog the page waits for (`engine/file_picker.rs`).
     files: file_picker::FilePickers,
+    /// The colour field whose dialog the page waits for (`engine/color_picker.rs`).
+    colours: color_picker::ColorPickers,
     /// When the person last pressed a button or a key on the page, and the number of that
     /// input: only then does the page get a file dialog or a menu, so that its own process
     /// cannot bring them up (`Shared::press_reaches`).
@@ -738,6 +742,7 @@ impl WebViewDelegate for Delegate {
         self.0.select.drop_all();
         self.0.menu.drop_all();
         self.0.files.drop_all();
+        self.0.colours.drop_all();
         // A press on the page before was not for this one.
         self.0.pressed.set(None);
         self.0.message.new_document(document);
@@ -920,10 +925,11 @@ impl WebViewDelegate for Delegate {
 
     /// A field of the page took the keyboard and wants the system's input method beside it, or a
     /// `<select>` wants its list (`engine/select.rs`), a file field its dialog
-    /// (`engine/file_picker.rs`), the right mouse button a menu (`engine/page_menu.rs`), or the
-    /// page has a message to show (`engine/page_message.rs`). The other kinds of control (a
-    /// colour, a tooltip) are not drawn by the window yet and are left unanswered, which the
-    /// engine takes as no answer (`docs/shell.md`).
+    /// (`engine/file_picker.rs`), a colour field its dialog (`engine/color_picker.rs`), the
+    /// right mouse button a menu (`engine/page_menu.rs`), or the page has a message to show
+    /// (`engine/page_message.rs`). The other kind of control (a tooltip) is not drawn by the
+    /// window yet and is left unanswered, which the engine takes as no answer
+    /// (`docs/shell.md`).
     fn show_embedder_control(&self, _webview: WebView, control: EmbedderControl) {
         // A request that is not kept is answered by the engine's own `Drop` as dismissed.
         if let EmbedderControl::SelectElement(select) = control {
@@ -940,6 +946,18 @@ impl WebViewDelegate for Delegate {
                 self.0.leave.set(leave);
                 self.0.pressed.set(None);
                 self.0.files.show(picker);
+                self.0.changed();
+            }
+        } else if let EmbedderControl::ColorPicker(picker) = control {
+            // The same rule as for a file.
+            let reached = picker.activation_reaching_asker();
+            let mut leave = self.0.leave.get();
+            if self.0.press_reaches(reached) &&
+                new_tab::take_for_dialog(&mut leave, reached.map(u64::from))
+            {
+                self.0.leave.set(leave);
+                self.0.pressed.set(None);
+                self.0.colours.show(picker);
                 self.0.changed();
             }
         } else if let EmbedderControl::ContextMenu(menu) = control {
@@ -968,6 +986,9 @@ impl WebViewDelegate for Delegate {
 
     fn hide_embedder_control(&self, _webview: WebView, control: EmbedderControlId) {
         self.0.select.hide(control);
+        if self.0.colours.hide(control) {
+            self.0.changed();
+        }
         // A page that gets a second press before it has handled the first takes the first
         // menu away for the second one, which then needs the press (issue #2613).
         if let Some(press) = self.0.menu.hide(control) &&
@@ -1066,6 +1087,7 @@ impl WebViewDelegate for Delegate {
         self.0.select.drop_all();
         self.0.menu.drop_all();
         self.0.files.drop_all();
+        self.0.colours.drop_all();
         self.0.message.drop_all();
         *self.0.crashed.borrow_mut() = Some(Crash::new(reason, backtrace.as_deref()));
         *self.0.failure.borrow_mut() = None;
@@ -2347,6 +2369,7 @@ impl Engine {
         let view = self.views.remove(index);
         // A dialog that is open belongs to this window, which can no longer answer the page.
         view.shared.files.drop_all();
+        view.shared.colours.drop_all();
         if index < self.active {
             self.active -= 1;
         }
@@ -2403,11 +2426,13 @@ impl Engine {
         left.shared.select.drop_all();
         left.shared.menu.drop_all();
         left.shared.files.drop_untaken();
+        left.shared.colours.drop_untaken();
         self.active = index;
         self.view().shared.select.drop_all();
         self.view().shared.menu.drop_all();
         // One that came while the page was behind is not opened now.
         self.view().shared.files.drop_untaken();
+        self.view().shared.colours.drop_untaken();
         self.show_active();
     }
 
