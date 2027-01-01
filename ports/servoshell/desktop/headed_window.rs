@@ -140,6 +140,8 @@ pub struct HeadedWindow {
     gui: RefCell<Gui>,
     screen_size: Size2D<u32, DeviceIndependentPixel>,
     webview_relative_mouse_point: Cell<Point2D<f32, DevicePixel>>,
+    /// The mouse buttons that were pressed on the page and not yet released.
+    held_buttons: RefCell<Vec<MouseButton>>,
     /// The inner size of the window in physical pixels which excludes OS decorations.
     /// It equals viewport size + (0, toolbar height).
     inner_size: Cell<PhysicalSize<u32>>,
@@ -287,6 +289,7 @@ impl HeadedWindow {
             gui,
             winit_window,
             webview_relative_mouse_point: Cell::new(Point2D::zero()),
+            held_buttons: Default::default(),
             fullscreen: Cell::new(false),
             fullscreen_from_document: Cell::new(false),
             inner_size: Cell::new(inner_size),
@@ -452,8 +455,19 @@ impl HeadedWindow {
         // `point` can be outside viewport, such as at toolbar with negative y-coordinate.
         let point = self.webview_relative_mouse_point.get();
         let webview_rect: Rect<_, _> = webview.size().into();
-        if !webview_rect.contains(point) {
+        let inside = webview_rect.contains(point);
+        // A press that began on the page always ends there, wherever the button is released.
+        let ends_a_press =
+            action == ElementState::Released && self.held_buttons.borrow().contains(&button);
+        if !inside && !ends_a_press {
             return;
+        }
+        {
+            let mut held_buttons = self.held_buttons.borrow_mut();
+            held_buttons.retain(|held| *held != button);
+            if action == ElementState::Pressed {
+                held_buttons.push(button);
+            }
         }
 
         // A primary or secondary mouse button event moves keyboard focus to the webview.
@@ -491,6 +505,13 @@ impl HeadedWindow {
             mouse_button,
             point.into(),
         )));
+
+        // A drag that ended outside the page leaves it now, after the button.
+        if !inside && self.held_buttons.borrow().is_empty() {
+            webview.notify_input_event(InputEvent::MouseLeftViewport(
+                MouseLeftViewportEvent::default(),
+            ));
+        }
     }
 
     /// Helper function to handle mouse move events.
@@ -502,7 +523,8 @@ impl HeadedWindow {
         self.webview_relative_mouse_point.set(point);
 
         let webview_rect: Rect<_, _> = webview.size().into();
-        if !webview_rect.contains(point) {
+        // While a button that was pressed on the page is held, the pointer stays the page's.
+        if !webview_rect.contains(point) && self.held_buttons.borrow().is_empty() {
             if webview_rect.contains(previous_point) {
                 webview.notify_input_event(InputEvent::MouseLeftViewport(
                     MouseLeftViewportEvent::default(),
@@ -734,6 +756,7 @@ impl HeadedWindow {
             ));
         }
         let should_forward_mouse_event_to_egui = || {
+            let page_holds_the_pointer = !self.held_buttons.borrow().is_empty();
             // If a dialog is showing, it always captures all mouse events.
             if window
                 .active_webview()
@@ -742,9 +765,10 @@ impl HeadedWindow {
                 return true;
             }
             // Otherwise, if the cursor is over the egui interface, forward the event.
-            self.last_mouse_position
-                .get()
-                .is_none_or(|point| self.gui.borrow().is_in_egui_toolbar_rect(point))
+            !page_holds_the_pointer &&
+                self.last_mouse_position
+                    .get()
+                    .is_none_or(|point| self.gui.borrow().is_in_egui_toolbar_rect(point))
         };
 
         // Handle the event
@@ -854,7 +878,9 @@ impl HeadedWindow {
                 },
                 WindowEvent::CursorLeft { .. } => {
                     let webview_rect: Rect<_, _> = webview.size().into();
-                    if webview_rect.contains(self.webview_relative_mouse_point.get()) {
+                    if self.held_buttons.borrow().is_empty() &&
+                        webview_rect.contains(self.webview_relative_mouse_point.get())
+                    {
                         webview.notify_input_event(InputEvent::MouseLeftViewport(
                             MouseLeftViewportEvent::default(),
                         ));

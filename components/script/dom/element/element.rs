@@ -4874,11 +4874,13 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
         // Step 1. If the pointerId provided as the method's argument does not match any of
         // the active pointers, then throw a DOMException with the name "NotFoundError".
         //
-        // Note: "active pointers" is global across documents. We can only cheaply check
-        // active pointers in this element's document. If the pointer is active in another
-        // document (e.g., parent/child frame), step 5 below will silently terminate.
-        // We intentionally do not throw here in that case to avoid being stricter than
-        // the spec.
+        // Note: only the pointers of this element's document are known here, which a finger
+        // on another document of the page is not.
+        if !event_handler.is_known_pointer(pointer_id) {
+            return Err(Error::NotFound(Some(
+                "No active pointer has this ID".into(),
+            )));
+        }
 
         // Step 2. If the element is not connected, throw a "InvalidStateError" DOMException.
         if !self.upcast::<Node>().is_connected() {
@@ -4915,7 +4917,7 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
         // Step 1. If the pointerId provided as the method's argument does not match any of
         // the active pointers and these steps are not being invoked as a result of the
         // implicit release of pointer capture, then throw a DOMException with the name "NotFoundError".
-        if !event_handler.is_active_pointer(pointer_id) {
+        if !event_handler.is_known_pointer(pointer_id) {
             return Err(Error::NotFound(Some(
                 "Can't release a pointer that is not active".into(),
             )));

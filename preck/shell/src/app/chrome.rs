@@ -279,7 +279,11 @@ mod tests {
 
         // A drag out of the page area leaves the page at the release, after the button.
         let outside = size.width + 10.0;
-        assert_eq!(told(moved(outside), outside), []);
+        // The drag goes on out there.
+        assert_eq!(
+            told(moved(outside), outside),
+            [PageEvent::Moved(Point::new(outside, 250.0))]
+        );
         assert_eq!(
             told(release, outside),
             [button(false, outside), PageEvent::Left]

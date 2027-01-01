@@ -1065,10 +1065,12 @@ impl DocumentEventHandler {
         // with the actual element under the pointer. Boundary events for hover
         // transitions are suppressed while pointer capture is active: per spec,
         // pointer events are retargeted to the capture element.
-        let Some(hit_test_result) =
+        let outside_the_page = self.held_pointer_outside_the_page(cx, input_event);
+        let is_outside_the_page = outside_the_page.is_some();
+        let Some(hit_test_result) = outside_the_page.or_else(|| {
             self.window
                 .hit_test_from_input_event(cx, hit_test_flags, input_event)
-        else {
+        }) else {
             return;
         };
 
@@ -1093,8 +1095,11 @@ impl DocumentEventHandler {
             return;
         }
 
-        // Update the cursor when the mouse moves, if it has changed.
-        self.set_cursor(Some(self.process_hit_test_cursor(&hit_test_result)));
+        // Update the cursor when the mouse moves, if it has changed. A drag keeps the one it
+        // has outside the page.
+        if !is_outside_the_page {
+            self.set_cursor(Some(self.process_hit_test_cursor(&hit_test_result)));
+        }
 
         let Some(new_target) = hit_test_result
             .node
@@ -1454,19 +1459,24 @@ impl DocumentEventHandler {
         }
     }
 
-    /// What a button release outside the viewport is aimed at, if this is one.
-    fn release_outside_the_page(
+    /// What a release, or anything else while a button is held, is aimed at when the pointer
+    /// is outside the viewport: the root element, which nothing there lies over.
+    fn held_pointer_outside_the_page(
         &self,
         cx: &mut JSContext,
         input_event: &ConstellationInputEvent,
     ) -> Option<HitTestResult> {
-        if !matches!(
-            input_event.event.event,
+        let held = match input_event.event.event {
             InputEvent::MouseButton(MouseButtonEvent {
                 action: MouseButtonAction::Up,
                 ..
-            })
-        ) {
+            }) => true,
+            InputEvent::MouseButton(_) | InputEvent::MouseMove(_) => {
+                !input_event.pressed_mouse_buttons.is_empty()
+            },
+            _ => false,
+        };
+        if !held {
             return None;
         }
         let point = input_event.hit_test_result.as_ref()?.point_in_viewport;
@@ -1516,9 +1526,9 @@ impl DocumentEventHandler {
         };
         // Ignore all incoming events without a hit test. A button that was pressed on the
         // page and is released outside it has none: that release is the root element's.
-        let release_outside_the_page = self.release_outside_the_page(cx, input_event);
-        let is_release_outside_the_page = release_outside_the_page.is_some();
-        let hit_test_result = match release_outside_the_page {
+        let outside_the_page = self.held_pointer_outside_the_page(cx, input_event);
+        let is_outside_the_page = outside_the_page.is_some();
+        let hit_test_result = match outside_the_page {
             Some(hit_test_result) => Some(hit_test_result),
             None => self
                 .window
@@ -1570,9 +1580,13 @@ impl DocumentEventHandler {
         // <https://html.spec.whatwg.org/multipage/#enabling-and-disabling-form-controls:-the-disabled-attribute>
         // > A form control that is disabled must prevent any click events that are queued on the
         // > user interaction task source from being dispatched on the element.
-        if element
-            .downcast::<HTMLElement>()
-            .is_some_and(|html_element| html_element.is_form_element_disabled(cx.no_gc()))
+        // A captured pointer is the capture target's, also over a disabled control.
+        if self
+            .get_pointer_capture_target(PointerId::Mouse as i32)
+            .is_none() &&
+            element
+                .downcast::<HTMLElement>()
+                .is_some_and(|html_element| html_element.is_form_element_disabled(cx.no_gc()))
         {
             return;
         }
@@ -1719,6 +1733,8 @@ impl DocumentEventHandler {
             },
             // https://w3c.github.io/pointerevents/#dfn-handle-native-mouse-up
             MouseButtonAction::Up => {
+                // The release of a captured pointer, and its click, are the capture target's.
+                let mut capture_target = None;
                 if !is_compatibility_event_for_touch {
                     // Step 6. Dispatch pointerup event.
                     let mouse_button_state = self.mouse_button_state.get();
@@ -1747,8 +1763,9 @@ impl DocumentEventHandler {
                         self.release_disconnected_pointer_capture(cx, pointer_id, "mouse", true);
 
                     // Get the current capture target (before any state changes)
-                    let pointer_target = self
-                        .get_pointer_capture_target(pointer_id)
+                    capture_target = self.get_pointer_capture_target(pointer_id);
+                    let pointer_target = capture_target
+                        .clone()
                         .map(DomRoot::upcast::<EventTarget>)
                         .unwrap_or_else(|| DomRoot::from_ref(node.upcast::<EventTarget>()));
 
@@ -1773,9 +1790,10 @@ impl DocumentEventHandler {
                 }
 
                 // Step 7. dispatch event at target.
+                let element = capture_target.as_deref().unwrap_or(&element);
                 mouse_event
                     .upcast::<Event>()
-                    .dispatch(cx, node.upcast(), false);
+                    .dispatch(cx, element.upcast(), false);
 
                 // Click counts should still work for other buttons even though they
                 // do not trigger "click" and "dblclick" events, so we increment
@@ -1785,13 +1803,13 @@ impl DocumentEventHandler {
                     .on_mouse_up(mouse_button_event.button, hit_test_result.point_in_frame);
 
                 // A release outside the page is no click, however near the press was.
-                if !is_release_outside_the_page {
+                if !is_outside_the_page {
                     self.maybe_trigger_click_for_mouse_button_down_event(
                         cx,
                         mouse_button_event,
                         input_event,
                         &hit_test_result,
-                        &element,
+                        element,
                     );
                 }
             },
@@ -3422,6 +3440,12 @@ impl DocumentEventHandler {
             None,
             None,
         );
+    }
+
+    /// Whether there is a pointer with this ID: the mouse is always there, a finger while it
+    /// touches.
+    pub(crate) fn is_known_pointer(&self, pointer_id: i32) -> bool {
+        pointer_id == PointerId::Mouse as i32 || self.is_active_pointer(pointer_id)
     }
 
     /// Check if a pointer ID corresponds to an active pointer.
