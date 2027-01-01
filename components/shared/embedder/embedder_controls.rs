@@ -79,6 +79,9 @@ pub enum SelectElementOptionOrOptgroup {
 pub struct ContextMenuRequest {
     pub element_info: ContextMenuElementInformation,
     pub items: Vec<ContextMenuItem>,
+    /// The text that was marked where the menu was asked for, if it may be copied: its
+    /// beginning only.
+    pub selected_text: Option<String>,
 }
 
 /// An item in a context menu.

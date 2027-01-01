@@ -21,7 +21,7 @@ use crate::new_tab::Leave;
 use crate::select::{Choice, Group, changes};
 
 /// Counts the requests of all tabs of all windows, so that a number names one of them.
-static ASKED: AtomicU64 = AtomicU64::new(0);
+pub(super) static ASKED: AtomicU64 = AtomicU64::new(0);
 
 /// What the window has to know to draw the list.
 pub struct SelectAsk {
@@ -32,6 +32,9 @@ pub struct SelectAsk {
     pub groups: Vec<Group>,
     pub selected: Vec<usize>,
     pub multiple: bool,
+    /// Set for the menu of the right mouse button (`engine/page_menu.rs`), which is shown and
+    /// moved in as a list is, and has no options of a page.
+    pub menu: Option<crate::page_menu::Facts>,
 }
 
 /// The request of one tab.
@@ -95,16 +98,27 @@ fn groups(options: &[SelectElementOptionOrOptgroup]) -> Vec<Group> {
 }
 
 impl Engine {
-    /// The number of the request of the shown tab for a list, if it has one.
+    /// The number of the request of the shown tab for a list or a menu, if it has one.
     pub fn select_number(&self) -> Option<u64> {
         let open = self.view().shared.select.open.borrow();
-        open.as_ref().map(|(number, _)| *number)
+        open.as_ref()
+            .map(|(number, _)| *number)
+            .or_else(|| self.view().shared.menu.number())
     }
 
     /// The request of the shown tab for a list, with all that the list holds.
     pub fn select_ask(&self) -> Option<SelectAsk> {
         let open = self.view().shared.select.open.borrow();
-        let (number, select) = open.as_ref()?;
+        let Some((number, select)) = open.as_ref() else {
+            return self.menu_ask().map(|ask| SelectAsk {
+                number: ask.number,
+                area: ask.area,
+                groups: Vec::new(),
+                selected: Vec::new(),
+                multiple: false,
+                menu: Some(ask.facts),
+            });
+        };
         let area = select.position();
         Some(SelectAsk {
             number: *number,
@@ -118,6 +132,7 @@ impl Engine {
             groups: groups(select.options()),
             selected: select.selected_options(),
             multiple: select.allow_select_multiple(),
+            menu: None,
         })
     }
 

@@ -52,9 +52,15 @@ pub(super) fn select_nodes(list: &List, layout: &Layout, nodes: &mut Vec<(NodeId
                 enabled,
                 grouped,
             } => {
-                let mut node = Node::new(Role::ListBoxOption);
+                let mut node = Node::new(if list.menu {
+                    Role::MenuItem
+                } else {
+                    Role::ListBoxOption
+                });
                 node.set_label(label.clone());
-                node.set_selected(list.chosen.contains(index));
+                if !list.menu {
+                    node.set_selected(list.chosen.contains(index));
+                }
                 set_bounds(&mut node, layout, Part::SelectOption(*index));
                 if *enabled {
                     node.add_action(Action::Click);
@@ -75,8 +81,15 @@ pub(super) fn select_nodes(list: &List, layout: &Layout, nodes: &mut Vec<(NodeId
         }
     }
     finish(&mut group, nodes);
-    let mut node = Node::new(Role::ListBox);
-    node.set_label(strings::SELECT_LIST);
+    let mut node = if list.menu {
+        let mut node = Node::new(Role::Menu);
+        node.set_label(strings::page_menu::NAME);
+        node
+    } else {
+        let mut node = Node::new(Role::ListBox);
+        node.set_label(strings::SELECT_LIST);
+        node
+    };
     if list.multiple {
         node.set_multiselectable();
     }

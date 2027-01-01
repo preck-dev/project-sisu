@@ -15,6 +15,7 @@ use iced::widget::scrollable::AbsoluteOffset;
 
 use super::*;
 use crate::engine::SelectAsk;
+use crate::page_menu::{Action, Facts, entries};
 use crate::select::{List, Outcome, Place};
 use crate::select_view;
 
@@ -28,6 +29,8 @@ pub(super) struct Open {
     anchor: Place,
     /// How far the list is scrolled.
     pub(super) offset: f32,
+    /// What the entries do, if this is the menu of the right mouse button.
+    menu: Option<(Facts, Vec<Action>)>,
 }
 
 impl App {
@@ -89,7 +92,14 @@ impl App {
             return Task::none();
         }
         let scale = self.pixel_scale();
-        let list = List::new(&ask.groups, &ask.selected, ask.multiple);
+        let (list, menu) = match ask.menu {
+            Some(facts) => {
+                let entries = entries(&facts);
+                let actions = entries.iter().map(|entry| entry.action).collect();
+                (List::of_menu(&entries), Some((facts, actions)))
+            },
+            None => (List::new(&ask.groups, &ask.selected, ask.multiple), None),
+        };
         let current = list.current;
         self.select = Some(Open {
             number: ask.number,
@@ -101,6 +111,7 @@ impl App {
                 height: ask.area.height / scale,
             },
             offset: 0.0,
+            menu,
         });
         let focused = self.set_focus(Focus::Select(current));
         focused.chain(self.reveal_in_select())
@@ -108,6 +119,7 @@ impl App {
 
     fn answer_select(&self, number: u64, chosen: Option<Vec<usize>>) {
         if let Some(engine) = &self.engine {
+            engine.dismiss_menu(number);
             engine.answer_select(number, chosen, self.zoom.ctrl);
         }
     }
@@ -124,11 +136,23 @@ impl App {
             Outcome::Choose(chosen) => Some(chosen),
             _ => None,
         };
-        self.answer_select(open.number, chosen);
-        if matches!(self.focus, Focus::Select(_)) {
+        // An entry of the menu is done once the keyboard is back in the page: what it opens may
+        // take the keyboard elsewhere.
+        let entry = open.menu.as_ref().and_then(|(facts, actions)| {
+            let at = *chosen.as_ref()?.first()?;
+            Some((*actions.get(at)?, facts.clone()))
+        });
+        if entry.is_none() {
+            self.answer_select(open.number, chosen);
+        }
+        let focused = if matches!(self.focus, Focus::Select(_)) {
             self.set_focus(Focus::Page)
         } else {
             Task::none()
+        };
+        match entry {
+            Some((action, facts)) => focused.chain(self.run_page_menu(open.number, action, &facts)),
+            None => focused,
         }
     }
 

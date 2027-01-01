@@ -1235,6 +1235,15 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test pace_page
 
+      # The page test of the menu of the right mouse button and of a page's file field (issue
+      # #2492, docs/checks.md). It needs no display.
+      - name: A page's menu and its file field (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test page_menu_page
+
       # The page test of permission questions (issue #322, docs/checks.md): a page asks for
       # notifications from a server on the loopback address, with no click first and refused, then
       # after a click and with the question; each of the three answers is kept as it should be,

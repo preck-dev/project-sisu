@@ -118,6 +118,7 @@ mod downloads;
 #[cfg(test)]
 mod embedded_tests;
 mod events;
+mod files;
 mod find;
 mod focus_keys;
 mod group_menu;
@@ -134,6 +135,7 @@ mod notices;
 mod open_tabs;
 mod page_area;
 mod page_input;
+mod page_menu;
 mod page_message;
 mod permissions;
 mod places;
@@ -712,7 +714,10 @@ enum Message {
     /// Whether Iced's find field has the keyboard, which is its own doing when it is clicked.
     FindFocused(bool),
     /// Ctrl was pressed or let go, which turns the wheel into zoom (`zoom.rs`).
-    CtrlHeld(bool),
+    ModifiersHeld {
+        ctrl: bool,
+        shift: bool,
+    },
     /// The downloads button was pressed: the panel opens, or closes if it was open.
     DownloadsButton,
     /// A button of the downloads panel was pressed, by its number among the panel's stops.
@@ -739,6 +744,10 @@ enum Message {
     SelectPressed(usize),
     SelectScrolled(f32),
     LeaveSelect,
+    /// The system's file window for the request with this number was closed.
+    FilesChosen(u64, Option<Vec<std::path::PathBuf>>),
+    /// A picture that was to be copied has arrived, or could not be had.
+    PictureCopied(Option<page_menu::CopiedPicture>),
     /// The box of a page's message (`app/page_message.rs`): answered with OK or Cancel, typed
     /// into, ticked, and a press on the page beside it.
     PageMessageAnswer(bool),
@@ -988,6 +997,12 @@ struct App {
     /// key press that it took last, which the page is not given.
     select: Option<select::Open>,
     select_took: Option<Shortcut>,
+    /// The request for a file whose system window is open.
+    file_dialog: Option<u64>,
+    /// Whether Shift is held down, wherever the keyboard is.
+    shift_held: bool,
+    /// The address that the window which `wants_window` asks for is to load.
+    wants_address: Option<Url>,
     /// The box of the shown page's `alert`, `confirm` or `prompt` (`app/page_message.rs`).
     page_message: Option<crate::page_message::Shown>,
     /// The menu of a tab, while it is open (`app/tab_menu.rs`).
@@ -1148,6 +1163,7 @@ impl App {
         };
         // The drop-down list that the shown page waits for (`app/select.rs`).
         let task = Task::batch([task, self.follow_select()]);
+        let task = Task::batch([task, self.follow_files()]);
         let task = Task::batch([task, self.follow_page_message()]);
         // A control that had the keyboard may have gone (a button that was disabled).
         let task = match self.settle_focus() {
@@ -1359,8 +1375,9 @@ impl App {
                 self.find_focused(focused);
                 Task::none()
             },
-            Message::CtrlHeld(held) => {
-                self.zoom.hold_ctrl(held);
+            Message::ModifiersHeld { ctrl, shift } => {
+                self.zoom.hold_ctrl(ctrl);
+                self.shift_held = shift;
                 Task::none()
             },
             Message::Pressed(command) => {
@@ -1391,6 +1408,8 @@ impl App {
             Message::SelectPressed(option) => self.select_press(option),
             Message::SelectScrolled(offset) => self.select_scrolled(offset),
             Message::LeaveSelect => self.leave_select(),
+            Message::FilesChosen(number, chosen) => self.files_chosen(number, chosen),
+            Message::PictureCopied(picture) => self.picture_copied(picture),
             Message::PageMessageAnswer(accept) => self.answer_shown_message(accept),
             Message::PageMessageTyped(value) => self.message_typed(&value),
             Message::PageMessageTicked => self.message_ticked(),

@@ -150,6 +150,17 @@ impl App {
         (app, focus)
     }
 
+    /// The private window that "Open link in private window" asks for: one tab, which loads
+    /// `url`, with nothing of the page that the link was on.
+    pub(super) fn another_at(&self, url: Url, kind: WindowKind) -> (App, Task<Message>) {
+        let mut app = self.window_beside(url.clone(), kind);
+        let tab = app.tabs.active_mut();
+        tab.content = Content::Web;
+        tab.address = url.to_string();
+        let focus = app.set_focus(Focus::Page);
+        (app, focus)
+    }
+
     /// A further window of last time, which holds the tabs `saved` (rule WN8). With `unloaded`
     /// (after a restart that the window asked for, rule TB12) they stand beside a new tab and
     /// none is loaded; otherwise one of them is shown and all are loaded, as in the first window.
@@ -381,6 +392,9 @@ impl App {
             select: None,
             page_message: None,
             select_took: None,
+            file_dialog: None,
+            shift_held: false,
+            wants_address: None,
             tab_menu: None,
             downloads_said: None,
             card_said: None,

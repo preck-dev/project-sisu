@@ -124,6 +124,7 @@ pub mod download_transfer;
 pub mod drawing;
 pub mod ellipsis;
 pub mod field;
+pub mod file_request;
 pub mod find;
 pub mod first_run;
 #[cfg(feature = "window")]
@@ -152,6 +153,7 @@ pub mod notification;
 pub mod one_screen;
 pub mod pace;
 pub mod page;
+pub mod page_menu;
 pub mod page_message;
 pub mod page_tree;
 pub mod panel;

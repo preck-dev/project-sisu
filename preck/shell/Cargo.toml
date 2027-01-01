@@ -461,3 +461,8 @@ required-features = ["window"]
 [[test]]
 name = "shared_picture"
 required-features = ["window"]
+
+# The page test of the menu of the right mouse button and of a page's file field (issue #2492).
+[[test]]
+name = "page_menu_page"
+required-features = ["window"]

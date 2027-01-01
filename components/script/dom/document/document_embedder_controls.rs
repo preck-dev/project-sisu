@@ -34,7 +34,6 @@ use crate::dom::activation::Activatable;
 use crate::dom::bindings::trace::NoTrace;
 use crate::dom::html::form_controls::htmlselectelement::ShownMenu;
 use crate::dom::html::links::htmlhyperlinkelementutils::HyperlinkElement;
-use crate::dom::inputevent::HitTestResult;
 use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::{Node, NodeTraits};
 use crate::dom::types::{
@@ -42,6 +41,9 @@ use crate::dom::types::{
     Window,
 };
 use crate::messaging::MainThreadScriptMsg;
+
+/// How many characters of the marked text a context menu is told of.
+const SELECTED_TEXT_KEPT: usize = 1000;
 
 #[derive(JSTraceable, MallocSizeOf)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
@@ -302,7 +304,13 @@ impl DocumentEmbedderControls {
         }
     }
 
-    pub(crate) fn show_context_menu(&self, cx: &mut JSContext, hit_test_result: &HitTestResult) {
+    /// Asks for the menu of `clicked`, at `point`, or at the node's box if there is none.
+    pub(crate) fn show_context_menu(
+        &self,
+        cx: &mut JSContext,
+        clicked: &Node,
+        point: Option<Point2D<Au, CSSPixel>>,
+    ) {
         {
             let mut visible_elements = self.visible_elements.borrow_mut();
             visible_elements.retain(|index, control_element| {
@@ -323,10 +331,7 @@ impl DocumentEmbedderControls {
 
         let mut anchor_element = None;
         let mut image_element = None;
-        for node in hit_test_result
-            .node
-            .inclusive_ancestors(ShadowIncluding::Yes)
-        {
+        for node in clicked.inclusive_ancestors(ShadowIncluding::Yes) {
             if anchor_element.is_none() &&
                 let Some(candidate_anchor_element) = node.downcast::<HTMLAnchorElement>() &&
                 candidate_anchor_element.is_instance_activatable()
@@ -386,7 +391,7 @@ impl DocumentEmbedderControls {
         }
 
         let document = self.window.Document();
-        let editing_context = document.editing_context(cx.no_gc(), &hit_test_result.node);
+        let editing_context = document.editing_context(cx.no_gc(), clicked);
 
         let has_selection = editing_context.has_uncollapsed_selection();
         if has_selection {
@@ -397,6 +402,10 @@ impl DocumentEmbedderControls {
         let can_cut = has_selection && editing_context.cutting_enabled();
         let can_copy = has_selection && editing_context.copying_enabled();
         let can_paste = editing_context.pasting_enabled();
+        let selected_text = can_copy
+            .then(|| editing_context.selection_content(cx))
+            .flatten()
+            .map(|text| text.chars().take(SELECTED_TEXT_KEPT).collect());
         if can_paste {
             info.flags
                 .insert(ContextMenuElementInformationFlags::EditableText);
@@ -446,15 +455,16 @@ impl DocumentEmbedderControls {
         self.show_embedder_control(
             cx,
             ControlElement::ContextMenu(ContextMenuNodes {
-                node: hit_test_result.node.as_traced(),
+                node: Dom::from_ref(clicked),
                 anchor_element: anchor_element.map(|element| element.as_traced()),
                 image_element: image_element.map(|element| element.as_traced()),
             }),
             EmbedderControlRequest::ContextMenu(ContextMenuRequest {
                 element_info: info,
                 items,
+                selected_text,
             }),
-            Some(hit_test_result.point_in_frame.map(Au::from_f32_px)),
+            point,
         );
     }
 

@@ -42,6 +42,74 @@ pub fn write(kind: Kind, text: String) {
     });
 }
 
+/// Puts a picture of `width` by `height` pixels on the clipboard, marked as private if it is
+/// from a private window. A failure is reported without the picture.
+pub fn write_picture(private: bool, width: usize, height: usize, rgba: &[u8]) {
+    SYSTEM.with_borrow_mut(|system| {
+        if system.is_none() {
+            *system = arboard::Clipboard::new()
+                .map_err(|error| eprintln!("preck-shell: no clipboard: {error}"))
+                .ok();
+        }
+        let Some(system) = system else {
+            return;
+        };
+        let picture = arboard::ImageData {
+            width,
+            height,
+            bytes: rgba.into(),
+        };
+        if let Err(error) = set_picture(system, private, picture) {
+            eprintln!("preck-shell: could not copy the picture: {error}");
+        }
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn set_picture(
+    system: &mut arboard::Clipboard,
+    private: bool,
+    picture: arboard::ImageData<'_>,
+) -> Result<(), arboard::Error> {
+    use arboard::SetExtWindows;
+
+    let set = system.set();
+    let set = if private {
+        set.exclude_from_history()
+            .exclude_from_cloud()
+            .exclude_from_monitoring()
+    } else {
+        set
+    };
+    set.image(picture)
+}
+
+#[cfg(target_os = "linux")]
+fn set_picture(
+    system: &mut arboard::Clipboard,
+    private: bool,
+    picture: arboard::ImageData<'_>,
+) -> Result<(), arboard::Error> {
+    use arboard::SetExtLinux;
+
+    let set = system.set();
+    let set = if private {
+        set.exclude_from_history()
+    } else {
+        set
+    };
+    set.image(picture)
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+fn set_picture(
+    system: &mut arboard::Clipboard,
+    _: bool,
+    picture: arboard::ImageData<'_>,
+) -> Result<(), arboard::Error> {
+    system.set().image(picture)
+}
+
 #[cfg(target_os = "windows")]
 fn set(system: &mut arboard::Clipboard, _: Kind, text: String) -> Result<(), arboard::Error> {
     use arboard::SetExtWindows;

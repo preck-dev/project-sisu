@@ -235,6 +235,46 @@ impl Manager {
         id
     }
 
+    /// "Save picture" and "Save page" (issue #2492): the person asked for the file at
+    /// `address`, so it is fetched at once. `ending` is given to a name that has none. Answers
+    /// the number of its row.
+    pub fn save(
+        &mut self,
+        engine: &Engine,
+        address: &url::Url,
+        page: Option<&url::Url>,
+        ending: Option<&str>,
+        private: Option<PrivateSession>,
+    ) -> u64 {
+        let name = file_name(None, address.as_str());
+        let disposition = ending
+            .filter(|_| !name.contains('.'))
+            .map(|ending| format!("attachment; filename=\"{name}.{ending}\""));
+        let head = Head {
+            url: address.to_string(),
+            requested_url: address.to_string(),
+            disposition,
+            length: None,
+            accepts_ranges: false,
+            validator: None,
+            referrer: page.map(url::Url::to_string),
+            repeatable: true,
+        };
+        let kind = if private.is_some() {
+            WindowKind::Private
+        } else {
+            WindowKind::Ordinary
+        };
+        let id = self.add_row(kind, &head, State::Running);
+        if let Some(session) = private {
+            self.sessions.insert(id, session);
+        }
+        if self.get(id).is_some_and(|entry| entry.is_running()) {
+            self.fetch(engine, id, 0);
+        }
+        id
+    }
+
     /// The names that the rows of `folder` hold, apart from the row `except`: a row that has not
     /// ended with a file (finished) or with nothing (cancelled) has its name, with or without a
     /// `.part` on the disk yet (rule DL2).

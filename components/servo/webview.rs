@@ -1073,6 +1073,7 @@ impl WebView {
                     position,
                     items: context_menu_request.items,
                     element_info: context_menu_request.element_info,
+                    selected_text: context_menu_request.selected_text,
                     constellation_proxy,
                     response_sent: false,
                 })

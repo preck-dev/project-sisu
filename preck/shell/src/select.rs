@@ -78,6 +78,11 @@ pub fn changes(marked: &[usize], chosen: &[usize], options: usize) -> bool {
 pub struct List {
     pub rows: Vec<Row>,
     pub multiple: bool,
+    /// Whether it is the menu of the right mouse button (`page_menu.rs`) and no list of a
+    /// `<select>`: its entries do things and are not marked.
+    pub menu: bool,
+    /// The options that have a line over them.
+    pub rules: BTreeSet<usize>,
     pub chosen: BTreeSet<usize>,
     /// The option that the arrow keys are on.
     pub current: Option<usize>,
@@ -116,6 +121,8 @@ impl List {
         let mut list = List {
             rows,
             multiple,
+            menu: false,
+            rules: BTreeSet::new(),
             chosen,
             current: None,
             typed: String::new(),
@@ -127,6 +134,29 @@ impl List {
             .find(|at| list.chosen.contains(at))
             .or_else(|| enabled.first())
             .copied();
+        list
+    }
+
+    /// The menu of these entries, with the keyboard on the first that can be chosen.
+    pub fn of_menu(entries: &[crate::page_menu::Entry]) -> List {
+        let group = Group {
+            label: None,
+            options: entries
+                .iter()
+                .map(|entry| Choice {
+                    label: entry.label.clone(),
+                    disabled: !entry.enabled,
+                })
+                .collect(),
+        };
+        let mut list = List::new(&[group], &[], false);
+        list.menu = true;
+        list.rules = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.starts_section)
+            .map(|(at, _)| at)
+            .collect();
         list
     }
 
@@ -216,6 +246,8 @@ impl List {
                     self.press(current);
                 }
             },
+            // Tab leaves a menu, it does not press what the keys are on.
+            Key::Tab if self.menu => return Some(Outcome::Cancel),
             Key::Space | Key::Enter | Key::Tab => return Some(self.accept()),
             Key::Escape => return Some(Outcome::Cancel),
             _ => return None,
