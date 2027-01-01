@@ -5,8 +5,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The page in front may keep more of the scripts that it has read than what is bounded for each process, and gives
-//! it back in the back, after a time without use and when memory is short (issue #2478). SpiderMonkey keeps nothing
-//! of the kind, so these tests run on Boa only.
+//! it back in the back, after a time without use and when memory is short (issue #2478). Private tabs take no part in
+//! it (issue #2641). SpiderMonkey keeps nothing of the kind, so these tests run on Boa only.
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -30,6 +30,10 @@ tests![
     test_the_room_follows_the_focus_between_windows_in_several_processes,
     test_a_tab_that_was_shown_already_does_not_get_the_room_in_one_process,
     test_a_tab_that_was_shown_already_does_not_get_the_room_in_several_processes,
+    test_a_private_tab_does_not_get_the_room_in_one_process,
+    test_a_private_tab_does_not_get_the_room_in_several_processes,
+    test_a_private_tab_moves_nothing_for_the_others_in_one_process,
+    test_a_private_tab_moves_nothing_for_the_others_in_several_processes,
     test_the_room_goes_back_after_a_time_without_use_in_one_process,
     test_the_room_goes_back_after_a_time_without_use_in_several_processes,
     test_the_room_goes_back_when_memory_is_short_in_one_process,
@@ -117,6 +121,13 @@ impl Browser {
 
     /// The same with the page `name` of `host`.
     fn tab_of(&self, host: &str, name: &str) -> WebView {
+        let tab = self.open(host, name, false);
+        self.leave(&tab);
+        tab
+    }
+
+    /// A tab with the page `name` of `host`, in a private window or not.
+    fn open(&self, host: &str, name: &str, private: bool) -> WebView {
         let mut url = self.base.join(name).unwrap();
         url.set_host(Some(host)).unwrap();
         let tab = WebViewBuilder::new(
@@ -124,9 +135,9 @@ impl Browser {
             self.servo_test.rendering_context.clone(),
         )
         .url(url)
+        .private(private)
         .build();
         assert!(wait_for_title(&self.servo_test, &tab, name));
-        self.leave(&tab);
         tab
     }
 
@@ -318,6 +329,102 @@ fn test_a_tab_that_was_shown_already_does_not_get_the_room_in_one_process() {
 fn test_a_tab_that_was_shown_already_does_not_get_the_room_in_several_processes() {
     if !cfg!(feature = "spidermonkey") {
         test_a_tab_that_was_shown_already_does_not_get_the_room(true);
+    }
+}
+
+fn test_a_private_tab_does_not_get_the_room(multiprocess: bool) {
+    let browser = Browser::new(multiprocess, 64);
+    let private = browser.open("localhost", "long", true);
+    browser.leave(&private);
+    // As in the test above: the text of the long script without the room, and the code too with it.
+    let without_room = 1.5 * LONG as f64;
+    let check = |what: &str| {
+        let most = browser.most_kept(&private);
+        // The text is kept, so the pages were collected and the question can tell.
+        assert!(most > LONG as f64 && most < without_room, "{what}: {most}");
+    };
+    check("the only tab");
+    private.set_focused(false);
+    private.set_focused(true);
+    browser.visit(&private);
+    check("with the focus");
+    private.hide();
+    private.show();
+    browser.visit(&private);
+    check("shown again");
+}
+
+fn test_a_private_tab_does_not_get_the_room_in_one_process() {
+    if !cfg!(feature = "spidermonkey") {
+        test_a_private_tab_does_not_get_the_room(false);
+    }
+}
+
+fn test_a_private_tab_does_not_get_the_room_in_several_processes() {
+    if !cfg!(feature = "spidermonkey") {
+        test_a_private_tab_does_not_get_the_room(true);
+    }
+}
+
+/// A page could tell by time that it got or lost the room, and so that a private window is there.
+fn test_a_private_tab_moves_nothing_for_the_others(multiprocess: bool) {
+    let browser = Browser::new(multiprocess, 64);
+    // Its page has no script, so that in one process the bytes are those of the other tab alone.
+    let private = browser.open("localhost", "next", true);
+    private.set_focused(false);
+    private.set_focused(true);
+
+    // A new tab does not take the room from a tab in front that is shown, but the private one is none.
+    let tab = browser.tab();
+    tab.set_focused(false);
+    let mut in_front = 0.;
+    for _ in 0..3 {
+        in_front = browser.wait_for_kept(&tab, "a new tab beside the private one", is_long);
+    }
+
+    // The questions go the same way as what the windows say, so an answer comes after the room has moved.
+    let still_there = |what: &str| {
+        for _ in 0..3 {
+            let bytes = evaluate_javascript(&browser.servo_test, tab.clone(), KEPT);
+            let Ok(JSValue::Number(bytes)) = bytes else {
+                panic!("{what}: {bytes:?}");
+            };
+            assert!(bytes > in_front - 0.5 * LONG as f64, "{what}: {bytes}");
+        }
+    };
+    private.set_focused(false);
+    private.set_focused(true);
+    still_there("the private window got the focus");
+    private.hide();
+    still_there("the private tab was hidden");
+    private.show();
+    still_there("the private tab was shown with the focus");
+    let another = browser.open("localhost", "next", true);
+    still_there("another private tab was opened");
+    drop(another);
+    drop(private);
+    still_there("the private tabs were closed");
+
+    // With the tab in front hidden, a private one that is shown does not come in its place.
+    tab.hide();
+    browser.wait_for_kept(&tab, "hidden", |bytes| bytes < in_front - 0.9 * LONG as f64);
+    let private = browser.open("localhost", "next", true);
+    private.set_focused(false);
+    private.set_focused(true);
+    tab.show();
+    browser.visit(&tab);
+    browser.wait_for_kept(&tab, "shown again beside the private one", is_long);
+}
+
+fn test_a_private_tab_moves_nothing_for_the_others_in_one_process() {
+    if !cfg!(feature = "spidermonkey") {
+        test_a_private_tab_moves_nothing_for_the_others(false);
+    }
+}
+
+fn test_a_private_tab_moves_nothing_for_the_others_in_several_processes() {
+    if !cfg!(feature = "spidermonkey") {
+        test_a_private_tab_moves_nothing_for_the_others(true);
     }
 }
 

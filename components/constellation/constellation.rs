@@ -1805,6 +1805,17 @@ where
         })
     }
 
+    /// The tab is new, or shown again: it may be the one in front now.
+    fn note_shown_tab(&mut self, webview_id: WebViewId, has_focus: bool) {
+        let Some(is_private) = self.webviews.get(&webview_id).map(|tab| tab.is_private) else {
+            return;
+        };
+        let front_is_shown = self.shown_front_tab().is_some();
+        self.room_for_scripts
+            .front
+            .show(webview_id, is_private, has_focus, front_is_shown);
+    }
+
     /// Called after every message, so nothing that changes which page is in front can be missed. It costs a few
     /// look-ups.
     fn settle_room_for_scripts(&mut self) {
@@ -5960,7 +5971,9 @@ where
             return warn!("Tried to focus a nonexistent WebView: {webview_id:?}");
         };
         if has_system_focus {
-            self.room_for_scripts.front.focus(webview_id);
+            self.room_for_scripts
+                .front
+                .focus(webview_id, webview.is_private);
         }
         if !webview.set_has_system_focus(has_system_focus) {
             return;
@@ -6425,10 +6438,7 @@ where
             cuts_ties: None,
         });
         self.webviews.insert(webview_id, new_webview);
-        let front_is_shown = self.shown_front_tab().is_some();
-        self.room_for_scripts
-            .front
-            .show(webview_id, false, front_is_shown);
+        self.note_shown_tab(webview_id, false);
 
         self.new_pipeline(
             pipeline_id,
@@ -7783,10 +7793,7 @@ where
         // we want to set the session history entry directly instead of adding
         // a pending operation.
         self.webviews.insert(new_webview_id, new_webview);
-        let front_is_shown = self.shown_front_tab().is_some();
-        self.room_for_scripts
-            .front
-            .show(new_webview_id, false, front_is_shown);
+        self.note_shown_tab(new_webview_id, false);
         self.new_browsing_context(
             new_browsing_context_id,
             new_webview_id,
@@ -11138,10 +11145,7 @@ where
         }
         if !hidden {
             let has_focus = webview.has_system_focus();
-            let front_is_shown = self.shown_front_tab().is_some();
-            self.room_for_scripts
-                .front
-                .show(webview_id, has_focus, front_is_shown);
+            self.note_shown_tab(webview_id, has_focus);
         }
 
         let mut pipeline_ids = Vec::new();
