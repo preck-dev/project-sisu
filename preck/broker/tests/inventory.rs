@@ -97,7 +97,7 @@ inventory! {
     Checked("13, 64") => [NewMessagePortRouter, RemoveMessagePortRouter],
     Checked("13, 64, 65, the router that was sent the port") => [MessagePortTransferResult],
     Checked("13, 65") => [RerouteMessagePort, MessagePortShipped, EntanglePorts, DisentanglePorts],
-    Partly("13, the page that registered the worker", "F20") => [RegisterWorkerAnimationFrameProvider, UnregisterWorkerAnimationFrameProvider, ChangeWorkerAnimationFrameProviderState],
+    Checked("13, the process that registered the worker") => [RegisterWorkerAnimationFrameProvider, UnregisterWorkerAnimationFrameProvider, ChangeWorkerAnimationFrameProviderState],
     Checked("13, 15, 64") => [NewBroadcastChannelRouter, RemoveBroadcastChannelRouter, NewBroadcastChannelNameInRouter, RemoveBroadcastChannelNameInRouter, ScheduleBroadcast],
     Checked("13, 15") => [BroadcastStorageEvent, NavigatedToFragment, PushHistoryState, ReplaceHistoryState, SetDocumentOriginDetails],
     Checked("13, 16") => [SetFinalUrl],
@@ -537,10 +537,10 @@ fn the_design_says_that_routers_and_ports_are_held() {
     }
 }
 
-/// An animation frame provider is held to its page, but a refusal is not counted: the design
-/// says so and keeps it on the open row (#1600).
+/// An animation frame provider is held to the process that registered it, and a refusal is
+/// counted: the design says so and no longer keeps it on the open row (#1600).
 #[test]
-fn the_design_says_that_a_refused_animation_provider_message_is_not_counted() {
+fn the_design_says_that_a_refused_animation_provider_message_is_counted() {
     for message in [
         "RegisterWorkerAnimationFrameProvider",
         "UnregisterWorkerAnimationFrameProvider",
@@ -548,7 +548,7 @@ fn the_design_says_that_a_refused_animation_provider_message_is_not_counted() {
     ] {
         for row in design_rows(message) {
             assert!(
-                row.contains("**not counted**") && row.contains("F20"),
+                row.contains("**counted**") && !row.contains("F20"),
                 "{message}: {row}"
             );
         }

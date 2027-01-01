@@ -38,8 +38,8 @@ use net_traits::{
     FetchChannels, FetchResponseMsg, ResourceThreads,
 };
 use preck_broker::{
-    MOST_REFUSALS_IN_WINDOW, ProcessRecord, RELEASED_GRACE, Refused, admit, files, resource,
-    storage,
+    MOST_REFUSALS_IN_WINDOW, ProcessRecord, RELEASED_GRACE, Refused, admit, constellation, files,
+    resource, storage,
 };
 use servo_base::Epoch;
 use servo_base::generic_channel::{GenericCallback, GenericSender, channel};
@@ -47,6 +47,7 @@ use servo_base::id::{
     CookieStoreId, HistoryStateId, Index, PainterId, PipelineId, PipelineNamespace,
     PipelineNamespaceId, TEST_WEBVIEW_ID, WebViewId,
 };
+use servo_constellation_traits::ScriptToConstellationMessage;
 // The list of public suffixes is read through the resource reader, as in the engine.
 use servo_default_resources as _;
 use servo_url::{ImmutableOrigin, ServoUrl};
@@ -828,6 +829,26 @@ fn check_21_a_process_cannot_take_the_history_state_or_cookie_store_numbers_of_a
     assert_eq!(attacker.refused(), 2);
     assert!(!attacker.owns_history_state(&victims_history));
     assert!(!attacker.owns_cookie_listener(&victims_cookies));
+
+    // Nor may it name the number to the constellation, which stores and deletes states by the
+    // numbers that it is told (#1600).
+    let pushed = |id| {
+        let message = ScriptToConstellationMessage::PushHistoryState(id, own(), own());
+        (TEST_WEBVIEW_ID, pipeline(900), message)
+    };
+    let replaced = |id| {
+        let message = ScriptToConstellationMessage::ReplaceHistoryState(id, own());
+        (TEST_WEBVIEW_ID, pipeline(900), message)
+    };
+    for (name, message) in [
+        ("PushHistoryState", pushed(victims_history)),
+        ("ReplaceHistoryState", replaced(victims_history)),
+    ] {
+        let reason = refused_as(constellation::check(&attacker, &message), name);
+        assert!(reason.contains("namespace that is not its own"), "{reason}");
+    }
+    assert!(constellation::check(&victim, &pushed(victims_history)).is_ok());
+    assert!(constellation::check(&victim, &replaced(victims_history)).is_ok());
 
     // The victim's own set, get and listener pass.
     assert!(resource::rule(&victim, set(victims_history)).is_some());
