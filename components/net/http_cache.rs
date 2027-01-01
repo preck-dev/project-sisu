@@ -18,17 +18,17 @@ use headers::{
 use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use hyper_serde::Serde;
 use log::{debug, error, info};
-use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
+use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
 use malloc_size_of_derive::MallocSizeOf;
 use net_traits::http_status::HttpStatus;
 use net_traits::request::{CacheMode, Request};
-use net_traits::response::{Response, ResponseBody};
+use net_traits::response::{PackedBody, Response, ResponseBody};
 use net_traits::{CacheEntryDescriptor, Metadata, ResourceFetchTiming};
 use parking_lot::{Mutex as ParkingLotMutex, RwLock as ParkingLotRwLock};
 use quick_cache::sync::{Cache, PlaceholderGuard};
 use quick_cache::{DefaultHashBuilder, Lifecycle, UnitWeighter};
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use servo_arc::Arc;
 use servo_config::pref;
 use servo_url::ServoUrl;
@@ -36,6 +36,7 @@ use tokio::sync::mpsc::{UnboundedSender as TokioSender, unbounded_channel as unb
 use tokio::sync::{OwnedRwLockWriteGuard, RwLock as TokioRwLock};
 
 use crate::byte_range::ByteRange;
+use crate::decoder::unpack;
 use crate::disk_cache::DiskCache;
 use crate::fetch::methods::{Data, DoneChannel};
 
@@ -182,12 +183,113 @@ impl CacheKey {
     }
 }
 
+/// The body of a stored answer.
+#[derive(Debug)]
+struct StoredBody(ParkingLotMutex<Held>);
+
+#[derive(Debug)]
+enum Held {
+    /// The bytes of the body, shared with the response that brought them and with those that
+    /// are made from this answer.
+    Plain(Arc<ParkingLotMutex<ResponseBody>>),
+    /// A whole body in the bytes that it came in: each use unpacks a copy of its own.
+    Packed(StdArc<PackedBody>),
+}
+
+impl StoredBody {
+    fn plain(body: Arc<ParkingLotMutex<ResponseBody>>) -> StdArc<Self> {
+        StdArc::new(Self(ParkingLotMutex::new(Held::Plain(body))))
+    }
+
+    /// Lets go of the unpacked bytes. Who holds them keeps them.
+    fn keep_packed(&self, packed: StdArc<PackedBody>) {
+        *self.0.lock() = Held::Packed(packed);
+    }
+
+    /// The body as responses hold it. `None` if it cannot be unpacked.
+    fn get(&self) -> Option<Arc<ParkingLotMutex<ResponseBody>>> {
+        let packed = match &*self.0.lock() {
+            Held::Plain(body) => return Some(body.clone()),
+            Held::Packed(packed) => packed.clone(),
+        };
+        // Unpacked without the lock, which `trim` takes.
+        match unpack(packed.coding, &packed.bytes, packed.length) {
+            Ok(bytes) => Some(Arc::new(ParkingLotMutex::new(ResponseBody::Done(bytes)))),
+            Err(error) => {
+                error!("Could not unpack a stored body: {error}");
+                None
+            },
+        }
+    }
+
+    fn is_done(&self) -> bool {
+        match &*self.0.lock() {
+            Held::Plain(body) => body.lock().is_done(),
+            Held::Packed(_) => true,
+        }
+    }
+
+    /// The bytes that a finished body takes. `None` if it is still arriving.
+    fn finished_bytes(&self) -> Option<u64> {
+        match &*self.0.lock() {
+            Held::Plain(body) => match &*body.lock() {
+                ResponseBody::Done(bytes) => Some(bytes.capacity() as u64),
+                _ => None,
+            },
+            Held::Packed(packed) => Some(packed.bytes.len() as u64),
+        }
+    }
+
+    /// Whether a response shares the bytes.
+    fn is_read(&self) -> bool {
+        matches!(&*self.0.lock(), Held::Plain(body) if !body.is_unique())
+    }
+}
+
+impl MallocSizeOf for StoredBody {
+    fn size_of(&self, ops: &mut MallocSizeOfOps) -> usize {
+        match &*self.0.lock() {
+            Held::Plain(body) => body.conditional_size_of(ops),
+            Held::Packed(packed) => packed.bytes.len(),
+        }
+    }
+}
+
+// The disk cache holds bodies unpacked, as it always has.
+impl Serialize for StoredBody {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let body = self
+            .get()
+            .ok_or_else(|| serde::ser::Error::custom("a body that cannot be unpacked"))?;
+        let body = body.lock();
+        body.serialize(serializer)
+    }
+}
+
+fn deserialize_body<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<StdArc<StoredBody>, D::Error> {
+    ResponseBody::deserialize(deserializer)
+        .map(|body| StoredBody::plain(Arc::new(ParkingLotMutex::new(body))))
+}
+
+fn serialize_body<S: Serializer>(
+    body: &StdArc<StoredBody>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    body.serialize(serializer)
+}
+
 /// A complete cached resource.
 #[derive(Debug, Deserialize, MallocSizeOf, Serialize)]
 pub struct CachedResource {
     request_headers: Serde<HeaderMap>,
     #[conditional_malloc_size_of]
-    body: Arc<ParkingLotMutex<ResponseBody>>,
+    #[serde(
+        serialize_with = "serialize_body",
+        deserialize_with = "deserialize_body"
+    )]
+    body: StdArc<StoredBody>,
     #[conditional_malloc_size_of]
     aborted: Arc<AtomicBool>,
     /// The body may have been cut off: see [`Response::end_unknown`]. Not written to disk.
@@ -212,7 +314,7 @@ pub struct CachedResource {
 
 impl CachedResource {
     pub(crate) fn is_done(&self) -> bool {
-        self.body.lock().is_done()
+        self.body.is_done()
     }
 
     /// Whether the body has arrived, all of it: a load that breaks off ends its body too.
@@ -294,7 +396,7 @@ impl CachedResource {
     #[cfg(feature = "test-util")]
     #[expect(missing_docs)]
     pub fn body(&self) -> Arc<ParkingLotMutex<ResponseBody>> {
-        self.body.clone()
+        self.body.get().expect("a stored body can be unpacked")
     }
 }
 
@@ -468,12 +570,13 @@ impl HttpCache {
             let mut finished = true;
             let mut read = false;
             for resource in resources.iter() {
-                match &*resource.body.lock() {
-                    ResponseBody::Done(body) => bytes += body.capacity() as u64,
-                    _ => finished = false,
+                match resource.body.finished_bytes() {
+                    Some(taken) => bytes += taken,
+                    None => finished = false,
                 }
-                // A response that is made from a stored answer shares its body.
-                read |= !resource.body.is_unique();
+                // A response that is made from a stored answer shares its body, unless it is
+                // kept packed.
+                read |= resource.body.is_read();
                 last_used = last_used.max(resource.last_used.load(Ordering::Relaxed));
             }
             drop(resources);
@@ -538,10 +641,7 @@ impl HttpCache {
             touch(&resources);
             resources
                 .iter()
-                .map(|resource| match &*resource.body.lock() {
-                    ResponseBody::Done(body) => body.capacity() as u64,
-                    _ => 0,
-                })
+                .map(|resource| resource.body.finished_bytes().unwrap_or(0))
                 .sum::<u64>()
         };
         let max_bytes = self.max_bytes.load(Ordering::Relaxed);
@@ -892,7 +992,8 @@ fn create_cached_response(
     done_chan: &mut DoneChannel,
 ) -> Option<CachedResponse> {
     debug!("creating a cached response for {:?}", request.url());
-    let channel = wait_for_body(&cached_resource.body);
+    let body = cached_resource.body.get()?;
+    let channel = wait_for_body(&body);
     // Looked at after the body: a load that breaks off marks the answer before it ends the body.
     if cached_resource.is_not_the_answer() {
         return None;
@@ -900,7 +1001,7 @@ fn create_cached_response(
     let resource_timing = ResourceFetchTiming::new(request.timing_type());
     let mut response = Response::new(cached_resource.metadata.final_url.clone(), resource_timing);
     response.headers = cached_headers.clone();
-    response.body = cached_resource.body.clone();
+    response.body = body;
     if let Some(channel) = channel {
         debug!("existing body is in progress");
         *done_chan = Some(channel);
@@ -979,7 +1080,9 @@ fn create_resource_with_bytes_from_resource(
 
     Some(CachedResource {
         request_headers: resource.request_headers.clone(),
-        body: Arc::new(ParkingLotMutex::new(ResponseBody::Done(bytes.to_owned()))),
+        body: StoredBody::plain(Arc::new(ParkingLotMutex::new(ResponseBody::Done(
+            bytes.to_owned(),
+        )))),
         aborted: Arc::new(AtomicBool::new(false)),
         end_unknown: Default::default(),
         metadata: CachedMetadata {
@@ -1032,7 +1135,8 @@ fn handle_range_request(
     {
         // TODO: add support for complete and partial resources,
         // whose body is in the ResponseBody::Receiving state.
-        let body = complete_resource.body.lock();
+        let body = complete_resource.body.get()?;
+        let body = body.lock();
         let ResponseBody::Done(ref body) = *body else {
             return None;
         };
@@ -1068,7 +1172,8 @@ fn handle_range_request(
             if first < stored_first || last > stored_last {
                 return None;
             }
-            let body = partial_resource.body.lock();
+            let body = partial_resource.body.get()?;
+            let body = body.lock();
             let ResponseBody::Done(ref body) = *body else {
                 return None;
             };
@@ -1163,7 +1268,8 @@ pub fn refresh(
         // Otherwise, create a new dedicated channel to update the consumer.
         // The response constructed here will replace the 304 one from the network.
         let cached_resource = &mut cached_resources[cached_resource_index];
-        *done_chan = wait_for_body(&cached_resource.body);
+        let body = cached_resource.body.get()?;
+        *done_chan = wait_for_body(&body);
         // The load may have broken off since the resource was chosen. Looked at after the body,
         // as in `create_cached_response`.
         if cached_resource.is_not_the_answer() {
@@ -1176,7 +1282,7 @@ pub fn refresh(
         let mut constructed_response =
             Response::new(cached_resource.metadata.final_url.clone(), resource_timing);
 
-        constructed_response.body = cached_resource.body.clone();
+        constructed_response.body = body;
 
         constructed_response
             .status
@@ -1280,6 +1386,26 @@ impl HttpCache {
         }
     }
 
+    /// The bytes that the finished bodies stored for the address of `request` take.
+    #[cfg(feature = "test-util")]
+    pub async fn body_bytes(&self, request: &Request) -> u64 {
+        let Some(entry) = self.entries.get(&CacheKey::new(request)) else {
+            return 0;
+        };
+        let cached_resources = entry.read().await;
+        cached_resources
+            .iter()
+            .filter_map(|resource| match &*resource.body.0.lock() {
+                Held::Plain(body) => match &*body.lock() {
+                    // Not the capacity: tests give their bodies any.
+                    ResponseBody::Done(bytes) => Some(bytes.len() as u64),
+                    _ => None,
+                },
+                Held::Packed(packed) => Some(packed.bytes.len() as u64),
+            })
+            .sum()
+    }
+
     /// How many requests wait for the body of a stored answer to `request`.
     #[cfg(feature = "test-util")]
     pub async fn waiting_consumers(&self, request: &Request) -> usize {
@@ -1292,7 +1418,7 @@ impl HttpCache {
             .iter()
             .map(|resource| {
                 waiting
-                    .get(&body_address(&resource.body))
+                    .get(&body_address(&resource.body()))
                     .map_or(0, Vec::len)
             })
             .sum()
@@ -1421,9 +1547,16 @@ impl<'a> CachedResourcesOrGuard<'a> {
             charset: metadata.charset,
             status: metadata.status,
         };
+        let body = StoredBody::plain(response.body.clone());
+        let stored = StdArc::downgrade(&body);
+        response.as_received.when_arrived(move |packed| {
+            if let Some(stored) = stored.upgrade() {
+                stored.keep_packed(packed);
+            }
+        });
         let entry_resource = CachedResource {
             request_headers: Serde(request.headers.clone()),
-            body: response.body.clone(),
+            body,
             aborted: response.aborted.clone(),
             end_unknown: response.end_unknown.clone(),
             metadata: cacheable_metadata,
@@ -1492,7 +1625,9 @@ mod tests {
         }
         CachedResource {
             request_headers: Serde(HeaderMap::new()),
-            body: Arc::new(ParkingLotMutex::new(ResponseBody::Done(body.to_vec()))),
+            body: StoredBody::plain(Arc::new(ParkingLotMutex::new(ResponseBody::Done(
+                body.to_vec(),
+            )))),
             aborted: Arc::new(AtomicBool::new(true)),
             end_unknown: Default::default(),
             metadata: CachedMetadata {
@@ -1544,7 +1679,7 @@ mod tests {
         let cache = HttpCache::new(HttpCacheAssignment::Private);
         let resource = cut_short(&url, StatusCode::OK, &[0; 100]);
         resource.aborted.store(false, Ordering::Release);
-        let body = resource.body.clone();
+        let body = resource.body.get().expect("a plain body");
         let entry: CacheEntry = StdArc::new(TokioRwLock::new(vec![resource]));
         cache.entries.insert(CacheKey::from_url(url), entry.clone());
         cache.trim(&body, false);
