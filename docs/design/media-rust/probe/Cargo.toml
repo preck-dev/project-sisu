@@ -1,0 +1,58 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The trial of video decoders (issue #2698, docs/design/media-rust-video.md). It is not
+# part of the browser: a workspace of its own, built by hand (etc/job/video-trial.sh),
+# one decoder for each build, because two of them export the same C names.
+
+[package]
+name = "video-trial"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+rav1d = ["dep:rav1d"]
+rav1d-asm = ["rav1d", "rav1d/asm"]
+rusty-av1d = ["dep:rusty_av1d"]
+rusty-av1d-asm = ["rusty-av1d", "rusty_av1d/asm"]
+rav1d-safe = ["dep:rav1d-safe"]
+rusty-vp9 = ["dep:rusty_vp9"]
+filmcraft-vp9 = ["dep:filmcraft-vp9"]
+vp9-mt = ["dep:vp9-mt"]
+vp9dec = ["dep:vp9dec"]
+mf = []
+
+[dependencies]
+rav1d = { version = "=1.1.0", optional = true, default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+rusty_av1d = { version = "=1.3.0", optional = true, default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+rav1d-safe = { version = "=0.8.3", optional = true }
+rusty_vp9 = { version = "=0.4.0", optional = true }
+filmcraft-vp9 = { version = "=0.9.0", optional = true }
+vp9-mt = { version = "=0.1.1", optional = true }
+vp9dec = { version = "=0.2.0", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D10",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
