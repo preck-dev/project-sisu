@@ -112,7 +112,7 @@ pub const NO_PROCESS_B: &str = "Pages are set to run in processes of their own, 
 
 /// What to do. The switch is in Settings on Windows only.
 #[cfg(windows)]
-pub const NO_PROCESS_T: &str = "In Settings, turn off \"Run pages in processes of their own\", or start the browser with --one-process. Close all of the browser's windows first: a window that is open keeps its mode.";
+pub const NO_PROCESS_T: &str = "In Settings, turn off \"Run pages in processes of their own\", or start the browser with --one-process; in both cases without --multiprocess and --sandbox. Close all of the browser's windows first: a window that is open keeps its mode.";
 
 /// What to do. Elsewhere pages run in processes of their own only when an option asks for it.
 #[cfg(not(windows))]
