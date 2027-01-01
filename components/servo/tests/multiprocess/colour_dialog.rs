@@ -66,12 +66,19 @@ fn load(servo_test: &ServoTest, page: &str, ready: &str) -> (WebView, Rc<WebView
 
 /// A real press on the field: the picker opens only for a person's action.
 fn open(servo_test: &ServoTest, webview: &WebView, delegate: &WebViewDelegateImpl) -> ColorPicker {
-    let shown = delegate.number_of_controls_shown.get();
     click_at_point(webview, DevicePoint::new(50., 50.), MouseButton::Primary);
-    servo_test.spin(|| delegate.number_of_controls_shown.get() == shown);
-    let control = delegate.controls_shown.borrow_mut().pop();
-    let Some(EmbedderControl::ColorPicker(picker)) = control else {
-        panic!("not a colour picker");
+    // The press also focuses the field, which may show other controls first.
+    let found = || {
+        let shown = delegate.controls_shown.borrow();
+        shown
+            .iter()
+            .position(|control| matches!(control, EmbedderControl::ColorPicker(..)))
+    };
+    servo_test.spin(|| found().is_none());
+    let at = found().expect("a colour picker");
+    let EmbedderControl::ColorPicker(picker) = delegate.controls_shown.borrow_mut().remove(at)
+    else {
+        unreachable!("a colour picker");
     };
     assert!(
         picker.activation_reaching_asker().is_some(),
