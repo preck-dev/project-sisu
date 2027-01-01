@@ -82,6 +82,7 @@ BOA_PACKAGES = [
     "boa_ast",
     "boa_engine",
     "boa_gc",
+    "boa_icu_provider",
     "boa_interner",
     "boa_macros",
     "boa_parser",
@@ -215,7 +216,7 @@ UNFILLED_REVIEWED: dict = {
         ["napi-build-ohos", "napi-derive-backend-ohos", "napi-derive-ohos", "napi-ohos", "napi-sys-ohos"], OHOS_ONLY
     ),
     "rsqlite-vfs": "built for WebAssembly only, so not in the programs",
-    "gstreamer-play-sys": "built with GStreamer only, which no published program is",
+    "gstreamer-play-sys": "built with GStreamer only, which no download is",
     "servo-script-bindings": "its BSD part is PLY (third_party), which writes code during the build and is not "
     "built into the programs; the package itself is ours and Servo's, under the MPL",
     "aws-lc-rs": "the notice is in the part of the page about AWS-LC",

@@ -109,7 +109,9 @@ def families(data) -> dict:
 
 
 def problems_of(program: str, data, page: str) -> list:
-    problems = [f"{program}: a WOFF font at byte {match.start()}, which cannot be read" for match in WOFF.finditer(data)]
+    problems = [
+        f"{program}: a WOFF font at byte {match.start()}, which cannot be read" for match in WOFF.finditer(data)
+    ]
     fonts = families(data)
     for position, family in fonts.items():
         if family is None:

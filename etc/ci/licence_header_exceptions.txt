@@ -49,6 +49,12 @@ components/layout/relative_selectors.rs | from Servo's pull request 50554, taken
 etc/licences/LGPL-2.1.txt | the text of the GNU LGPL 2.1, byte for byte (docs/licences.md)
 etc/licences/iced-LICENSE | Iced's licence file, byte for byte (docs/licences.md)
 etc/licences/accesskit-LICENSE* | AccessKit's licence files, byte for byte (docs/licences.md)
+etc/licences/alloc-stdlib-LICENSE | the licence file of rust-alloc-no-stdlib, byte for byte (docs/licences.md)
+etc/licences/nom-LICENSE | nom's licence file, byte for byte (docs/licences.md)
+etc/licences/seahash-LICENSE | seahash's licence file, byte for byte (docs/licences.md)
+etc/licences/taffy-LICENSE | taffy's licence file, byte for byte (docs/licences.md)
+etc/licences/void-LICENSE-MIT | rust-void's licence file, byte for byte (docs/licences.md)
+etc/licences/wuff-LICENSE | wuff's licence file, byte for byte (docs/licences.md)
 tests/wpt/meta/webrtc/RTCConfiguration-iceServers.html.ini | Servo's expectations, which Servo has deleted since; kept because our GStreamer builds refuse WebRTC (issue #569)
 tests/wpt/meta/webrtc/RTCConfiguration-validation.html.ini | Servo's expectations, which Servo has deleted since; kept because our GStreamer builds refuse WebRTC (issue #569)
 tests/wpt/meta/css/css-overflow/text-overflow-ellipsis-editable-div-with-caret.html.ini | expectations of a test of the web platform tests, in the form that `./mach update-wpt` writes, as the other files under tests/wpt/meta
