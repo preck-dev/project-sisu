@@ -351,6 +351,22 @@ pub trait ImageCache: Sync + Send {
     /// Clear the image cache.
     fn clear(&self);
 
+    /// The page's web view is hidden or shown. When it is shown, the pictures that were given
+    /// back are decoded again. Returns the number for [`Self::release_pictures`].
+    fn set_hidden(&self, hidden: bool) -> u64;
+
+    /// Give back the decoded pixels of the page's pictures, unless the web view was shown or
+    /// hidden again since [`Self::set_hidden`] returned `hidden_since`.
+    fn release_pictures(&self, hidden_since: u64);
+
+    /// Put every picture back into painting before this returns, if the page is shown: for a
+    /// screenshot, which must not catch a stand-in.
+    fn restore_pictures_now(&self);
+
+    /// The number of pictures that painting has only a stand-in for.
+    #[cfg(feature = "test-util")]
+    fn number_of_released_pictures(&self) -> usize;
+
     /// Takes an encoded image as a buffer of bytes and returns a decoded [`DecodedImage`].
     fn decode_image(&self, buffer: &[u8]) -> Option<DecodedRasterImage>;
 

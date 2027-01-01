@@ -3543,7 +3543,7 @@ impl ScriptThread {
     ) {
         let window = self.documents.borrow().find_window(pipeline_id);
         if let Some(window) = window {
-            window.set_webview_hidden(hidden);
+            self.set_window_hidden(&window, hidden);
             window.Document().system_visibility_state_changed(cx);
         } else if let Some(load) = self
             .incomplete_loads
@@ -3552,6 +3552,25 @@ impl ScriptThread {
             .find(|load| load.pipeline_id == pipeline_id)
         {
             load.webview_hidden = hidden;
+        }
+    }
+
+    /// Tell the page's window, and its pictures, whether its `WebView` is hidden. Pictures of a
+    /// page that stays hidden are given back.
+    fn set_window_hidden(&self, window: &Window, hidden: bool) {
+        window.set_webview_hidden(hidden);
+
+        let image_cache = window.image_cache();
+        let hidden_since = image_cache.set_hidden(hidden);
+        let Ok(delay) = u64::try_from(pref!(image_hidden_release_delay_ms)) else {
+            return;
+        };
+        if hidden {
+            // It does nothing if the `WebView` was shown in the meantime.
+            self.schedule_timer(TimerEventRequest {
+                callback: Box::new(move || image_cache.release_pictures(hidden_since)),
+                duration: Duration::from_millis(delay),
+            });
         }
     }
 
@@ -4619,7 +4638,7 @@ impl ScriptThread {
         }
 
         // A page that is loaded in a hidden `WebView` is hidden before its first script runs.
-        window.set_webview_hidden(incomplete.webview_hidden);
+        self.set_window_hidden(&window, incomplete.webview_hidden);
         document.set_initial_visibility_state();
 
         let window_proxy = window.window_proxy();
@@ -5748,6 +5767,7 @@ impl ScriptThread {
             ));
             return;
         };
+        window.image_cache().restore_pictures_now();
         window.request_screenshot_readiness(cx);
     }
 
