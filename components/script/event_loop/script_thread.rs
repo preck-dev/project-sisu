@@ -1739,6 +1739,13 @@ impl ScriptThread {
             MixedMessage::is_from_constellation,
         );
 
+        // Another thread, or the last task, may have dropped the last `Trusted` of an object, or of a page that has
+        // left. Boa's collector does not look for that, so without this they stay until a new `Trusted` is made.
+        #[cfg(not(feature = "spidermonkey"))]
+        script_bindings::refcounted::sweep_trusted();
+        // The same for promises, which neither engine looks for.
+        LivePromiseReferences::prune_promises_dropped_elsewhere();
+
         debug!("Processing {} messages", sequential.len());
         let batch_start = Instant::now();
         while let Some(message) = sequential.pop_front() {
@@ -2644,6 +2651,13 @@ impl ScriptThread {
                         JS_GC(cx, GCReason::API);
                     }
                 }
+            },
+            ScriptThreadMessage::SetRoomForReadScripts(bytes) => {
+                // SpiderMonkey keeps nothing of the kind.
+                #[cfg(feature = "spidermonkey")]
+                let _ = bytes;
+                #[cfg(not(feature = "spidermonkey"))]
+                crate::boa::runtime::kept_scripts::set_room(cx, bytes);
             },
             ScriptThreadMessage::SetNetworkOnlineState(online) => {
                 self.handle_set_network_online_state(online);

@@ -25,6 +25,8 @@ pub struct Facts {
     pub link: Option<Url>,
     /// Whether a picture is there, and its address if it has one.
     pub picture: Option<Url>,
+    /// Whether the page's process has that picture's pixels to give.
+    pub can_copy_picture: bool,
     /// The beginning of the marked text.
     pub selected: Option<String>,
     /// Whether it is a field that takes text.
@@ -46,6 +48,7 @@ pub enum Action {
     OpenLinkInPrivate,
     CopyLink,
     SavePicture,
+    CopyPicture,
     CopyPictureAddress,
     Cut,
     Copy,
@@ -84,12 +87,14 @@ pub fn search_words(selected: &str) -> String {
 }
 
 fn shortened(words: &str) -> String {
-    let mut shown: String = words
+    // The page's words must not reorder the label: direction marks are taken out, as in its
+    // message boxes.
+    let mut left = words
         .chars()
-        .take(SHOWN_WORDS)
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    if words.chars().count() > SHOWN_WORDS {
+        .filter(|c| !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .map(|c| if c.is_control() { ' ' } else { c });
+    let mut shown: String = left.by_ref().take(SHOWN_WORDS).collect();
+    if left.next().is_some() {
         shown.push('…');
     }
     shown
@@ -119,6 +124,11 @@ pub fn entries(facts: &Facts) -> Vec<Entry> {
         if fetchable(picture) {
             section.push(entry(Action::SavePicture, strings::page_menu::SAVE_PICTURE));
         }
+        section.push((
+            Action::CopyPicture,
+            strings::page_menu::COPY_PICTURE.to_owned(),
+            facts.can_copy_picture,
+        ));
         section.push(entry(
             Action::CopyPictureAddress,
             strings::page_menu::COPY_PICTURE_ADDRESS,
@@ -224,6 +234,11 @@ mod tests {
     }
 
     #[test]
+    fn the_words_of_a_page_do_not_reorder_the_label_of_search() {
+        assert_eq!(shortened("a\u{202e}b\u{2066}c\nd"), "abc d");
+    }
+
+    #[test]
     fn a_page_has_back_forward_reload_and_save() {
         let menu = entries(&plain());
         assert_eq!(
@@ -257,11 +272,19 @@ mod tests {
                 Action::OpenLinkInPrivate,
                 Action::CopyLink,
                 Action::SavePicture,
+                Action::CopyPicture,
                 Action::CopyPictureAddress,
             ]
         );
         let lines: Vec<bool> = entries(&facts).iter().map(|e| e.starts_section).collect();
-        assert_eq!(lines, [false, false, false, true, false]);
+        assert_eq!(lines, [false, false, false, true, false, false]);
+        // A picture that the page's process has no pixels of is shown and cannot be chosen.
+        let copy = |facts: &Facts| entries(facts)[4].enabled;
+        assert!(!copy(&facts));
+        assert!(copy(&Facts {
+            can_copy_picture: true,
+            ..facts
+        }));
     }
 
     #[test]
@@ -274,7 +297,11 @@ mod tests {
             };
             assert_eq!(
                 actions(&facts),
-                [Action::CopyLink, Action::CopyPictureAddress],
+                [
+                    Action::CopyLink,
+                    Action::CopyPicture,
+                    Action::CopyPictureAddress
+                ],
                 "{address}"
             );
         }

@@ -106,6 +106,19 @@ pub fn answer(
     }
 }
 
+/// Takes `leave` for a file dialog, if it is of the input `click`, as [`answer`] takes it for a
+/// tab: a click or a key press is one of the two, not both (rule FF1). `click` as there. The
+/// caller has seen to it that the press is not older than [`LEAVE_LASTS`].
+pub fn take_for_dialog(leave: &mut Leave, click: Option<u64>) -> bool {
+    match *leave {
+        Leave::Given { input, .. } if click == Some(input) => {
+            *leave = Leave::None;
+            true
+        },
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,6 +179,34 @@ mod tests {
             Answer::Blocked
         );
         assert_eq!(ask(&mut leave, now, false), FRONT);
+    }
+
+    #[test]
+    fn a_click_is_a_file_dialog_or_a_tab_and_not_both() {
+        let now = Instant::now();
+        let click = || Leave::Given {
+            at: now,
+            behind: false,
+            input: 1,
+        };
+        let mut leave = click();
+        assert!(take_for_dialog(&mut leave, Some(1)));
+        assert_eq!(ask(&mut leave, now, false), Answer::Blocked);
+        assert!(!take_for_dialog(&mut leave, Some(1)), "one dialog");
+
+        let mut leave = click();
+        assert_eq!(ask(&mut leave, now, false), FRONT);
+        assert!(!take_for_dialog(&mut leave, Some(1)));
+
+        // A request that the click does not reach leaves it.
+        let mut leave = click();
+        assert!(!take_for_dialog(&mut leave, None));
+        assert!(!take_for_dialog(&mut leave, Some(0)));
+        assert!(take_for_dialog(&mut leave, Some(1)));
+        assert!(!take_for_dialog(
+            &mut Leave::Middle { at: now, input: 1 },
+            Some(1)
+        ));
     }
 
     #[test]

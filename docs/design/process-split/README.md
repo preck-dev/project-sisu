@@ -62,12 +62,12 @@ closed, and so are #935 to #939, #941, #943, #1601 and #1656. #944 and #945 are 
 | A failed channel no longer ends the first process or a gate (#1804, #2399, #2444) | Done | Done | — |
 | What an honest page can leave waiting in the first process stays small (#719) | Done: measured, it stays far below 1 GiB, and in a long session of 30 minutes no shared memory stayed unread. No limit was built for it | The long sessions of 30 and 45 minutes had nothing refused for shared memory; unread messages are not counted there | split |
 | A way to turn the split off again, and the checks run with the split as the default | Done (#2584): the switch in Settings and `--one-process`; the checks run in both modes | Open: one process is still the default | split |
-| A script of another site served with a general type is emptied (#949) | Open; 1 of 1,001 scripts counted | Same | neither |
+| A script of another site served with a general type is emptied (#949; F18) | Open; 1 of 1,001 scripts counted | Same | neither |
 | About once in 5,000 runs a window is gone while videos are taken back (#1882). `no such window` was also reported twice on 29 December on pages without video; whether the cause is the same is not known | Not seen: no `no such window` in the logs of 700 failed Windows jobs, 2 December to 1 January (the checks and the one-off jobs; not runs that ended green, nor throwaway workflows) | Open: which process ends and why | split, on Linux |
 | Once in 3,000 runs a `blob:` video is refused (#2040) | Releases play no video; not looked for | Open | split, on Linux |
 | Web fonts in a worker and in two tabs, and no panic without descriptors (#1197) | Done (tests, and pull request #713); the issue's last box asks only that this comes before the default | Done | — |
 | The checks pass with several processes: some engine tests fail on a busy Windows machine, or now and then when repeated (#1795, #1084) | Done: the tests' own limits and order were at fault, not the engine. Each test of #1795's list passed 20 of 20 rounds under load; one test outside the list still fails now and then (#2645) | #1084 done (200 of 200 rounds) | split (piece 2) |
-| Audio and video under the lockdown (#460) | Releases play none in any mode. A build that plays would lose it under `--sandbox`: there is no media process for Windows | A media process exists behind a preference; releases have no media library; on Ubuntu it needs a profile (#610) | lockdown, once there is media |
+| Audio and video under the lockdown (#460; F23) | Releases play none in any mode. A build that plays would lose it under `--sandbox`: there is no media process for Windows | A media process exists behind a preference; releases have no media library; on Ubuntu it needs a profile (#610) | lockdown, once there is media |
 | The content security policy tests of `WebAssembly` do not run on Windows or with content processes (#2128); [download.md](../boa-swap/download.md) has them as later work | Open | Open with content processes | `WebAssembly` on (piece 8) |
 | The trace of a crash under the lockdown has no names (#2005) | Open; hinders us, not a page | Same | lockdown |
 | Time zone and language without opening a file (#1976) | Both were right under the lockdown in the trial | Open | lockdown, Linux |
@@ -82,7 +82,7 @@ and colour pickers and the context menu are not built in any mode (#2492 has the
 | --- | --- | --- | --- |
 | The first process checks what a content process asks; the inventory of messages (#1402) | Done for what is on, but for the rows below | Same | — |
 | The lockdown itself | Built (#943, #945, #1566); open in #944 and #945: Windows 10, and "it is a boundary" | Built as an allow list (#935 to #939); what is left of #700 is to be read against it | lockdown |
-| Numbers that are not pages are held to their sender (#1600) | Partly done | Partly done | lockdown (see below) |
+| Numbers that are not pages are held to their sender (#1600, done; what service workers hand on, F21, is a condition of service workers only) | Done | Done | — |
 | Look at a shared memory region before using it (#1999) | Open | — | lockdown (see below) |
 | What a content process can leave waiting in the first process is bounded against one that was taken over (#719) | Partly done | Partly done | lockdown (see below) |
 | Bounds in the first process: descriptors written to a process (#2108), request bodies (#1530), cursors (#1783) | Open | Open | lockdown |
@@ -93,11 +93,12 @@ and colour pickers and the context menu are not built in any mode (#2492 has the
 | Rows F26 and F30 of the checks (in #513) | Open | Open | boundary |
 | Narrower answers about other pages: #2001, and what is left of #737 (its narrower rule is built) | Open | Open | boundary |
 | Gates for WebGPU, service workers and WebXR (#509, #512) | Off | Off | neither, until switched on |
-| **The audit by somebody who wrote none of it (#1595)** | Open | Open | **boundary** (section 5) |
+| **The audit by somebody who wrote none of it (#1595; F13)** | Open | Open | **boundary** (section 5) |
 
 **What comes before which default** ([decided on 1 January](https://github.com/preck-dev/project-sisu/issues/942#issuecomment-8269601615)).
 
-- **The split may become the default before #1600, #1999 and #719**, in the order of #942's fifth box. These three
+- **The split may become the default before #1999 and #719**, in the order of #942's fifth box. These two (and #1600,
+  which is done)
   concern a content process that has been taken over; without the lockdown it has the rights of the person's account,
   and one process is no better. They are conditions for the *lockdown* being the default. Until then no text promises
   protection (window, limitations, release notes).
@@ -115,9 +116,11 @@ the code:
 
 | When | Items |
 | --- | --- |
-| Before the lockdown is the default | #1600, #1999, #719, #2108, #1530, #1783, #771, #533, #684; F27, F28, F29, F33, F34, F39, F42 |
-| Before "boundary" | #737, #2001, F26, F30, F37, F53, #1595, and the last box of #945 (#2127: by the decision above) |
-| Before the feature is switched on | F7, F11, F20, F35, F43, F54 |
+| Before the lockdown is the default | #1999, #719, #2108, #1530, #1783, #771, #533, #684; F27, F28, F29, F33, F34, F39, F42 |
+| Before "boundary" | #737, #2001, F13, F26, F30, F37, F53, #1595, and the last box of #945 (#2127: by the decision above) |
+| Before the feature is switched on | F7, F11, F21 (service workers only), F35, F43, F54 |
+
+#1600 is done. F21 is a condition of service workers only, not of the split or of the lockdown.
 
 #1783 itself says "before the split"; what it bounds is kept in one process too, so this page does not hold the split
 for it. [#700](https://github.com/preck-dev/project-sisu/issues/700) names #945 before the lockdown default; this page
@@ -268,7 +271,7 @@ the runs of [the target sites on Boa](../../measurements/boa-sites.md) without i
 ## 5. The audit
 
 **Open rows** of [section 6 of the checks](../process-broker.md), by their headings and not read against the code
-again: F7, F11, F20, F26 to F30, F33 to F35, F37, F39, F42, F43, F53 and F54. Several belong to features that are off
+again: F7, F11, F13, F18, F21, F23, F26 to F30, F33 to F35, F37, F39, F42, F43, F53 and F54. Several belong to features that are off
 (Bluetooth, service workers, WebGPU, WebXR, the Cache API). #1595 wants each closed, or its rest written down as
 accepted.
 
@@ -297,7 +300,7 @@ Sizes: small is one card or less, middle is two or three, large is more.
 | --- | --- | --- | --- |
 | 1 | Measure what an honest page can leave waiting in the first process (one fast sender, one heavy real page; the share of shared memory in a long session); a change only if it is not far below 1 GiB (#719) | A person with a heavy page or a tab open for long | middle |
 | 2 | **Split** on by default on Windows, with a way off, the checks in both modes (with #1197's last box, #1795 and #1084, and the texts, which promise no protection) | Everyone: one failing page can end the whole browser | middle |
-| 3 | What the first process takes from a content process is checked: numbers held to their sender, the shared region looked at, fonts checked before they are read (#1600, #1999, #684; F27, F28, F42) | Protection | large |
+| 3 | What the first process takes from a content process is checked: numbers held to their sender (done, #1600), the shared region looked at, fonts checked before they are read (#1999, #684; F27, F28, F42) | Protection | large |
 | 4 | Bounds and waits (#2108, #1530, #1783, #771, #533, the rest of #719; F29, F33, F34, F39) | Protection: one page can stop the browser | large |
 | 5 | **Lockdown** on by default on Windows: a page for a system where it cannot start, Windows 10 tried (#944), the texts say "not a boundary" | Everyone, as protection | middle |
 | 6 | A memory budget for each content process (#2127), before `WebAssembly` on Boa is in a download | A person with heavy pages; protection | middle |

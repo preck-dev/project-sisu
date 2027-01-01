@@ -34,6 +34,17 @@ pub fn keep_code(cx: &mut JSContext) {
     context.keep_code_of(&realm);
 }
 
+/// Lets this thread keep so many bytes more than what all threads of the process share. What is over goes at once.
+pub fn set_more(cx: &mut JSContext, bytes: usize) {
+    cx.state().ctx.set_more_for_read_scripts(bytes);
+}
+
+/// A number that stays the same while this thread uses nothing of what could be kept.
+#[must_use]
+pub fn uses(cx: &mut JSContext) -> u64 {
+    cx.state().ctx.read_scripts_uses()
+}
+
 /// Drops all that is kept in this process. No context uses any of it from now on. This thread's lets go of it
 /// here, the others when they next run something.
 pub fn forget(cx: &mut JSContext) {

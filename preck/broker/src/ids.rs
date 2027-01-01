@@ -25,7 +25,7 @@ use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
-use servo_base::id::{CookieStoreId, HistoryStateId};
+use servo_base::id::{CookieStoreId, HistoryStateId, WorkerId};
 use servo_url::ImmutableOrigin;
 
 /// The number of a record, which says whose a thing is. One for each record, never reused.
@@ -95,6 +95,10 @@ pub(crate) static HISTORY_STATES: LazyLock<Owners<HistoryStateId>> = LazyLock::n
 
 /// The cookie listeners that a process has registered. They go with the process.
 pub(crate) static COOKIE_LISTENERS: LazyLock<Owners<CookieStoreId>> = LazyLock::new(Owners::new);
+
+/// The workers that a process has registered an animation frame provider for (#1600). Random
+/// numbers; they go with the process.
+pub(crate) static ANIMATION_PROVIDERS: LazyLock<Owners<WorkerId>> = LazyLock::new(Owners::new);
 
 /// The namespaces of the threads of service worker managers, each with the manager's origin
 /// (check 64). A namespace is never given twice, and an entry stays: a service worker's port can

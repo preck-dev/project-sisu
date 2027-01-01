@@ -29,17 +29,50 @@ impl App {
     ///
     /// The open drop-down list of a `<select>` is the page's: the page is not told that the
     /// keyboard left it, and it is given no key.
+    ///
+    /// While a typed address is on its way, the page that is still shown has no keyboard: what
+    /// is typed then must not go into one of its fields (issue #2607).
     pub(super) fn page_has_keyboard(&self) -> bool {
         self.page_has_keyboard_at(self.focus)
     }
 
     /// [`App::page_has_keyboard`], with the keyboard of the window at `focus`.
     fn page_has_keyboard_at(&self, focus: Focus) -> bool {
-        self.engine.is_some() &&
+        self.engine
+            .as_ref()
+            .is_some_and(|engine| !engine.awaits_document()) &&
             matches!(focus, Focus::Page | Focus::Select(_)) &&
             self.tabs.active().content == Content::Web &&
             self.ours().is_none() &&
             !self.site.is_open()
+    }
+
+    /// Whether this message tells of a press that has done its work (`key_used`): the press
+    /// itself, heard after what it did, its repeats or its release. Nothing else is to act on
+    /// it, neither the page nor a page of the window's own.
+    pub(super) fn used_press_takes(&mut self, message: &Message) -> bool {
+        let Some(used) = &self.key_used else {
+            return false;
+        };
+        // By the key alone: the keys held with it may have changed since.
+        let used = used.rsplit('+').next();
+        let is_used = |keys: &str| keys.rsplit('+').next() == used;
+        let is_used_key = |key: &keyboard::Key| {
+            keys::chord(key, keyboard::Modifiers::empty()).is_some_and(|name| is_used(&name))
+        };
+        match message {
+            Message::Key(shortcut) => is_used(&shortcut.describe()),
+            Message::Chord(chord) => is_used(chord),
+            Message::PageKey(keyboard::Event::KeyPressed { key, .. }) => is_used_key(key),
+            Message::PageKey(keyboard::Event::KeyReleased { key, .. }) => {
+                let released = is_used_key(key);
+                if released {
+                    self.key_used = None;
+                }
+                released
+            },
+            _ => false,
+        }
     }
 
     /// A key was pressed or released. If the keyboard is on the page, and the key is not one that

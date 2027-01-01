@@ -534,11 +534,11 @@ These are the keys of the field. The whole table of commands and keys is #73's, 
 | A character, Backspace, Delete, paste | In the field | Change the text; the panel opens (G3) or its rows change. |
 | Down, Up | The panel is open | Move the highlight one row. Down from the field highlights the first row; Up from the first row returns to the field with no row highlighted; Down from the last row does the same. The field's text does not change. The Enter line changes to say what Enter now does. |
 | Down | The panel is closed and there is unsubmitted text | Open the panel. |
-| Enter | In the field | Do what the Enter line says, in this tab. |
+| Enter | In the field | Do what the Enter line says, in this tab, and move the keyboard into the page. Until the new page is there, the page still shown is given no keys. That press of Enter does nothing else: a tab that it brings forward is not given it, nor its release. |
 | Alt+Enter | In the field | The same, in a new tab. Firefox and Chrome use this key for it.[14][15] |
 | Escape | The panel is open | Close the panel. The typed text stays. |
 | Escape | The panel is closed and there is unsubmitted text | Put back the address of the page and select it. |
-| Escape | The field has focus and its text is unchanged | Stop the page loading, if it is loading. Otherwise nothing. |
+| Escape | The field has focus and its text is unchanged | Stop the page loading, if it is loading. Otherwise, over a page of the web, move the keyboard into the page; on a new tab, nothing. |
 | Shift+Delete | A history row is highlighted | Remove that page from history ([section 4.3](#43-removing-a-suggestion)). |
 | Tab, Shift+Tab | In the field | Close the panel and move focus to the next or previous control. The text stays as unsubmitted text (D15). Tab never chooses a row. |
 | Left, Right, Home, End, Ctrl+Left, Ctrl+Right, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z, Ctrl+Y | In the field | The ordinary editing keys of the system. A highlight in the list is dropped when the caret moves. |

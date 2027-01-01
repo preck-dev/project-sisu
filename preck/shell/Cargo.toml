@@ -6,7 +6,7 @@
 
 [package]
 name = "preck-shell"
-version = "0.8.3"
+version = "0.9.0"
 authors = ["Preck.Dev"]
 repository = "https://github.com/preck-dev/project-sisu"
 description = "A minimal browser window: the engine in an Iced window, with an address bar, back, forward and reload."
@@ -40,6 +40,7 @@ boa = ["servo?/boa", "preck-blocker/boa"]
 window = [
     "dep:accesskit_windows",
     "dep:arboard",
+    "dep:clipboard-win",
     "dep:windows_d3d",
     "dep:dpi",
     "dep:euclid",
@@ -160,6 +161,9 @@ unicode-segmentation = { workspace = true }
 url = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# Writes a copied picture with the marks of a private copy, which `arboard` leaves off a picture
+# (`src/picture_clipboard.rs`, issue #2575). `arboard` already holds it.
+clipboard-win = { version = "5.5", optional = true }
 # AccessKit's adapter for UI Automation, attached to the window from outside (`src/bridge.rs`).
 # Other systems have no adapter yet.
 accesskit_windows = { workspace = true, optional = true }
@@ -239,8 +243,6 @@ tiny-skia = { version = "0.11", default-features = false, features = ["std", "si
 # OpenGL. The engine already holds it, so the lock file gains no new package.
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 gleam = { workspace = true }
-# Reads the marks of a private copy (`src/app/private_tests.rs`). `arboard` already holds it.
-clipboard-win = "5.5"
 # A real window for the test of the pointer's place (`tests/pointer_place.rs`, issue #2398). Iced
 # already holds the package, so the lock file gains none.
 winit = { workspace = true }

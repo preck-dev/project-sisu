@@ -24,18 +24,24 @@ thread_local! {
     static SYSTEM: RefCell<Option<arboard::Clipboard>> = const { RefCell::new(None) };
 }
 
-/// Puts `text` on the clipboard, marked as private. A failure is reported without the text, and
-/// nothing is written the unmarked way instead.
-pub fn write(kind: Kind, text: String) {
+/// Runs `copy` on the window's clipboard, if the system has one.
+pub(crate) fn with_system(copy: impl FnOnce(&mut arboard::Clipboard)) {
     SYSTEM.with_borrow_mut(|system| {
         if system.is_none() {
             *system = arboard::Clipboard::new()
                 .map_err(|error| note!("preck-shell: no clipboard: {error}"))
                 .ok();
         }
-        let Some(system) = system else {
-            return;
-        };
+        if let Some(system) = system {
+            copy(system);
+        }
+    });
+}
+
+/// Puts `text` on the clipboard, marked as private. A failure is reported without the text, and
+/// nothing is written the unmarked way instead.
+pub fn write(kind: Kind, text: String) {
+    with_system(|system| {
         if let Err(error) = set(system, kind, text) {
             note!("preck-shell: could not copy: {error}");
         }
@@ -525,14 +531,56 @@ mod tests {
             assert!(status.success(), "the run failed");
             return;
         }
-        let marked = |selection| targets(selection).iter().any(|name| name == MARK);
+        let marked = |selection: &str| targets(selection).iter().any(|name| name == MARK);
+        // Made before the pictures: they end with every connection of theirs closed, and a
+        // display without any connection starts anew, which refuses one made just then.
         let mut ordinary = arboard::Clipboard::new().expect("the clipboard");
+        pictures_keep_their_pixels_and_private_ones_are_marked(marked);
         ordinary.set_text("ordinary").expect("copied");
         assert!(!marked("CLIPBOARD"), "an ordinary copy is marked");
         for (kind, selection) in [(Kind::Standard, "CLIPBOARD"), (Kind::Primary, "PRIMARY")] {
             write(kind, "private".to_owned());
             assert!(marked(selection), "{selection}");
         }
+    }
+
+    /// "Copy picture" (issue #2575), on the display of the test above: the picture is read back
+    /// with its size, colours and transparency, a private one carries the mark and an ordinary
+    /// one does not, and sizes that are not those of the pixels put nothing there.
+    #[cfg(target_os = "linux")]
+    fn pictures_keep_their_pixels_and_private_ones_are_marked(marked: impl Fn(&str) -> bool) {
+        use servo::ClipboardImage;
+
+        // Opaque, half and wholly transparent.
+        const PIXELS: [u8; 12] = [255, 0, 0, 255, 0, 200, 0, 128, 0, 0, 0, 0];
+        let picture = |width, height| ClipboardImage::new(width, height, &PIXELS);
+        for private in [false, true] {
+            crate::picture_clipboard::write(private, picture(3, 1));
+            crate::picture_clipboard::wait();
+            assert_eq!(marked("CLIPBOARD"), private);
+            assert!(targets("CLIPBOARD").iter().any(|name| name == "image/png"));
+            let read = arboard::Clipboard::new()
+                .expect("the clipboard")
+                .get_image()
+                .expect("a picture");
+            assert_eq!((read.width, read.height), (3, 1));
+            assert_eq!(*read.bytes, PIXELS);
+        }
+        let mut ordinary = arboard::Clipboard::new().expect("the clipboard");
+        ordinary.set_text("before").expect("copied");
+        crate::picture_clipboard::write(false, picture(2, 2));
+        crate::picture_clipboard::wait();
+        assert_eq!(ordinary.get_text().expect("the text"), "before");
+
+        // The caller does not wait for the picture to be packed (issue #2619): with the thread
+        // for that held back, the clipboard is as it was.
+        let held = crate::picture_clipboard::hold();
+        crate::picture_clipboard::write(false, picture(3, 1));
+        assert_eq!(ordinary.get_text().expect("the text"), "before");
+        drop(held);
+        // What was given is on the clipboard when the window has ended the thread.
+        crate::picture_clipboard::finish();
+        assert!(ordinary.get_image().is_ok(), "the picture is not there");
     }
 
     /// A field of the window, and one in a menu over it, copy the marked way and paste from the

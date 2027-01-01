@@ -26,6 +26,7 @@
 //! done, and the table of the design lists the message types that are not checked yet.
 
 mod admit;
+mod animation_providers;
 mod budget;
 mod flight;
 mod gate;
@@ -67,6 +68,9 @@ pub use crate::admit::{
     admit_service_worker_manager, admit_storage_threads, admit_time_profiler, admit_with,
     admit_worker, admit_worker_script_to_constellation, may_start_worker, worker_origin,
 };
+pub use crate::animation_providers::{
+    MOST_ANIMATION_PROVIDERS_OF_A_PAGE, MOST_ANIMATION_PROVIDERS_OF_A_PROCESS,
+};
 pub use crate::answers::{
     AnswerBounds, Answers, ChannelAnswers, MOST_ANSWER_CHANNELS, MOST_LARGE_UNSENT_BYTES,
     MOST_UNSENT_BYTES, MOST_UNSENT_PORT_BYTES, ProcessSender,
@@ -85,7 +89,7 @@ pub use crate::gpu::{
     MOST_CANVAS_AREA, MOST_CANVAS_PIXELS, MOST_CANVAS_SIDE, MOST_CANVASES, MOST_IMAGE_KEYS,
     MOST_PENDING_REPLIES, MOST_WEBGL_AREA, MOST_WEBGL_CONTEXTS, MOST_WEBGL_PIXELS,
 };
-pub use crate::handed_ports::MOST_PASSED_ON_PORTS;
+pub use crate::handed_ports::{MOST_PASSED_ON_PORTS, MOST_PORT_NUMBERS_OF_A_PROCESS};
 pub use crate::lifeline::{
     CHANNEL as LIFELINE_CHANNEL, LifelineRead, LifelineTimes, read_lifeline,
     wait_within_thread_limit, watch as watch_lifeline, watch_reading as watch_lifeline_reading,
@@ -100,8 +104,8 @@ pub use crate::record::{
     MOST_FONT_KEYS, MOST_FONT_VARIATIONS, MOST_HANG_ALERTS, MOST_KEPT_ANSWERS, MOST_OPEN_QUESTIONS,
     MOST_PENDING_BOTTLE_REQUESTS, MOST_REFUSALS_IN_WINDOW, MOST_REFUSALS_LOGGED, MOST_REPORTERS,
     MOST_REQUESTS, MOST_STORAGE_CONNECTIONS, NAMESPACE_RATE, NamespaceRate, PASTE_WINDOW,
-    ProcessRecord, READ_WINDOW, REFUSAL_WINDOW, RELEASED_GRACE, Refusal, Shown, UserInput,
-    WRITE_WINDOW, worker_manager_label,
+    PictureChoice, ProcessRecord, READ_WINDOW, REFUSAL_WINDOW, RELEASED_GRACE, Refusal, Shown,
+    UserInput, WRITE_WINDOW, worker_manager_label,
 };
 pub use crate::webgl::admit as admit_webgl;
 pub use crate::webxr::{

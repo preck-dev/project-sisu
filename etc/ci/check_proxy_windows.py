@@ -28,7 +28,9 @@ direct connections, or nothing here proves anything; that of the HTTPS page must
 with a proxy), with an HTTP proxy and with a SOCKS5 proxy, both set in the settings of the profile. A run with no
 browser shows what the computer does by itself. `report.txt` in RESULTS_FOLDER holds every run; the captures are not
 kept. A lookup that a service of Windows made is named with the service; which program had it make the lookup, these
-records cannot show, and the report says so.
+records cannot show, and the report says so. A packet can hold a logged name in another form: with a DNS suffix of the
+computer behind it, or as a NetBIOS name. It counts as logged then, but never for a name of the browser, of the pages,
+of a test or `wpad`.
 """
 
 import atexit
@@ -150,6 +152,8 @@ class Record:
     # The program of each process, and the services of those that hold some.
     programs: dict[int, str] = field(default_factory=dict)
     services: dict[int, str] = field(default_factory=dict)
+    # The DNS suffixes of the computer.
+    suffixes: set[str] = field(default_factory=set)
 
 
 def events(xml: str):
@@ -367,6 +371,40 @@ def of_windows(record: Record, pages: set[str]) -> dict[object, str]:
     }
 
 
+def netbios_name(name: str) -> str:
+    """The name in a NetBIOS query (32 letters from `a` to `p`, half a byte each), without its last byte, which says
+    what kind of name it is; nothing if `name` is not of that form."""
+    if len(name) != 32 or not set(name) <= set("abcdefghijklmnop"):
+        return ""
+    half = [ord(letter) - ord("a") for letter in name]
+    raw = bytes(half[at] * 16 + half[at + 1] for at in range(0, 32, 2))
+    return raw[:15].decode("ascii", "replace").rstrip(" ").lower()
+
+
+def of_logged(record: Record, runs: list[tuple[str, Record, dict[int, str]]], pages: set[str]) -> dict[object, str]:
+    """The captured names that are a name of this run's DNS client log in another form, each with that name and who
+    asked for it: with a DNS suffix of the computer behind it, or as a NetBIOS name. Never a test name, `wpad`, a name
+    of the pages (`pages`) or one that the browser or the proxy asked for in any run, in either form."""
+    never = set(pages)
+    for _, other, _ in runs:
+        never |= of_the_program(other)[1] | {q.name for q in other.queries if q.pid == other.proxy_pid}
+
+    def stays(name: str) -> bool:
+        return is_test_name(name) or is_search_name(name) or any(linux.asked_name({name}, host) for host in never)
+
+    found: dict[object, str] = {}
+    for p in record.packets:
+        short = netbios_name(p.name) if (p.protocol, p.port) == (17, 137) else ""
+        for name in sorted({q.name for q in record.queries}):
+            for suffix in record.suffixes:
+                if p.name == f"{name}.{suffix}" and not stays(p.name):
+                    found[p.name] = f"{name}, with the suffix {suffix} behind it{asked_by(record, name)}"
+            # NetBIOS has only the first label of a longer name, so that of a name above stays too.
+            if short == name and not stays(name) and not any(short == host.split(".")[0][:15] for host in never):
+                found[p.name] = f"{short} in its NetBIOS form{asked_by(record, name)}"
+    return found
+
+
 def unnamed(record: Record, runner: dict[object, str]) -> list[str]:
     return [finding for what, finding in unlogged(record) if what not in runner]
 
@@ -379,7 +417,7 @@ def passed(record: Record, runner: dict[object, str]) -> list[str]:
 def leaks(record: Record, proxy: tuple[str, int], hosts: set[str], runner: dict[object, str]) -> list[str]:
     """What a run with a proxy recorded and must not have. `hosts` are the names that the program asked for without a
     proxy on the real page: its hosts and those of their certificates, which only the proxy may look up now.
-    `runner` is what `of_the_runner` found in all the runs, and `of_windows` in this one."""
+    `runner` is what `of_the_runner` found in all the runs, and `of_windows` and `of_logged` in this one."""
     connections, names = of_the_program(record)
     found = []
     if PROGRAM in record.searchers:
@@ -568,6 +606,20 @@ def services() -> dict[int, str]:
     return read_services(command("tasklist", "/SVC", "/FO", "CSV", "/NH"))
 
 
+def read_suffixes(listed: str) -> set[str]:
+    """The suffixes, from one to a line."""
+    return {line.strip().strip(".").lower() for line in listed.splitlines()} - {""}
+
+
+def suffixes() -> set[str]:
+    """The DNS suffixes of the computer: its search list, those of its network adapters and its own domain."""
+    asked = (
+        "(Get-DnsClientGlobalSetting).SuffixSearchList; (Get-DnsClient).ConnectionSpecificSuffix; "
+        "[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().DomainName"
+    )
+    return read_suffixes(command("powershell", "-NoProfile", "-NonInteractive", "-Command", asked))
+
+
 def processes() -> dict[int, str]:
     listed = command("tasklist", "/FO", "CSV", "/NH")
     return {int(row[1]): row[0].lower() for row in csv.reader(io.StringIO(listed)) if len(row) > 1}
@@ -596,6 +648,7 @@ def recorded(folder: str, case: str, act) -> tuple[Record, dict[int, str]]:
     """Record all four ways while `act` runs. `act` adds the processes it sees to the dictionary it is given."""
     names = processes()
     held = services()
+    computer_suffixes = suffixes()
     command("ipconfig", "/flushdns")
     # Certificate lists and answers that Windows keeps would hide that it fetches them.
     command("certutil", "-urlcache", "*", "delete", check=False)
@@ -633,6 +686,7 @@ def recorded(folder: str, case: str, act) -> tuple[Record, dict[int, str]]:
     record.program_calls = sum(pid in record.program_pids for pid, _ in calls)
     record.calls_lost = lost
     record.programs, record.services = names, held
+    record.suffixes = computer_suffixes | suffixes()
     return record, names
 
 
@@ -732,6 +786,7 @@ def measure(binary: str, results: str) -> int:
         atexit.register(command, "certutil", "-delstore", "Root", thumbprint, check=False)
         record, names = recorded(folder, "idle", lambda names: time.sleep(45))
         say("== no browser")
+        say(f"  the computer's DNS suffixes: {', '.join(sorted(record.suffixes)) or 'none'}")
         for line in described(record, names):
             say(line)
         runs.append(("no browser", record, names))
@@ -778,7 +833,7 @@ def measure(binary: str, results: str) -> int:
     runner = of_the_runner(runs, pages)
     for kind, page, record, proxy, server, problems, ending in judged:
         case = f"{kind}-{page}"
-        explained = runner | of_windows(record, pages)
+        explained = runner | of_windows(record, pages) | of_logged(record, runs, pages)
         if kind == "control":
             problems += control_failures(record, page)
             if page == "https":
@@ -1143,6 +1198,99 @@ def self_test() -> int:
             (6, "192.0.2.7", 443)
             not in excused(elsewhere, with_(connections=[Connection(1, "python.exe", True, 6, "192.0.2.7", 80)])),
         ),
+    ]
+
+    def netbios(name: str) -> str:
+        raw = name.upper().ljust(15).encode() + b"\x1c"
+        return "".join(chr(ord("a") + half) for byte in raw for half in (byte >> 4, byte & 15))
+
+    def form(logged: str, captured: str, port: int) -> Record:
+        return with_(
+            queries=[Query(7, logged)],
+            packets=[Packet(17, "192.0.2.53", port, captured, False)],
+            programs=seen,
+            suffixes={"corp.example", "second.example"},
+        )
+
+    def run_passes(captured: str, port: int) -> bool:
+        record = form("host", captured, port)
+        return leaks(record, proxy, set(), of_logged(record, [], set())) == []
+
+    def form_passes(logged: str, captured: str, port: int = 53, pages: tuple[str, ...] = (), asker: int = 0) -> bool:
+        """Whether `captured` counts as logged in a run whose log holds `logged`. `asker` is a process that asked for
+        `logged` too in another run."""
+        runs = [("control-page", asking(asker, logged), seen)] if asker else []
+        return captured in of_logged(form(logged, captured, port), runs, set(pages))
+
+    def suffix_passes(logged: str, **more) -> bool:
+        return form_passes(logged, f"{logged}.corp.example", **more)
+
+    def netbios_passes(logged: str, **more) -> bool:
+        return form_passes(logged, netbios(logged), 137, **more)
+
+    def shown(captured: str, port: int) -> list[str]:
+        record = with_(
+            queries=[Query(7, "host")],
+            packets=[Packet(17, "192.0.2.53", port, captured, False)],
+            programs=seen,
+            suffixes={"second.example"},
+        )
+        return passed(record, of_logged(record, [], set()))
+
+    checks += [
+        ("a NetBIOS name is read", netbios_name("fcffeoeoeffcfgendefhfhecfdcacabm") == "runnervm4wwbs"),
+        ("another name of 32 letters is not one", netbios_name("q" * 32) == "" and netbios_name("abc") == ""),
+        (
+            "the suffixes are read",
+            read_suffixes("Corp.Example.\r\n\r\n  two.example \r\n") == {"corp.example", "two.example"},
+        ),
+        ("a logged name with a suffix of the computer passes", suffix_passes("_ldap._tcp.host")),
+        ("a run with it passes", run_passes("host.second.example", 53)),
+        ("and one with the NetBIOS form", run_passes(netbios("host"), 137)),
+        ("with each of them", form_passes("host", "host.second.example")),
+        ("not with another", not form_passes("host", "host.other.example")),
+        ("not a name that only starts like it", not form_passes("host", "other.second.example")),
+        ("the NetBIOS form of a logged name passes", netbios_passes("host")),
+        ("not that of another", not form_passes("host", netbios("other"), 137)),
+        ("nor on another port", not form_passes("host", netbios("host"), 53)),
+        (
+            "the report says which has the suffix and who asked",
+            shown("host.second.example", 53)
+            == [
+                "no log names who asked for host.second.example; named for host, with the suffix second.example behind it: asked by other.exe"
+            ],
+        ),
+        (
+            "and which is in NetBIOS form",
+            shown(netbios("host"), 137)
+            == [
+                f"no log names who asked for {netbios('host')}; named for host in its NetBIOS form: asked by other.exe"
+            ],
+        ),
+        ("a name of the browser with a suffix stays", not suffix_passes("a.example", asker=10)),
+        ("and as NetBIOS name", not netbios_passes("host", asker=10)),
+        ("one of the proxy too", not suffix_passes("a.example", asker=1)),
+        ("one of another program in another run does not", suffix_passes("a.example", asker=7)),
+        (
+            "a name that the browser asked for with the suffix stays",
+            "host.second.example"
+            not in of_logged(
+                with_(
+                    queries=[Query(7, "host")],
+                    packets=[Packet(17, "::1", 53, "host.second.example", False)],
+                    suffixes={"second.example"},
+                ),
+                [("control-page", asking(10, "host.second.example"), seen)],
+                set(),
+            ),
+        ),
+        ("a name of the pages with a suffix stays", not suffix_passes("a.example", pages=("a.example",))),
+        ("and as NetBIOS name", not netbios_passes("host", pages=("host",))),
+        ("the first label of one stays as NetBIOS name", not netbios_passes("host", pages=("host.example",))),
+        ("a test name with a suffix stays", not suffix_passes("ws.invalid")),
+        ("and as NetBIOS name", not netbios_passes("ws.invalid")),
+        ("wpad with a suffix stays", not suffix_passes("wpad")),
+        ("and as NetBIOS name", not netbios_passes("wpad")),
     ]
     failures = [name for name, ok in checks if not ok]
     for failure in failures:

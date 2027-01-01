@@ -206,7 +206,8 @@ def boa(note: dict, taken: dict, symbols: Symbols, program: str, source: str) ->
         elif "boa_string" in leaf or any("builtins::string" in n for n in below) or "JsString" in leaf:
             kind, name = TEXTS, leaf
         elif any(
-            "boa_engine::builtins" in n and "builtins::function" not in n and "ObjectTemplate" not in n for n in below
+            "boa_engine::builtins" in n and not re.search("builtins::function|number::conversions|ObjectTemplate", n)
+            for n in below
         ):
             kind, name = BUILTINS, leaf
         else:

@@ -27,6 +27,8 @@ KERNELS = {
     "method-inline": ("var o = { k: 1, m: 2 };", "{ var f = o.m; s = (s + (i + o.k)) & 65535; }", False),
     "object": ("var p = { a: 1 }; function one(a) { return a; }", "{ one(p); s = (s + i) & 65535; }", False),
     "operator": ("function add(a, b) { return a + b; }", "s = (s + add(i, 1)) & 65535;", False),
+    "array": ("var a = [1, 2, 3, 4];", "s = (s + a[i & 3]) & 65535;", False),
+    "builtin": ("", "s = (s + Math.abs(i)) & 65535;", False),
     "scope": ("function c(a) { return (function () { return a; }) && a + 1; }", "s = (s + c(i)) & 65535;", False),
     "kept": (
         "function c(a) { if (a < 0) return function () { return a; }; return a; }",

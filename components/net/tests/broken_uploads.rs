@@ -113,7 +113,15 @@ fn whole_request(bytes: &[u8]) -> bool {
 
 /// With `answer_early`, the server sends the headers of its answer as soon as it has the first
 /// chunk, says so there, and goes on reading. The body of that answer never comes.
-fn reading_server(mut answer_early: Option<Sender<()>>) -> Server {
+fn reading_server(answer_early: Option<Sender<()>>) -> Server {
+    reading_server_with(
+        answer_early,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n",
+    )
+}
+
+/// [`reading_server`], with the head of the early answer.
+fn reading_server_with(mut answer_early: Option<Sender<()>>, early_head: &'static [u8]) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = listener.local_addr().expect("an address").port();
     let got = Arc::new(Mutex::new(Vec::new()));
@@ -139,9 +147,7 @@ fn reading_server(mut answer_early: Option<Sender<()>>) -> Server {
                         if find(&written, FIRST).is_some() &&
                             let Some(answered) = answer_early.take()
                         {
-                            stream
-                                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n")
-                                .expect("the headers go out");
+                            stream.write_all(early_head).expect("the headers go out");
                             let _ = answered.send(());
                         }
                     },
@@ -363,6 +369,33 @@ fn test_broken_upload_streamed_stall_after_the_answer_began() {
         String::from_utf8_lossy(&got)
     );
     drop((sender, asked));
+}
+
+/// Issue #2629: the process closes its channel and says neither that the body is whole nor that
+/// it failed. The server's answer, which is whole and early, must not count.
+#[test]
+fn test_broken_upload_streamed_gone_after_a_whole_answer() {
+    let (answer_early, answer_began) = unbounded();
+    let server = reading_server_with(
+        Some(answer_early),
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+    );
+    let (request, _body, asked) = upload(&server.url, Kind::Streamed);
+    let (answered, _cancellation) = start(request);
+
+    let sender = connected(&asked);
+    chunk(&sender, FIRST);
+    asks_for_a_chunk(&asked);
+    answer_began.recv_timeout(WAIT).expect("the headers");
+    // Nothing tells when the client has read them.
+    thread::sleep(SETTLE);
+    drop(sender);
+
+    assert_eq!(
+        answered.recv_timeout(WAIT),
+        Ok(Some(NetworkError::ConnectionFailure))
+    );
+    drop(asked);
 }
 
 /// A body that takes longer than the limit, but of which something comes all the time.

@@ -7,6 +7,7 @@
 //! script_bindings::refcounted
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::{self, ThreadId};
 
@@ -29,6 +30,7 @@ use crate::tasks::task::TaskOnce;
 thread_local!(pub(super) static LIVE_PROMISE_REFERENCES: LivePromiseReferences =
     LivePromiseReferences {
         promise_table: RefCell::new(FxHashMap::default()),
+        dropped_elsewhere: Arc::default(),
     }
 );
 
@@ -41,6 +43,22 @@ struct PromiseKey(*const Promise);
 unsafe impl Send for PromiseKey {}
 unsafe impl Sync for PromiseKey {}
 
+/// Tells the thread that owns the table that a `TrustedPromise` was dropped on another thread.
+struct TellOwner {
+    owner_thread: ThreadId,
+    dropped_elsewhere: Arc<AtomicBool>,
+}
+
+impl Drop for TellOwner {
+    fn drop(&mut self) {
+        if self.owner_thread != thread::current().id() {
+            // Not `store`: when two threads drop at once, the owner has to see what both did before, and a `store`
+            // would hide the first one's `Release` behind the second's.
+            self.dropped_elsewhere.swap(true, Ordering::Release);
+        }
+    }
+}
+
 /// The set of live, pinned DOM objects that are currently prevented
 /// from being garbage collected due to outstanding references.
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
@@ -48,6 +66,8 @@ pub(crate) struct LivePromiseReferences {
     // The table of promises and weak keys keyed on the address of the `Rc<Promise>` owned by each
     // entry. The weak key tracks whether there are any live references to this entry remaining.
     promise_table: RefCell<FxHashMap<PromiseKey, (TracedPromise, Weak<PromiseKey>)>>,
+    /// Set when a `TrustedPromise` of this table was dropped on another thread, which leaves its entry behind.
+    dropped_elsewhere: Arc<AtomicBool>,
 }
 
 impl LivePromiseReferences {
@@ -60,6 +80,18 @@ impl LivePromiseReferences {
                 .borrow_mut()
                 .retain(|_, (_, key)| key.strong_count() > 0);
         })
+    }
+
+    /// Prune what other threads have dropped since the last call. One atomic read if there is nothing, so the
+    /// script thread and the workers can call it at each turn of their loops.
+    pub(crate) fn prune_promises_dropped_elsewhere() {
+        let any = LIVE_PROMISE_REFERENCES.with(|live_promise_references| {
+            let dropped = &live_promise_references.dropped_elsewhere;
+            dropped.load(Ordering::Relaxed) && dropped.swap(false, Ordering::Acquire)
+        });
+        if any {
+            Self::expensive_prune_dropped_promises();
+        }
     }
 
     pub(crate) fn destruct() {
@@ -92,7 +124,10 @@ impl LivePromiseReferences {
 
         TrustedPromise {
             key,
-            owner_thread: thread::current().id(),
+            owner: TellOwner {
+                owner_thread: thread::current().id(),
+                dropped_elsewhere: self.dropped_elsewhere.clone(),
+            },
         }
     }
 
@@ -110,7 +145,8 @@ impl LivePromiseReferences {
 /// only created from existing `Rc<Promise>` values.
 pub(crate) struct TrustedPromise {
     key: Arc<PromiseKey>,
-    owner_thread: ThreadId,
+    /// After `key`, so that it is dropped after it: the owner then finds no live reference.
+    owner: TellOwner,
 }
 
 impl TrustedPromise {
@@ -127,7 +163,7 @@ impl TrustedPromise {
     /// obtained.
     pub(crate) fn root(self, cx: &JSContext) -> RootedPromise {
         LIVE_PROMISE_REFERENCES.with(|live_references| {
-            debug_assert_eq!(self.owner_thread, thread::current().id());
+            debug_assert_eq!(self.owner.owner_thread, thread::current().id());
             live_references
                 .promise_table
                 .borrow()
@@ -162,8 +198,8 @@ impl TrustedPromise {
 
 impl Drop for TrustedPromise {
     fn drop(&mut self) {
-        // When dropped on a different thread, removal happens lazily.
-        if self.owner_thread != thread::current().id() {
+        // When dropped on a different thread, removal happens at the next turn of the owner's loop (`TellOwner`).
+        if self.owner.owner_thread != thread::current().id() {
             return;
         }
         // This needs `try_with` because it can be called during teardown.

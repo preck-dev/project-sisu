@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use embedder_traits::{
-    InputEventId, InputEventOutcome, JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId,
-    MediaSessionEvent, NewWebViewDetails, TraversalId,
+    EmbedderControlId, InputEventId, InputEventOutcome, JSValue, JavaScriptEvaluationError,
+    JavaScriptEvaluationId, MediaSessionEvent, NewWebViewDetails, TraversalId,
 };
 use servo_base::generic_channel::GenericSender;
 use servo_base::id::{PipelineId, WebViewId};
@@ -35,6 +35,8 @@ pub enum ConstellationToEmbedderMsg {
         JavaScriptEvaluationId,
         Result<JSValue, JavaScriptEvaluationError>,
     ),
+    /// The user's last click or key press, if it counts for the page of this control.
+    ActivationReaching(EmbedderControlId, Option<InputEventId>),
     /// Whether or not to allow script to open a new tab/browser
     /// With the user's last click or key press, if it counts for the page that asks, and the
     /// origin of that page.

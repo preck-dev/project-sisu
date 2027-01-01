@@ -9,6 +9,7 @@ use std::sync::Arc;
 use atomic_refcell::{AtomicRef, AtomicRefCell};
 use bytes::Bytes;
 use dom_struct::dom_struct;
+use embedder_traits::ClipboardImage;
 use euclid::default::Point2D;
 use html5ever::{LocalName, Prefix, QualName, local_name, ns};
 use js::context::{JSContext, NoGC};
@@ -23,7 +24,10 @@ use net_traits::{
     FetchMetadata, FetchResponseMsg, NetworkError, ReferrerPolicy, ResourceFetchTiming,
 };
 use num_traits::ToPrimitive;
-use pixels::{CorsStatus, ImageMetadata, Snapshot};
+use pixels::{
+    CorsStatus, ImageMetadata, PixelFormat, RasterImage, Snapshot, SnapshotAlphaMode,
+    SnapshotPixelFormat,
+};
 use script_bindings::cell::DomRefCell;
 use script_bindings::dom::UnrootedDom;
 use servo_base::cross_process_instant::CrossProcessInstant;
@@ -116,6 +120,24 @@ struct ImageRequest {
     current_pixel_density: Option<f64>,
 }
 
+/// A copy of `picture`, one that [`HTMLImageElement::picture_for_the_clipboard`] gave, as the
+/// clipboard takes it; of an animation, the first frame. It comes from wherever the element's
+/// picture came from: no script sees it.
+pub(crate) fn clipboard_image(picture: &RasterImage) -> ClipboardImage {
+    let mut snapshot = picture.as_snapshot();
+    snapshot.transform(
+        SnapshotAlphaMode::Transparent {
+            premultiplied: false,
+        },
+        SnapshotPixelFormat::RGBA,
+    );
+    ClipboardImage::new(
+        snapshot.size().width,
+        snapshot.size().height,
+        snapshot.as_raw_bytes(),
+    )
+}
+
 #[dom_struct]
 pub(crate) struct HTMLImageElement {
     htmlelement: HTMLElement,
@@ -164,6 +186,19 @@ impl HTMLImageElement {
 
     pub(crate) fn image_data(&self) -> Option<Image> {
         self.current_request.borrow().image.clone()
+    }
+
+    /// The decoded picture that the element shows, if it is one that can go to the clipboard: a
+    /// whole raster picture (not the sign of a broken one, and not an SVG) of a size that is taken.
+    pub(crate) fn picture_for_the_clipboard(&self) -> Option<Arc<RasterImage>> {
+        let request = self.current_request.borrow();
+        if !matches!(request.state, State::CompletelyAvailable) {
+            return None;
+        }
+        let raster = request.image.as_ref()?.as_raster_image()?;
+        let size = raster.metadata;
+        ClipboardImage::byte_length(size.width, size.height)?;
+        matches!(raster.format, PixelFormat::RGBA8 | PixelFormat::BGRA8).then_some(raster)
     }
 
     /// Gets the copy of the raster image data.

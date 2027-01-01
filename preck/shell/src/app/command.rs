@@ -170,6 +170,11 @@ impl App {
                 } else if !self.page_has_keyboard() && self.can_stop() {
                     // With the keyboard on the page, the page has the first say (`page_input.rs`).
                     return self.stop_load();
+                } else if self.access_state().focus == Focus::Address &&
+                    self.tabs.active().content == Content::Web
+                {
+                    // With nothing to put back or stop, Escape leaves the field for the page.
+                    return self.set_focus(Focus::Page);
                 }
             },
         }

@@ -40,7 +40,7 @@ use preck_process::{ChildKind, Lockdown};
 #[cfg(feature = "multiprocess")]
 use preck_wasm_requests::CompilerRequest;
 use profile::{mem as profile_mem, time as profile_time};
-use profile_traits::mem::MemoryReportResult;
+use profile_traits::mem::{MemoryReportResult, ProfilerRegistration};
 #[cfg(feature = "multiprocess")]
 use profile_traits::mem::{ProfilerMsg, Reporter};
 use profile_traits::{mem, time};
@@ -384,11 +384,16 @@ struct ServoInner {
     /// When accessed, `Servo` will be reponsible for cleaning up the invalid `Weak`
     /// references.
     webviews: RefCell<FxHashMap<WebViewId, Weak<RefCell<WebViewInner>>>>,
+    /// The requests for a file dialog that wait for the constellation's word on the user's
+    /// last press (`ConstellationToEmbedderMsg::ActivationReaching`).
+    pending_file_pickers: RefCell<Vec<FilePicker>>,
     servo_errors: ServoErrorChannel,
     /// For single-process Servo instances, this field controls the initialization
     /// and deinitialization of the JS Engine. Multiprocess Servo instances have their
     /// own instance that exists in the content process instead.
     _js_engine_setup: Option<JSEngineSetup>,
+    /// Keeps the constellation registered as a memory reporter.
+    _constellation_memory_report: ProfilerRegistration,
     /// [`InputEventId`]s that have been handled, but for which the embedder has
     /// not been notified yet.
     pending_handled_input_events: RefCell<Vec<PendingHandledInputEvent>>,
@@ -610,16 +615,18 @@ impl ServoInner {
                     let _ = response_sender.send(Some(file_picker_request.current_paths));
                     return;
                 }
-                if let Some(webview) = self.get_webview_handle(control_id.webview_id) {
-                    webview.delegate().show_embedder_control(
-                        webview,
-                        EmbedderControl::FilePicker(FilePicker {
-                            id: control_id,
-                            file_picker_request,
-                            response_sender: Some(response_sender),
-                        }),
-                    );
-                }
+                // The embedder is shown the dialog's request once the constellation has said
+                // whether a press of the user counts for the page that makes it.
+                self.pending_file_pickers.borrow_mut().push(FilePicker {
+                    id: control_id,
+                    file_picker_request,
+                    response_sender: Some(response_sender),
+                    activation: None,
+                });
+                self.constellation_proxy
+                    .send(EmbedderToConstellationMessage::ActivationReaching(
+                        control_id,
+                    ));
             },
             NetToEmbedderMsg::WebResourceRequested(
                 webview_id,
@@ -797,6 +804,11 @@ impl ServoInner {
             EmbedderMsg::SetClipboardText(webview_id, string) => {
                 if let Some(webview) = self.get_webview_handle(webview_id) {
                     webview.clipboard_delegate().set_text(webview, string);
+                }
+            },
+            EmbedderMsg::SetClipboardImage(webview_id, image) => {
+                if let Some(webview) = self.get_webview_handle(webview_id) {
+                    webview.clipboard_delegate().set_image(webview, image);
                 }
             },
             EmbedderMsg::RegisterCursor(webview_id, cursor_id, image, metadata) => {
@@ -1073,6 +1085,23 @@ impl ServoInner {
                     webview.delegate().request_navigation(webview, request);
                 }
             },
+            ConstellationToEmbedderMsg::ActivationReaching(control_id, activation) => {
+                let picker = {
+                    let mut pending = self.pending_file_pickers.borrow_mut();
+                    pending
+                        .iter()
+                        .position(|picker| picker.id == control_id)
+                        .map(|at| pending.remove(at))
+                };
+                if let Some(mut picker) = picker &&
+                    let Some(webview) = self.get_webview_handle(control_id.webview_id)
+                {
+                    picker.activation = activation;
+                    webview
+                        .delegate()
+                        .show_embedder_control(webview, EmbedderControl::FilePicker(picker));
+                }
+            },
             ConstellationToEmbedderMsg::AllowOpeningWebView(
                 webview_id,
                 activation,
@@ -1307,6 +1336,13 @@ impl Servo {
             event_loop_waker: event_loop_waker.clone(),
         });
 
+        // The constellation says in memory reports what it holds, as `Paint` does.
+        let constellation_memory_report = mem_profiler_chan.prepare_memory_reporting(
+            "constellation".into(),
+            constellation_proxy.sender(),
+            EmbedderToConstellationMessage::CollectMemoryReport,
+        );
+
         let protocols = Arc::new(protocols);
         let storage_directory = match &opts.storage_directory {
             Some(storage_directory) => DataDirectory::from_path(storage_directory.clone()),
@@ -1421,8 +1457,10 @@ impl Servo {
             constellation_embedder_receiver,
             shutdown_state,
             webviews: Default::default(),
+            pending_file_pickers: Default::default(),
             servo_errors: ServoErrorChannel::default(),
             _js_engine_setup: js_engine_setup,
+            _constellation_memory_report: constellation_memory_report,
             pending_handled_input_events: Default::default(),
             event_loop_waker,
             geolocation_watches: Default::default(),

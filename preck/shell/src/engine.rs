@@ -32,14 +32,14 @@ use iced::advanced::clipboard::Kind as ClipboardKind;
 use preck_blocker::hook::Hook;
 pub use servo::PrivateSession;
 use servo::{
-    AuthenticationRequest, ClipboardDelegate, ClipboardReader, CreateNewWebViewRequest,
-    DefaultClipboardDelegate, DeviceIntRect, DeviceIntSize, DevicePoint, DeviceVector2D, Download,
-    DownloadEvent, DownloadFetch, EmbedderControl, EmbedderControlId, EventLoopWaker, Image,
-    ImeEvent, InputEvent, InputEventId, InputEventResult, InputMethodType, JSValue, KeyboardEvent,
-    LinkLoad, LoadStatus, Modifiers, MouseButton, MouseButtonAction, MouseButtonEvent,
-    MouseMoveEvent, NO_PRIVATE_SESSION, NavigationRequest, Notification, Opts, PermissionFeature,
-    PermissionRequest, PermissionSource, PipelineId, PixelFormat, PrefValue, Preferences,
-    RefreshDriver, RenderingContext, Servo, ServoBuilder, ServoDelegate, ServoError,
+    AuthenticationRequest, ClipboardDelegate, ClipboardImage, ClipboardReader,
+    CreateNewWebViewRequest, DefaultClipboardDelegate, DeviceIntRect, DeviceIntSize, DevicePoint,
+    DeviceVector2D, Download, DownloadEvent, DownloadFetch, EmbedderControl, EmbedderControlId,
+    EventLoopWaker, Image, ImeEvent, InputEvent, InputEventId, InputEventResult, InputMethodType,
+    JSValue, KeyboardEvent, LinkLoad, LoadStatus, Modifiers, MouseButton, MouseButtonAction,
+    MouseButtonEvent, MouseMoveEvent, NO_PRIVATE_SESSION, NavigationRequest, Notification, Opts,
+    PermissionFeature, PermissionRequest, PermissionSource, PipelineId, PixelFormat, PrefValue,
+    Preferences, RefreshDriver, RenderingContext, Servo, ServoBuilder, ServoDelegate, ServoError,
     SoftwareRenderingContext, StringRequest, TraversalId, WebResourceLoad, WebResourceRequest,
     WebView, WebViewBuilder, WebViewDelegate, WebViewId, WheelDelta, WheelEvent, WheelMode,
 };
@@ -67,7 +67,7 @@ use crate::site_icon::SiteIcon;
 use crate::site_state::Seen;
 use crate::stats::FrameTiming;
 use crate::window_kind::WindowKind;
-use crate::{keep_awake, limit, private_clipboard};
+use crate::{keep_awake, limit, picture_clipboard, private_clipboard};
 
 mod clear;
 mod find;
@@ -77,7 +77,7 @@ pub use select::SelectAsk;
 mod file_picker;
 
 mod page_menu;
-pub use page_menu::MenuAsk;
+pub use page_menu::{MenuAsk, PICTURE_WAIT};
 mod location;
 mod page_message;
 mod page_size;
@@ -198,6 +198,8 @@ type ProxyPassword = Rc<RefCell<Option<(Url, Secret)>>>;
 /// What the engine's delegate learns, shared with the [`Engine`].
 #[derive(Default)]
 struct Shared {
+    /// The picture that "Copy picture" asked the page for and that has not come.
+    awaited_picture: page_menu::AwaitedPicture,
     /// Whether the page is a private one: what it copies is kept out of the clipboard's
     /// history.
     private: bool,
@@ -232,6 +234,9 @@ struct Shared {
     load_over: Cell<bool>,
     /// The address of the page that is waited for (`WebView::pending_load_url`).
     pending: RefCell<Option<String>>,
+    /// An address that the person sent from the address field has no document yet
+    /// ([`Engine::load_typed`]).
+    arriving: Cell<bool>,
     /// The press of Escape that the page was given while it loaded and has not answered, and
     /// whether it has answered one without using it (`engine/stop.rs`).
     escape: Cell<Option<InputEventId>>,
@@ -282,7 +287,7 @@ struct Shared {
     files: file_picker::FilePickers,
     /// When the person last pressed a button or a key on the page: only then does the page get a
     /// file dialog or a menu, so that its own process cannot bring them up.
-    pressed: Cell<Option<Instant>>,
+    pressed: Cell<Option<(Instant, u64)>>,
     /// The `alert`, `confirm` or `prompt` that the page waits for (`engine/page_message.rs`).
     message: page_message::PageMessages,
     /// The notifications that pages were allowed to show and that the window has not taken yet,
@@ -487,6 +492,13 @@ impl ClipboardDelegate for ClipboardGate {
             private_clipboard::write(ClipboardKind::Standard, new_contents);
         } else {
             DefaultClipboardDelegate.set_text(webview, new_contents);
+        }
+    }
+
+    fn set_image(&self, _webview: WebView, image: ClipboardImage) {
+        // One that comes after the window has said that it did not is not copied after all.
+        if self.0.awaited_picture.arrived(Instant::now()) {
+            picture_clipboard::write(self.0.private, image);
         }
     }
 }
@@ -857,6 +869,8 @@ impl WebViewDelegate for Delegate {
     fn notify_pending_load_changed(&self, _webview: WebView, url: Option<Url>) {
         if url.is_none() {
             self.0.load_over.set(true);
+            // The document has taken the place of the one shown, or none will.
+            self.0.arriving.set(false);
         }
         *self.0.pending.borrow_mut() = url.map(String::from);
         self.0.changed();
@@ -903,13 +917,23 @@ impl WebViewDelegate for Delegate {
             .0
             .pressed
             .get()
-            .is_some_and(|at| at.elapsed() < new_tab::LEAVE_LASTS);
+            .is_some_and(|(at, _)| at.elapsed() < new_tab::LEAVE_LASTS);
         if let EmbedderControl::SelectElement(select) = control {
             self.0.select.show(select);
             self.0.changed();
         } else if let EmbedderControl::FilePicker(picker) = control {
-            // One dialog for each press (issue #2492).
-            if pressed_lately {
+            // One dialog for each press (issue #2492), and only for a page that the press
+            // reaches, as for a new tab (rule NT5): the engine says which input does, and it
+            // must be the very press that the window recorded (issue #2582). A request that
+            // it does not reach leaves the press to the page that was pressed. The press is
+            // one dialog or one tab, not both (rule FF1).
+            let reached = picker.activation_reaching_asker().map(u64::from);
+            let mut leave = self.0.leave.get();
+            if pressed_lately &&
+                reached == self.0.pressed.get().map(|(_, input)| input) &&
+                new_tab::take_for_dialog(&mut leave, reached)
+            {
+                self.0.leave.set(leave);
                 self.0.pressed.set(None);
                 self.0.files.show(picker);
                 self.0.changed();
@@ -2151,7 +2175,10 @@ impl Engine {
     /// The person pressed a button or a key on the shown page, which was the input `input`: it
     /// may open one tab, `behind` this one if Ctrl was held (rules NT2 and NT5).
     pub fn give_leave(&self, input: u64, behind: bool) {
-        self.view().shared.pressed.set(Some(Instant::now()));
+        self.view()
+            .shared
+            .pressed
+            .set(Some((Instant::now(), input)));
         self.view().shared.leave.set(Leave::Given {
             at: Instant::now(),
             behind,
@@ -2708,11 +2735,36 @@ impl Engine {
             .push(url.to_string());
         self.ask_after_crash();
         self.forget_escape();
+        self.end_wait();
         self.view().webview.load(url);
+    }
+
+    /// Loads the address that the person sent from the address field. Until its document takes
+    /// the place of the one shown, or the load ends without one, what the person types is not
+    /// for the page that is still shown (issue #2607).
+    pub fn load_typed(&self, url: Url) {
+        // Also for a place within the page shown: a load makes a new document even then.
+        self.load(url);
+        self.view().shared.arriving.set(true);
+    }
+
+    /// Whether the shown tab still waits for the document of a typed address.
+    pub fn awaits_document(&self) -> bool {
+        self.views
+            .get(self.active)
+            .is_some_and(|view| view.shared.arriving.get())
+    }
+
+    /// The person has turned to the page that is shown, or has asked for something else.
+    pub fn end_wait(&self) {
+        if let Some(view) = self.views.get(self.active) {
+            view.shared.arriving.set(false);
+        }
     }
 
     pub fn go_back(&self) {
         if self.view().webview.can_go_back() {
+            self.end_wait();
             self.view().shared.message.person_leaves(false);
             self.ask_after_crash();
             self.forget_escape();
@@ -2722,6 +2774,7 @@ impl Engine {
 
     pub fn go_forward(&self) {
         if self.view().webview.can_go_forward() {
+            self.end_wait();
             self.view().shared.message.person_leaves(false);
             self.ask_after_crash();
             self.forget_escape();
@@ -2733,6 +2786,7 @@ impl Engine {
         self.view().shared.message.person_leaves(true);
         self.ask_after_crash();
         self.forget_escape();
+        self.end_wait();
         self.view().webview.reload();
     }
 

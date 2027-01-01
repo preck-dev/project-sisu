@@ -268,6 +268,15 @@ fn key(shift: bool, key: Key) -> Action {
     })
 }
 
+fn ctrl_l() -> Action {
+    Action::Key(Shortcut {
+        ctrl: true,
+        alt: false,
+        shift: false,
+        key: Key::Char('l'),
+    })
+}
+
 pub fn plan(server: &Server) -> Vec<Step> {
     let never = || Action::TypeAddress(server.never.clone());
     let pointer = || Action::PressButton(Command::Reload);
@@ -310,12 +319,7 @@ pub fn plan(server: &Server) -> Vec<Step> {
         ),
         waiting("it loads again"),
         step(
-            Action::Key(Shortcut {
-                ctrl: true,
-                alt: false,
-                shift: false,
-                key: Key::Char('l'),
-            }),
+            ctrl_l(),
             Expect::OnAddress,
             "Ctrl+L puts the keyboard in the address field",
         ),
@@ -325,6 +329,11 @@ pub fn plan(server: &Server) -> Vec<Step> {
             "Escape in the address field stops the load",
         ),
         waiting("it loads again"),
+        step(
+            ctrl_l(),
+            Expect::OnAddress,
+            "Ctrl+L goes back to the address field",
+        ),
         step(
             key(true, Key::Tab),
             Expect::Waiting,
@@ -342,6 +351,11 @@ pub fn plan(server: &Server) -> Vec<Step> {
         ),
         waiting("it loads again"),
         step(
+            ctrl_l(),
+            Expect::OnAddress,
+            "Ctrl+L goes back to the address field",
+        ),
+        step(
             key(false, Key::F6),
             Expect::OnPage,
             "F6 puts the keyboard on the page",
@@ -351,7 +365,7 @@ pub fn plan(server: &Server) -> Vec<Step> {
             Expect::Stopped(PLAIN_TITLE),
             "Escape on a page that leaves it alone stops the load",
         ),
-        // The keyboard stays on the page through these: typing an address does not move it.
+        // The keyboard stays on the page through these: a typed address puts it there.
         step(
             typed(&server.busy),
             Expect::Loading(BUSY_TITLE),
@@ -374,7 +388,7 @@ pub fn plan(server: &Server) -> Vec<Step> {
             Expect::Loading(KEEPER_TITLE),
             "a page that uses Escape waits for its picture",
         ),
-        // Typing an address moves no keyboard here: it is still on the page.
+        // The keyboard is on the page since the address was typed.
         step(
             Action::PageEscape,
             Expect::Kept,

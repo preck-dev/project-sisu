@@ -913,19 +913,17 @@ impl EventLoop {
     /// The constellation forwards to `pipeline` the user's choice in a menu of the window (for
     /// instance "copy the address of the link"): a command of the user that writes to the
     /// clipboard (check 28).
-    pub(crate) fn note_user_command(&self, pipeline: PipelineId) {
+    pub(crate) fn note_menu_choice(
+        &self,
+        pipeline: PipelineId,
+        answer: &embedder_traits::EmbedderControlResponse,
+    ) {
         #[cfg(feature = "multiprocess")]
         if let Some(record) = &self.process_record {
-            record.note_input(
-                pipeline,
-                preck_broker::UserInput {
-                    command: true,
-                    ..Default::default()
-                },
-            );
+            record.note_input(pipeline, preck_broker::embedder::input_of_answer(answer));
         }
         #[cfg(not(feature = "multiprocess"))]
-        let _ = pipeline;
+        let _ = (pipeline, answer);
     }
 
     pub(crate) fn id(&self) -> ScriptEventLoopId {

@@ -544,12 +544,37 @@ fn its_own_port_numbers(
 /// only if [`ProcessRecord::may_post_to`] says so. Else any process could take another's
 /// port, with the messages that wait for it. So a process cannot make the number of a port
 /// again that it has passed on, nor give one port back in the messages of two ports, which may
-/// go to two processes.
+/// go to two processes. Nor does it make a number twice ([`ProcessRecord::is_new_port`]).
 fn only_ports_that_it_holds(
     record: &ProcessRecord,
     content: &ScriptToConstellationMessage,
 ) -> Result<(), Refused> {
     use ScriptToConstellationMessage as M;
+    // A port number of the process's own that is made or carried takes room until the process
+    // disentangles it.
+    let mut numbers = HashSet::new();
+    content.for_each_carried_port(&mut |port| {
+        numbers.insert(port);
+    });
+    if let M::NewMessagePort(_, port) = content {
+        numbers.insert(*port);
+    }
+    if !numbers.is_empty() && !record.has_room_for_ports(&numbers) {
+        return Err(Refused::asked_by_a_page(
+            variant_name(content),
+            "it makes or carries a port, and the process has as many port numbers as it may have"
+                .to_owned(),
+        ));
+    }
+    // Each port is made once: one that was dropped does not come back to its maker.
+    if let M::NewMessagePort(_, port) = content &&
+        !record.is_new_port(*port)
+    {
+        return Err(Refused::asked_by_a_page(
+            variant_name(content),
+            format!("it made {port:?}, a number that it has used already"),
+        ));
+    }
     let mut not_held = None;
     let mut look = |port| {
         if !record.holds_port(port) {
@@ -683,9 +708,6 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
         M::RegisterInterest(_) |
         M::UnregisterInterest(_) |
         M::ChangeRunningAnimationsState(_) |
-        M::RegisterWorkerAnimationFrameProvider(..) |
-        M::UnregisterWorkerAnimationFrameProvider(_) |
-        M::ChangeWorkerAnimationFrameProviderState(..) |
         M::LoadFinished { .. } |
         M::AbortLoadUrl |
         M::Stopped |
@@ -708,6 +730,28 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
         M::AddTupleToUpgradeInsecureNavigationsSet(_) |
         // The sender's own page. The constellation keeps only frames that the page has.
         M::SetDocumentTreeChildren(_) => Ok(()),
+        // A worker's number is held to the process that registered it, and a page and a process
+        // have no more than their share of providers (#1600).
+        M::RegisterWorkerAnimationFrameProvider(worker, _) => record
+            .may_register_animation_provider(*worker, pipeline)
+            .map_err(|why| {
+                Refused::asked_by_a_page(
+                    variant_name(content),
+                    format!("it registered a provider of {worker:?}, and {why}"),
+                )
+            }),
+        M::UnregisterWorkerAnimationFrameProvider(worker) |
+        M::ChangeWorkerAnimationFrameProviderState(worker, _) => {
+            if record.may_name_animation_provider(*worker, pipeline) {
+                return Ok(());
+            }
+            Err(Refused::asked_by_a_page(
+                variant_name(content),
+                format!(
+                    "it named {worker:?}, for which it registered no provider for {pipeline:?}"
+                ),
+            ))
+        },
         // Check 33: the size of the canvas, and how many the process may have. What the canvas
         // thread answers is made the process's own by `rule`.
         M::CreateCanvasPaintThread(size, _) => {
@@ -1397,6 +1441,19 @@ fn rule_as(
             message
                 .2
                 .for_each_carried_port(&mut |port| record.pass_port_on(port));
+            // Noted as the message passes, in the order of the process's messages.
+            match &message.2 {
+                M::NewMessagePort(_, port) => record.note_port_made(*port),
+                // The second port is not taken: the process need not hold it.
+                M::DisentanglePorts(port, _) => record.note_port_disentangled(*port),
+                M::RegisterWorkerAnimationFrameProvider(worker, _) => {
+                    record.note_animation_provider(*worker, message.1)
+                },
+                M::UnregisterWorkerAnimationFrameProvider(worker) => {
+                    record.release_animation_provider(*worker, message.1)
+                },
+                _ => {},
+            }
             the_act_is_the_persons(record, &mut message);
             // The storage thread is given a callback of the first process, never the process's
             // own end (check 69).

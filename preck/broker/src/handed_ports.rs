@@ -16,9 +16,18 @@ use servo_base::id::MessagePortId;
 /// right is only there for what a page posted before it passed the port on, which goes out soon.
 pub const MOST_PASSED_ON_PORTS: usize = 16 * 1024;
 
+/// The most port numbers of its own that one process may have made or passed on, and not
+/// disentangled since. At it, a message of the process that makes another, or carries another for
+/// the first time, is refused. Ports of another's numbers that it was handed take no room, so that
+/// nobody can use up a process's room by posting ports to it (#1600).
+pub const MOST_PORT_NUMBERS_OF_A_PROCESS: usize = 1 << 20;
+
 struct Handed {
     /// When the process passed the port on, as a count of such; `None` while it holds it.
     passed_on: Option<u64>,
+    /// When the process disentangled the port, which it still holds: a page may send on a
+    /// port whose other end was closed.
+    disentangled: Option<u64>,
     /// What the port was entangled with when it was handed over.
     other_end: Option<MessagePortId>,
 }
@@ -28,6 +37,9 @@ pub(crate) struct HandedPorts {
     ports: HashMap<MessagePortId, Handed>,
     /// The ports of `ports` that were passed on, the longest ago first.
     passed_on: BTreeMap<u64, MessagePortId>,
+    /// The ports of `ports` that were disentangled and not passed on since, the longest ago
+    /// first.
+    disentangled: BTreeMap<u64, MessagePortId>,
     next: u64,
     /// The other ends of the ports of `ports`, and of how many each is one.
     other_ends: HashMap<MessagePortId, usize>,
@@ -38,10 +50,14 @@ impl HandedPorts {
     pub(crate) fn hand(&mut self, port: MessagePortId) {
         let handed = self.ports.entry(port).or_insert(Handed {
             passed_on: None,
+            disentangled: None,
             other_end: None,
         });
         if let Some(when) = handed.passed_on.take() {
             self.passed_on.remove(&when);
+        }
+        if let Some(when) = handed.disentangled.take() {
+            self.disentangled.remove(&when);
         }
     }
 
@@ -68,6 +84,9 @@ impl HandedPorts {
         if handed.passed_on.is_some() {
             return;
         }
+        if let Some(when) = handed.disentangled.take() {
+            self.disentangled.remove(&when);
+        }
         handed.passed_on = Some(self.next);
         self.passed_on.insert(self.next, port);
         self.next += 1;
@@ -75,9 +94,34 @@ impl HandedPorts {
             let Some((_, oldest)) = self.passed_on.pop_first() else {
                 break;
             };
-            if let Some(other) = self.ports.remove(&oldest).and_then(|gone| gone.other_end) {
-                self.forget_other_end(other);
-            }
+            self.forget(oldest);
+        }
+    }
+
+    /// The process disentangles `port`. It holds it still, but only the last
+    /// [`MOST_PASSED_ON_PORTS`] such are kept: a closed port may no longer count against its
+    /// maker, so nothing else bounds them. Nothing to do for one that it does not hold.
+    pub(crate) fn disentangle(&mut self, port: MessagePortId) {
+        let Some(handed) = self.ports.get_mut(&port) else {
+            return;
+        };
+        if handed.passed_on.is_some() || handed.disentangled.is_some() {
+            return;
+        }
+        handed.disentangled = Some(self.next);
+        self.disentangled.insert(self.next, port);
+        self.next += 1;
+        while self.disentangled.len() > MOST_PASSED_ON_PORTS {
+            let Some((_, oldest)) = self.disentangled.pop_first() else {
+                break;
+            };
+            self.forget(oldest);
+        }
+    }
+
+    fn forget(&mut self, port: MessagePortId) {
+        if let Some(other) = self.ports.remove(&port).and_then(|gone| gone.other_end) {
+            self.forget_other_end(other);
         }
     }
 

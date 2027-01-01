@@ -13,7 +13,9 @@ use net_traits::ResourceThreads;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::policy_container::PolicyContainer;
 use net_traits::request::{CredentialsMode, InsecureRequestsPolicy, Referrer};
-use preck_broker::{MOST_PASSED_ON_PORTS, ProcessRecord, constellation};
+use preck_broker::{
+    MOST_PASSED_ON_PORTS, MOST_PORT_NUMBERS_OF_A_PROCESS, ProcessRecord, constellation,
+};
 use servo_base::generic_channel::{GenericCallback, GenericSender, channel};
 use servo_base::id::{
     BrowsingContextId, Index, MessagePortId, MessagePortRouterId, PipelineId, PipelineNamespace,
@@ -476,6 +478,133 @@ fn many_of(namespace: u32, count: usize) -> Vec<MessagePortId> {
     .expect("the ports")
 }
 
+/// Data that carries `port` and nothing else.
+fn carrying_only(port: MessagePortId) -> StructuredSerializedData {
+    StructuredSerializedData {
+        ports: Some([(port, MessagePortImpl::new(port))].into_iter().collect()),
+        ..Default::default()
+    }
+}
+
+/// A message that carries the one port `port`.
+fn posting_port(port: MessagePortId) -> M {
+    post(carrying_only(port))
+}
+
+/// A process has room for so many port numbers of its own that it made or passed on and has not
+/// disentangled. Without room, a message that would take more is refused, and the process goes on.
+#[test]
+fn check_65_the_port_numbers_of_a_process_are_bounded() {
+    let record = process();
+    let (router, _) = numbers_of(OWN);
+    let (webview, pipeline) = page();
+    let own = many_of(OWN, MOST_PORT_NUMBERS_OF_A_PROCESS + 3);
+    let makes = |port| M::NewMessagePort(router, port);
+    let most = MOST_PORT_NUMBERS_OF_A_PROCESS;
+    for port in &own[..most - 2] {
+        assert!(constellation::rule(&record, (webview, pipeline, makes(*port))).is_some());
+    }
+    // A made port that is sent stays one number; one that was never made takes one too.
+    sends(&record, posting_port(own[0]), true);
+    sends(&record, posting_port(own[most - 2]), true);
+    sends(&record, makes(own[most - 1]), true);
+
+    sends(&record, makes(own[most]), false);
+    sends(&record, posting_port(own[most]), false);
+    // What is counted still goes, also what a transfer that has ended gives back.
+    sends(&record, posting_port(own[1]), true);
+    record.hand_port(own[0]);
+    let (_, another) = numbers_of(ANOTHERS);
+    record.hand_port(another);
+    sends(
+        &record,
+        given_back_in_two(carrying_only(own[0]), carrying_only(another)),
+        true,
+    );
+    // What carries no port still goes.
+    sends(&record, post(Default::default()), true);
+
+    // Disentangling frees the first port's number, and that one only.
+    sends(&record, M::DisentanglePorts(own[2], Some(own[3])), true);
+    sends(&record, makes(own[most]), true);
+    sends(&record, makes(own[most + 1]), false);
+    assert_eq!(record.why_to_end(std::time::Duration::ZERO), None);
+}
+
+/// Who posts ports to a process cannot use up its room: they are not of its numbers.
+#[test]
+fn check_65_ports_that_a_process_is_handed_take_none_of_its_room() {
+    let record = process();
+    let theirs = many_of(ANOTHERS, MOST_PORT_NUMBERS_OF_A_PROCESS);
+    for port in &theirs {
+        record.hand_port(*port);
+    }
+    let (router, own) = numbers_of(OWN);
+    sends(&record, M::NewMessagePort(router, own), true);
+    sends(&record, posting_port(own), true);
+    // Nor do they when it passes them on.
+    sends(&record, posting_port(theirs[0]), true);
+}
+
+/// A port that another process closes is dropped by the constellation, which tells the record of
+/// its maker: the number is free there, and the port is no longer noted as passed on.
+#[test]
+fn check_65_a_port_that_another_process_closed_takes_no_room_of_its_maker() {
+    let maker = process();
+    let closer = ProcessRecord::quiet("closer");
+    let (webview, pipeline) = page();
+    closer.set_own_namespace(PipelineNamespaceId(ANOTHERS));
+    closer.hold_url(&address());
+    closer.hold_pipeline(pipeline, webview, &address());
+    let (router, _) = numbers_of(OWN);
+    let own = many_of(OWN, MOST_PORT_NUMBERS_OF_A_PROCESS + 1);
+    let makes = |port| M::NewMessagePort(router, port);
+    let most = MOST_PORT_NUMBERS_OF_A_PROCESS;
+    for port in &own[..most] {
+        assert!(constellation::rule(&maker, (webview, pipeline, makes(*port))).is_some());
+    }
+    sends(&maker, posting_port(own[0]), true);
+    sends(&maker, makes(own[most]), false);
+
+    closer.hand_port(own[0]);
+    sends(&closer, M::DisentanglePorts(own[0], None), true);
+    // Nothing is free before the constellation has dropped the port.
+    sends(&maker, makes(own[most]), false);
+    sends(&maker, M::MessagePortShipped(own[0]), false);
+
+    maker.port_dropped(own[0]);
+    sends(&maker, M::MessagePortShipped(own[0]), true);
+    sends(&maker, makes(own[most]), true);
+}
+
+/// A process keeps a port that it disentangled, which a page may still send on, but only so
+/// many of them: a dropped port counts against nobody.
+#[test]
+fn check_65_what_stays_of_ports_that_were_disentangled_is_bounded() {
+    let ports = many_of(ANOTHERS, MOST_PASSED_ON_PORTS + 2);
+    let record = process();
+    let disentangle = |port| {
+        record.hand_port(port);
+        sends(&record, M::DisentanglePorts(port, None), true);
+    };
+    // One that it passes on afterwards leaves this list, as does one that it is handed again.
+    disentangle(ports[0]);
+    sends(&record, posting_port(ports[0]), true);
+    disentangle(ports[1]);
+    record.hand_port(ports[1]);
+    for port in &ports[2..] {
+        disentangle(*port);
+    }
+    sends(&record, posting_to(ports[0]), true);
+    sends(&record, M::MessagePortShipped(ports[1]), true);
+    sends(&record, M::MessagePortShipped(ports[2]), true);
+
+    // The oldest of them goes for one more.
+    disentangle(ports[0]);
+    sends(&record, M::MessagePortShipped(ports[2]), false);
+    sends(&record, M::MessagePortShipped(ports[3]), true);
+}
+
 #[test]
 fn check_65_what_stays_of_ports_that_were_passed_on_is_bounded() {
     let ports = many_of(ANOTHERS, MOST_PASSED_ON_PORTS + 1);
@@ -516,4 +645,61 @@ fn check_65_what_stays_of_ports_that_were_passed_on_is_bounded() {
     sends(&record, posting_to(its_other_end), true);
     sends(&record, posting_to(held), true);
     sends(&record, M::MessagePortShipped(held), true);
+}
+
+/// The constellation may drop a port that its maker disentangled only after the gate has passed
+/// what the maker sent since. The drop takes none of that back.
+#[test]
+fn check_65_a_late_drop_gives_no_passed_on_port_back() {
+    let record = process();
+    let (router, _) = numbers_of(OWN);
+    let port = many_of(OWN, 1)[0];
+    sends(&record, M::NewMessagePort(router, port), true);
+    sends(&record, M::DisentanglePorts(port, None), true);
+    // Nor is it made a second time.
+    sends(&record, M::NewMessagePort(router, port), false);
+    sends(&record, posting_port(port), true);
+    sends(&record, M::MessagePortShipped(port), false);
+    record.port_dropped(port);
+    sends(&record, M::MessagePortShipped(port), false);
+}
+
+/// A port that is sent on after its maker disentangled it stays counted when the drop comes.
+#[test]
+fn check_65_a_late_drop_uncounts_no_port_sent_after_it_was_disentangled() {
+    let record = process();
+    let (router, _) = numbers_of(OWN);
+    let (webview, pipeline) = page();
+    let most = MOST_PORT_NUMBERS_OF_A_PROCESS;
+    let own = many_of(OWN, most + 1);
+    let makes = |port| M::NewMessagePort(router, port);
+    sends(&record, makes(own[0]), true);
+    sends(&record, M::DisentanglePorts(own[0], None), true);
+    sends(&record, posting_port(own[0]), true);
+    for port in &own[1..most] {
+        assert!(constellation::rule(&record, (webview, pipeline, makes(*port))).is_some());
+    }
+    sends(&record, makes(own[most]), false);
+    record.port_dropped(own[0]);
+    sends(&record, makes(own[most]), false);
+    sends(&record, M::MessagePortShipped(own[0]), false);
+}
+
+/// The ports that a process disentangled and the constellation has not dropped yet are bounded.
+#[test]
+fn check_65_the_ports_that_await_their_drop_are_bounded() {
+    let record = process();
+    let (router, _) = numbers_of(OWN);
+    let (webview, pipeline) = page();
+    let most = MOST_PORT_NUMBERS_OF_A_PROCESS;
+    let own = many_of(OWN, most + 1);
+    let makes = |port| M::NewMessagePort(router, port);
+    for port in &own[..most] {
+        for message in [makes(*port), M::DisentanglePorts(*port, None)] {
+            assert!(constellation::rule(&record, (webview, pipeline, message)).is_some());
+        }
+    }
+    sends(&record, makes(own[most]), false);
+    record.port_dropped(own[0]);
+    sends(&record, makes(own[most]), true);
 }

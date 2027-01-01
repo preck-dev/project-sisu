@@ -125,6 +125,8 @@ mod group_menu;
 mod history_page;
 #[cfg(test)]
 mod kept_tests;
+#[cfg(test)]
+mod keyboard_tests;
 mod location;
 mod menu;
 mod motion;
@@ -559,6 +561,10 @@ enum Message {
     AddressEdited(String),
     /// A button, a key or the self-check asks for a command.
     Command(Command),
+    /// Enter was pressed in the address field.
+    AddressSubmitted,
+    /// A key was pressed or let go. The window takes it as `Key`, `Chord` and `PageKey`.
+    Keyboard(keyboard::Event),
     /// A button was clicked: the keyboard goes to it, and its command is run.
     Pressed(Command),
     /// The site button was pressed: the panel opens, or closes if it was open.
@@ -704,6 +710,8 @@ enum Message {
     TabsLeft,
     /// A dragged tab has been held on another tab or a label for half a second (`app/tab_drag.rs`).
     TabHeld(u64),
+    /// The time that a page had to hand over a picture to copy is over (`app/page_menu.rs`).
+    PictureWaitOver,
     /// The window's own title bar was used, or something about it changed (`chrome.rs`).
     Chrome(ChromeMessage),
     /// The left button was let go, wherever the pointer is (or over the row of tabs, which says
@@ -1002,6 +1010,10 @@ struct App {
     /// key press that it took last, which the page is not given.
     select: Option<select::Open>,
     select_took: Option<Shortcut>,
+    /// The keys whose press has done its work and moved the keyboard: a Cancel that gave it to
+    /// the page, or Enter in the address field. Until the key is let go, that press goes to
+    /// nobody else.
+    key_used: Option<String>,
     /// The request for a file whose system window is open.
     file_dialog: Option<u64>,
     /// Whether Shift is held down, wherever the keyboard is.
@@ -1026,6 +1038,8 @@ struct App {
     /// Whether the window has the keyboard. A tab of a window without it is behind, for what a
     /// page asks (rules WN4 and PG4).
     focused: bool,
+    /// Whether the system has said of this window that it has the keyboard, or has not.
+    focus_heard: bool,
     /// Set once the window is open and has been shown: the page test waits for it. A window on
     /// a start page has no `page_size`, which only the view of a web page reports.
     shown: bool,
@@ -1230,6 +1244,9 @@ impl App {
     /// Does what a message asks, and notes whether the keyboard or the pointer is leading, which
     /// says whether the ring is drawn (issue #730).
     fn handle(&mut self, message: Message) -> Task<Message> {
+        if self.used_press_takes(&message) {
+            return Task::none();
+        }
         if let Some(task) = self.close_question_takes(&message) {
             return task;
         }
@@ -1271,6 +1288,15 @@ impl App {
             self.bookmarks.focus.clone(),
             self.history.focus.clone(),
         )
+    }
+
+    /// A key that does something ends what the status line said before it.
+    fn forget_what_was_said(&mut self) {
+        self.panel_closed_by_page = false;
+        self.downloads_said = None;
+        self.kept_said = None;
+        self.card_said = None;
+        self.tabs_said = None;
     }
 
     fn note(&mut self, cause: Cause) {
@@ -1324,6 +1350,12 @@ impl App {
                 Task::none()
             },
             Message::Command(command) => self.run(command),
+            Message::AddressSubmitted => {
+                // The field says so before the window hears of the press itself.
+                self.key_used = Some("Enter".to_owned());
+                self.forget_what_was_said();
+                self.run(Command::GoToAddress)
+            },
             Message::StarPressed => {
                 self.site.close_panel();
                 self.leave_menu();
@@ -1351,6 +1383,10 @@ impl App {
             Message::TabsPressed => self.tabs_pressed(),
             Message::TabsReleased => self.tabs_released(),
             Message::TabsMiddle => self.tabs_middle(),
+            Message::PictureWaitOver => {
+                self.picture_wait_over();
+                Task::none()
+            },
             Message::TabHeld(hold) => {
                 self.tab_held(hold);
                 Task::none()
@@ -1451,12 +1487,13 @@ impl App {
                 self.site.close_panel();
                 self.set_focus(Focus::Site)
             },
+            Message::Keyboard(event) => Task::batch(
+                events::key_messages(event)
+                    .map(|message| self.update(message))
+                    .collect::<Vec<_>>(),
+            ),
             Message::Key(shortcut) => {
-                self.panel_closed_by_page = false;
-                self.downloads_said = None;
-                self.kept_said = None;
-                self.card_said = None;
-                self.tabs_said = None;
+                self.forget_what_was_said();
                 self.key(shortcut)
             },
             Message::CloseRequested => self.request_close(),
@@ -1657,6 +1694,7 @@ impl App {
             Message::Minimised(minimised) => self.set_minimised(minimised),
             Message::WindowFocused => {
                 self.focused = true;
+                self.focus_heard = true;
                 // A page that comes back from minimised is visible before it has the focus.
                 let shown = self.set_minimised(false);
                 if let Some(engine) = &self.engine {
@@ -1672,6 +1710,11 @@ impl App {
             // tell a window, and the answer there is nothing.
             Message::WindowUnfocused => {
                 self.focused = false;
+                self.focus_heard = true;
+                // The release of a key that is held now may never come: the next press is a
+                // new one.
+                self.key_used = None;
+                self.select_took = None;
                 if let Some(engine) = &self.engine {
                     engine.set_window_focused(false);
                 }
@@ -1718,6 +1761,15 @@ impl App {
             },
             Message::Opened(id) => {
                 self.access.window = Some(id);
+                // A window that the system opens without the keyboard is never told that it
+                // has lost it: until the system says that it has it, it has not.
+                if !self.focus_heard {
+                    self.focused = false;
+                    if let Some(engine) = &self.engine {
+                        engine.set_window_focused(false);
+                    }
+                    self.permissions.set_front(false);
+                }
                 let fit = self.fit_window();
                 limit::step("attaching the accessibility adapter");
                 let own_title_bar = self.chrome.is_some();

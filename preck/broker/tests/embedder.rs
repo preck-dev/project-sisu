@@ -21,18 +21,18 @@ use std::time::{Duration, Instant};
 
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use embedder_traits::{
-    AlertResponse, AllowOrDeny, ClipboardAction, ClipboardReader, ConfirmResponse, ConsoleLogLevel,
-    Cursor, CursorMetadata, EmbedderControlId, EmbedderControlRequest, EmbedderMsg,
-    GeolocationRequestOptions, GeolocationWatchId, Image, InputEvent, InputEventAndId,
-    InputEventId, KeyboardEvent, LinkLoad, LoadStatus, MouseButton, MouseButtonAction,
-    MouseButtonEvent, MouseMoveEvent, Notification, PermissionAnswer, PermissionFeature,
-    PermissionSource, PipelineRect, PromptResponse, ProtocolHandlerUpdateRegistration,
-    RegisterOrUnregister, SimpleDialogRequest, TouchEvent, TouchEventType, TouchId,
-    TouchPointerType, WebViewPoint,
+    AlertResponse, AllowOrDeny, ClipboardAction, ClipboardImage, ClipboardReader, ConfirmResponse,
+    ConsoleLogLevel, ContextMenuAction, Cursor, CursorMetadata, EmbedderControlId,
+    EmbedderControlRequest, EmbedderControlResponse, EmbedderMsg, GeolocationRequestOptions,
+    GeolocationWatchId, Image, InputEvent, InputEventAndId, InputEventId, KeyboardEvent, LinkLoad,
+    LoadStatus, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, Notification,
+    PermissionAnswer, PermissionFeature, PermissionSource, PipelineRect, PromptResponse,
+    ProtocolHandlerUpdateRegistration, RegisterOrUnregister, SimpleDialogRequest, TouchEvent,
+    TouchEventType, TouchId, TouchPointerType, WebViewPoint,
 };
 use keyboard_types::{Code, Key, KeyState, Location, Modifiers, NamedKey};
 use pixels::PixelFormat;
-use preck_broker::embedder::Timing;
+use preck_broker::embedder::{Timing, input_of_answer};
 use preck_broker::{
     Allowed, MOST_OPEN_QUESTIONS, MOST_REFUSALS_IN_WINDOW, PASTE_WINDOW, ProcessRecord,
     READ_WINDOW, RELEASED_GRACE, UserInput, WRITE_WINDOW, embedder,
@@ -361,6 +361,10 @@ fn every(webview: WebViewId, page: PipelineId) -> Vec<(&'static str, EmbedderMsg
             EmbedderMsg::SetClipboardText(webview, "text".to_owned()),
         ),
         (
+            "SetClipboardImage",
+            EmbedderMsg::SetClipboardImage(webview, ClipboardImage::new(1, 1, &[0; 4])),
+        ),
+        (
             "RegisterCursor",
             EmbedderMsg::RegisterCursor(
                 webview,
@@ -614,6 +618,7 @@ const MORE_THAN_A_WINDOW: &[&str] = &[
     "ClearClipboard",
     "GetClipboardText",
     "SetClipboardText",
+    "SetClipboardImage",
     "RequestPermission",
     "RequestGeolocationPosition",
     "StartGeolocationWatch",
@@ -622,7 +627,7 @@ const MORE_THAN_A_WINDOW: &[&str] = &[
     "MiddleClickedLink",
 ];
 
-/// The list is of every kind of message that the engine builds without the gamepad (35 of the 37
+/// The list is of every kind of message that the engine builds without the gamepad (36 of the 38
 /// of section 5.6), and each kind is in one class of the three above and in no other.
 #[test]
 fn every_message_is_built_here_once_and_is_in_one_class() {
@@ -630,8 +635,8 @@ fn every_message_is_built_here_once_and_is_in_one_class() {
     let all = every(world.webview, world.page);
     let names: Vec<&str> = all.iter().map(|(name, _)| *name).collect();
     let unique: BTreeSet<&str> = names.iter().copied().collect();
-    assert_eq!(names.len(), 35);
-    assert_eq!(unique.len(), 35, "{names:?}");
+    assert_eq!(names.len(), 36);
+    assert_eq!(unique.len(), 36, "{names:?}");
     // Each name is the variant's own name (the one that a refusal carries).
     for (name, message) in &all {
         let variant: &'static str = message.into();
@@ -649,8 +654,8 @@ fn every_message_is_built_here_once_and_is_in_one_class() {
 
 /// Section 5.6 of the design note, on its own page, has a row for each message: the 29 that F3
 /// listed, the two that were checked, the two that the list left out (the cursors), the two of the
-/// middle button, the news of a refused read (issue #1061) and the one for a new document, 37 in
-/// all, and 35 of them built here (the other two, the gamepad's, only with its feature).
+/// middle button, the news of a refused read (issue #1061), the one for a new document and the
+/// copied picture (issue #2575), 38 in all, and 36 of them built here (the other two, the gamepad's, only with its feature).
 #[test]
 fn section_5_6_of_the_design_note_has_a_row_for_every_message() {
     let section = include_str!("../../../docs/design/process-broker/398-embedder-messages.md");
@@ -675,9 +680,9 @@ fn section_5_6_of_the_design_note_has_a_row_for_every_message() {
     );
     assert_eq!(
         row_names.len(),
-        37,
+        38,
         "29 listed by F3, 2 checked, 2 cursors, 2 of the middle button, the refused read, 1 for a \
-         new document: {row_names:?}"
+         new document, 1 for a picture: {row_names:?}"
     );
     let world = world();
     for (name, _) in every(world.webview, world.page) {
@@ -958,6 +963,92 @@ fn check_27_what_only_the_first_process_sends_is_refused_and_answered() {
     assert_eq!(world.record.refused(), 3);
 }
 
+/// Check 28 for a picture (issue #2575): its sizes are those of its pixels and within the
+/// limit, or the window is given nothing.
+#[test]
+fn check_28_a_picture_is_passed_on_only_with_sizes_that_fit_its_pixels() {
+    let world = world();
+    let picture = |width, height, bytes| {
+        EmbedderMsg::SetClipboardImage(
+            world.webview,
+            ClipboardImage::new(width, height, &vec![0; bytes]),
+        )
+    };
+    copy_picture_chosen(&world);
+    says(&world.record, &picture(2, 3, 24)).unwrap_or_else(|reason| panic!("{reason}"));
+    copy_picture_chosen(&world);
+    for (width, height, bytes) in [(2, 3, 23), (2, 3, 25), (0, 3, 0), (u32::MAX, u32::MAX, 4)] {
+        let reason = says(&world.record, &picture(width, height, bytes))
+            .expect_err(&format!("{width} by {height} of {bytes} bytes"));
+        assert!(reason.contains("pixels"), "{reason}");
+    }
+    assert_eq!(ClipboardImage::byte_length(8192, 8192), Some(256 << 20));
+    assert_eq!(ClipboardImage::byte_length(8192, 8193), None);
+}
+
+/// The person chooses `action` in the menu of the world's page.
+fn chosen(world: &World, action: ContextMenuAction) {
+    let answer = EmbedderControlResponse::ContextMenu(Some(action));
+    world
+        .record
+        .note_input(world.page, input_of_answer(&answer));
+}
+
+fn copy_picture_chosen(world: &World) {
+    chosen(world, ContextMenuAction::CopyImage);
+}
+
+/// Check 28 for a picture: one choice of "Copy picture" lets one picture by. Nothing else does.
+#[test]
+fn check_28_a_picture_takes_its_own_choice_in_the_menu_and_uses_it_up() {
+    let world = world();
+    let picture = || message("SetClipboardImage", world.webview, world.page);
+    // Whether the refusal counts against the process.
+    let refused_and = |why: &str, counted: bool| {
+        let before = world.record.counted_refusals();
+        assert!(
+            embedder::rule(&world.record, picture()).is_none(),
+            "{why}: passed on"
+        );
+        let after = before + usize::from(counted);
+        assert_eq!(world.record.counted_refusals(), after, "{why}");
+        let refusals = world.record.refusals();
+        let reason = &refusals.last().expect(why).reason;
+        assert!(reason.contains("has not been chosen"), "{why}: {reason}");
+    };
+    // One that nobody chose is what a taken-over process sends.
+    let refused = |why: &str| refused_and(why, true);
+    refused("nothing done");
+    world.record.note_input(world.page, click());
+    refused("a click alone");
+    chosen(&world, ContextMenuAction::CopyImageLink);
+    refused("another choice");
+
+    copy_picture_chosen(&world);
+    says(&world.record, &picture()).unwrap_or_else(|reason| panic!("{reason}"));
+    refused("a second picture for one choice");
+    // The choice still lets text be written, as any choice does.
+    says(
+        &world.record,
+        &message("SetClipboardText", world.webview, world.page),
+    )
+    .unwrap_or_else(|reason| panic!("{reason}"));
+
+    // The choice is for the window that the menu was in, and does not last.
+    copy_picture_chosen(&world);
+    let elsewhere = message("SetClipboardImage", world.second_webview, world.second_page);
+    assert!(says(&world.record, &elsewhere).is_err());
+    let answer = EmbedderControlResponse::ContextMenu(Some(ContextMenuAction::CopyImage));
+    world.record.note_input_at(
+        world.page,
+        input_of_answer(&answer),
+        Instant::now() - WRITE_WINDOW - Duration::from_secs(2),
+    );
+    // A page that was busy answers a choice too late: that is not held against it.
+    refused_and("an old choice", false);
+    refused("a second late picture for one choice");
+}
+
 /// Check 28, writing to the clipboard: `written` in `src/embedder.rs`.
 #[test]
 fn check_28_the_clipboard_is_written_only_after_the_user_acted_on_the_window() {
@@ -1064,6 +1155,7 @@ fn what_kind_of_act_an_input_event_of_the_user_is() {
         activation: true,
         paste: true,
         command: false,
+        picture: false,
     };
     let nothing = UserInput::default();
 

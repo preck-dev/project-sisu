@@ -2956,6 +2956,7 @@ fn check_11_a_document_of_another_site_cannot_ask_for_the_clipboard_or_a_permiss
                 activation: true,
                 paste: true,
                 command: false,
+                picture: false,
             },
         )
     };

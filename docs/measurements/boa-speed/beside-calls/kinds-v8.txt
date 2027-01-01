@@ -1,0 +1,118 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+== position 89
+v8, 2 visits: 5.1 s, 57.3 G instructions, 23.5 G cycles
+numbers, tests, jumps, moves        43.7 % (42.8 to 44.7)  10.26 G cycles
+       7.44  BytecodeHandler:BitwiseXor
+       6.09  BytecodeHandler:ShiftRightLogicalSmi
+       3.40  BytecodeHandler:Add
+       3.32  BytecodeHandler:JumpLoop
+       2.60  BytecodeHandler:Ldar
+       2.13  BytecodeHandler:ShiftRightLogical
+       2.04  BytecodeHandler:BitwiseAndSmi.Wide
+       1.53  BytecodeHandler:TestLessThan
+       1.41  BytecodeHandler:MulSmi
+       1.32  BytecodeHandler:AddSmi
+       1.23  BytecodeHandler:Inc
+       1.09  BytecodeHandler:TestEqualStrict
+       1.01  BytecodeHandler:BitwiseAndSmi
+       0.96  BytecodeHandler:Star
+       0.92  BytecodeHandler:JumpIfFalse
+       0.79  BytecodeHandler:TestLessThanOrEqual
+       0.78  BytecodeHandler:Star0
+       0.72  BytecodeHandler:Wide
+variables of outer functions         6.3 % (6.2 to 6.5)   1.49 G cycles
+       1.74  BytecodeHandler:LdaCurrentContextSlotNoCell
+       1.39  BytecodeHandler:LdaImmutableCurrentContextSlot
+       1.31  BytecodeHandler:LdaGlobal
+       0.66  BytecodeHandler:StaCurrentContextSlotNoCell
+       0.63  BytecodeHandler:LdaContextSlotNoCell
+calls and returns                   17.6 % (17.3 to 17.8)   4.12 G cycles
+      10.34  Builtin:InterpreterEntryTrampoline
+       1.27  Builtin:CallFunction_ReceiverIsNotNullOrUndefined
+       1.16  Builtin:Call_ReceiverIsNotNullOrUndefined
+       0.97  BytecodeHandler:CallUndefinedReceiver2
+       0.76  Builtin:Call_ReceiverIsNullOrUndefined
+       0.73  Builtin:CallFunction_ReceiverIsNullOrUndefined
+properties and elements             22.0 % (21.5 to 22.5)   5.16 G cycles
+       6.05  Builtin:KeyedLoadIC
+       3.50  BytecodeHandler:GetKeyedProperty
+       3.03  BytecodeHandler:GetNamedProperty
+       2.27  Builtin:KeyedStoreIC
+       1.65  BytecodeHandler:SetKeyedProperty
+       1.51  Builtin:StoreFastElementIC_InBounds
+       0.99  BytecodeHandler:CallProperty2
+       0.90  BytecodeHandler:GetNamedProperty.Wide
+arrays, objects, functions made      0.7 % (0.6 to 0.8)   0.16 G cycles
+texts                                0.1 % (0.1 to 0.2)   0.03 G cycles
+built-ins                            5.6 % (4.9 to 6.3)   1.32 G cycles
+       4.08  Builtin:MathImul
+       0.61  Builtin:ArrayPrototypePush
+memory: taking and giving back       0.0 % (0.0 to 0.0)   0.00 G cycles
+collector                            2.6 % (2.5 to 2.6)   0.60 G cycles
+parsing and compiling                0.7 % (0.6 to 0.7)   0.16 G cycles
+the browser: DOM, style, layout      0.8 % (0.8 to 0.8)   0.18 G cycles
+== position 100
+v8, 1 visits: 3.9 s, 23.0 G instructions, 16.4 G cycles
+numbers, tests, jumps, moves         8.7 % (8.7 to 8.7)   1.43 G cycles
+       1.10  BytecodeHandler:TestEqualStrict
+       0.89  BytecodeHandler:Ldar
+       0.69  BytecodeHandler:JumpIfToBooleanFalse
+variables of outer functions         2.4 % (2.4 to 2.4)   0.40 G cycles
+       0.64  BytecodeHandler:LdaImmutableCurrentContextSlot
+calls and returns                   23.1 % (23.1 to 23.1)   3.78 G cycles
+       5.03  Builtin:InterpreterEntryTrampoline
+       0.77  Builtin:CallFunction_ReceiverIsNullOrUndefined
+       0.77  Builtin:CallFunction_ReceiverIsNotNullOrUndefined
+       0.69  Builtin:Call_ReceiverIsNullOrUndefined
+properties and elements             15.9 % (15.9 to 15.9)   2.62 G cycles
+       5.34  BytecodeHandler:GetNamedProperty
+       1.10  Builtin:StoreIC
+       1.10  Builtin:KeyedLoadIC
+       0.77  Builtin:KeyedStoreIC_Megamorphic
+       0.74  Builtin:KeyedLoadIC_Megamorphic
+arrays, objects, functions made      2.6 % (2.6 to 2.6)   0.42 G cycles
+texts                                2.1 % (2.1 to 2.1)   0.35 G cycles
+built-ins                            2.8 % (2.8 to 2.8)   0.46 G cycles
+memory: taking and giving back       0.0 % (0.0 to 0.0)   0.00 G cycles
+collector                            5.4 % (5.4 to 5.4)   0.89 G cycles
+parsing and compiling               20.0 % (20.0 to 20.0)   3.28 G cycles
+the browser: DOM, style, layout     16.9 % (16.9 to 16.9)   2.78 G cycles
+== position 14
+v8, 1 visits: 8.0 s, 86.5 G instructions, 35.1 G cycles
+numbers, tests, jumps, moves        12.6 % (12.6 to 12.6)   4.42 G cycles
+       1.51  BytecodeHandler:Inc
+       1.39  BytecodeHandler:BitwiseOr
+       0.81  BytecodeHandler:ToNumeric
+       0.76  BytecodeHandler:Ldar
+       0.73  BytecodeHandler:TestEqualStrict
+       0.71  BytecodeHandler:Star0
+       0.71  BytecodeHandler:TestGreaterThanOrEqual
+variables of outer functions         3.0 % (3.0 to 3.0)   1.05 G cycles
+       1.40  BytecodeHandler:LdaImmutableCurrentContextSlot
+       1.05  BytecodeHandler:LdaCurrentContextSlotNoCell
+calls and returns                   16.9 % (16.9 to 16.9)   5.92 G cycles
+       8.27  Builtin:InterpreterEntryTrampoline
+       0.88  Builtin:Call_ReceiverIsNotNullOrUndefined
+       0.65  Builtin:CallFunction_ReceiverIsNotNullOrUndefined
+properties and elements             35.0 % (35.0 to 35.0)  12.29 G cycles
+      11.15  Builtin:KeyedLoadIC
+       6.71  BytecodeHandler:GetKeyedProperty
+       4.49  BytecodeHandler:GetNamedProperty
+       3.13  Builtin:KeyedStoreIC
+       2.78  Builtin:KeyedLoadIC_PolymorphicName
+       1.05  Builtin:StoreIC
+       1.05  BytecodeHandler:SetKeyedProperty
+       0.69  BytecodeHandler:SetNamedProperty
+arrays, objects, functions made      1.7 % (1.7 to 1.7)   0.61 G cycles
+       0.90  BytecodeHandler:CreateArrayLiteral
+texts                                1.1 % (1.1 to 1.1)   0.39 G cycles
+built-ins                            1.1 % (1.1 to 1.1)   0.39 G cycles
+memory: taking and giving back       0.0 % (0.0 to 0.0)   0.00 G cycles
+collector                            2.8 % (2.8 to 2.8)   0.97 G cycles
+parsing and compiling               14.1 % (14.1 to 14.1)   4.96 G cycles
+the browser: DOM, style, layout     11.7 % (11.7 to 11.7)   4.11 G cycles

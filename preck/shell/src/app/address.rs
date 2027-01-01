@@ -329,7 +329,7 @@ impl App {
                 return Task::batch([self.show_tab(place), self.set_focus(Focus::Page)]);
             }
             self.show_settings(OpenAt::Menu);
-            return Task::none();
+            return self.set_focus(Focus::Page);
         }
         let tab = self.tabs.active_mut();
         let (typed, url) = match read_typed(&tab.address) {
@@ -356,10 +356,12 @@ impl App {
         tab.report = None;
         // The page of settings stays where it is if another tab shows it.
         self.refresh_settings();
+        // The keyboard goes with the person into the page, as in other browsers (issue #2607).
+        let moved = self.set_focus(Focus::Page);
         if let Some(engine) = &self.engine {
-            engine.load(url);
+            engine.load_typed(url);
         }
-        Task::none()
+        moved
     }
 
     /// Down and Up in the address field while the panel is open (section 7.1 of the address

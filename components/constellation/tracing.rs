@@ -67,6 +67,7 @@ mod from_embedder {
                 Self::ForwardInputEvent(_webview_id, event, ..) => event.log_target(),
                 Self::RefreshCursor(..) => target!("RefreshCursor"),
                 Self::ExitFullScreen(_) => target!("ExitFullScreen"),
+                Self::CollectMemoryReport(_) => target!("CollectMemoryReport"),
                 Self::MediaSessionAction(_) => target!("MediaSessionAction"),
                 Self::SetWebViewHidden(_, _) => target!("SetWebViewHidden"),
                 Self::SetScrollStates(..) => target!("SetScrollStates"),
@@ -80,6 +81,7 @@ mod from_embedder {
                     target!("NoLongerWaitingOnCanvas")
                 },
                 Self::RequestScreenshotReadiness(..) => target!("RequestScreenshotReadiness"),
+                Self::ActivationReaching(..) => target!("ActivationReaching"),
                 Self::EmbedderControlResponse(..) => target!("EmbedderControlResponse"),
                 Self::UserContentManagerAction(..) => target!("UserContentManagerAction"),
                 Self::UpdatePinchZoomInfos(..) => target!("UpdatePinchZoomInfos"),

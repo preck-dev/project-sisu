@@ -2832,15 +2832,10 @@ async fn http_network_fetch(
                             },
                             streamed = fetch_terminated_receiver.recv() => streamed,
                         };
-                        match streamed {
-                            Some(true) => {
-                                return Response::network_error(NetworkError::ConnectionFailure);
-                            },
-                            Some(false) => {},
-                            _ => warn!(
-                                "Failed to receive confirmation request was streamed without \
-                                 error."
-                            ),
+                        // `None`: the process closed its end without a word about the body,
+                        // as when the message that brought it was lost (issue #2629).
+                        if streamed != Some(false) {
+                            return Response::network_error(NetworkError::ConnectionFailure);
                         }
                         break (road, response_stream, msg);
                     },

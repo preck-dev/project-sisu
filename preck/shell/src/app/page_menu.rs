@@ -11,6 +11,7 @@
 use servo::ContextMenuAction;
 
 use super::*;
+use crate::engine::PICTURE_WAIT;
 use crate::page_menu::{Action, Facts, fetchable, search_words};
 
 impl App {
@@ -25,6 +26,7 @@ impl App {
         let in_page = match action {
             Action::OpenLinkInTab => Some(ContextMenuAction::OpenLinkInNewWebView),
             Action::CopyLink => Some(ContextMenuAction::CopyLink),
+            Action::CopyPicture => Some(ContextMenuAction::CopyImage),
             Action::CopyPictureAddress => Some(ContextMenuAction::CopyImageLink),
             Action::Cut => Some(ContextMenuAction::Cut),
             Action::Copy => Some(ContextMenuAction::Copy),
@@ -37,6 +39,10 @@ impl App {
                 Some(in_page) => engine.menu_act(number, in_page),
                 None => engine.dismiss_menu(number),
             }
+        }
+        if action == Action::CopyPicture {
+            // A page that is busy may give nothing: the window looks when the wait is over.
+            return Task::perform(address::after(PICTURE_WAIT), |()| Message::PictureWaitOver);
         }
         if in_page.is_some() {
             return Task::none();
@@ -66,6 +72,17 @@ impl App {
                 Task::none()
             },
             _ => Task::none(),
+        }
+    }
+
+    /// Says in the line if a picture that was to be copied has not come from its page.
+    pub(super) fn picture_wait_over(&mut self) {
+        if self
+            .engine
+            .as_ref()
+            .is_some_and(Engine::take_picture_not_copied)
+        {
+            self.tabs.active_mut().notice = Some(strings::page_menu::PICTURE_NOT_COPIED.to_owned());
         }
     }
 
