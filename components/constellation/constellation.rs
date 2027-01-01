@@ -230,6 +230,7 @@ use crate::load_checks::{is_address_of_a_page, is_initial_about_blank, load_afte
 use crate::media_processes::{MediaProcessSetup, MediaProcesses, web_view_of_page};
 #[cfg(feature = "multiprocess")]
 use crate::orphaned_ports::OrphanedPorts;
+use crate::pending_pdfs::PendingPdfs;
 use crate::pipeline::{Pipeline, TabPage};
 use crate::port_backlog::{MOST_SHARED_IN_ONE_MESSAGE, PortBacklog, PortSender, what_goes_after};
 use crate::port_transfer::{Asker, MessagePortInfo, TransferState, may_disentangle};
@@ -789,7 +790,7 @@ pub struct Constellation<STF, SWF> {
     pending_javascript_evaluations: FxHashMap<JavaScriptEvaluationId, PipelineId>,
 
     /// The questions for a page as a PDF that are not answered, and the page that was asked.
-    pending_pdfs: FxHashMap<PdfRequestId, PipelineId>,
+    pending_pdfs: PendingPdfs,
 
     /// Bitmask which indicates which combination of mouse buttons are
     /// currently being pressed.
@@ -2659,7 +2660,7 @@ where
         if pipeline.event_loop.send(question).is_err() {
             self.finish_save_as_pdf(request, Err(PdfError::Failed));
         } else {
-            self.pending_pdfs.insert(request, pipeline_id);
+            self.pending_pdfs.ask(request, pipeline_id);
         }
     }
 
@@ -2674,12 +2675,7 @@ where
 
     /// Answers the questions for a PDF that the page `pipeline_id`, which is gone, has not answered.
     fn fail_pdfs(&mut self, pipeline_id: PipelineId) {
-        let unanswered: Vec<_> = self
-            .pending_pdfs
-            .extract_if(|_, asked| *asked == pipeline_id)
-            .map(|(request, _)| request)
-            .collect();
-        for request in unanswered {
+        for request in self.pending_pdfs.page_gone(pipeline_id) {
             self.finish_save_as_pdf(request, Err(PdfError::Failed));
         }
     }
@@ -3326,8 +3322,7 @@ where
             },
             ScriptToConstellationMessage::FinishSaveAsPdf(request, result) => {
                 // Only the page that was asked answers, and only once.
-                if self.pending_pdfs.get(&request) == Some(&source_pipeline_id) {
-                    self.pending_pdfs.remove(&request);
+                if self.pending_pdfs.answered_by(request, source_pipeline_id) {
                     self.finish_save_as_pdf(request, result);
                 }
             },

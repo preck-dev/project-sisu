@@ -123,7 +123,7 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Pages for Const
     fn was_asked_for_pdf(&self, source: PipelineId, request: PdfRequestId) -> Option<bool> {
         is_the_page_asked(
             self.pipelines.contains_key(&source),
-            self.pending_pdfs.get(&request).copied(),
+            self.pending_pdfs.asked(request),
             source,
         )
     }

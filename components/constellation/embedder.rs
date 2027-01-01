@@ -30,10 +30,10 @@ pub enum ConstellationToEmbedderMsg {
     InputEventsHandled(WebViewId, Vec<InputEventOutcome>),
     /// A `WebView` was destroyed.
     WebViewClosed(WebViewId),
-    /// Inform the embedding layer that a JavaScript evaluation has
-    /// finished with the given result.
     /// The page that was asked for itself as a PDF has answered, or has gone.
     FinishSaveAsPdf(PdfRequestId, Result<GenericSharedMemory, PdfError>),
+    /// Inform the embedding layer that a JavaScript evaluation has
+    /// finished with the given result.
     FinishJavaScriptEvaluation(
         JavaScriptEvaluationId,
         Result<JSValue, JavaScriptEvaluationError>,

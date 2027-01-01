@@ -26,9 +26,10 @@ pub(crate) fn write(paper: PaperSize, title: &str, language: &str) -> Result<Vec
 
     let mut document = Document::new();
     let mut metadata = Metadata::new().title(for_xml(title));
-    let language = for_xml(language);
-    if !language.is_empty() {
-        metadata = metadata.language(language);
+    // The PDF library does not escape the language where it writes it into XML, so only what a
+    // language tag is made of is passed on.
+    if is_language_tag(language) {
+        metadata = metadata.language(language.to_owned());
     }
     document.set_metadata(metadata);
     document.start_page_with(settings).finish();
@@ -36,6 +37,14 @@ pub(crate) fn write(paper: PaperSize, title: &str, language: &str) -> Result<Vec
         log::warn!("The PDF could not be written: {error:?}");
         PdfError::Failed
     })
+}
+
+/// Whether `language` is made of ASCII letters, digits and `-` only, and not empty.
+fn is_language_tag(language: &str) -> bool {
+    !language.is_empty() &&
+        language
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 /// `text` without the characters that XML, in which a PDF also holds its title, cannot hold.
@@ -84,6 +93,19 @@ mod tests {
         ] {
             assert!(!pdf.contains(word), "{word} in {pdf}");
         }
+    }
+
+    #[test]
+    fn a_language_that_is_not_a_tag_is_left_out() {
+        for language in ["a&b", "</rdf:li>", "de\"", "de at", ""] {
+            let pdf = text(PaperSize::A4, "title", language);
+            assert!(!pdf.contains("/Lang"), "{language} in {pdf}");
+            assert!(
+                !pdf.contains("a&b") && !pdf.contains("</rdf:li></rdf:li>"),
+                "{pdf}"
+            );
+        }
+        assert!(text(PaperSize::A4, "title", "zh-Hant-TW").contains("/Lang(zh-Hant-TW)"));
     }
 
     #[test]
