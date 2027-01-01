@@ -71,6 +71,51 @@ impl Star {
     }
 }
 
+/// What the new tab page shows, for the tree (`new_tab_view.rs`). The tiles and then the closed
+/// pages are the stops of the page, numbered as its buttons are.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StartTree {
+    pub tiles: Vec<String>,
+    pub blocked: Option<u64>,
+    pub closed: Vec<String>,
+}
+
+/// The nodes of the new tab page, under one document.
+pub(super) fn start_nodes(tree: &StartTree, layout: &Layout, nodes: &mut Vec<(NodeId, Node)>) {
+    let mut children = Vec::new();
+    let names = tree.tiles.iter().chain(&tree.closed);
+    for (index, name) in names.enumerate() {
+        let mut node = Node::new(Role::Button);
+        node.set_label(name.clone());
+        node.set_description(if index < tree.tiles.len() {
+            strings::NEW_TAB_SITES
+        } else {
+            strings::RECENTLY_CLOSED
+        });
+        set_bounds(&mut node, layout, Part::OursButton(index));
+        node.add_action(Action::Focus);
+        node.add_action(Action::Click);
+        children.push(ours_button_node(index));
+        nodes.push((ours_button_node(index), node));
+    }
+    if let Some(count) = tree.blocked {
+        let mut node = Node::new(Role::Label);
+        node.set_value(format!(
+            "{}: {count} {}",
+            strings::BLOCKED_CARD,
+            strings::BLOCKED_CARD_NOTE
+        ));
+        set_bounds(&mut node, layout, Part::Ours);
+        children.push(START_BLOCKED);
+        nodes.push((START_BLOCKED, node));
+    }
+    let mut page = Node::new(Role::Document);
+    page.set_label(strings::NO_TITLE);
+    page.set_children(children);
+    set_bounds(&mut page, layout, Part::Ours);
+    nodes.push((START_PAGE, page));
+}
+
 /// The nodes of the bookmarks page: one for each item of the list, in the order it is read, put
 /// inside the item above that stands one step less far in (section 3 of
 /// `docs/design/ux/bookmarks.md`), as for the settings page.

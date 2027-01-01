@@ -100,10 +100,10 @@ pub use self::notice::{line_button_node, line_button_of, ours_button_node, ours_
 use self::page_message::page_message_nodes;
 pub use self::page_message::{page_message_node, page_message_stop_of};
 pub use self::pages::{
-    BookmarksTree, HistoryTree, Star, bookmarks_item_of, bookmarks_node, history_item_of,
-    history_node,
+    BookmarksTree, HistoryTree, Star, StartTree, bookmarks_item_of, bookmarks_node,
+    history_item_of, history_node,
 };
-use self::pages::{bookmarks_nodes, page_nodes};
+use self::pages::{bookmarks_nodes, page_nodes, start_nodes};
 use self::panel::panel_nodes;
 pub use self::panel::{control_node, control_of};
 pub use self::question::{answer_node, answer_of};
@@ -176,6 +176,10 @@ pub const PRIVATE_MARK: NodeId = NodeId(44);
 /// The words of the first page of a private window, and each of its lines after it.
 const PRIVATE_PAGE: NodeId = NodeId(45);
 const PRIVATE_PAGE_LINE: u64 = 46;
+/// The new tab page: a document, and the card of what was blocked. Its stops have the nodes of
+/// [`ours_button_node`].
+const START_PAGE: NodeId = NodeId(58);
+const START_BLOCKED: NodeId = NodeId(59);
 /// Holds the graft. It is hidden while the window shows one of its own pages instead of a page
 /// of the web, so that the engine's blank page behind it is not offered to anyone.
 pub const PAGE_HOLDER: NodeId = NodeId(31);
@@ -736,6 +740,8 @@ pub struct State {
     pub private: bool,
     /// Whether it shows the first page of a private window.
     pub private_page: bool,
+    /// The new tab page, if it shows anything that a reader can be told of.
+    pub start: Option<StartTree>,
     /// The label of each tab, and the number of the active one.
     pub tabs: Vec<String>,
     pub active_tab: usize,
@@ -1211,6 +1217,10 @@ pub fn build(state: &State, layout: &Layout) -> TreeUpdate {
             nodes.push((id, line));
         }
     }
+    if let Some(start) = &state.start {
+        page_children.push(START_PAGE);
+        start_nodes(start, layout, &mut nodes);
+    }
     // The sidebar is read before the page it stands beside.
     if state.side.is_some() {
         page_children.push(SIDE_NAV);
@@ -1425,9 +1435,13 @@ fn keyboard_node(state: &State) -> NodeId {
     // its controls.
     if let Focus::Stop(index) = focus &&
         (state
-            .ours
+            .start
             .as_ref()
-            .is_some_and(|screen| index < screen.buttons.len()) ||
+            .is_some_and(|page| index < page.tiles.len() + page.closed.len()) ||
+            state
+                .ours
+                .as_ref()
+                .is_some_and(|screen| index < screen.buttons.len()) ||
             state
                 .report
                 .as_ref()

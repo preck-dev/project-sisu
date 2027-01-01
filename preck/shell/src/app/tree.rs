@@ -13,6 +13,22 @@ use super::*;
 mod tests;
 
 impl App {
+    /// The new tab page for the tree. `None` where it has nothing to press or to read but the
+    /// words of a private window, which have nodes of their own.
+    fn start_for_tree(&self) -> Option<access::StartTree> {
+        if self.kind.is_private() || self.tabs.active().content != Content::Start(StartPage::NewTab)
+        {
+            return None;
+        }
+        let page = access::StartTree {
+            tiles: self.tiles.iter().map(|tile| tile.name.clone()).collect(),
+            blocked: self.blocked_card(),
+            closed: self.closed_names(),
+        };
+        (!page.tiles.is_empty() || !page.closed.is_empty() || page.blocked.is_some())
+            .then_some(page)
+    }
+
     /// What the window shows, as far as a screen reader is concerned. The window is drawn from
     /// this, and so is its accessibility tree, so that the two cannot disagree about it.
     pub(super) fn access_state(&self) -> access::State {
@@ -31,6 +47,7 @@ impl App {
             private: self.kind.is_private(),
             private_page: self.kind.is_private() &&
                 tab.content == Content::Start(StartPage::NewTab),
+            start: self.start_for_tree(),
             tabs,
             active_tab: self.tabs.active_index(),
             groups: self.group_facts(),
@@ -166,6 +183,7 @@ impl App {
         wanted.extend(question_view::wanted(&self.surveyable_state()));
         wanted.extend(notification_view::wanted(&self.surveyable_state()));
         wanted.extend(report_view::wanted(&self.surveyable_state()));
+        wanted.extend(new_tab_view::wanted(&self.surveyable_state()));
         wanted.extend(private::close_question_wanted(
             self.close_question.is_some(),
         ));

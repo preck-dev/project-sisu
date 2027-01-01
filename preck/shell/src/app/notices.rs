@@ -123,7 +123,7 @@ impl App {
 
     /// Opens a pinned site of the new tab page, as if its address had been typed.
     pub(super) fn open_site(&mut self, index: usize) -> Task<Message> {
-        if let Some(site) = self.pinned.get(index) {
+        if let Some(site) = self.tiles.get(index) {
             self.tabs.active_mut().address = site.address.clone();
             return self.submit_address();
         }
