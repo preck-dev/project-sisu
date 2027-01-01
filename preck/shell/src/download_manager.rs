@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::download::{
-    Action, Entry, Head, State, default_folder, file_name, part_path, unique_path,
+    Action, Entry, Head, State, data_ending, default_folder, file_name, part_path, unique_path,
 };
 use crate::download_list::{List, PRIVATE_IDS};
 use crate::download_transfer::{Job, Outcome, Transfer};
@@ -248,6 +248,7 @@ impl Manager {
     ) -> u64 {
         let name = file_name(None, address.as_str());
         let disposition = ending
+            .or_else(|| data_ending(address))
             .filter(|_| !name.contains('.'))
             .map(|ending| format!("attachment; filename=\"{name}.{ending}\""));
         let head = Head {

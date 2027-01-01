@@ -12,6 +12,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,8 +20,11 @@ use std::time::{Duration, Instant};
 mod processes;
 
 use dpi::PhysicalSize;
+use preck_shell::download::State;
+use preck_shell::download_manager::Manager;
 use preck_shell::engine::{Engine, MenuAsk, PageButton};
 use preck_shell::file_request::FileRequest;
+use preck_shell::window_kind::WindowKind;
 use servo::{Code, ContextMenuAction, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey};
 use url::Url;
 
@@ -43,6 +47,16 @@ fn answer(mut stream: TcpStream) {
         if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
             break;
         }
+    }
+    if path == "/dot.gif" {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n",
+            GIF.len()
+        );
+        let _ = stream.write_all(GIF);
+        return;
     }
     // What the chosen files hold, as the title.
     let read = "document.querySelector('input').onchange = async e => {\
@@ -67,6 +81,17 @@ fn answer(mut stream: TcpStream) {
             "document.querySelector('input').click(); document.title = 'tried';",
         ),
         "/child" => page("child", "", ""),
+        "/kinds" => page("kinds", "<input type=file accept='image/*,.pdf'>", ""),
+        "/any" => page("any", "<input type=file accept='*/*'>", ""),
+        // Where the event of a menu from the keyboard says it is, on a scrolled page.
+        "/scrolled" => page(
+            "scrolled",
+            "<div style='height:3000px'></div><input>",
+            "scrollTo(0, 500); oncontextmenu = e => { e.preventDefault(); \
+             document.title = (e.pageY - e.clientY) + ' ' + (e.clientY < innerHeight + 50); };",
+        ),
+        "/picture" => picture_page("/dot.gif"),
+        "/inline" => picture_page(&data_gif()),
         _ => String::new(),
     };
     let _ = write!(
@@ -75,6 +100,24 @@ fn answer(mut stream: TcpStream) {
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
+}
+
+/// A picture of one pixel.
+const GIF: &[u8] =
+    b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+
+/// The same picture as a `data:` address.
+fn data_gif() -> String {
+    let bytes: String = GIF.iter().map(|byte| format!("%{byte:02X}")).collect();
+    format!("data:image/gif,{bytes}")
+}
+
+/// A page whose title is `picture` and that is filled by one picture.
+fn picture_page(address: &str) -> String {
+    format!(
+        "<!doctype html><title>picture</title>\
+         <img src='{address}' style='position:fixed;inset:0;width:100%;height:100%'>"
+    )
 }
 
 /// A page whose one control fills the whole of it, so that a press anywhere is on it.
@@ -161,6 +204,151 @@ fn file_request(engine: &Engine) -> FileRequest {
     wait_for(engine, "the file request", Engine::take_file_request)
 }
 
+/// Lets the engine and the downloads work until the row `id` has ended, and answers its file.
+fn saved(engine: &Engine, manager: &mut Manager, id: u64) -> (String, Vec<u8>) {
+    wait_for(engine, "the saved file", |_| {
+        manager.tick();
+        let row = manager.get(id).expect("the row");
+        assert!(!row.is_failed(), "{:?}", row.state);
+        (row.state == State::Finished).then(|| {
+            (
+                row.name.clone(),
+                std::fs::read(row.path()).expect("the file"),
+            )
+        })
+    })
+}
+
+/// "Save picture" and "Save page", with what the window gives the download list for them: from
+/// an ordinary page, and from a private one into the private list alone.
+fn save_picture_and_page(engine: &Engine, address: &impl Fn(&str) -> Url) {
+    let profile = tempfile::tempdir().expect("a profile");
+    let downloads = tempfile::tempdir().expect("a folder");
+    let mut manager = Manager::new(
+        Some(profile.path()),
+        Some(downloads.path().to_owned()),
+        false,
+        Arc::new(|| {}),
+    );
+
+    show(engine, address("picture"), "picture");
+    press(engine, PageButton::Right);
+    let asked = menu(engine);
+    engine.dismiss_menu(asked.number);
+    let picture = asked.facts.picture.expect("the picture's address");
+    let page = asked.facts.page.expect("the page's address");
+    let id = manager.save(engine, &picture, Some(&page), None, None);
+    assert_eq!(
+        saved(engine, &mut manager, id),
+        ("dot.gif".to_owned(), GIF.to_vec())
+    );
+    let id = manager.save(engine, &page, Some(&page), Some("html"), None);
+    let (name, bytes) = saved(engine, &mut manager, id);
+    assert_eq!(name, "picture.html");
+    assert_eq!(bytes, picture_page("/dot.gif").into_bytes());
+
+    // A `data:` picture: the file has an ending, and the list does not hold the picture.
+    show(engine, address("inline"), "picture");
+    press(engine, PageButton::Right);
+    let asked = menu(engine);
+    engine.dismiss_menu(asked.number);
+    let picture = asked.facts.picture.expect("the picture's address");
+    let id = manager.save(engine, &picture, asked.facts.page.as_ref(), None, None);
+    assert_eq!(
+        saved(engine, &mut manager, id),
+        ("download.gif".to_owned(), GIF.to_vec())
+    );
+    assert_eq!(manager.get(id).expect("the row").url, "data:image/gif");
+    let kept = std::fs::read_to_string(profile.path().join("downloads.json")).expect("the list");
+    assert!(!kept.contains("%47%49%46"), "{kept}");
+
+    let private = engine
+        .another_window(
+            PhysicalSize::new(800, 600),
+            1.0,
+            address("picture"),
+            WindowKind::Private,
+        )
+        .expect("a private window");
+    titled(&private, "picture");
+    work(&private, Duration::from_secs(1));
+    press(&private, PageButton::Right);
+    let asked = menu(&private);
+    private.dismiss_menu(asked.number);
+    let session = private.shown_private_session();
+    assert!(session.is_some(), "a private session");
+    let ordinary = manager.list_of(WindowKind::Ordinary).all().count();
+    let picture = asked.facts.picture.expect("the picture's address");
+    let id = manager.save(&private, &picture, asked.facts.page.as_ref(), None, session);
+    assert_eq!(saved(&private, &mut manager, id).1, GIF);
+    assert_eq!(manager.list_of(WindowKind::Private).all().count(), 1);
+    assert_eq!(
+        manager.list_of(WindowKind::Ordinary).all().count(),
+        ordinary
+    );
+}
+
+/// What the file field asks for: the kinds, one dialog for a double press, and none for a page
+/// that is not on screen.
+fn file_requests_and_tabs(
+    engine: &mut Engine,
+    address: &impl Fn(&str) -> Url,
+    one: &std::path::Path,
+) {
+    // The engine's own endings for the kinds.
+    show(engine, address("kinds"), "kinds");
+    press(engine, PageButton::Left);
+    let asked = file_request(engine);
+    for kind in ["png", "jpg", "pdf"] {
+        assert!(
+            asked.kinds.iter().any(|named| named == kind),
+            "{kind}: {:?}",
+            asked.kinds
+        );
+    }
+    engine.answer_files(asked.number, None);
+    show(engine, address("any"), "any");
+    press(engine, PageButton::Left);
+    let asked = file_request(engine);
+    assert!(asked.kinds.is_empty(), "no filter: {:?}", asked.kinds);
+    engine.answer_files(asked.number, None);
+
+    // A second press while the dialog is opening: the choice is still the first one's.
+    show(engine, address("file"), "file");
+    press(engine, PageButton::Left);
+    let asked = file_request(engine);
+    press(engine, PageButton::Left);
+    work(engine, Duration::from_secs(2));
+    assert!(engine.take_file_request().is_none());
+    engine.answer_files(asked.number, Some(vec![one.to_owned()]));
+    titled(engine, "got one.txt=1");
+
+    let other = engine.open_tab(address("child"));
+    // A request that waits when the tab is left is not opened on the way back.
+    show(engine, address("file"), "file");
+    press(engine, PageButton::Left);
+    work(engine, Duration::from_secs(2));
+    engine.select_tab(other);
+    engine.select_tab(0);
+    assert!(engine.take_file_request().is_none(), "it waited");
+    // Nor one that arrives while the tab is behind.
+    work(engine, Duration::from_secs(2));
+    press(engine, PageButton::Left);
+    engine.select_tab(other);
+    work(engine, Duration::from_secs(2));
+    engine.select_tab(0);
+    assert!(engine.take_file_request().is_none(), "it came behind");
+    // A dialog that is open keeps its request. The page is drawn again before it is pressed.
+    work(engine, Duration::from_secs(2));
+    press(engine, PageButton::Left);
+    let asked = file_request(engine);
+    engine.select_tab(other);
+    work(engine, Duration::from_secs(1));
+    engine.select_tab(0);
+    engine.answer_files(asked.number, Some(vec![one.to_owned()]));
+    titled(engine, "got one.txt=1");
+}
+
 #[test]
 fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port on the loopback address");
@@ -175,7 +363,7 @@ fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
     std::fs::write(&two, "2").unwrap();
 
     processes::as_asked();
-    let engine = Engine::with_blocker(
+    let mut engine = Engine::with_blocker(
         || {},
         PhysicalSize::new(800, 600),
         1.0,
@@ -275,7 +463,7 @@ fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
     press(&engine, PageButton::Left);
     let asked = file_request(&engine);
     assert!(asked.multiple);
-    engine.answer_files(asked.number, Some(vec![one, two]));
+    engine.answer_files(asked.number, Some(vec![one.clone(), two]));
     titled(&engine, "got one.txt=1,two.txt=2");
 
     // A folder.
@@ -287,4 +475,19 @@ fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
     // The names alone: `webkitRelativePath` is behind the engine's setting for the entries API,
     // which is off.
     titled(&engine, "got one.txt=1,two.txt=2");
+
+    // The Menu key on a scrolled page: the event's place on the page counts the scrolling.
+    show(&engine, address("scrolled"), "scrolled");
+    press(&engine, PageButton::Left);
+    key(
+        &engine,
+        NamedKey::ContextMenu,
+        Code::ContextMenu,
+        Modifiers::empty(),
+        KeyState::Down,
+    );
+    titled(&engine, "500 true");
+
+    file_requests_and_tabs(&mut engine, &address, &one);
+    save_picture_and_page(&engine, &address);
 }

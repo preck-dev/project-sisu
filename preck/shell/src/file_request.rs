@@ -8,8 +8,10 @@
 
 use crate::strings::page_menu as words;
 
-/// How many kinds, and how long a kind, are taken of what a page names.
-const KINDS: usize = 64;
+/// How many kinds, and how long a kind, are taken of what a page names. The engine has already
+/// turned each kind into its endings (`image/*` alone is about a hundred), so the limit is one
+/// that ordinary lists do not reach.
+const KINDS: usize = 512;
 const KIND_LENGTH: usize = 16;
 
 /// A request of the shown page for a file.
@@ -36,7 +38,8 @@ impl FileRequest {
 }
 
 /// The endings that a page named, as the system's window can take them: it is the page's word,
-/// so only letters, digits and `+`, `-`, `_` and `.` within are kept.
+/// so only letters, digits and `+`, `-`, `_` and `.` within are kept. More than the limit (as
+/// `*/*` is) gives no filter at all: a cut list would hide files that the page asked for.
 pub fn kinds<'a>(named: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let mut kinds: Vec<String> = Vec::new();
     for kind in named {
@@ -47,10 +50,10 @@ pub fn kinds<'a>(named: impl IntoIterator<Item = &'a str>) -> Vec<String> {
             kind.chars()
                 .all(|c| c.is_ascii_alphanumeric() || "+-_.".contains(c));
         if fits && !kinds.contains(&kind) {
-            kinds.push(kind);
             if kinds.len() == KINDS {
-                break;
+                return Vec::new();
             }
+            kinds.push(kind);
         }
     }
     kinds
@@ -78,9 +81,10 @@ mod tests {
     }
 
     #[test]
-    fn no_more_endings_than_the_limit_are_taken() {
-        let many: Vec<String> = (0..200).map(|n| format!("e{n}")).collect();
-        assert_eq!(kinds(many.iter().map(String::as_str)).len(), KINDS);
+    fn more_endings_than_the_limit_are_no_filter_and_not_a_cut_one() {
+        let many: Vec<String> = (0..=KINDS).map(|n| format!("e{n}")).collect();
+        assert_eq!(kinds(many[..KINDS].iter().map(String::as_str)).len(), KINDS);
+        assert!(kinds(many.iter().map(String::as_str)).is_empty());
     }
 
     #[test]

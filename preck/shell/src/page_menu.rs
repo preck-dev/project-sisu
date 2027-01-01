@@ -46,7 +46,6 @@ pub enum Action {
     OpenLinkInPrivate,
     CopyLink,
     SavePicture,
-    CopyPicture,
     CopyPictureAddress,
     Cut,
     Copy,
@@ -73,7 +72,7 @@ fn opens(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
 }
 
-/// Whether the window may fetch this address itself, to save it or to copy the picture: never a
+/// Whether the window may fetch this address itself, to save it: never a
 /// file of this computer, and a `blob:` address cannot be asked for again.
 pub fn fetchable(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https" | "data")
@@ -119,7 +118,6 @@ pub fn entries(facts: &Facts) -> Vec<Entry> {
         let mut section = Vec::new();
         if fetchable(picture) {
             section.push(entry(Action::SavePicture, strings::page_menu::SAVE_PICTURE));
-            section.push(entry(Action::CopyPicture, strings::page_menu::COPY_PICTURE));
         }
         section.push(entry(
             Action::CopyPictureAddress,
@@ -259,12 +257,11 @@ mod tests {
                 Action::OpenLinkInPrivate,
                 Action::CopyLink,
                 Action::SavePicture,
-                Action::CopyPicture,
                 Action::CopyPictureAddress,
             ]
         );
         let lines: Vec<bool> = entries(&facts).iter().map(|e| e.starts_section).collect();
-        assert_eq!(lines, [false, false, false, true, false, false]);
+        assert_eq!(lines, [false, false, false, true, false]);
     }
 
     #[test]

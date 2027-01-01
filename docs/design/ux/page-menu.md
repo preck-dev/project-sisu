@@ -23,7 +23,7 @@ What the window cannot do for the place that was pressed is left out. What it co
 | Pressed | Entries |
 | --- | --- |
 | A link | Open link in new tab (behind), Open link in private window (both for `http` and `https`), Copy link address |
-| A picture | Save picture, Copy picture (both for `http`, `https` and `data`), Copy picture address |
+| A picture | Save picture (for `http`, `https` and `data`), Copy picture address |
 | Marked text | Copy, Search Qwant for the words (a new tab, in front) |
 | A field that takes text | Cut, Copy, Paste, Select all |
 | Anything else | Back, Forward, Reload, Save page (`http` and `https`) |
@@ -31,8 +31,8 @@ What the window cannot do for the place that was pressed is left out. What it co
 A link with a picture has both groups, with a line between them.
 
 - **"Open link in private window"** opens one that loads the address and is told nothing of the page it came from.
-- **"Save picture" and "Save page"** are downloads of the person's: they are in the download list, in a private window in its private list. The file is asked for again, with the cookies the site has for it. "Save page" saves the page's HTML alone.
-- **"Copy picture"** reads BMP, GIF, ICO, JPEG, PNG and WebP, up to 32 MiB and 8192 pixels a side. Any other picture leaves the clipboard as it was. In a private window the picture is marked to stay out of the clipboard's history.
+- **"Save picture" and "Save page"** are downloads of the person's: they are in the download list, in a private window in its private list. The file is asked for again, with the cookies the site has for it. Of a `data:` address the list keeps only the kind (`data:image/png`). "Save page" saves the page's HTML alone.
+- **"Copy picture" is not there yet.** A picture is the page's data, and the first process, which holds everything and is not locked in, is not to decode it. The page's process has the pixels already and would hand them over, which takes a message that does not exist yet (issue #2492).
 
 ## A file field
 

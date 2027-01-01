@@ -744,8 +744,6 @@ enum Message {
     LeaveSelect,
     /// The system's file window for the request with this number was closed.
     FilesChosen(u64, Option<Vec<std::path::PathBuf>>),
-    /// A picture that was to be copied has arrived, or could not be had.
-    PictureCopied(Option<page_menu::CopiedPicture>),
     /// The box of a page's message (`app/page_message.rs`): answered with OK or Cancel, typed
     /// into, ticked, and a press on the page beside it.
     PageMessageAnswer(bool),
@@ -1407,7 +1405,6 @@ impl App {
             Message::SelectScrolled(offset) => self.select_scrolled(offset),
             Message::LeaveSelect => self.leave_select(),
             Message::FilesChosen(number, chosen) => self.files_chosen(number, chosen),
-            Message::PictureCopied(picture) => self.picture_copied(picture),
             Message::PageMessageAnswer(accept) => self.answer_shown_message(accept),
             Message::PageMessageTyped(value) => self.message_typed(&value),
             Message::PageMessageTicked => self.message_ticked(),

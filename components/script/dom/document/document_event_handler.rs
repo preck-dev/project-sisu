@@ -1970,14 +1970,10 @@ impl DocumentEventHandler {
             Point2D::new(area.min_x(), area.max_y())
         };
         let client = point.map(|length| length.to_f32_px() as i32);
-        if self.fire_context_menu_event(
-            cx,
-            target,
-            client,
-            client,
-            modifiers,
-            MouseButtons::empty(),
-        ) {
+        let scrolled = self.window.scroll_offset(cx);
+        let page = client + Vector2D::new(scrolled.x as i32, scrolled.y as i32);
+        if self.fire_context_menu_event(cx, target, client, page, modifiers, MouseButtons::empty())
+        {
             document
                 .embedder_controls()
                 .show_context_menu(cx, node, Some(point));

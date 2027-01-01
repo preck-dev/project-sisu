@@ -25,9 +25,23 @@ pub(super) struct FilePickers {
 }
 
 impl FilePickers {
+    /// A request whose dialog the window is opening, or has open, stays: what is chosen there
+    /// is for it. The new one is dropped (as a double click on the field makes it).
     pub(super) fn show(&self, picker: FilePicker) {
+        let mut open = self.open.borrow_mut();
+        if matches!(*open, Some((_, _, true))) {
+            return;
+        }
         let number = ASKED.fetch_add(1, Ordering::Relaxed) + 1;
-        *self.open.borrow_mut() = Some((number, picker, false));
+        *open = Some((number, picker, false));
+    }
+
+    /// Drops a request that the window has not taken: it was for a page that was on screen.
+    pub(super) fn drop_untaken(&self) {
+        let mut open = self.open.borrow_mut();
+        if matches!(*open, Some((_, _, false))) {
+            *open = None;
+        }
     }
 
     pub(super) fn drop_all(&self) {

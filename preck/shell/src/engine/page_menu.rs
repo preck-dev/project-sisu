@@ -67,6 +67,14 @@ impl Menus {
     }
 }
 
+/// How many characters of the marked text the window keeps.
+const SELECTED_KEPT: usize = 1000;
+
+/// The beginning of the marked text. The page's process cuts it too, but that is its word.
+fn beginning(text: &str) -> String {
+    text.chars().take(SELECTED_KEPT).collect()
+}
+
 /// What the engine says of the place that was pressed.
 fn facts(menu: &ContextMenu) -> Facts {
     let info = menu.element_info();
@@ -81,7 +89,7 @@ fn facts(menu: &ContextMenu) -> Facts {
     Facts {
         link: info.link_url.clone(),
         picture: info.image_url.clone(),
-        selected: menu.selected_text().map(str::to_owned),
+        selected: menu.selected_text().map(beginning),
         editable,
         can_cut: enabled(ContextMenuAction::Cut),
         can_copy: enabled(ContextMenuAction::Copy),
@@ -148,5 +156,17 @@ impl Engine {
         self.view()
             .private
             .then(|| self.servo.network_manager().private_session())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_beginning_of_a_long_marked_text_is_kept() {
+        assert_eq!(beginning("short"), "short");
+        let long = "é".repeat(SELECTED_KEPT + 5);
+        assert_eq!(beginning(&long).chars().count(), SELECTED_KEPT);
     }
 }

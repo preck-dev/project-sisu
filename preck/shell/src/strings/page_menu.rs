@@ -14,7 +14,6 @@ pub const OPEN_TAB: &str = "Open link in new tab";
 pub const OPEN_PRIVATE: &str = "Open link in private window";
 pub const COPY_LINK: &str = "Copy link address";
 pub const SAVE_PICTURE: &str = "Save picture";
-pub const COPY_PICTURE: &str = "Copy picture";
 pub const COPY_PICTURE_ADDRESS: &str = "Copy picture address";
 pub const CUT: &str = "Cut";
 pub const COPY: &str = "Copy";

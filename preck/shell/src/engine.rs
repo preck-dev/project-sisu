@@ -2272,6 +2272,8 @@ impl Engine {
             self.select_tab(coming + usize::from(coming >= index));
         }
         let view = self.views.remove(index);
+        // A dialog that is open belongs to this window, which can no longer answer the page.
+        view.shared.files.drop_all();
         if index < self.active {
             self.active -= 1;
         }
@@ -2327,9 +2329,12 @@ impl Engine {
         // A list is only ever that of the page on screen: a page in the back has none.
         left.shared.select.drop_all();
         left.shared.menu.drop_all();
+        left.shared.files.drop_untaken();
         self.active = index;
         self.view().shared.select.drop_all();
         self.view().shared.menu.drop_all();
+        // One that came while the page was behind is not opened now.
+        self.view().shared.files.drop_untaken();
         self.show_active();
     }
 
