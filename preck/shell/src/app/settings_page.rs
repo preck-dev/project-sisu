@@ -493,6 +493,12 @@ impl App {
         if sites != *self.site.off_sites() {
             self.site.set_off_sites(sites);
         }
+        settings_window::forget_early_ends(
+            &self.loaded.borrow().profile,
+            profile,
+            &self.context,
+            self.options.profile.as_deref(),
+        );
         self.loaded.borrow_mut().keep(profile);
         self.downloads
             .borrow_mut()
@@ -655,6 +661,23 @@ mod tests {
 
     fn page(app: &mut App) -> &mut SettingsPage {
         app.settings.as_mut().expect("the page of settings")
+    }
+
+    #[test]
+    fn the_card_turned_on_again_forgets_the_early_ends() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut app = on_a_site(folder.path());
+        let _ = app.open_settings(OpenAt::OpenSettings);
+        crate::card_mark::Mark::put(folder.path(), false, 2, "Intel 1.0");
+        for (value, kept) in [("off", true), ("on", false)] {
+            page(&mut app).choose("appearance.graphics_card", value);
+            let _ = app.settings_changed();
+            assert_eq!(
+                crate::card_mark::read(folder.path()).is_some(),
+                kept,
+                "{value}"
+            );
+        }
     }
 
     fn change_another_setting(app: &mut App) {

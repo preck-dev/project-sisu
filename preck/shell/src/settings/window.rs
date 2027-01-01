@@ -57,6 +57,9 @@ pub const SHOWN: &[&str] = &[
     "appearance.palette",
     "appearance.theme",
     "appearance.text_size",
+    // There is a list of drivers for these two systems (`card_list.rs`).
+    #[cfg(any(windows, target_os = "linux"))]
+    "appearance.graphics_card",
     "keys.changed",
     "accessibility.motion",
     "accessibility.motion_pages",
@@ -390,6 +393,28 @@ pub fn reduces_motion(profile: &Profile, context: &Context, system: bool) -> boo
     system || profile.in_force(context, "accessibility.motion") == "reduce"
 }
 
+/// Whether the card may draw the pages (the setting `appearance.graphics_card`). It is read at
+/// the start of the program.
+pub fn draws_on_card(profile: &Profile, context: &Context) -> bool {
+    profile.in_force(context, "appearance.graphics_card") != "off"
+}
+
+/// The person turned the card on again, from `before` to `after`: the early ends that
+/// `card_mark.rs` counted in `folder` are forgotten.
+pub fn forget_early_ends(
+    before: &Profile,
+    after: &Profile,
+    context: &Context,
+    folder: Option<&std::path::Path>,
+) {
+    if !draws_on_card(before, context) &&
+        draws_on_card(after, context) &&
+        let Some(folder) = folder
+    {
+        crate::card_mark::start_anew(folder);
+    }
+}
+
 /// Whether web pages are told that the person wants less motion (the setting
 /// `accessibility.motion_pages`).
 pub fn asks_less_motion(profile: &Profile, context: &Context) -> bool {
@@ -646,6 +671,44 @@ mod tests {
         assert!(!asks_less_motion(&page.profile, &context));
         page.click(switch);
         assert!(asks_less_motion(&page.profile, &context));
+    }
+
+    #[test]
+    fn the_card_is_on_until_the_person_turns_it_off_in_appearance() {
+        use crate::settings::page::{OpenAt, Page, Stop};
+        use crate::settings::tree::Cat;
+        let context = context();
+        let mut page = Page::open(
+            context.clone(),
+            keymap(),
+            Profile::new(&context),
+            Facts::default(),
+            OpenAt::Menu,
+        );
+        page.show_category(Cat::Appearance);
+        let switch = Stop::Thing("appearance.graphics_card");
+        assert!(page.stops().contains(&switch), "no switch");
+        assert!(draws_on_card(&page.profile, &context));
+        page.click(switch);
+        assert!(!draws_on_card(&page.profile, &context));
+    }
+
+    #[test]
+    fn only_the_card_turned_on_again_forgets_the_early_ends() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let folder = folder.path();
+        let context = context();
+        let on = Profile::new(&context);
+        let mut off = on.clone();
+        off.own
+            .insert("appearance.graphics_card".into(), "off".into());
+        crate::card_mark::Mark::put(folder, false, 2, "Intel 1.0");
+        for (before, after) in [(&on, &on), (&on, &off), (&off, &off)] {
+            forget_early_ends(before, after, &context, Some(folder));
+            assert!(crate::card_mark::read(folder).is_some());
+        }
+        forget_early_ends(&off, &on, &context, Some(folder));
+        assert_eq!(crate::card_mark::read(folder), None);
     }
 
     #[test]

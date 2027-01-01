@@ -104,6 +104,22 @@ pub fn draw_pages_beside_the_window() {
     }
 }
 
+/// The driver of the adapter that the pages would take beside the window, as Windows says it
+/// without a context on the card. `None` elsewhere, and where the adapter is not known.
+#[cfg(feature = "window")]
+pub fn driver_beside_the_window() -> Option<Driver> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let asked_by_name = std::env::var("ICED_BACKEND").is_ok_and(|backend| backend == "wgpu");
+    if std::env::var("ICED_BACKEND").is_ok_and(|backend| backend == "tiny-skia") {
+        return None;
+    }
+    let luid = iced_wgpu::luid_to_be_taken(asked_by_name)?;
+    let (vendor_id, version) = servo::SoftwareRenderingContext::driver_of_adapter(luid)?;
+    Some(Driver::of_windows(vendor_id, version, ""))
+}
+
 /// Makes what the pages are drawn into on the card, and where that fails, on the processor. The
 /// second value says whether it is the card's.
 ///

@@ -7,7 +7,9 @@
 //! The graphics drivers with which the card draws pages by default (issue #1736, for #1416):
 //! the list, how a driver is compared with it, and which way the pages are drawn. With any
 //! driver that is not on the list they are drawn in software, unless `--card-for-pages` is
-//! given. Nothing here asks a driver anything.
+//! given. A driver on the list is not taken either when the person turned the card off in
+//! Settings, when the program ended last time while the card drew (`card_mark.rs`), or with
+//! `--multiprocess`. Nothing here asks a driver anything.
 
 use std::fmt;
 
@@ -237,26 +239,72 @@ pub enum Asked {
     Driver(Driver),
 }
 
+/// What this start was asked for, and what it found, that says whether the card may draw.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Asks {
+    /// `--software`.
+    pub software: bool,
+    /// `--card-for-pages`: the card, whatever the list and the three below say.
+    pub card_for_pages: bool,
+    /// The setting `appearance.graphics_card` is off.
+    pub turned_off: bool,
+    /// The program ended last time while the card drew the pages.
+    pub ended_early: bool,
+    /// It has ended so more than once with this driver (`card_start.rs`).
+    pub ended_often: bool,
+    /// `--multiprocess`: the card's driver would run beside what content processes are kept
+    /// from, so the card is not taken by itself.
+    pub multiprocess: bool,
+}
+
+impl Asks {
+    /// Why the card is not taken by itself, if something says so. `listed`: the list has a line
+    /// for this system.
+    fn holds_back(self, listed: bool) -> Option<&'static str> {
+        if self.turned_off {
+            Some("the graphics card is turned off in Settings")
+        } else if self.ended_often && listed && !self.multiprocess {
+            // The switch is advised only where it can bring the card back.
+            Some(
+                "the browser ended more than once while the card drew them; turn \"Draw pages \
+                 with the graphics card\" off and on in Settings to try again",
+            )
+        } else if self.ended_often {
+            Some("the browser ended more than once while the card drew them")
+        } else if self.ended_early {
+            Some("the browser ended last time while the card drew them")
+        } else if self.multiprocess {
+            Some("with --multiprocess the card is not taken by itself")
+        } else {
+            None
+        }
+    }
+}
+
 /// Whether the driver has to be asked before the decision, or for the report that names it
 /// (`report`). `--software` never loads the card's driver. `probe_first` says that this system
 /// can only try the card before the display is initialised (Linux).
 pub fn needs_asking(
     list: &[Entry],
     system: Option<System>,
-    software: bool,
-    card_for_pages: bool,
+    asks: Asks,
     report: bool,
     probe_first: bool,
 ) -> bool {
-    if software {
+    if asks.software {
         return false;
     }
     if report {
         return true;
     }
-    if card_for_pages {
+    if asks.card_for_pages {
         return probe_first;
     }
+    let listed = has_a_line(list, system);
+    listed && asks.holds_back(listed).is_none()
+}
+
+fn has_a_line(list: &[Entry], system: Option<System>) -> bool {
     list.iter().any(|entry| Some(entry.system) == system)
 }
 
@@ -269,22 +317,21 @@ pub struct Way {
     pub why: String,
 }
 
-pub fn decide(
-    list: &[Entry],
-    system: Option<System>,
-    software: bool,
-    card_for_pages: bool,
-    asked: &Asked,
-) -> Way {
+pub fn decide(list: &[Entry], system: Option<System>, asks: Asks, asked: &Asked) -> Way {
     let way = |card, why: &str| Way {
         card,
         by_the_list: false,
         why: why.to_string(),
     };
-    if software {
+    if asks.software {
         return way(false, "--software was given");
     }
-    match (card_for_pages, asked) {
+    if let Some(why) = asks.holds_back(has_a_line(list, system)) &&
+        !asks.card_for_pages
+    {
+        return way(false, why);
+    }
+    match (asks.card_for_pages, asked) {
         (true, Asked::Failed) => way(
             false,
             "--card-for-pages was given, but the card cannot be had",
@@ -453,8 +500,13 @@ mod tests {
         let system = Some(System::Windows);
         let old = Asked::Driver(intel([1, 0, 0, 0]));
         let tried = Asked::Driver(intel([31, 0, 101, 2111]));
-        let way = |software, option, asked: &Asked| {
-            let way = decide(LIST, system, software, option, asked);
+        let way = |software, card_for_pages, asked: &Asked| {
+            let asks = Asks {
+                software,
+                card_for_pages,
+                ..Asks::default()
+            };
+            let way = decide(LIST, system, asks, asked);
             (way.card, way.by_the_list)
         };
         assert_eq!(way(false, false, &old), (false, false));
@@ -468,22 +520,108 @@ mod tests {
         assert_eq!(way(true, true, &tried), (false, false));
     }
 
+    /// The three that keep a listed driver from being taken by itself.
+    fn held_back() -> [(Asks, &'static str); 4] {
+        let none = Asks::default();
+        [
+            (
+                Asks {
+                    turned_off: true,
+                    ..none
+                },
+                "Settings",
+            ),
+            (
+                Asks {
+                    ended_early: true,
+                    ..none
+                },
+                "ended last time",
+            ),
+            (
+                Asks {
+                    ended_often: true,
+                    ..none
+                },
+                "more than once",
+            ),
+            (
+                Asks {
+                    multiprocess: true,
+                    ..none
+                },
+                "--multiprocess",
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_listed_driver_is_not_taken_where_something_holds_the_card_back() {
+        let system = Some(System::Windows);
+        let tried = Asked::Driver(intel([31, 0, 101, 2111]));
+        for (asks, words) in held_back() {
+            let way = decide(LIST, system, asks, &tried);
+            assert!(!way.card && !way.by_the_list, "{words}");
+            assert!(way.why.contains(words), "{}", way.why);
+            // Nothing is loaded for a card that is not going to be taken.
+            assert!(!needs_asking(LIST, system, asks, false, false), "{words}");
+            // The option is the person's word of this start.
+            let by_hand = Asks {
+                card_for_pages: true,
+                ..asks
+            };
+            assert!(decide(LIST, system, by_hand, &tried).card, "{words}");
+            assert!(needs_asking(LIST, system, by_hand, false, true), "{words}");
+        }
+    }
+
+    #[test]
+    fn the_switch_is_advised_only_where_it_brings_the_card_back() {
+        let system = Some(System::Windows);
+        let often = Asks {
+            ended_often: true,
+            ..Asks::default()
+        };
+        let multiprocess = Asks {
+            multiprocess: true,
+            ..often
+        };
+        for (list, asks, advised) in [
+            (LIST, often, true),
+            (TRIED, often, false),
+            (LIST, multiprocess, false),
+        ] {
+            let why = decide(list, system, asks, &Asked::Not).why;
+            assert!(why.contains("more than once"), "{why}");
+            assert_eq!(why.contains("Settings"), advised, "{why}");
+        }
+    }
+
     #[test]
     fn the_driver_is_asked_only_where_the_answer_is_needed() {
         let windows = Some(System::Windows);
+        let none = Asks::default();
+        let by_hand = Asks {
+            card_for_pages: true,
+            ..none
+        };
+        let software = Asks {
+            software: true,
+            ..none
+        };
         // The list as it is: nothing is loaded at a normal start.
-        assert!(!needs_asking(TRIED, windows, false, false, false, false));
-        assert!(needs_asking(LIST, windows, false, false, false, false));
-        assert!(needs_asking(TRIED, windows, false, false, true, false));
-        assert!(needs_asking(TRIED, windows, false, true, false, true));
-        assert!(!needs_asking(TRIED, windows, false, true, false, false));
-        assert!(!needs_asking(LIST, windows, true, false, true, true));
+        assert!(!needs_asking(TRIED, windows, none, false, false));
+        assert!(needs_asking(LIST, windows, none, false, false));
+        assert!(needs_asking(TRIED, windows, none, true, false));
+        assert!(needs_asking(TRIED, windows, by_hand, false, true));
+        assert!(!needs_asking(TRIED, windows, by_hand, false, false));
+        assert!(!needs_asking(LIST, windows, software, true, true));
     }
 
     #[test]
     fn the_report_names_the_maker_the_version_and_the_decision() {
         let asked = Asked::Driver(intel([31, 0, 101, 2000]));
-        let way = decide(LIST, Some(System::Windows), false, false, &asked);
+        let way = decide(LIST, Some(System::Windows), Asks::default(), &asked);
         assert_eq!(
             report_lines(&asked, &way),
             "graphics driver: maker Intel, version 31.0.101.2000\ndecision: the pages are \
