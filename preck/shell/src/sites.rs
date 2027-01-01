@@ -9,6 +9,7 @@
 //! engine, and nothing asks for anything from anywhere. The two files in the profile are
 //! [`store`], the kept icons [`icons`].
 
+pub mod edit;
 pub mod icons;
 pub mod kept;
 pub mod store;

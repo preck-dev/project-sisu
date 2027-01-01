@@ -117,7 +117,7 @@ impl Icons {
             return None;
         }
         let mut rest = file.strip_prefix(MAGIC)?;
-        let mut take = |count: usize, rest: &mut &[u8]| {
+        let take = |count: usize, rest: &mut &[u8]| {
             let (taken, left) = rest.split_at_checked(count)?;
             *rest = left;
             Some(taken.to_vec())

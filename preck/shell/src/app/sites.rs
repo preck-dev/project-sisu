@@ -8,6 +8,7 @@
 //! the pages that were visited, pins a tab's page, and makes the tiles again when what they are
 //! made from has changed. Nothing here asks the engine or anyone else for anything.
 
+use super::tile_edit::say_if_not_written;
 use super::*;
 use crate::sites::Refused;
 
@@ -87,6 +88,11 @@ impl App {
 
     /// Makes the tiles again, if the new tab page is shown and they are out of date.
     pub(super) fn refresh_tiles(&mut self) {
+        self.rebuild_tiles();
+        self.settle_tile_edit();
+    }
+
+    fn rebuild_tiles(&mut self) {
         if self.tabs.active().content != Content::Start(StartPage::NewTab) {
             return;
         }
@@ -105,12 +111,5 @@ impl App {
         let history = self.history.history.borrow();
         self.tiles = sites.tiles(often.then_some(&*history), history::now());
         self.tiles_seen = Some(seen);
-    }
-}
-
-/// A file of the tiles that cannot be written is said on the error output, without the site.
-fn say_if_not_written(written: std::io::Result<()>) {
-    if let Err(error) = written {
-        note!("preck-shell: the sites of the new tab page could not be written: {error}");
     }
 }

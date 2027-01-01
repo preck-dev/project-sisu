@@ -180,6 +180,7 @@ const PRIVATE_PAGE_LINE: u64 = 46;
 /// [`ours_button_node`].
 const START_PAGE: NodeId = NodeId(84);
 const START_BLOCKED: NodeId = NodeId(85);
+const START_SITES_NOTE: NodeId = NodeId(86);
 /// Holds the graft. It is hidden while the window shows one of its own pages instead of a page
 /// of the web, so that the engine's blank page behind it is not offered to anyone.
 pub const PAGE_HOLDER: NodeId = NodeId(31);

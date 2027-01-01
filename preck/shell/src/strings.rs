@@ -237,6 +237,24 @@ pub const BLOCKED_CARD: &str = "Blocked in the last 7 days";
 pub const BLOCKED_CARD_NOTE: &str =
     "ads and trackers. Counted on this computer, never sent anywhere.";
 pub const RECENTLY_CLOSED: &str = "Recently closed";
+// The row of tiles: "Add a site", its form, the menu of a tile and "Undo".
+pub const ADD_SITE: &str = "Add a site";
+pub const SITE_NAME: &str = "Name";
+pub const SITE_ADDRESS: &str = "Address";
+pub const SITE_SAVE: &str = "Save";
+pub const SITE_CANCEL: &str = "Cancel";
+pub const SITE_PIN: &str = "Pin";
+pub const SITE_CHANGE: &str = "Change";
+pub const SITE_MOVE_LEFT: &str = "Move left";
+pub const SITE_MOVE_RIGHT: &str = "Move right";
+pub const SITE_REMOVE: &str = "Remove";
+pub const SITE_CLOSE: &str = "Close";
+pub const SITE_UNDO: &str = "Undo";
+/// The line beside "Undo", after the name of the tile.
+pub const SITE_REMOVED: &str = "was removed.";
+pub const SITES_FULL: &str = "12 sites are pinned. Remove one first.";
+pub const SITE_BAD_ADDRESS: &str = "This address cannot be pinned.";
+pub const SITE_TWICE: &str = "This address is pinned already.";
 /// The second line under the count of what was blocked.
 
 /// The line of the new tab page that counts what was blocked (`blocked_days.rs`).
@@ -267,7 +285,23 @@ pub const WELCOME_KEYS: &str = "Tab moves between the choices and Continue. Spac
 pub const DEFAULT_NOT_YET: &str = "Making this the default browser is not possible yet.";
 
 /// Every sentence of the two pages, so that a test can look at all of them at once.
-pub const START_PAGE_TEXT: [&str; 16] = [
+pub const START_PAGE_TEXT: [&str; 32] = [
+    ADD_SITE,
+    SITE_NAME,
+    SITE_ADDRESS,
+    SITE_SAVE,
+    SITE_CANCEL,
+    SITE_PIN,
+    SITE_CHANGE,
+    SITE_MOVE_LEFT,
+    SITE_MOVE_RIGHT,
+    SITE_REMOVE,
+    SITE_CLOSE,
+    SITE_UNDO,
+    SITE_REMOVED,
+    SITES_FULL,
+    SITE_BAD_ADDRESS,
+    SITE_TWICE,
     NEW_TAB_SITES,
     BLOCKED_CARD,
     BLOCKED_CARD_NOTE,

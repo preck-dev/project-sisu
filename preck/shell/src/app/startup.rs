@@ -315,6 +315,8 @@ impl App {
             tiles: start_page::default_sites(),
             backdrop: Default::default(),
             tiles_seen: None,
+            tile_edit: Default::default(),
+            tile_edit_tab: None,
             sites: program.sites.clone(),
             choices: Choices::default(),
             demo_panel: false,

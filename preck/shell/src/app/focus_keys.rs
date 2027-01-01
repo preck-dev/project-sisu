@@ -88,6 +88,7 @@ impl App {
             .report_focus_task(focus)
             .or_else(|| self.password_focus_task(focus))
             .or_else(|| self.side_focus_task(focus))
+            .or_else(|| self.tile_focus_task(focus))
             .unwrap_or_else(|| focus_task(focus));
         let moved = scrolled.chain(moved);
         // A message box in a low window scrolls to its field or check box.
@@ -156,6 +157,10 @@ impl App {
             return task;
         }
         if let Some(task) = self.question_key(shortcut) {
+            return task;
+        }
+        // The menu and the form of the tiles of the new tab page.
+        if let Some(task) = self.tile_key(shortcut) {
             return task;
         }
         // The keys that the field of the find bar has for itself: Enter, Shift+Enter and Escape.
@@ -371,7 +376,7 @@ impl App {
     pub(super) fn page_stops(&self) -> Vec<Stop> {
         match self.tabs.active().content {
             Content::Start(page) => {
-                start_page::stops(page, self.tiles.len(), self.closed_names().len())
+                start_page::stops(page, &self.tile_controls(), self.closed_names().len())
             },
             Content::Web |
             Content::Settings |
@@ -394,7 +399,7 @@ impl App {
             return self.notice_press(index);
         }
         match self.page_stops().get(index) {
-            Some(Stop::Site(site)) => self.open_site(*site),
+            Some(Stop::Tiles(control)) => self.activate_tile_control(*control),
             Some(Stop::Closed(number)) => self.reopen_page(*number),
             Some(Stop::Choice(choice)) => {
                 self.choices.toggle(*choice);

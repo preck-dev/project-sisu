@@ -4,6 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use super::edit::{Control, Edit, Entry, Panel};
 use super::icons::{MAX_BYTES, MAX_ICONS};
 use super::kept::Kept;
 use super::store::{FILE, ICONS_FILE, Store};
@@ -308,4 +309,135 @@ fn a_file_that_cannot_be_read_is_left_as_it_is() {
         std::fs::read_to_string(folder.path().join(FILE)).unwrap(),
         "not this"
     );
+}
+
+fn row(sites: &Sites, history: Option<&History>) -> Vec<Tile> {
+    sites.tiles(history, &Icons::default(), NOW)
+}
+
+#[test]
+fn the_menu_of_a_tile_offers_what_can_be_done_with_it() {
+    let mut sites = Sites::default();
+    sites.pin("One", "https://one.example/").unwrap();
+    sites.pin("Two", "https://two.example/").unwrap();
+    let history = visited(&[("https://often.example/", &[1])]);
+    let tiles = row(&sites, Some(&history));
+    let mut edit = Edit::default();
+    edit.open_menu(&tiles[0]);
+    assert_eq!(
+        edit.entries(&sites, &tiles),
+        [Entry::Change, Entry::MoveRight, Entry::Remove, Entry::Close]
+    );
+    edit.open_menu(&tiles[1]);
+    assert_eq!(
+        edit.entries(&sites, &tiles),
+        [Entry::Change, Entry::MoveLeft, Entry::Remove, Entry::Close]
+    );
+    edit.open_menu(&tiles[2]);
+    assert_eq!(
+        edit.entries(&sites, &tiles),
+        [Entry::Pin, Entry::Remove, Entry::Close]
+    );
+    // While it is open, Tab goes round its entries.
+    assert_eq!(
+        edit.controls(&sites, &tiles),
+        [
+            Control::Entry(Entry::Pin),
+            Control::Entry(Entry::Remove),
+            Control::Entry(Entry::Close)
+        ]
+    );
+    edit.choose(Entry::Pin, &mut sites, &tiles);
+    assert_eq!(sites.pinned().len(), 3);
+    assert_eq!(edit.panel, None);
+}
+
+#[test]
+fn a_tile_is_moved_removed_and_put_back() {
+    let mut sites = Sites::default();
+    sites.pin("One", "https://one.example/").unwrap();
+    sites.pin("Two", "https://two.example/").unwrap();
+    let tiles = row(&sites, None);
+    let mut edit = Edit::default();
+    edit.open_menu(&tiles[0]);
+    edit.choose(Entry::MoveRight, &mut sites, &tiles);
+    assert_eq!(names(&row(&sites, None)), ["Two", "One"]);
+    let tiles = row(&sites, None);
+    edit.open_menu(&tiles[0]);
+    edit.choose(Entry::Remove, &mut sites, &tiles);
+    assert_eq!(names(&row(&sites, None)), ["One"]);
+    assert_eq!(
+        edit.controls(&sites, &row(&sites, None)),
+        [Control::Tile(0), Control::Add, Control::Undo]
+    );
+    edit.undo(&mut sites);
+    assert_eq!(names(&row(&sites, None)), ["Two", "One"]);
+    assert!(edit.removed.is_none());
+}
+
+#[test]
+fn the_form_adds_and_changes_and_says_why_not() {
+    let mut sites = Sites::default();
+    let mut edit = Edit::default();
+    let same = |typed: &str| Some(typed.to_owned());
+    edit.open_new();
+    edit.save(&mut sites, |_| None);
+    assert!(matches!(
+        edit.panel,
+        Some(Panel::Form {
+            problem: Some(Refused::Address),
+            ..
+        })
+    ));
+    let Some(Panel::Form { name, address, .. }) = &mut edit.panel else {
+        panic!("the form stays open");
+    };
+    *name = "One".to_owned();
+    *address = "https://one.example/".to_owned();
+    edit.save(&mut sites, same);
+    assert_eq!(edit.panel, None);
+
+    let tiles = row(&sites, None);
+    edit.open_menu(&tiles[0]);
+    edit.choose(Entry::Change, &mut sites, &tiles);
+    let Some(Panel::Form { name, .. }) = &mut edit.panel else {
+        panic!("the form is open");
+    };
+    *name = "First".to_owned();
+    edit.save(&mut sites, same);
+    assert_eq!(names(&row(&sites, None)), ["First"]);
+}
+
+#[test]
+fn there_is_no_add_a_site_beside_twelve_pins() {
+    let mut sites = Sites::default();
+    for number in 0..MAX_PINNED {
+        sites
+            .pin("", &format!("https://{number}.example/"))
+            .unwrap();
+    }
+    let tiles = row(&sites, None);
+    assert!(
+        !Edit::default()
+            .controls(&sites, &tiles)
+            .contains(&Control::Add)
+    );
+}
+
+#[test]
+fn a_drag_moves_a_pinned_tile_and_a_press_opens() {
+    let mut sites = Sites::default();
+    sites.pin("One", "https://one.example/").unwrap();
+    sites.pin("Two", "https://two.example/").unwrap();
+    let mut edit = Edit::default();
+    edit.dragged = Some(1);
+    assert!(edit.release(1, &mut sites));
+    edit.dragged = Some(1);
+    assert!(!edit.release(0, &mut sites));
+    assert_eq!(names(&row(&sites, None)), ["Two", "One"]);
+    // Not onto a tile visited often, and not without a press before.
+    edit.dragged = Some(0);
+    assert!(!edit.release(2, &mut sites));
+    assert!(!edit.release(1, &mut sites));
+    assert_eq!(names(&row(&sites, None)), ["Two", "One"]);
 }
