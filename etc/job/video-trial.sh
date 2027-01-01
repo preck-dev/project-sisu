@@ -31,7 +31,8 @@ export PATH="/c/Program Files/NASM:/c/ProgramData/chocolatey/bin:${PATH}"
 work="$(mktemp -d)"
 curl --proto '=https' -fsSL --retry 3 -o "${work}/film.zip" \
     https://download.blender.org/demo/movies/BBB/bbb_sunflower_1080p_60fps_normal.mp4.zip
-unzip -q "${work}/film.zip" -d "${work}"
+# Git's bash on GitHub's Windows machines has no unzip; 7-Zip is installed there.
+7z x -y -o"$(cygpath -w "${work}")" "${work}/film.zip" >"${out}/unzip.log"
 film="${work}/bbb_sunflower_1080p_60fps_normal.mp4"
 
 clip() { # RATE NAME ENCODER-ARGUMENTS...
