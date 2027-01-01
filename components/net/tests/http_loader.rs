@@ -235,6 +235,12 @@ fn test_check_default_headers_loaded_in_every_request() {
         HeaderValue::from_static("same-origin"),
     );
 
+    // A navigation to a host that is not on the preloaded HSTS list.
+    headers.insert(
+        HeaderName::from_static("upgrade-insecure-requests"),
+        HeaderValue::from_static("1"),
+    );
+
     *expected_headers.lock() = Some(headers.clone());
 
     // Testing for method.GET
@@ -392,6 +398,12 @@ fn test_request_and_response_data_with_network_messages() {
     headers.insert(
         HeaderName::from_static("sec-fetch-site"),
         HeaderValue::from_static("cross-site"),
+    );
+
+    // A navigation to a host that is not on the preloaded HSTS list.
+    headers.insert(
+        HeaderName::from_static("upgrade-insecure-requests"),
+        HeaderValue::from_static("1"),
     );
 
     let httprequest = DevtoolsHttpRequest {
