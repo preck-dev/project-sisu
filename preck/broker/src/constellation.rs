@@ -544,7 +544,7 @@ fn its_own_port_numbers(
 /// only if [`ProcessRecord::may_post_to`] says so. Else any process could take another's
 /// port, with the messages that wait for it. So a process cannot make the number of a port
 /// again that it has passed on, nor give one port back in the messages of two ports, which may
-/// go to two processes.
+/// go to two processes. Nor does it make a number twice ([`ProcessRecord::is_new_port`]).
 fn only_ports_that_it_holds(
     record: &ProcessRecord,
     content: &ScriptToConstellationMessage,
@@ -564,6 +564,15 @@ fn only_ports_that_it_holds(
             variant_name(content),
             "it makes or carries a port, and the process has as many port numbers as it may have"
                 .to_owned(),
+        ));
+    }
+    // Each port is made once: one that was dropped does not come back to its maker.
+    if let M::NewMessagePort(_, port) = content &&
+        !record.is_new_port(*port)
+    {
+        return Err(Refused::asked_by_a_page(
+            variant_name(content),
+            format!("it made {port:?}, a number that it has used already"),
         ));
     }
     let mut not_held = None;

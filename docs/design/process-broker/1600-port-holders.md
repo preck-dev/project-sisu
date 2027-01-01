@@ -55,6 +55,8 @@ and a `close` handler that sends its port on leaves the port's disentanglement t
   is among those last ones.
 * A port that is handed over after its other end was closed gives no right to post to that end.
   The message would be dropped; the refusal is counted.
+* A port number is made once (`NewMessagePort`): a thread counts its numbers up, and the first
+  process refuses one that is not above the last that it made in that namespace.
 * The list of the ports that a process was handed and has not passed on, with their other ends,
   only ends with the process, also for ports whose other end was closed (the disentangled ones are
   bounded, as said below). So does the note of a port of its own that it has passed on and that is
@@ -65,8 +67,14 @@ and a `close` handler that sends its port on leaves the port's disentanglement t
 The first process counts the port numbers of a process's own namespaces that it has made
 (`NewMessagePort`) or passed on. A number is free again when the process disentangles the port (the
 first port of `DisentanglePorts`), and when the constellation drops the port, whichever process
-closed it (`ProcessRecord::port_dropped`). The process is then no longer noted to have passed it on:
-nobody else can reach a port that is dropped. It has room for 1,048,576 (`MOST_PORT_NUMBERS_OF_A_PROCESS`). Without room, a
+closed it (`ProcessRecord::port_dropped`). The drop comes later than the gate, so it takes back
+only what was noted before the message that caused it. Where the process disentangled the port
+itself, the gate has freed the number already, and the drop changes nothing: the process may have
+sent the port on since. Else the port is also no longer noted as passed on; it cannot be made
+again.
+
+A process has room for 1,048,576 (`MOST_PORT_NUMBERS_OF_A_PROCESS`). Without room, or with as many
+ports that it disentangled and the constellation has not dropped yet, a
 message that makes a port, or carries one of its own that is not counted yet, is refused; what is
 counted goes on being carried, so that a transfer can still end. The refusal does not end the
 process. Ports of another's numbers that a process is handed take none of its room, so nobody can

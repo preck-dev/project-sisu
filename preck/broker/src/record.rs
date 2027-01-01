@@ -998,6 +998,11 @@ struct Held {
     /// The ports of the process's own namespaces that it has made or passed on, and has not
     /// disentangled since: what its room for port numbers counts (#1600).
     port_numbers: HashSet<MessagePortId>,
+    /// The highest port that the process has made in each namespace (check 65).
+    last_ports: HashMap<PipelineNamespaceId, MessagePortId>,
+    /// The counted ports that the process has disentangled itself, and that the constellation
+    /// has not dropped yet.
+    awaiting_drop: HashSet<MessagePortId>,
     /// The ports that the constellation has handed to the process, and their other ends (check
     /// 65). Of those that it has passed on, only so many stay (`MOST_PASSED_ON_PORTS`).
     handed_ports: HandedPorts,
@@ -2476,27 +2481,52 @@ impl ProcessRecord {
             .into_iter()
             .filter(|port| !held.port_numbers.contains(*port))
             .count();
-        new == 0 || held.port_numbers.len() + new <= MOST_PORT_NUMBERS_OF_A_PROCESS
+        // Those that await their drop are bounded too: the constellation still has them.
+        new == 0 ||
+            (held.port_numbers.len() + new <= MOST_PORT_NUMBERS_OF_A_PROCESS &&
+                held.awaiting_drop.len() < MOST_PORT_NUMBERS_OF_A_PROCESS)
+    }
+
+    /// Whether the process has never made the port `port`, or a later one of its namespace
+    /// (check 65). A thread counts its numbers up and tells of each port as soon as it has made
+    /// it, so the highest is all that has to be kept.
+    pub(crate) fn is_new_port(&self, port: MessagePortId) -> bool {
+        self.held()
+            .last_ports
+            .get(&port.namespace_id)
+            .is_none_or(|last| *last < port)
     }
 
     /// The process has made the port `port`, of its own numbers.
     pub(crate) fn note_port_made(&self, port: MessagePortId) {
-        self.held().port_numbers.insert(port);
+        let mut held = self.held();
+        held.last_ports.insert(port.namespace_id, port);
+        held.port_numbers.insert(port);
     }
 
     /// The process has disentangled the port `port`: its number takes no room any more, and
     /// if it was handed the port, it keeps it only among the last ones that it disentangled.
     pub(crate) fn note_port_disentangled(&self, port: MessagePortId) {
         let mut held = self.held();
-        held.port_numbers.remove(&port);
+        if held.port_numbers.remove(&port) {
+            held.awaiting_drop.insert(port);
+        }
         held.handed_ports.disentangle(port);
     }
 
     /// The constellation has dropped the port `port`, which is of this process's numbers,
     /// whichever process closed it: it takes no room any more (#1600). Nor is it still noted
     /// as passed on, so that list is bounded with the numbers.
+    ///
+    /// The drop comes later than the gate, which may have noted more about the port since. It
+    /// takes back only what was noted before the message that caused it: nothing if the process
+    /// disentangled the port itself, as the gate has freed the number then. Else the process had
+    /// passed the port on, and cannot make it again.
     pub fn port_dropped(&self, port: MessagePortId) {
         let mut held = self.held();
+        if held.awaiting_drop.remove(&port) {
+            return;
+        }
         held.passed_on_ports.remove(&port);
         if held.port_numbers.remove(&port) && crate::trail::is_kept() {
             crate::trail::note_port_freed(&self.label, held.port_numbers.len());

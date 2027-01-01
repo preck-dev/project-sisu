@@ -646,3 +646,60 @@ fn check_65_what_stays_of_ports_that_were_passed_on_is_bounded() {
     sends(&record, posting_to(held), true);
     sends(&record, M::MessagePortShipped(held), true);
 }
+
+/// The constellation may drop a port that its maker disentangled only after the gate has passed
+/// what the maker sent since. The drop takes none of that back.
+#[test]
+fn check_65_a_late_drop_gives_no_passed_on_port_back() {
+    let record = process();
+    let (router, _) = numbers_of(OWN);
+    let port = many_of(OWN, 1)[0];
+    sends(&record, M::NewMessagePort(router, port), true);
+    sends(&record, M::DisentanglePorts(port, None), true);
+    // Nor is it made a second time.
+    sends(&record, M::NewMessagePort(router, port), false);
+    sends(&record, posting_port(port), true);
+    sends(&record, M::MessagePortShipped(port), false);
+    record.port_dropped(port);
+    sends(&record, M::MessagePortShipped(port), false);
+}
+
+/// A port that is sent on after its maker disentangled it stays counted when the drop comes.
+#[test]
+fn check_65_a_late_drop_uncounts_no_port_sent_after_it_was_disentangled() {
+    let record = process();
+    let (router, _) = numbers_of(OWN);
+    let (webview, pipeline) = page();
+    let most = MOST_PORT_NUMBERS_OF_A_PROCESS;
+    let own = many_of(OWN, most + 1);
+    let makes = |port| M::NewMessagePort(router, port);
+    sends(&record, makes(own[0]), true);
+    sends(&record, M::DisentanglePorts(own[0], None), true);
+    sends(&record, posting_port(own[0]), true);
+    for port in &own[1..most] {
+        assert!(constellation::rule(&record, (webview, pipeline, makes(*port))).is_some());
+    }
+    sends(&record, makes(own[most]), false);
+    record.port_dropped(own[0]);
+    sends(&record, makes(own[most]), false);
+    sends(&record, M::MessagePortShipped(own[0]), false);
+}
+
+/// The ports that a process disentangled and the constellation has not dropped yet are bounded.
+#[test]
+fn check_65_the_ports_that_await_their_drop_are_bounded() {
+    let record = process();
+    let (router, _) = numbers_of(OWN);
+    let (webview, pipeline) = page();
+    let most = MOST_PORT_NUMBERS_OF_A_PROCESS;
+    let own = many_of(OWN, most + 1);
+    let makes = |port| M::NewMessagePort(router, port);
+    for port in &own[..most] {
+        for message in [makes(*port), M::DisentanglePorts(*port, None)] {
+            assert!(constellation::rule(&record, (webview, pipeline, message)).is_some());
+        }
+    }
+    sends(&record, makes(own[most]), false);
+    record.port_dropped(own[0]);
+    sends(&record, makes(own[most]), true);
+}
