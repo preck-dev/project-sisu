@@ -121,6 +121,7 @@ impl Redraws {
 }
 
 /// The pictures of pages that were taken, of all windows.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 static PAGE_PICTURES: AtomicU64 = AtomicU64::new(0);
 
 /// [`PAGE_PICTURES`] as it was when each window last showed a picture.
@@ -128,6 +129,7 @@ static PAGE_PICTURES: AtomicU64 = AtomicU64::new(0);
 static PAGES_SHOWN: Mutex<Vec<(isize, u64)>> = Mutex::new(Vec::new());
 
 /// A picture of a page was taken: the window has something new to show.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub(crate) fn page_picture_taken() {
     PAGE_PICTURES.fetch_add(1, Ordering::SeqCst);
 }
@@ -617,6 +619,20 @@ mod tests {
             now += Duration::from_millis(1);
         }
         assert!((60..=65).contains(&shown), "{shown}");
+    }
+
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_page_picture_that_was_taken_is_new_until_the_window_shows_it() {
+        // A window that no other test uses, and far more than a picture's time in hand.
+        let window = 901;
+        let mut due = None;
+        assert!(take_picture(&mut due, window));
+        assert!(take_picture(&mut due, window));
+        page_picture_taken();
+        assert!(take_picture(&mut due, window));
+        // It has been shown: the next one waits.
+        assert!(!take_picture(&mut due, window));
     }
 
     /// The pictures that each of `windows` shows in a second in which all of them ask for
