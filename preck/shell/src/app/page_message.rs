@@ -8,8 +8,9 @@
 //! (`docs/design/ux/page-messages.md`): showing the box over the page area of its tab, its keys,
 //! and answering. What the box says is [`crate::page_message`]'s to say.
 
-use iced::widget::{column, mouse_area, opaque, scrollable, text_input};
+use iced::widget::{Stack, column, mouse_area, opaque, scrollable, text_input};
 
+use super::reveal::Reveal;
 use super::*;
 use crate::page_message::{Kind, Pressed, Shown, Stop, typed};
 
@@ -19,6 +20,17 @@ pub(super) const FIELD_ID: &str = "page-message-field";
 const TICK_ID: &str = "page-message-tick";
 const CANCEL_ID: &str = "page-message-cancel";
 const ACCEPT_ID: &str = "page-message-accept";
+/// What of the box scrolls where the window is too low for all of it: all but the buttons.
+pub(super) const SCROLL_ID: &str = "page-message-scroll";
+
+/// The scroll that brings the field or the check box into view, when the keyboard goes there.
+/// The buttons are always in view.
+pub(super) fn reveal(stop: Stop) -> Option<Reveal> {
+    matches!(stop, Stop::Field | Stop::Tick).then(|| {
+        let id = widget::Id::new(stop_id(stop));
+        Reveal::new(id.clone(), id, widget::Id::new(SCROLL_ID))
+    })
+}
 
 /// The widest box, and the most of a message that is seen without scrolling, in logical pixels.
 const WIDEST: f32 = 440.0;
@@ -209,20 +221,22 @@ impl App {
             .padding(look::RING_WIDTH + look::RING_GAP)
             .style(paint.ring(focused(stop)))
         };
-        let mut body = column![
-            text(shown.heading.clone()).size(look::TEXT),
-            container(
-                scrollable(
-                    text(shown.text.clone())
-                        .size(look::TEXT)
-                        .width(Fill)
-                        .wrapping(text::Wrapping::WordOrGlyph)
-                )
-                .spacing(look::GAP)
-            )
-            .max_height(TALLEST_TEXT),
-        ]
-        .spacing(look::GAP);
+        // In a low window all over the buttons scrolls as one: a text that scrolled by itself
+        // inside of that would leave little of the box to move.
+        let low = crate::toolbar::is_low(self.window_height);
+        let words = text(shown.text.clone())
+            .size(look::TEXT)
+            .width(Fill)
+            .wrapping(text::Wrapping::WordOrGlyph);
+        let words: Element<'_, Message> = if low {
+            words.into()
+        } else {
+            container(scrollable(words).spacing(look::GAP))
+                .max_height(TALLEST_TEXT)
+                .into()
+        };
+        let mut body =
+            column![text(shown.heading.clone()).size(look::TEXT), words].spacing(look::GAP);
         if shown.kind == Kind::Prompt {
             body = body.push(field_ring(
                 paint,
@@ -254,16 +268,36 @@ impl App {
             answers = answers.push(answer(Stop::Cancel, strings::MESSAGE_CANCEL, false));
         }
         answers = answers.push(answer(Stop::Accept, strings::MESSAGE_OK, true));
-        body = body.push(container(answers).align_right(Fill));
-        let card = container(body)
+        // The buttons stay in view. Iced's column gives what comes first all the room that it
+        // asks for, so the buttons are not below the rest in a column: they lie over the room
+        // that the part which scrolls leaves free at the bottom.
+        let gap = if low { 0.0 } else { look::GAP };
+        let answers_height = look::TARGET + 2.0 * (look::RING_WIDTH + look::RING_GAP);
+        let scrolls = scrollable(body)
+            .id(widget::Id::new(SCROLL_ID))
+            .on_scroll(|_| Message::PageMessageScrolled)
+            .spacing(look::GAP);
+        let parts = Stack::new()
+            .push(container(scrolls).padding(iced::Padding {
+                bottom: answers_height + gap,
+                ..iced::Padding::ZERO
+            }))
+            .push(container(answers).align_right(Fill).align_bottom(Fill));
+        // The lowest window has no room to spare over and under the box.
+        let (around, inside) = if low {
+            (0.0, look::GAP / 2.0)
+        } else {
+            (look::GAP, look::PANEL_PADDING)
+        };
+        let card = container(parts)
             .id(BOX_ID)
-            .padding(look::PANEL_PADDING)
+            .padding([inside, look::PANEL_PADDING])
             .max_width(WIDEST)
             .style(paint.panel());
         Some(opaque(
             mouse_area(
                 container(opaque(card))
-                    .padding(look::GAP)
+                    .padding([around, look::GAP])
                     .center_x(Fill)
                     .height(Fill),
             )
