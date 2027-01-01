@@ -44,6 +44,8 @@ enum Step {
     Closed,
     /// The first window loads a page after that.
     Still,
+    /// The page of the first window is given the keyboard, and is asked.
+    Focused,
     /// The first window is told that it lost the focus, and its page is asked.
     Unfocused,
     /// It is told that it has the focus again, and its page is asked.
@@ -366,6 +368,17 @@ impl Windows {
             (Step::Still, [(id, a)]) if titled(a, "read:a=1") => {
                 ok("the first window loads a page after that");
                 let id = *id;
+                // The address was typed, so the field has the keyboard and the page has no
+                // focus. It gets the keyboard as from a click on it.
+                let page = self.one(id, Message::AddressFocused(false));
+                if let [(_, a)] = &self.open[..] {
+                    ask(a, HAS_FOCUS);
+                }
+                (Step::Focused, page)
+            },
+            (Step::Focused, [(id, a)]) if answered(a, "true") => {
+                ok("the page in front has the focus");
+                let id = *id;
                 let lost = self.one(id, Message::WindowUnfocused);
                 if let [(_, a)] = &self.open[..] {
                     ask(a, HAS_FOCUS);
@@ -373,6 +386,7 @@ impl Windows {
                 (Step::Unfocused, lost)
             },
             (Step::Unfocused, [(id, a)]) if answered(a, "false") => {
+                ok("the page has no focus when its window has none");
                 let id = *id;
                 let back = self.one(id, Message::WindowFocused);
                 if let [(_, a)] = &self.open[..] {
