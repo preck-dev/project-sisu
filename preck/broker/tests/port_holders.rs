@@ -13,7 +13,9 @@ use net_traits::ResourceThreads;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::policy_container::PolicyContainer;
 use net_traits::request::{CredentialsMode, InsecureRequestsPolicy, Referrer};
-use preck_broker::{MOST_PASSED_ON_PORTS, ProcessRecord, constellation};
+use preck_broker::{
+    MOST_PASSED_ON_PORTS, MOST_PORT_NUMBERS_OF_A_PROCESS, ProcessRecord, constellation,
+};
 use servo_base::generic_channel::{GenericCallback, GenericSender, channel};
 use servo_base::id::{
     BrowsingContextId, Index, MessagePortId, MessagePortRouterId, PipelineId, PipelineNamespace,
@@ -474,6 +476,30 @@ fn many_of(namespace: u32, count: usize) -> Vec<MessagePortId> {
     })
     .join()
     .expect("the ports")
+}
+
+/// The lists of a process's ports end only with it, so they have a bound: at it, a message that
+/// carries a port is refused, and the process goes on.
+#[test]
+fn check_65_the_port_numbers_of_a_process_are_bounded() {
+    let record = process();
+    for port in many_of(ANOTHERS, MOST_PORT_NUMBERS_OF_A_PROCESS - 1) {
+        record.hand_port(port);
+    }
+    // Two ports of its own, each sent once: only the room differs.
+    let mut own = many_of(OWN, 2).into_iter();
+    let mut carried = || {
+        let port = own.next().expect("a port");
+        post(StructuredSerializedData {
+            ports: Some([(port, MessagePortImpl::new(port))].into_iter().collect()),
+            ..Default::default()
+        })
+    };
+    sends(&record, carried(), true);
+    sends(&record, carried(), false);
+    // What carries no port still goes.
+    sends(&record, post(Default::default()), true);
+    assert_eq!(record.why_to_end(std::time::Duration::ZERO), None);
 }
 
 #[test]

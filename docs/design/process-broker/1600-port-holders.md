@@ -56,8 +56,10 @@ and a `close` handler that sends its port on leaves the port's disentanglement t
 * A port that is handed over after its other end was closed gives no right to post to that end.
   The message would be dropped; the refusal is counted.
 * The lists of the ports that a process was handed and has not passed on, with their other ends,
-  and of those of its own that it has passed on, have no bound and only end with the process, also
-  for ports that are closed. Nor is a number of its own that it never used refused.
+  and of those of its own that it has passed on, only end with the process, also for ports that
+  are closed. Together they are bounded (`MOST_PORT_NUMBERS_OF_A_PROCESS`, 1,048,576): a message
+  that carries a port is refused once they are full, also from an honest page that has passed that
+  many on in one process. Nor is a number of its own that it never used refused.
 
 Code: `constellation::only_ports_that_it_holds`, `ProcessRecord::hand_port` and `pass_port_on`,
 `hand_ports` and `TransferState::carried` of the constellation. Tests:

@@ -3876,11 +3876,8 @@ where
     /// for a shared worker is not that of the page the message names.
     fn refuse_port_transfer_result(&self, router_id: MessagePortRouterId, port_id: MessagePortId) {
         #[cfg(feature = "multiprocess")]
-        if let Some(record) = self
-            .process_records()
-            .find(|record| record.was_given_namespace(router_id.namespace_id))
-        {
-            return crate::port_transfer::refuse_answer(&record, port_id);
+        if crate::port_transfer::refuse_answer_of(self.process_records(), router_id, port_id) {
+            return;
         }
         warn!(
             "MessagePortTransferResult of {router_id:?} not taken for {port_id:?}, which it was \

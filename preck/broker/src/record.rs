@@ -48,7 +48,7 @@ use webrender_api::{FontInstanceKey, FontKey};
 use crate::answers::{AnswerBounds, Answers};
 use crate::budget::{DescriptorBudget, Slot};
 use crate::compiler::MOST_COMPILES;
-use crate::handed_ports::HandedPorts;
+use crate::handed_ports::{HandedPorts, MOST_PORT_NUMBERS_OF_A_PROCESS};
 use crate::ids::{COOKIE_LISTENERS, HISTORY_STATES, Owner, SERVICE_WORKER_NAMESPACES};
 use crate::media::{MEDIA_START_WINDOW, MOST_MEDIA_PROCESSES, MOST_MEDIA_STARTS};
 use crate::orb::SniffedMedia;
@@ -2445,6 +2445,14 @@ impl ProcessRecord {
         made_here ||
             !held.service_worker_registrations.is_empty() ||
             held.handed_ports.may_post_to(port)
+    }
+
+    /// Whether the lists of the process's ports have room for `more` (#1600,
+    /// [`MOST_PORT_NUMBERS_OF_A_PROCESS`](crate::MOST_PORT_NUMBERS_OF_A_PROCESS)).
+    pub(crate) fn has_room_for_ports(&self, more: usize) -> bool {
+        let held = self.held();
+        held.passed_on_ports.len() + held.handed_ports.held_count() + more <=
+            MOST_PORT_NUMBERS_OF_A_PROCESS
     }
 
     /// The process sends a message that carries the port `port`: the port is the receiver's from

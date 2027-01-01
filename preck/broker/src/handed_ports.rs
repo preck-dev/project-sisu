@@ -16,6 +16,11 @@ use servo_base::id::MessagePortId;
 /// right is only there for what a page posted before it passed the port on, which goes out soon.
 pub const MOST_PASSED_ON_PORTS: usize = 16 * 1024;
 
+/// The most port numbers that the lists of one process may have before a message of it that
+/// carries a port is refused: the ports that it was handed and holds, and those of its own that it
+/// has passed on. The lists only end with the process (#1600).
+pub const MOST_PORT_NUMBERS_OF_A_PROCESS: usize = 1 << 20;
+
 struct Handed {
     /// When the process passed the port on, as a count of such; `None` while it holds it.
     passed_on: Option<u64>,
@@ -100,6 +105,11 @@ impl HandedPorts {
     /// Whether `port` was handed to the process, or is the other end of one that was.
     pub(crate) fn may_post_to(&self, port: MessagePortId) -> bool {
         self.ports.contains_key(&port) || self.other_ends.contains_key(&port)
+    }
+
+    /// How many ports the process holds of those that it was handed.
+    pub(crate) fn held_count(&self) -> usize {
+        self.ports.len() - self.passed_on.len()
     }
 
     /// How many ports that were passed on are kept.

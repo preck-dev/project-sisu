@@ -550,6 +550,17 @@ fn only_ports_that_it_holds(
     content: &ScriptToConstellationMessage,
 ) -> Result<(), Refused> {
     use ScriptToConstellationMessage as M;
+    // Each port that is carried may stay on a list of the process for as long as it runs.
+    let mut carried = HashSet::new();
+    content.for_each_carried_port(&mut |port| {
+        carried.insert(port);
+    });
+    if !carried.is_empty() && !record.has_room_for_ports(carried.len()) {
+        return Err(Refused::asked_by_a_page(
+            variant_name(content),
+            "it carries a port, and the process has as many port numbers as it may have".to_owned(),
+        ));
+    }
     let mut not_held = None;
     let mut look = |port| {
         if !record.holds_port(port) {
