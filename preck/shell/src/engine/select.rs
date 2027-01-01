@@ -157,10 +157,13 @@ impl Engine {
                 let changed = changes(&select.selected_options(), &chosen, options);
                 select.select(chosen);
                 if changed {
+                    let input = select.submit_for_user().into();
+                    // A file field that the page's `change` handler clicks has its dialog.
+                    view.shared.pressed.set(Some((Instant::now(), input)));
                     view.shared.leave.set(Leave::Given {
                         at: Instant::now(),
                         behind,
-                        input: select.submit_for_user().into(),
+                        input,
                     });
                 } else {
                     select.submit();

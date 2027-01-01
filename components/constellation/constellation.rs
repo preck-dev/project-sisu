@@ -2398,6 +2398,13 @@ where
                     );
                 }
             },
+            EmbedderToConstellationMessage::ActivationReaching(id) => {
+                // The rule of new tabs, for the page that holds the control.
+                let activation = self.last_activation_reaching(id.webview_id, id.pipeline_id);
+                self.constellation_to_embedder_proxy.send(
+                    ConstellationToEmbedderMsg::ActivationReaching(id, activation),
+                );
+            },
             EmbedderToConstellationMessage::EmbedderControlResponse(id, response, input) => {
                 self.handle_embedder_control_response(id, response, input);
             },

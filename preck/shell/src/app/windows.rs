@@ -293,11 +293,13 @@ impl Windows {
             return Task::none();
         };
         // One window, also when several windows heard what asked for it.
+        let address = self.open[at].1.wants_address.take();
         for (_, app) in &mut self.open {
             app.wants_window = None;
+            app.wants_address = None;
         }
         let asking = &mut self.open[at].1;
-        let (app, started) = match asking.wants_address.take() {
+        let (app, started) = match address {
             Some(url) => asking.another_at(url, kind),
             None => asking.another(kind),
         };
@@ -541,6 +543,45 @@ mod tests {
         let options = Options::default();
         assert!(settings(&options, WindowKind::Ordinary).exit_on_close_request);
         assert!(!settings(&options, WindowKind::Private).exit_on_close_request);
+    }
+
+    /// When two windows have asked for a window, one is opened, and the address that the other
+    /// asked for is not kept for its next one.
+    #[test]
+    fn a_window_that_was_not_opened_leaves_no_address_behind() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let options = Options {
+            profile: Some(folder.path().to_owned()),
+            ..Options::default()
+        };
+        let system = look::System {
+            dark: false,
+            contrast: None,
+        };
+        let (mut first, _) = App::without_engine(options.clone(), system);
+        let mut second =
+            App::window_as(first.program.clone(), options, system, WindowKind::Ordinary);
+        first.wants_window = Some(WindowKind::Ordinary);
+        second.wants_window = Some(WindowKind::Private);
+        second.wants_address = url::Url::parse("https://example.org/").ok();
+        let mut windows = Windows {
+            open: vec![
+                (window::Id::unique(), first),
+                (window::Id::unique(), second),
+            ],
+            stack: Vec::new(),
+            ended: false,
+            check: None,
+            tabs_check: None,
+            private_check: None,
+        };
+        let _ = windows.open_asked();
+        assert!(
+            windows
+                .open
+                .iter()
+                .all(|(_, app)| app.wants_address.is_none())
+        );
     }
 
     /// What private windows chose for blocking is kept for `KEPT_FOR` after the last one has

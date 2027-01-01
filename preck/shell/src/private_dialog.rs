@@ -9,7 +9,8 @@
 //! is not added to the recent items, and the dialog has an identity of its own, whose kept
 //! state (the last folder) is cleared before and after. It needs only the `windows` crate.
 
-use std::ffi::c_void;
+use std::ffi::{OsString, c_void};
+use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::HWND;
@@ -109,9 +110,10 @@ fn show(ask: &Ask) -> Result<Vec<PathBuf>> {
             let name = results
                 .GetItemAt(index)?
                 .GetDisplayName(SIGDN_FILESYSPATH)?;
-            let path = name.to_string();
+            // A name that is not valid UTF-16 is a file all the same.
+            let path = OsString::from_wide(name.as_wide());
             CoTaskMemFree(Some(name.0 as *const c_void));
-            chosen.extend(path.ok().map(PathBuf::from));
+            chosen.push(PathBuf::from(path));
         }
     }
     Ok(chosen)

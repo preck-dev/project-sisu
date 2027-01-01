@@ -28,7 +28,8 @@ a form with a `target`, and `window.open` reach the window through
 
 - **NT5. One tab for each click or key press of the person.** The window keeps the record, not the
   page's process: a press of the main or right button on the page, or a key that counts for rule PG1,
-  is one *leave*. It ends after 5 seconds, or when it is used. The release of the same click gives no
+  is one *leave*. It ends after 5 seconds, or when it is used, for a tab or for a file window
+  ([page-menu.md](page-menu.md), FF1): one of the two, not both. The release of the same click gives no
   second one. The middle button gives none and takes away one that is left. A leave is of one input:
   a request counts only if the engine says that it came of that very click or key press, so one
   that was already on its way does not take the next. A press by a screen reader gives a leave too.
