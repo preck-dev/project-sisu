@@ -503,6 +503,12 @@ pub struct ScriptThread {
     /// change that requires a rendering update.
     needs_rendering_update: Arc<AtomicBool>,
 
+    /// A page was discarded and what it held waits for a collection (issue #2638).
+    garbage_of_a_page_due: Arc<AtomicBool>,
+
+    /// Whether the timer that sets `garbage_of_a_page_due` runs.
+    garbage_of_a_page_scheduled: Cell<bool>,
+
     #[cfg(feature = "devtools")]
     debugger_global: Option<Dom<DebuggerGlobalScope>>,
 
@@ -1217,6 +1223,8 @@ impl ScriptThread {
                     layout_factory,
                     scheduled_update_the_rendering: Default::default(),
                     needs_rendering_update: Arc::new(AtomicBool::new(false)),
+                    garbage_of_a_page_due: Default::default(),
+                    garbage_of_a_page_scheduled: Default::default(),
                     #[cfg(feature = "devtools")]
                     debugger_global: debugger_global
                         .map(|debugger_global| debugger_global.as_traced()),
@@ -1320,6 +1328,32 @@ impl ScriptThread {
 
         let _guard = ScriptUserInteractingGuard::new(self.is_user_interacting.clone());
         document.event_handler().handle_pending_input_events(cx);
+    }
+
+    /// Collects the garbage of a discarded page, a moment from now (issue #2638). Neither engine
+    /// does so by itself soon: much of what a document holds is outside its heap, which alone
+    /// says when it is time. Without this, pages stay that nothing can show again.
+    fn collect_garbage_of_a_page_later(&self) {
+        if self.garbage_of_a_page_scheduled.replace(true) {
+            return;
+        }
+        let due = self.garbage_of_a_page_due.clone();
+        self.schedule_timer(TimerEventRequest {
+            callback: Box::new(move || due.store(true, Ordering::Relaxed)),
+            duration: Duration::from_secs(1),
+        });
+    }
+
+    fn collect_garbage_of_a_page_if_due(&self, cx: &mut JSContext) {
+        if !self.garbage_of_a_page_due.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        self.garbage_of_a_page_scheduled.set(false);
+        #[expect(unsafe_code)]
+        unsafe {
+            JS_GC(cx, GCReason::API);
+        }
+        servo_allocator::give_free_memory_back_later();
     }
 
     fn cancel_scheduled_update_the_rendering(&self) {
@@ -1745,6 +1779,8 @@ impl ScriptThread {
         script_bindings::refcounted::sweep_trusted();
         // The same for promises, which neither engine looks for.
         LivePromiseReferences::prune_promises_dropped_elsewhere();
+
+        self.collect_garbage_of_a_page_if_due(cx);
 
         debug!("Processing {} messages", sequential.len());
         let batch_start = Instant::now();
@@ -4150,6 +4186,9 @@ impl ScriptThread {
             document.script_animations().clear();
 
             if !document.window_detached() {
+                // Asked before the browsing context goes.
+                let was_a_tabs_page = window.is_top_level();
+
                 // We discard the browsing context after requesting layout shut down,
                 // to avoid running layout on detached iframes.
                 if discard_browsing_context == DiscardBrowsingContext::Yes {
@@ -4170,6 +4209,12 @@ impl ScriptThread {
                 window.clear_js_runtime();
                 // What the page held is free now.
                 servo_allocator::give_free_memory_back_later();
+
+                // Not for a frame, which pages make and drop all the time, and not in a
+                // thread with no page left, which ends and frees all.
+                if was_a_tabs_page && self.documents.borrow().iter().next().is_some() {
+                    self.collect_garbage_of_a_page_later();
+                }
             }
         }
 

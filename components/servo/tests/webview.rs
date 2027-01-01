@@ -3459,6 +3459,63 @@ fn servo_test_keeping_documents(length: i64) -> ServoTest {
     })
 }
 
+/// The bytes that Boa's heaps hold, over all script threads. The engine tests are built with Boa.
+fn script_heap_bytes(servo_test: &ServoTest) -> usize {
+    let report: Arc<Mutex<Option<MemoryReportResult>>> = Arc::default();
+    let report_from_callback = report.clone();
+    let callback = GenericCallback::new(move |result| {
+        if let Ok(result) = result {
+            *report_from_callback.lock().unwrap() = Some(result);
+        }
+    })
+    .expect("Should be able to create a memory report callback");
+    servo_test.servo().create_memory_report(callback);
+
+    let waiting = report.clone();
+    servo_test.spin(move || waiting.lock().unwrap().is_none());
+
+    let result = report.lock().unwrap().take().unwrap();
+    result
+        .results
+        .iter()
+        .flat_map(|process| process.reports.iter())
+        .filter(|report| {
+            let path: Vec<&str> = report.path.iter().map(String::as_str).collect();
+            matches!(path[..], [.., "js", "boa-heap"])
+        })
+        .map(|report| report.size)
+        .sum()
+}
+
+/// What a discarded page held is collected soon, also while the page after it does nothing
+/// (issue #2638).
+#[test]
+fn test_a_discarded_page_is_collected() {
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        preferences.session_history_max_kept_pages = 0;
+        builder.preferences(preferences)
+    });
+    let (server, url, _) = page_server();
+    let webview = web_view_showing(&servo_test, &url.join("/a").unwrap());
+    let empty = script_heap_bytes(&servo_test);
+    run_script(
+        &servo_test,
+        &webview,
+        "window.kept = Array.from({length: 200000}, (_, i) => ({i}))",
+    );
+    let full = script_heap_bytes(&servo_test);
+
+    let next = url.join("/b").unwrap();
+    webview.load(next.clone());
+    wait_for_page(&servo_test, &webview, &next);
+    spin_for(&servo_test, "the discarded page's garbage to go", || {
+        script_heap_bytes(&servo_test) < empty + (full - empty) / 2
+    });
+    server.close();
+}
+
 fn web_view_showing(servo_test: &ServoTest, url: &Url) -> WebView {
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .delegate(Rc::new(WebViewDelegateImpl::default()))
