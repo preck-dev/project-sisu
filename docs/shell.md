@@ -883,9 +883,9 @@ Of Servo's own components, only the files named below were changed (the notifica
 
 None has been opened. They are in the order that I would do them.
 
-1. **The keyboard on the page, the rest of it:** Tab inside the page (the engine would have to say when the last field is passed, so that Tab can come back to the window), and the pickers and drop-downs of the engine (item 3). The keys and the text of an input method are there ([Typing into a page](#typing-into-a-page-issue-331)).
-2. **Tabs**, and pages that ask for a new window (`WebViewDelegate::request_create_new`).
-3. **Dialogs and the engine's controls** (`show_embedder_control`: pickers, context menus, authentication) drawn by Iced.
+1. **The keyboard on the page, the rest of it:** Tab inside the page (the engine would have to say when the last field is passed, so that Tab can come back to the window), and drop-down lists opened by a key. The keys and the text of an input method are there ([Typing into a page](#typing-into-a-page-issue-331)).
+2. **Tabs**, and pages that ask for a new window: done.
+3. **The rest of the engine's controls:** the colour picker and the sign-in box of a server. Message boxes, file fields, drop-down lists and the page's menu are there.
 4. **The GPU path.** Measure a shared texture (DMA-BUF on Linux, a DXGI shared handle on Windows, IOSurface on macOS) against the copy, on real graphics hardware.
 5. **Measure the copy in a release build, on real hardware**, at 1080p and 4K, and put the figures in this page.
 6. **HiDPI, zoom and the pointer's shape**, tested on a screen with a scale factor above 1.
