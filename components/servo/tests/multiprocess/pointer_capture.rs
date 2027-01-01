@@ -217,6 +217,9 @@ fn drag_out_of_the_frame(multiprocess: bool) -> Result<(), String> {
         .contains("middle mousedown slider")
         .then_some(())
         .ok_or("the second button was not the capture target's")?;
+    // The views of a test lie on top of each other, and a hit test takes the topmost: each
+    // case closes its view before the next one opens.
+    drop(webview);
 
     // A frame that goes away during a drag takes the press with it.
     let webview = pressed()?;
@@ -229,6 +232,7 @@ fn drag_out_of_the_frame(multiprocess: bool) -> Result<(), String> {
     wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
     move_to(&webview, 60., 40.);
     take_log(&servo_test, &webview, "page mousemove")?;
+    drop(webview);
 
     // So does a new page in the place of the page around the frame.
     let webview = pressed()?;
@@ -238,6 +242,7 @@ fn drag_out_of_the_frame(multiprocess: bool) -> Result<(), String> {
     wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
     move_to(&webview, 60., 40.);
     take_log(&servo_test, &webview, "page mousemove")?;
+    drop(webview);
 
     // And a tab that is hidden: the release goes to the tab that is shown then.
     let webview = pressed()?;
