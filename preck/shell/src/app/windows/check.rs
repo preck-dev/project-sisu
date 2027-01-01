@@ -7,7 +7,8 @@
 //! The page test of a second window, `preck-shell --check-windows` (rules WN1, WN2, WN7 and
 //! WN9 of `docs/design/ux/windows.md`), in real windows: a page of the first sets a cookie and
 //! is bookmarked, Ctrl+N opens a second window with one tab, whose page reads the cookie,
-//! Ctrl+Shift+W closes it, the first goes on. Then rule WN5: a new tab's field is typed into, the
+//! Ctrl+Shift+W closes it, the first goes on, and its page is told when its window loses the
+//! focus and gets it back. Then rule WN5: a new tab's field is typed into, the
 //! tab's menu moves it to a new window and back, its page still holds what was typed, and the
 //! server counts one request. Ctrl+Shift+W ends the program. With `--screenshot FILE` it saves a
 //! picture of the second window (`…-second.png`), of the menu of the tab (`…-tab-menu.png`), of
@@ -43,6 +44,10 @@ enum Step {
     Closed,
     /// The first window loads a page after that.
     Still,
+    /// The first window is told that it lost the focus, and its page is asked.
+    Unfocused,
+    /// It is told that it has the focus again, and its page is asked.
+    Refocused,
     /// A new tab of the first window loads a page with a field.
     Field,
     /// Something is typed into the field.
@@ -169,6 +174,8 @@ pub(super) fn picture_of(id: window::Id) -> Task<Routed> {
 
 /// Types into the field of `/field` and leaves a mark that a page loaded again would not have.
 const TYPE: &str = "window.kept = 'same'; document.querySelector('input').value = 'typed'; 'set'";
+/// Whether the page has the focus, as text.
+const HAS_FOCUS: &str = "String(document.hasFocus())";
 /// What the field and the mark hold.
 const HELD: &str = "document.querySelector('input').value + ':' + window.kept";
 
@@ -358,6 +365,23 @@ impl Windows {
             },
             (Step::Still, [(id, a)]) if titled(a, "read:a=1") => {
                 ok("the first window loads a page after that");
+                let id = *id;
+                let lost = self.one(id, Message::WindowUnfocused);
+                if let [(_, a)] = &self.open[..] {
+                    ask(a, HAS_FOCUS);
+                }
+                (Step::Unfocused, lost)
+            },
+            (Step::Unfocused, [(id, a)]) if answered(a, "false") => {
+                let id = *id;
+                let back = self.one(id, Message::WindowFocused);
+                if let [(_, a)] = &self.open[..] {
+                    ask(a, HAS_FOCUS);
+                }
+                (Step::Refocused, back)
+            },
+            (Step::Refocused, [(id, a)]) if answered(a, "true") => {
+                ok("the page is told when its window loses the focus and gets it back");
                 let id = *id;
                 let opened = self.one(id, Message::Command(Command::NewTab));
                 (

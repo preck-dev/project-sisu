@@ -1630,6 +1630,9 @@ impl App {
             Message::Minimised(minimised) => self.set_minimised(minimised),
             Message::WindowFocused => {
                 self.focused = true;
+                if let Some(engine) = &self.engine {
+                    engine.set_window_focused(true);
+                }
                 // A question of this window appears again: its half second starts now (PQ10).
                 self.permissions.set_front(self.shows_a_site());
                 self.set_minimised(false)
@@ -1640,6 +1643,9 @@ impl App {
             // tell a window, and the answer there is nothing.
             Message::WindowUnfocused => {
                 self.focused = false;
+                if let Some(engine) = &self.engine {
+                    engine.set_window_focused(false);
+                }
                 self.permissions.set_front(false);
                 self.end_autoscroll();
                 self.window_task(|id| {
