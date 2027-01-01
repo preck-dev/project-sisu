@@ -99,17 +99,34 @@ fn cpu() -> Duration {
     Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
 }
 
+/// By the cycles of the process's threads. `GetProcessTimes` looks only at each tick of the clock,
+/// and missed up to half of the work that is done in short pieces between two sleeps.
 #[cfg(windows)]
 fn cpu() -> Duration {
-    use windows::Win32::Foundation::FILETIME;
-    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
-    let mut times = [FILETIME::default(); 4];
-    let [made, ended, kernel, user] = &mut times;
-    // SAFETY: the four places are valid for the call.
-    unsafe { GetProcessTimes(GetCurrentProcess(), made, ended, kernel, user) }.unwrap();
-    let ticks =
-        |time: &FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
-    Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
+    use std::sync::OnceLock;
+
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    use windows::Win32::System::WindowsProgramming::QueryProcessCycleTime;
+    fn cycles() -> u64 {
+        let mut cycles = 0;
+        // SAFETY: `cycles` is valid for the call.
+        unsafe { QueryProcessCycleTime(GetCurrentProcess(), &mut cycles) }.unwrap();
+        cycles
+    }
+    // How many there are in a second of work: the most of five tries, as another program can only
+    // take some away.
+    static RATE: OnceLock<f64> = OnceLock::new();
+    let rate = *RATE.get_or_init(|| {
+        let one = || {
+            let (start, before) = (Instant::now(), cycles());
+            while start.elapsed() < Duration::from_millis(100) {
+                std::hint::spin_loop();
+            }
+            (cycles() - before) as f64 / start.elapsed().as_secs_f64()
+        };
+        (0..5).map(|_| one()).fold(0.0, f64::max)
+    });
+    Duration::from_secs_f64(cycles() as f64 / rate)
 }
 
 fn ivf(four: &[u8; 4], clip: &Clip, packets: &Out) -> Vec<u8> {
@@ -155,8 +172,8 @@ fn trial(name: &str, kind: &str, clip: &Clip, folder: &str, encoder: &mut dyn En
     let mut submitted = Vec::new();
     let mut delays = Vec::new();
     let mut packets = Out::new();
-    let begin = Instant::now();
     let before = cpu();
+    let begin = Instant::now();
     let mut note = |submitted: &[Instant], packets: &Out, had: usize| {
         let now = Instant::now();
         delays.extend(

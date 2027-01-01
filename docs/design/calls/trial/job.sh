@@ -25,8 +25,12 @@ if [ "$JOB_SYSTEM" = windows ]; then
     # Eight seconds and a little of the clip, which has 60 pictures a second.
     curl -sSfL -r 0-670000000 -o clip.y4m "$clip" || exit 1
     mkdir -p "$results/streams"
-    "$bin/video-trial.exe" clip.y4m "$results/streams" 2>&1 | tee "$results/video.md"
-    exit "${PIPESTATUS[0]}"
+    for round in 1 2 3; do
+        echo "round $round"
+        "$bin/video-trial.exe" clip.y4m "$results/streams" 2>&1 || echo FAILED
+    done | tee "$results/video.md"
+    ! grep -q FAILED "$results/video.md"
+    exit
 fi
 
 grep -m1 'model name' /proc/cpuinfo
