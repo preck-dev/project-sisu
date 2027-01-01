@@ -247,7 +247,7 @@ use crate::sharedworker::{
 };
 use crate::tab_pages::{Place, Standing, a_page_made_in_belongs_to_its_tab, belongs_to_its_tab};
 use crate::ties::goes_to_another_site;
-use crate::{frame_load, resubmission, sandbox_limits, webdriver_cookies};
+use crate::{frame_load, keyboard_focus, resubmission, sandbox_limits, webdriver_cookies};
 
 struct PendingApprovalNavigation {
     /// The request that the embedder was asked about.
@@ -2966,7 +2966,14 @@ where
                 if self
                     .browsing_contexts
                     .get(&focused_browsing_context_id)
-                    .is_some_and(|target| self.tabs_share_group(webview_id, target.webview_id))
+                    .is_some_and(|target| {
+                        self.tabs_share_group(webview_id, target.webview_id) &&
+                            self.may_ask_for_a_move(
+                                source_pipeline_id,
+                                target.pipeline_id,
+                                &remote_focus_operation,
+                            )
+                    })
                 {
                     self.handle_focus_remote_browsing_context(
                         focused_browsing_context_id,
@@ -6053,12 +6060,19 @@ where
             return;
         };
 
+        // An assistive tool that puts the focus on a field is the person asking: a frame gets the
+        // keyboard for it. It is no click, so it does not count as use and opens no tabs.
+        if action_request.action == accesskit::Action::Focus {
+            self.hand_over_keyboard(pipeline_id);
+        }
+
         // A press by an assistive tool is an act of the user, like a click on that page.
         if let Some(input) = input &&
             let Some(pipeline) = self.pipelines.get(&pipeline_id) &&
             let Some(webview) = self.webviews.get_mut(&pipeline.webview_id)
         {
             webview.last_activation = Some((pipeline_id, input));
+            self.note_use_by_person(pipeline_id);
         }
 
         self.send_message_to_pipeline(
@@ -6135,7 +6149,14 @@ where
             event,
         };
 
-        if !webview.forward_input_event(event, &self.pipelines, &self.browsing_contexts) {
+        let forwarded =
+            webview.forward_input_event(event, &self.pipelines, &self.browsing_contexts);
+        if let Some((pipeline_id, input)) = webview.last_activation &&
+            input == event_id
+        {
+            self.note_use_by_person(pipeline_id);
+        }
+        if !forwarded {
             self.constellation_to_embedder_proxy.send(
                 ConstellationToEmbedderMsg::InputEventsHandled(
                     webview_id,
@@ -6145,6 +6166,144 @@ where
                     }],
                 ),
             );
+        }
+    }
+
+    /// The person used the page `pipeline_id`, and with it the pages around it.
+    /// <https://html.spec.whatwg.org/multipage/#activation-notification>
+    fn note_use_by_person(&mut self, pipeline_id: PipelineId) {
+        let above = pages_above(pipeline_id, |page| self.parent_page_of(page));
+        for page in std::iter::once(pipeline_id).chain(above) {
+            if let Some(pipeline) = self.pipelines.get_mut(&page) {
+                pipeline.used_by_person = true;
+            }
+        }
+    }
+
+    /// The page that the page `pipeline_id` is a frame of.
+    fn parent_page_of(&self, pipeline_id: PipelineId) -> Option<PipelineId> {
+        let context = self.pipelines.get(&pipeline_id)?.browsing_context_id;
+        self.browsing_contexts.get(&context)?.parent_pipeline_id
+    }
+
+    /// The page that has the keyboard in the web view of the page `of`.
+    fn keyboard_holder(&self, of: PipelineId) -> Option<PipelineId> {
+        let webview = self.webviews.get(&self.pipelines.get(&of)?.webview_id)?;
+        let context = self
+            .browsing_contexts
+            .get(&webview.focused_browsing_context_id)?;
+        Some(context.pipeline_id)
+    }
+
+    /// [`keyboard_focus::may_move_keyboard`] by what the constellation knows.
+    fn may_move_keyboard(&self, sender: PipelineId, target: PipelineId) -> bool {
+        keyboard_focus::may_move_keyboard(
+            sender,
+            target,
+            self.keyboard_holder(target),
+            |page| self.parent_page_of(page),
+            |page| self.keyboard_site_of(page),
+            |page| {
+                self.pipelines
+                    .get(&page)
+                    .is_some_and(|pipeline| pipeline.used_by_person)
+            },
+        )
+    }
+
+    /// [`keyboard_focus::may_ask_for_a_move`] by what the constellation knows.
+    fn may_ask_for_a_move(
+        &self,
+        sender: PipelineId,
+        target: PipelineId,
+        operation: &RemoteFocusOperation,
+    ) -> bool {
+        let tab_key = match operation {
+            RemoteFocusOperation::Sequential(_, start) => Some(match start {
+                None => keyboard_focus::TabStart::Edge,
+                Some(context)
+                    if self
+                        .pipelines
+                        .get(&sender)
+                        .is_some_and(|page| page.browsing_context_id == *context) =>
+                {
+                    keyboard_focus::TabStart::SendersFrame
+                },
+                Some(_) => keyboard_focus::TabStart::Elsewhere,
+            }),
+            _ => None,
+        };
+        keyboard_focus::may_ask_for_a_move(
+            sender,
+            target,
+            self.keyboard_holder(target),
+            tab_key,
+            |page| self.parent_page_of(page),
+            |sender, target| self.may_move_keyboard(sender, target),
+        )
+    }
+
+    /// What [`Self::may_move_keyboard`] compares pages by: the site of the origin of `page`, or,
+    /// for an opaque origin, the outermost frame or page that it was inherited from. So a blank
+    /// frame in a `data:` page is of that page's site. [`Pipeline::origin`] cannot say this, so
+    /// it is taken from what the two documents say, and only of two in one event loop: a process
+    /// can say it of its own documents alone.
+    ///
+    /// Nor does [`Pipeline::origin`] know of a `sandbox` in a `Content-Security-Policy` header.
+    /// A document that says that its origin is opaque is therefore of no site, whatever its
+    /// address. What it says can only take a site away.
+    fn keyboard_site_of(&self, mut page: PipelineId) -> Option<(Option<Site>, Option<PipelineId>)> {
+        let opaque_claim = |pipeline: &Pipeline| {
+            let (origin, _) = pipeline.document_origin_details.as_ref()?;
+            let origin = origin.immutable();
+            (!origin.is_tuple()).then(|| (pipeline.event_loop.id(), origin.clone()))
+        };
+        while let Some(parent) = self.parent_page_of(page) {
+            let claim = self.pipelines.get(&page).and_then(opaque_claim);
+            if claim.is_none() || claim != self.pipelines.get(&parent).and_then(opaque_claim) {
+                break;
+            }
+            page = parent;
+        }
+        let pipeline = self.pipelines.get(&page)?;
+        let origin = pipeline.origin();
+        Some(if origin.is_tuple() && opaque_claim(pipeline).is_none() {
+            (Some(Site::from_origin(&origin)), None)
+        } else {
+            (None, Some(page))
+        })
+    }
+
+    /// A page ran its focusing steps and was refused the keyboard: give it back the focus state
+    /// that it had by what the constellation knows.
+    fn restore_focus_state(&mut self, pipeline_id: PipelineId) {
+        let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
+            return;
+        };
+        let Some(webview) = self.webviews.get(&pipeline.webview_id) else {
+            return;
+        };
+        // The pages of the focus chain, from the one that has the keyboard to the top.
+        let chain: Vec<&Pipeline> = self
+            .ancestor_or_self_pipelines_of_browsing_context_iter(
+                webview.focused_browsing_context_id,
+            )
+            .collect();
+        let message = match chain.iter().position(|page| page.id == pipeline_id) {
+            Some(place) => ScriptThreadMessage::FocusDocumentAsPartOfFocusingSteps(
+                pipeline_id,
+                pipeline.focus_sequence,
+                place
+                    .checked_sub(1)
+                    .map(|below| chain[below].browsing_context_id),
+            ),
+            None => ScriptThreadMessage::UnfocusDocumentAsPartOfFocusingSteps(
+                pipeline_id,
+                pipeline.focus_sequence,
+            ),
+        };
+        if let Err(error) = pipeline.event_loop.send(message) {
+            self.handle_send_error(pipeline_id, error);
         }
     }
 
@@ -10557,6 +10716,19 @@ where
         let focused_browsing_context_id =
             focused_child_browsing_context_id.unwrap_or(browsing_context_id);
 
+        let context = self.browsing_contexts.get(&focused_browsing_context_id);
+        let not_its_frame = focused_child_browsing_context_id.is_some() &&
+            context.is_some_and(|context| {
+                !keyboard_focus::is_frame_of(pipeline_id, context.parent_pipeline_id)
+            });
+        let target = context.map(|context| context.pipeline_id);
+        if not_its_frame ||
+            target.is_some_and(|target| !self.may_move_keyboard(pipeline_id, target))
+        {
+            self.restore_focus_state(pipeline_id);
+            return;
+        }
+
         // Send focus messages to the affected pipelines, except
         // `pipeline_id`, which has already its local focus state
         // updated.
@@ -10572,6 +10744,7 @@ where
             return warn!("{target:?} not found for focus message");
         };
         let pipeline_id = browsing_context.pipeline_id;
+        self.hand_over_keyboard(pipeline_id);
         let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             return warn!("{pipeline_id:?} not found for focus message");
         };
@@ -10580,6 +10753,20 @@ where
             .send(ScriptThreadMessage::FocusDocument(pipeline_id, operation))
         {
             self.handle_send_error(pipeline_id, error);
+        }
+    }
+
+    /// The page `pipeline_id` is about to run its focusing steps and ask for the keyboard in
+    /// its own name. One that could not take it by itself has it handed over here, unless it is
+    /// not shown: a kept handle to such a frame must not send the keys to a page out of view.
+    fn hand_over_keyboard(&mut self, pipeline_id: PipelineId) {
+        if self.get_activity(pipeline_id) != DocumentActivity::FullyActive ||
+            self.may_move_keyboard(pipeline_id, pipeline_id)
+        {
+            return;
+        }
+        if let Some(pipeline) = self.pipelines.get(&pipeline_id) {
+            self.focus_browsing_context(None, pipeline.browsing_context_id);
         }
     }
 
@@ -12739,7 +12926,11 @@ where
             let Some(webview) = self.webviews.get_mut(&pipeline.webview_id)
         {
             webview.last_activation = Some((pipeline_id, input));
+            self.note_use_by_person(pipeline_id);
         }
+        let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
+            return;
+        };
 
         // A choice that the user made in a menu of the window may write to the clipboard (copy
         // the address of a link): the first process counts it as an act of the user.

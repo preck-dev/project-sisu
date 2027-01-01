@@ -8,8 +8,11 @@
 //! is, what is kept of it and for how long. Plain data and rules; nothing here reads the clock,
 //! the disk or the engine, so every rule is a unit test.
 
+use std::borrow::Cow;
+
 use url::Url;
 
+use crate::address::page_name;
 use crate::bookmarks::model::{can_keep, words_of};
 
 /// The visits kept for each page (rule HI2).
@@ -39,12 +42,13 @@ impl Entry {
         self.visits.last().copied().unwrap_or(0)
     }
 
-    /// The words that stand for the page: its title, or its address when it has none.
-    pub fn name(&self) -> &str {
+    /// The words that stand for the page: its title, or, when it has none, the host and the last
+    /// part of its address.
+    pub fn name(&self) -> Cow<'_, str> {
         if self.title.trim().is_empty() {
-            &self.url
+            Cow::Owned(page_name(&self.url))
         } else {
-            &self.title
+            Cow::Borrowed(&self.title)
         }
     }
 
@@ -443,7 +447,10 @@ mod tests {
         );
         history.visit("https://python.org/", Some("Python"), NOW + 20);
         let names = |found: Vec<&Entry>| -> Vec<String> {
-            found.iter().map(|entry| entry.name().to_owned()).collect()
+            found
+                .iter()
+                .map(|entry| entry.name().into_owned())
+                .collect()
         };
         assert_eq!(
             names(history.search("")),
@@ -465,7 +472,7 @@ mod tests {
             visits: vec![NOW - KEEP_SECONDS - 1, NOW - KEEP_SECONDS, NOW],
         };
         assert_eq!(entry.recent_visits(NOW), 2);
-        assert_eq!(entry.name(), "https://a.test/");
+        assert_eq!(entry.name(), "a.test");
         assert_eq!(entry.site(), "a.test");
     }
 }

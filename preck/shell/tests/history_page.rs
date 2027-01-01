@@ -111,11 +111,11 @@ fn three_pages_are_visited_found_deleted_and_taken_back_across_restarts() {
     // They are found on the page by search: every word must be in the title or the address.
     type_into(&mut page, "rust BOOK");
     let rows = page.rows();
-    let found: Vec<&str> = rows.iter().map(|entry| entry.name()).collect();
+    let found: Vec<_> = rows.iter().map(|entry| entry.name()).collect();
     assert_eq!(found, ["Rust book reviews", "The Rust Book"]);
     type_into(&mut page, " reviews");
     let rows = page.rows();
-    let found: Vec<&str> = rows.iter().map(|entry| entry.name()).collect();
+    let found: Vec<_> = rows.iter().map(|entry| entry.name()).collect();
     assert_eq!(found, ["Rust book reviews"]);
 
     // And through the address field, with the words "History" at the end of the row.

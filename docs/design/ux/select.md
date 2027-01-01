@@ -15,7 +15,7 @@ A page asks the engine for the list when a person presses on a `<select>`. The w
 
 - **SL1. In the page area only.** The list never lies over the tabs, the toolbar, the address field, the line under the toolbar or the find bar, and it keeps a strip of the page free between itself and each edge of the page area. So a page cannot use it to draw over what the browser says, and it does not join the toolbar as the browser's own menus do.
 - **SL2. Under the control,** its left edge at the control's. Over it where there is not room under it and more over it. If neither side holds three rows, over the control. It is never outside the page area, also for a control that is partly outside.
-- **SL3. Width:** that of the control, from 200 to 480 logical pixels, and never wider than the page area allows. One line for each entry; what does not fit is cut off at the right.
+- **SL3. Width:** that of the control or of the longest entry, whichever is more, at least 200 logical pixels, and never wider than the page area allows. One line for each entry; what does not fit ends in "…", and a screen reader gets the whole of it. Of a very long list, the 200 entries with the most characters are measured (one that is not ASCII counts as two).
 - **SL4. Zoom and screens.** The place follows the control at every zoom of the page, in frames too. The rows keep the size of the window's own menus: the zoom of a page does not change them. The list is part of the window, so it is on the screen that the window is on. A new size or scale of the window closes it.
 
 ## What is in it

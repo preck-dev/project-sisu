@@ -210,7 +210,7 @@ const MEASURES: Measures = Measures {
     area_height: 600.0,
     margin: 6.0,
     narrowest: 200.0,
-    widest: 480.0,
+    wanted: 0.0,
     least_height: 100.0,
 };
 
@@ -246,7 +246,7 @@ fn the_list_never_leaves_the_page_area() {
                     let at = place(anchor(x, y, width), height, MEASURES);
                     assert!(at.x >= 6.0 && at.x + at.width <= 794.0, "{at:?}");
                     assert!(at.y >= 6.0 && at.y + at.height <= 594.0, "{at:?}");
-                    assert!((200.0..=480.0).contains(&at.width), "{at:?}");
+                    assert!((200.0..=788.0).contains(&at.width), "{at:?}");
                 }
             }
         }

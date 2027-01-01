@@ -36,7 +36,7 @@ The rule looks at every page of the sender's process and not only at the page th
 | --- | --- | --- |
 | `GetTopForBrowsingContext` | the opener | For any browsing context of the group, which tab it is in |
 | `GetChildBrowsingContextCount`, `GetChildBrowsingContextId` | `length` of a window of another process, and its frames by number | Nothing: the web platform gives both to a page that can reach the window |
-| `FocusRemoteBrowsingContext` | the page that holds a frame, a frame of the page, and `focus()` of a window of another process | It can move the focus among the controls of any page of the group (`RemoteFocusOperation::Sequential`), not only of those two. It is told nothing |
+| `FocusRemoteBrowsingContext` | the page that holds a frame, a frame of the page, and `focus()` of a window of another process | The constellation decides by its own rule who may have the focus moved (`docs/design/third-party.md`); a page that may can name any page of the group, not only of those two. It is told nothing |
 | `FocusAncestorBrowsingContextsForFocusingSteps` | a frame of the page that has the focus | It can name a browsing context that is no frame of its page. It is told nothing |
 | `PostMessage` | a window that the page can reach | Nothing |
 | `GetDocumentOriginDetails` | the origins of the pages above | For a page above, its origin also where the frame has `referrerpolicy="no-referrer"`: the frame's own process hides it from `ancestorOrigins`, and needs it for `frame-ancestors` |

@@ -627,9 +627,21 @@ impl App {
             }
         }
         // The box of a page's message lies on the page, under all that the browser hangs over
-        // it: a page's words never cover the browser's.
-        let page = page_area::under_toolbar(page, self.page_message_layer(focus));
-        let page = layered(page, hung);
+        // it: a page's words never cover the browser's. In a low window there may be no page
+        // left under the line and the find bar; with nothing hung the box takes their room too,
+        // as a question does (rule PM7). Only while the keyboard is in the box or the page: the
+        // row that the person goes to is not hidden.
+        let low_box = crate::toolbar::is_low(self.window_height) &&
+            matches!(focus, Focus::Message(_) | Focus::Page) &&
+            (state.line.is_some() || find_bar.is_some()) &&
+            hung.is_empty();
+        let message = self.page_message_layer(focus);
+        let (on_page, box_over_rows) = if low_box {
+            (None, message)
+        } else {
+            (message, None)
+        };
+        let page = layered(page_area::under_toolbar(page, on_page), hung);
         // The drop-down list of a `<select>` lies over all that hangs over the page, and only
         // over the page area: never over the address field or the tabs.
         let page = page_area::under_toolbar(page, self.select_layer(focus));
@@ -759,7 +771,9 @@ impl App {
             rows.push(watch(bar, close_menu).into());
             rows.push(bar_rule(paint));
         }
-        let below = page_area::under_toolbar(page_area::below(rows, page.into()), over_rows);
+        // The message box of a low window lies under a question that hangs over the same rows.
+        let below = page_area::under_toolbar(page_area::below(rows, page.into()), box_over_rows);
+        let below = page_area::under_toolbar(below, over_rows);
         let window: Element<'_, Message> = column![strip, toolbar, bar_rule(paint), below].into();
         // The window's own border is drawn over it and takes no room: the page has the same size
         // in every theme (issue #1310). The layer takes no presses, and is there also without a
