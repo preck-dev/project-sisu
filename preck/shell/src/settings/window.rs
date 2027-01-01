@@ -33,6 +33,7 @@ use super::tree::Build;
 use crate::address::parse_address;
 use crate::commands::Command;
 use crate::look::Scheme;
+use crate::search_engines;
 use crate::strings::settings as words;
 use crate::tab::saved::SavedTabs;
 use crate::window_kind::WindowKind;
@@ -117,17 +118,19 @@ const FIXED_COMMANDS: [Command; 4] = [
     Command::Cancel,
 ];
 
-/// What this copy of the browser is (rule EE10). Qwant is the one search engine and the default
-/// (decision 2 of the UX direction): text in the address field that is not an address is searched
-/// for with it (`crate::address::search_address`).
+/// What this copy of the browser is (rule EE10). The search engines are those of
+/// [`search_engines::ENGINES`], and Qwant is the default (decision 2 of the UX direction).
 pub fn context() -> Context {
     Context {
         build: Build::only(SHOWN),
-        engines: vec![Engine {
-            id: "qwant".to_owned(),
-            name: crate::address::ENGINE_NAME.to_owned(),
-        }],
-        default_engine: Some("qwant".to_owned()),
+        engines: search_engines::ENGINES
+            .iter()
+            .map(|engine| Engine {
+                id: engine.id.to_owned(),
+                name: engine.name.to_owned(),
+            })
+            .collect(),
+        default_engine: Some(search_engines::DEFAULT.to_owned()),
         // The two checks are off until a qualified lawyer has answered (own requests, #233).
         release_checks: (false, false),
         // The window reads the environment, with the engine's own reader (`app/startup.rs`).

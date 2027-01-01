@@ -33,8 +33,12 @@
       location.href = "?p=one&delay=1000";
       setTimeout(() => { location.href = "?p=two"; }, 100);
     },
-    // One load that the server takes a second to answer.
-    left: () => { location.href = "?p=one&delay=1000"; },
+    // One load that the server takes a second to answer. The request after it, which the server
+    // holds back, tells the page at the top that the load has been asked for.
+    left: () => {
+      location.href = "?p=one&delay=1000";
+      setTimeout(() => fetch("asked?gated", { cache: "no-store" }), 0);
+    },
     ping: () => say("here"),
   };
   addEventListener("message", event => acts[event.data.act]());

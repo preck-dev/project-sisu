@@ -24,7 +24,7 @@ What the window cannot do for the place that was pressed is left out. What it co
 | --- | --- |
 | A link | Open link in new tab (behind), Open link in private window (both for `http` and `https`), Copy link address |
 | A picture | Save picture (for `http`, `https` and `data`), Copy picture, Copy picture address |
-| Marked text | Copy, Search Qwant for the words (a new tab, in front) |
+| Marked text | Copy, Search Qwant (or the engine that is chosen) for the words (a new tab, in front) |
 | A field that takes text | Cut, Copy, Paste, Select all |
 | Anything else | Back, Forward, Reload, Save page (`http` and `https`) |
 

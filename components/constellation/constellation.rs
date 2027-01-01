@@ -9419,6 +9419,12 @@ where
         }
         self.notify_history_changed(webview_id);
         self.set_frame_tree_for_webview(webview_id);
+        // The load of a frame says nothing of the tab, so nothing else ends the navigation
+        // that WebDriver waits for (issue #2673). The tab's page replaces it with a load of
+        // its own, which does.
+        if browsing_context_id != BrowsingContextId::from(webview_id) {
+            self.finish_webview_traversal_if_idle(webview_id);
+        }
         pipelines_to_close
     }
 

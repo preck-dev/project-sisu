@@ -29,6 +29,10 @@
 //!
 //! Issue #526: `NaN` and the infinities threw in `NumberFormat`, and `hour12`, `hourCycle`, the calendar of Thailand
 //! and Iran, the era and the two-digit year had no effect. The lines after "Issue #526" below are those.
+//!
+//! Issue #2659: the locale that a page reads back lost its region (`de` for `de-DE`), and a date said `latn` for the
+//! Arabic digits that it wrote. The lines after "Issue #2659" below are those, with two of the three calls of
+//! issue #619 that threw.
 
 use std::ffi::CString;
 
@@ -348,6 +352,51 @@ const CHECKS: &[(&str, &str)] = &[
     (
         "DateTimeFormat, a two-digit year",
         "new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: '2-digit' }).format(Date.UTC(2020, 0, 15, 12)) === '20'",
+    ),
+    // Issue #2659: the locale that a page reads back keeps its region. `Intl.Collator` has ICU's shorter list of
+    // locales, so that it gives `de`.
+    (
+        "resolvedOptions, the region of the locale",
+        "['NumberFormat', 'DateTimeFormat', 'PluralRules', 'ListFormat', 'RelativeTimeFormat', 'Segmenter', 'DurationFormat', 'DisplayNames']\
+         .every(name => ['de-DE', 'es-ES', 'fa-IR', 'hi-IN', 'my-MM'].every(locale => new Intl[name](locale, name === 'DisplayNames' ? { type: 'region' } : {}).resolvedOptions().locale === locale))",
+    ),
+    (
+        "resolvedOptions, the region of the locale of a Collator",
+        "new Intl.Collator('de-DE').resolvedOptions().locale === 'de' && new Intl.Collator('de-AT').resolvedOptions().locale === 'de-AT'",
+    ),
+    (
+        "resolvedOptions, a region that the language does not have",
+        "new Intl.NumberFormat('de-US').resolvedOptions().locale === 'de'",
+    ),
+    (
+        "supportedLocalesOf, regions",
+        "['NumberFormat', 'DateTimeFormat', 'Collator', 'PluralRules', 'ListFormat', 'RelativeTimeFormat', 'Segmenter', 'DurationFormat', 'DisplayNames']\
+         .every(name => Intl[name].supportedLocalesOf(['de-DE', 'und', 'de-US', 'xx-YY']).join() === 'de-DE,de-US')",
+    ),
+    (
+        "NumberFormat, the formats of a region",
+        "['de-AT', 'de-CH', 'en-IN', 'pt-PT', 'es-MX'].map(locale => new Intl.NumberFormat(locale).format(1234567.5).replace(/\\u00a0/g, ' ').replace(/\\u2019/g, \"'\")).join('|') === \"1 234 567,5|1'234'567.5|12,34,567.5|1 234 567,5|1,234,567.5\"",
+    ),
+    (
+        "DateTimeFormat, the digits of Egypt",
+        "(() => { const f = new Intl.DateTimeFormat('ar-EG', { timeZone: 'UTC' }); return f.resolvedOptions().numberingSystem === 'arab' && f.format(Date.UTC(2026, 2, 5)) === '\\u0665\\u200f/\\u0663\\u200f/\\u0662\\u0660\\u0662\\u0666'; })()",
+    ),
+    (
+        "DateTimeFormat, numberingSystem",
+        "(() => { const f = new Intl.DateTimeFormat('ar-EG', { timeZone: 'UTC', numberingSystem: 'latn' }); return f.resolvedOptions().numberingSystem === 'latn' && f.format(Date.UTC(2026, 2, 5)) === '5\\u200f/3\\u200f/2026'; })()",
+    ),
+    (
+        "NumberFormat, the percent sign of Egypt",
+        "new Intl.NumberFormat('ar-EG', { style: 'percent' }).format(0.25) === '\\u0662\\u0665\\u066a\\u061c'",
+    ),
+    // Two of the three calls of issue #619. The third, a year or a month with a time and no day, still throws on Boa.
+    (
+        "DateTimeFormat, hourCycle h24",
+        "(() => { const f = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hourCycle: 'h24' }); return f.format(Date.UTC(2026, 2, 5, 0, 4)) === '24:04' && f.format(Date.UTC(2026, 2, 5, 12, 4)) === '12:04' && f.resolvedOptions().hourCycle === 'h24'; })()",
+    ),
+    (
+        "DateTimeFormat, an unknown calendar is the locale's",
+        "[['de-DE', 'gregory', '5.3.2026'], ['th-TH', 'buddhist', '5/3/2569']].every(([locale, calendar, text]) => { const f = new Intl.DateTimeFormat(locale + '-u-ca-nonsense', { timeZone: 'UTC', calendar: 'nonsense' }); return f.resolvedOptions().calendar === calendar && f.format(Date.UTC(2026, 2, 5)) === text; })",
     ),
 ];
 
