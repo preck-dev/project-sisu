@@ -1370,7 +1370,9 @@ mod test {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use pixels::{CorsStatus, ImageFrame, ImageMetadata, PixelFormat, RasterImage, Repeat};
+    use pixels::{
+        CorsStatus, ImageFrame, ImageMetadata, PixelData, PixelFormat, RasterImage, Repeat,
+    };
 
     use crate::ImageAnimationState;
 
@@ -1391,7 +1393,7 @@ mod test {
             },
             format: PixelFormat::BGRA8,
             id: None,
-            bytes: Arc::new(vec![1]),
+            pixels: PixelData::new(vec![1]),
             frames: image_frames,
             cors_status: CorsStatus::Unsafe,
             load_time: None,
@@ -1433,7 +1435,7 @@ mod test {
             },
             format: PixelFormat::BGRA8,
             id: None,
-            bytes: Arc::new(vec![1]),
+            pixels: PixelData::new(vec![1]),
             frames: image_frames,
             cors_status: CorsStatus::Unsafe,
             load_time: None,

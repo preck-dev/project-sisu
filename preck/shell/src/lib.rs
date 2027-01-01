@@ -108,6 +108,8 @@ pub mod blocked_days;
 pub mod bookmarks;
 pub mod broken;
 pub mod card_list;
+pub mod card_mark;
+pub mod card_start;
 pub mod check;
 pub mod check_downloads;
 mod check_end;
@@ -173,6 +175,8 @@ pub mod scroll;
 pub mod select;
 #[cfg(feature = "window")]
 pub mod select_view;
+#[cfg(all(windows, feature = "window"))]
+pub mod session_end;
 pub mod settings;
 pub mod sidebar;
 pub mod site;

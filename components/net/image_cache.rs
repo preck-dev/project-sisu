@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
 use std::cmp::min;
-use std::collections::hash_map::Entry::{Occupied, Vacant};
+use std::collections::hash_map::Entry::{self, Occupied, Vacant};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::{mem, thread_local};
@@ -27,7 +27,7 @@ use net_traits::{FetchResponseMsg, Metadata, NetworkError};
 use paint_api::{CrossProcessPaintApi, ImageUpdate, SerializableImageData};
 use parking_lot::Mutex;
 use pixels::{
-    CorsStatus, DecodedRasterImage, ImageCodec, ImageFrame, ImageMetadata, PixelFormat,
+    CorsStatus, DecodedRasterImage, ImageCodec, ImageFrame, ImageMetadata, PixelData, PixelFormat,
     RasterImage, catch_decoder_panic, is_catching_decoder_panic, load_from_memory,
     svg_entities_are_within_limit, svg_entity_growth,
 };
@@ -37,12 +37,13 @@ use resvg::tiny_skia;
 use resvg::usvg::{self};
 use rustc_hash::{FxHashMap, FxHashSet};
 use servo_base::cross_process_instant::CrossProcessInstant;
+use servo_base::generic_channel::GenericSharedMemory;
 use servo_base::id::{PipelineId, WebViewId};
 use servo_base::threadpool::ThreadPool;
 use servo_url::{ImmutableOrigin, ServoUrl};
 use uuid::Uuid;
-use webrender_api::ImageKey as WebRenderImageKey;
 use webrender_api::units::DeviceIntSize;
+use webrender_api::{ImageDescriptor, ImageKey as WebRenderImageKey};
 
 use crate::image_cache::KeyCacheState::PipelineClosed;
 use crate::svg_circles::without_circles;
@@ -811,6 +812,16 @@ struct ImageCacheStore {
     /// Main struct to handle the cache of `WebRenderImageKey` and
     /// images that do not have a key yet.
     key_cache: KeyCache,
+
+    /// Counts how often the web view was hidden or shown.
+    visibility_changes: u64,
+
+    /// Whether the web view has been hidden for long enough that pictures are given back.
+    releasing: bool,
+
+    /// The pictures that painting has a stand-in for, by their keys.
+    #[ignore_malloc_size_of = "Counted with the completed loads"]
+    released: FxHashMap<WebRenderImageKey, Arc<RasterImage>>,
 }
 
 impl ImageCacheStore {
@@ -1035,6 +1046,49 @@ impl ImageCacheStore {
         for listener in pending_load.listeners {
             listener.respond_with_refusal(image_response.clone(), refusal.clone());
         }
+
+        // A picture that arrives after the others were given back goes the same way.
+        if self.releasing &&
+            let ImageResponse::Loaded(Image::Raster(image), _) = image_response &&
+            image.can_give_back_pixels()
+        {
+            let preview = image.preview_descriptor_and_data();
+            self.release_picture(image, preview);
+        }
+    }
+
+    /// Show `preview` in the place of `image`, and drop the decoded pixels.
+    fn release_picture(
+        &mut self,
+        image: Arc<RasterImage>,
+        preview: (ImageDescriptor, GenericSharedMemory),
+    ) {
+        let Some(key) = image.id else {
+            return;
+        };
+        image.pixels.give_back();
+        if let Entry::Vacant(entry) = self.released.entry(key) {
+            let (descriptor, data) = preview;
+            // The same key: whatever shows the picture goes on to show it.
+            self.paint_api
+                .update_image(key, descriptor, SerializableImageData::Raw(data), None);
+            entry.insert(image);
+        }
+    }
+
+    /// Put the picture of `key` back into painting, if it has a stand-in there and is shown.
+    fn restore_picture(&mut self, key: WebRenderImageKey) {
+        if self.releasing {
+            return;
+        }
+        let Some(image) = self.released.remove(&key) else {
+            return;
+        };
+        let (descriptor, data, _) = image.webrender_image_descriptor_and_data_for_frame(0);
+        self.paint_api
+            .update_image(key, descriptor, SerializableImageData::Raw(data), None);
+        // Nothing else asks for a frame on a page that does not change.
+        self.paint_api.generate_frame(vec![self.webview_id.into()]);
     }
 
     fn remove_rasterized_vector_image(
@@ -1207,6 +1261,9 @@ impl ImageCacheFactory for ImageCacheFactoryImpl {
                 pipeline_id,
                 webview_id,
                 key_cache: KeyCache::new(),
+                visibility_changes: 0,
+                releasing: false,
+                released: FxHashMap::default(),
                 svg_rasterization_task_store: SvgRasterizationTaskStore::default(),
                 refused_drawings: FxHashSet::default(),
             })),
@@ -1585,7 +1642,7 @@ impl ImageCache for ImageCacheImpl {
                     metadata: ImageMetadata { width, height },
                     format: PixelFormat::RGBA8,
                     frames: vec![frame],
-                    bytes: Arc::new(bytes),
+                    pixels: PixelData::new(bytes),
                     id: None,
                     cors_status: vector_image.cors_status,
                     load_time: None,
@@ -1779,6 +1836,9 @@ impl ImageCache for ImageCacheImpl {
                                 usvg_options,
                                 font_resolver,
                             );
+                            if let Ok(RasterOrVectorImage::Raster(image)) = &msg.image {
+                                image.pixels.keep_source(bytes, image_decoder);
+                            }
                             local_store.lock().handle_decoder(msg);
                         });
                     },
@@ -1817,6 +1877,76 @@ impl ImageCache for ImageCacheImpl {
     fn clear(&self) {
         self.store.lock().clear();
         *self.inline_svg_users.lock() = Default::default();
+    }
+
+    fn set_hidden(&self, hidden: bool) -> u64 {
+        let mut store = self.store.lock();
+        store.visibility_changes += 1;
+        if !hidden {
+            store.releasing = false;
+            // Each on its own, so that a large picture does not hold up the others.
+            for (&key, image) in &store.released {
+                let image = image.clone();
+                let store = self.store.clone();
+                self.thread_pool.spawn(move || {
+                    // Decode without the lock. Until it is taken, painting shows the stand-in.
+                    image.pixels.load();
+                    let mut store = store.lock();
+                    store.restore_picture(key);
+                    // Hidden for long again in the meantime.
+                    if store.releasing {
+                        image.pixels.give_back();
+                    }
+                });
+            }
+        }
+        store.visibility_changes
+    }
+
+    fn release_pictures(&self, hidden_since: u64) {
+        let store = self.store.clone();
+        self.thread_pool.spawn(move || {
+            let images: Vec<Arc<RasterImage>> = {
+                let mut store = store.lock();
+                if store.visibility_changes != hidden_since {
+                    return;
+                }
+                store.releasing = true;
+                store
+                    .completed_loads
+                    .values()
+                    .filter_map(|load| match &load.image_response {
+                        ImageResponse::Loaded(Image::Raster(image), _)
+                            if image.can_give_back_pixels() =>
+                        {
+                            Some(image.clone())
+                        },
+                        _ => None,
+                    })
+                    .collect()
+            };
+            for image in images {
+                let preview = image.preview_descriptor_and_data();
+                let mut store = store.lock();
+                if store.visibility_changes != hidden_since {
+                    return;
+                }
+                store.release_picture(image, preview);
+            }
+        });
+    }
+
+    fn restore_pictures_now(&self) {
+        let mut store = self.store.lock();
+        let keys: Vec<_> = store.released.keys().copied().collect();
+        for key in keys {
+            store.restore_picture(key);
+        }
+    }
+
+    #[cfg(feature = "test-util")]
+    fn number_of_released_pictures(&self) -> usize {
+        self.store.lock().released.len()
     }
 
     fn get_broken_image_icon(&self) -> Option<Arc<RasterImage>> {
@@ -1901,6 +2031,8 @@ impl ImageCacheStore {
         self.refused_drawings = Default::default();
         self.pending_loads = Default::default();
         self.key_cache = Default::default();
+        // Deleted above with the others.
+        self.released = Default::default();
 
         let _ = self.broken_image_icon_image.take();
     }
