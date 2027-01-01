@@ -141,8 +141,9 @@ fn first_page_seen() {
 
 /// How long a wait is given in a test that loads so much that a busy machine takes more than 10
 /// seconds for one step of it (issue #1795). Each such test has a longer limit on Windows in
-/// `.config/nextest.toml` too.
-const BUSY_MACHINE_LIMIT: Duration = Duration::from_secs(60);
+/// `.config/nextest.toml` too. Elsewhere the test runner ends most of them after 20 seconds, so a
+/// wait gives up before that and says what is missing.
+const BUSY_MACHINE_LIMIT: Duration = Duration::from_secs(if cfg!(windows) { 60 } else { 15 });
 
 /// Whether the title of the page in `webview` is `title` within 10 seconds, or within
 /// [`FIRST_PAGE_LIMIT`] for the first page of the test. A page that is still loading, or the crash

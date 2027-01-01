@@ -83,6 +83,13 @@ addEventListener('load', () => setTimeout(() => {
 }, 100));
 </script>"#;
 
+/// A first page of the frame that reloads when the page around it says so. It listens before it
+/// tells that page about itself, so that the word cannot come too early for it.
+const RELOADS_WHEN_TOLD: &str = r#"<!DOCTYPE html><title>frame</title><script>
+onmessage = () => location.reload();
+addEventListener('load', () => setTimeout(() => parent.postMessage('go', '*'), 100));
+</script>"#;
+
 /// A first page of the frame that reloads in its `load` handler, and whose own `load` ends
 /// only after the question was asked. It reloads when the page around it is busy already, so
 /// that the question waits there.
@@ -173,6 +180,8 @@ impl Held {
 type Asked = Arc<Mutex<Vec<String>>>;
 
 const RELOAD: &str = "location.reload()";
+/// Not a script: the frame's first page is `RELOADS_WHEN_TOLD`.
+const WHEN_TOLD: &str = "when-told";
 /// Not a script: the frame's first page is `RELOADS_IN_ITS_LOAD`.
 const IN_ITS_LOAD: &str = "in-its-load";
 /// Not a script: the frame's first page is `ASKS_WHEN_TOLD`, and the page that it goes to is
@@ -208,6 +217,7 @@ fn server_that_holds(
                 "/page" => PAGE
                     .replace("ON_GO", on_go)
                     .replace("IMAGE", if image { "<img src='/image'>" } else { "" }),
+                "/frame" if before == 0 && then == WHEN_TOLD => RELOADS_WHEN_TOLD.to_owned(),
                 "/frame" if before == 0 && then == IN_ITS_LOAD => RELOADS_IN_ITS_LOAD.to_owned(),
                 "/frame" if before == 0 && then == WHILE_LOADING => {
                     ASKS_WHEN_TOLD.replace("'/a-slow'", "'/a'")
@@ -490,11 +500,12 @@ fn test_a_new_src_outlasts_a_reload_that_waits(multiprocess: bool) {
     // time of its own, which a busy machine lets run out first (issue #1795).
     let on_go = "frame.contentWindow.postMessage('busy', '*'); busy(1000); \
                  frame.src = `${there}/new`;";
-    assert_new_page_stays(
-        multiprocess,
-        on_go,
-        "onmessage = () => location.reload()",
-        0,
+    let navigations = assert_new_page_stays(multiprocess, on_go, WHEN_TOLD, 0);
+    // The reload was asked for: without it the test shows nothing.
+    let navigations = navigations.0.borrow();
+    assert!(
+        navigations.iter().any(|path| path == "/frame"),
+        "{navigations:?}"
     );
 }
 
@@ -503,17 +514,24 @@ fn test_a_reload_leaves_the_new_src_that_is_on_its_way(multiprocess: bool) {
     assert_new_page_stays(multiprocess, "frame.src = `${there}/new`;", RELOAD, 700);
 }
 
-fn assert_new_page_stays(multiprocess: bool, on_go: &'static str, then: &'static str, wait: u32) {
+fn assert_new_page_stays(
+    multiprocess: bool,
+    on_go: &'static str,
+    then: &'static str,
+    wait: u32,
+) -> Rc<Navigations> {
     let servo_test = browser(multiprocess);
     // The image holds back the `load` of the page until the new page is asked for: one that ends
     // before the page has set the `src` gives the page its `load` too early.
     let held = Held::new(&["/image"]);
     let (_server, page, asked) = server_that_holds(on_go, then, wait, true, held.clone());
-    let (webview, _navigations) = open(&servo_test, page);
+    let (webview, navigations) = open(&servo_test, page);
 
-    spin_for_at_most(&servo_test, page_limit(Duration::from_secs(7)), || {
+    let late = spin_for_at_most(&servo_test, page_limit(Duration::from_secs(7)), || {
         times(&asked, "/new") == 0
     });
+    assert!(!late, "{:?}", asked.lock().unwrap());
+    first_page_seen();
     held.let_go("/image");
     assert!(comes_true(
         &servo_test,
@@ -523,6 +541,7 @@ fn assert_new_page_stays(multiprocess: bool, on_go: &'static str, then: &'static
     spin_for_at_most(&servo_test, Duration::from_millis(500), || true);
     assert_eq!(log(&servo_test, &webview), "first new window");
     assert_eq!(times(&asked, "/frame"), 1);
+    navigations
 }
 
 /// Issue #925 and #1322: the frame's next load is answered after the `<iframe>` got a
@@ -685,9 +704,11 @@ fn test_a_204_leaves_the_next_load_the_frame_asked_for(multiprocess: bool) {
     let (_server, page, asked) = server_that_holds(on_go, then, 100, true, held.clone());
     let (webview, _navigations) = open(&servo_test, page);
 
-    spin_for_at_most(&servo_test, page_limit(Duration::from_secs(10)), || {
+    let late = spin_for_at_most(&servo_test, page_limit(Duration::from_secs(10)), || {
         times(&asked, "/slow-page") == 0
     });
+    assert!(!late, "{:?}", asked.lock().unwrap());
+    first_page_seen();
     held.let_go("/image");
     assert!(comes_true(
         &servo_test,

@@ -174,7 +174,8 @@ fn test_an_honest_page_keeps_its_pictures_in_several_processes() {
         .delegate(Rc::new(WebViewDelegateImpl::default()))
         .build();
     webview.show();
-    spin_for_at_most(&servo_test, BUSY_MACHINE_LIMIT, || {
+    let limit = BUSY_MACHINE_LIMIT.max(Duration::from_secs(25));
+    spin_for_at_most(&servo_test, limit, || {
         !webview
             .page_title()
             .is_some_and(|title| title.starts_with("done"))

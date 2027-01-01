@@ -162,6 +162,7 @@ slow-timeout = { period = "20s", terminate-after = 12 }
 # The last rule of this list is for every test on Windows, and a rule of this profile comes before
 # those of the default profile. So each of those that allows more than 60 seconds is here again
 # (issue #1808): a new one, or a new test in one of them, is added in both places.
+
 # Many pages or many steps each: with every core busy, more than 60 seconds on 4 cores (issue
 # #1795). This rule stands first, as `test_link_headers` also has a rule of the default profile.
 [[profile.ci.overrides]]
