@@ -931,6 +931,13 @@ impl HTMLIFrameElement {
                 self.pending_pipeline_id.set(Some(new_pipeline_id));
                 self.reloaded_pipeline_id.set(None);
                 self.pending_navigation.set(false);
+                // The page around the frame waits for a written document that is on its way to
+                // its `load`, not for one that is still open (or is in another process).
+                let coming = ScriptThread::find_document(new_pipeline_id)
+                    .is_some_and(|document| !document.is_open_for_writing());
+                if !coming {
+                    LoadBlocker::terminate(cx, &self.load_blocker);
+                }
             }
             return false;
         }

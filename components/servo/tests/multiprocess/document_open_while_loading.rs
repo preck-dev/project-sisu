@@ -25,10 +25,13 @@ tests![
 ];
 
 /// The page writes into its frame at once, or (`#asked`) when the server has the request for the
-/// frame's address. The server answers that request only after the write.
+/// frame's address. The server answers that request only after the write. With `#open` the
+/// written document is not closed, with `#stopped` it is stopped instead.
 const PAGE: &str = "<!DOCTYPE html><title>loading</title><body><script>
 const frame = document.createElement('iframe');
 let loads = 0;
+let loadsAtPageLoad = 'none';
+onload = () => loadsAtPageLoad = loads;
 frame.onload = () => loads++;
 frame.src = '/held';
 document.body.appendChild(frame);
@@ -37,11 +40,12 @@ async function write() {
   const doc = frame.contentDocument;
   doc.open();
   doc.write('<body>written<script>parent.ran = true;</' + 'script>');
-  doc.close();
+  if (location.hash == '#stopped') frame.contentWindow.stop();
+  else if (location.hash != '#open') doc.close();
   await fetch('/written');
   // Time for the answer to the frame's address to take the document's place, if it can.
   setTimeout(() => {
-    document.title = `${frame.contentDocument.body.firstChild.textContent} ${window.ran} ${loads}`;
+    document.title = `${frame.contentDocument.body.firstChild.textContent} ${window.ran} ${loads} ${loadsAtPageLoad}`;
   }, 2000);
 }
 write();
@@ -111,7 +115,15 @@ fn test_document_open_stops_the_load_of_a_frame(multiprocess: bool) {
         builder.opts(opts)
     });
 
-    for when in ["", "#asked"] {
+    // The written document stays and its script has run. Then the number of `load` events of
+    // the `<iframe>`, and that number when the page's own `load` came.
+    for (when, expected) in [
+        ("", "written true 1 1"),
+        ("#asked", "written true 1 1"),
+        // Nothing waits for a document that is not closed, or that is stopped.
+        ("#open", "written true 0 0"),
+        ("#stopped", "written true 0 0"),
+    ] {
         // A server for each page: what one has heard does not answer for the other.
         let listener = TcpListener::bind("127.0.0.1:0").expect("A listener");
         let port = listener
@@ -132,8 +144,7 @@ fn test_document_open_stops_the_load_of_a_frame(multiprocess: bool) {
         };
         let limit = page_limit(Duration::from_secs(20));
         spin_for_at_most(&servo_test, limit, || told().is_none());
-        // The written document stays, its script has run, and the `<iframe>` got one `load`.
-        assert_eq!(told().as_deref(), Some("written true 1"), "{when:?}");
+        assert_eq!(told().as_deref(), Some(expected), "{when:?}");
     }
 }
 

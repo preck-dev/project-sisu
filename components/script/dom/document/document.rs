@@ -6305,6 +6305,12 @@ impl Document {
         }
     }
 
+    /// Whether `document.open()` opened this document and it is not closed yet.
+    pub(crate) fn is_open_for_writing(&self) -> bool {
+        self.get_current_parser()
+            .is_some_and(|parser| parser.is_script_created() && !parser.is_closed())
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#is-initial-about:blank>
     pub(crate) fn is_initial_about_blank(&self) -> bool {
         self.is_initial_about_blank.get()
