@@ -37,14 +37,14 @@ reports = []
 asked = []
 
 
-def worker_source():
+def worker_source() -> str:
     """The proof of work that ask.html builds into a blob, served here as a file as well."""
     text = (HERE / "ask.html").read_text(encoding="utf-8")
     return text.split("const work = `", 1)[1].split("`;", 1)[0]
 
 
 class Server(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
+    def do_GET(self) -> None:
         name = self.path.split("?")[0].lstrip("/") or "index.html"
         asked.append(name)
         if name in ("index.html", "ask.html"):
@@ -60,16 +60,16 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         reports.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
         self.send_response(204)
         self.end_headers()
 
-    def log_message(self, *args):
+    def log_message(self, *args: object) -> None:
         pass
 
 
-def wait_for(names, seconds):
+def wait_for(names: list[str], seconds: float) -> bool:
     end = time.time() + seconds
     while time.time() < end:
         if set(names) <= {r["name"] for r in reports}:
@@ -78,13 +78,13 @@ def wait_for(names, seconds):
     return False
 
 
-def page_window():
+def page_window() -> int | None:
     """The visible window whose title is the page's."""
     user32 = ctypes.windll.user32
     found = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    def each(handle, _):
+    def each(handle: int, _: int) -> bool:
         title = ctypes.create_unicode_buffer(400)
         user32.GetWindowTextW(handle, title, 400)
         if user32.IsWindowVisible(handle) and title.value.startswith("controls"):
@@ -95,18 +95,18 @@ def page_window():
     return found[0] if found else None
 
 
-def move(x, y):
+def move(x: int, y: int) -> None:
     ctypes.windll.user32.SetCursorPos(x, y)
     ctypes.windll.user32.mouse_event(1, 0, 0, 0, 0)
     time.sleep(0.03)
 
 
-def button(down):
+def button(down: bool) -> None:
     ctypes.windll.user32.mouse_event(2 if down else 4, 0, 0, 0, 0)
     time.sleep(0.1)
 
 
-def picture(name):
+def picture(name: str) -> None:
     script = (
         "Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap 1024, 720; "
         "$g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); "
@@ -115,7 +115,7 @@ def picture(name):
     subprocess.run(["powershell", "-NoProfile", "-Command", script], check=False)
 
 
-def answer(label, command):
+def answer(label: str, command: list[str]) -> dict[str, object]:
     user32 = ctypes.windll.user32
     reports.clear()
     asked.clear()
@@ -151,7 +151,7 @@ def answer(label, command):
     return seen
 
 
-def answer_controls(seen):
+def answer_controls(seen: dict[str, object]) -> None:
     at = [r["value"] for r in reports if r["name"] == "mouse-at"][-1]
     seen["pixel_ratio"] = at[2]
     # The last movement was the last of the three above.
@@ -173,7 +173,7 @@ def answer_controls(seen):
     time.sleep(1)
 
 
-def main():
+def main() -> None:
     RESULTS.mkdir(parents=True, exist_ok=True)
     ctypes.windll.user32.SetProcessDPIAware()
     temp = pathlib.Path(tempfile.mkdtemp())

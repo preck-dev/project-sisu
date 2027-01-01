@@ -1,3 +1,9 @@
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+
 # Can a person answer a robot check in our window? (#2680)
 
 Qwant refused a search in the published 0.9.0. Edge on the same machine and connection was asked
@@ -9,7 +15,8 @@ our own with the same kinds of controls, in a sandboxed frame of another origin:
 by pointer events with pointer capture, a slider dragged by mouse events, a box, and a SHA-256
 proof of work in a worker. `run.py` answers it with the system's mouse in the published 0.9.0 and
 then in Edge. It ran once, as a job by hand on a GitHub Windows runner (1 January 2027, screen
-1024x768, pixel ratio 1).
+1024x768, pixel ratio 1). What the run wrote is in
+[`results.json`](human-check-controls/results/results.json).
 
 ## Result
 
@@ -24,7 +31,9 @@ then in Edge. It ran once, as a job by hand on a GitHub Windows runner (1 Januar
 | box | clicked | clicked |
 | events are trusted, times in order | yes | yes |
 
-The controls work when the button is released inside the frame.
+The controls work when the button is released inside the frame. In our window the mouse slider
+released inside was measured while the pointer slider's capture was still on, from the step before,
+and was solved in spite of it.
 
 ## Differences found
 
