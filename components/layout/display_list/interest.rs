@@ -265,9 +265,10 @@ impl LastList {
 pub(crate) struct LeftOut<'a> {
     /// What is listed of the page and of each scroll frame that holds more than that, in the
     /// coordinates of the boxes that it moves. The boxes of any other spatial node are listed.
-    areas: FxHashMap<ScrollTreeNodeId, (ExternalScrollId, PhysicalRect<Au>)>,
+    /// The key is the index of the node in the scroll tree.
+    areas: FxHashMap<usize, (ExternalScrollId, PhysicalRect<Au>)>,
     /// Those of which a box was left out.
-    cut: FxHashSet<ScrollTreeNodeId>,
+    cut: FxHashSet<usize>,
     image_resolver: Arc<ImageResolver>,
     moving: &'a MovingBoxes,
     /// What each box can paint in, relative to the content box of its parent. `None` for one
@@ -300,7 +301,7 @@ impl<'a> LeftOut<'a> {
                     around_box
                 };
                 let area = area_around(viewport, content, around)?;
-                Some((id, (external_id, area)))
+                Some((index, (external_id, area)))
             })
             .collect();
         (!areas.is_empty()).then(|| Self {
@@ -361,7 +362,7 @@ impl<'a> LeftOut<'a> {
         if self.open_filters != 0 {
             return false;
         }
-        let Some(&(_, area)) = self.areas.get(&spatial_id) else {
+        let Some(&(_, area)) = self.areas.get(&spatial_id.index) else {
             return false;
         };
         let Some(bounds) = self.bounds_of_box(box_fragment) else {
@@ -370,7 +371,7 @@ impl<'a> LeftOut<'a> {
         if bounds.translate(origin.to_vector()).intersects(&area) {
             return false;
         }
-        self.cut.insert(spatial_id);
+        self.cut.insert(spatial_id.index);
         self.boxes.insert(Arc::as_ptr(box_fragment));
         true
     }
