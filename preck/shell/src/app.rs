@@ -563,6 +563,8 @@ enum Message {
     Command(Command),
     /// Enter was pressed in the address field.
     AddressSubmitted,
+    /// A key was pressed or let go. The window takes it as `Key`, `Chord` and `PageKey`.
+    Keyboard(keyboard::Event),
     /// A button was clicked: the keyboard goes to it, and its command is run.
     Pressed(Command),
     /// The site button was pressed: the panel opens, or closes if it was open.
@@ -1286,6 +1288,15 @@ impl App {
         )
     }
 
+    /// A key that does something ends what the status line said before it.
+    fn forget_what_was_said(&mut self) {
+        self.panel_closed_by_page = false;
+        self.downloads_said = None;
+        self.kept_said = None;
+        self.card_said = None;
+        self.tabs_said = None;
+    }
+
     fn note(&mut self, cause: Cause) {
         self.by_keyboard = focus::led_by_keyboard(self.by_keyboard, cause);
         self.show_rings();
@@ -1340,6 +1351,7 @@ impl App {
             Message::AddressSubmitted => {
                 // The field says so before the window hears of the press itself.
                 self.key_used = Some("Enter".to_owned());
+                self.forget_what_was_said();
                 self.run(Command::GoToAddress)
             },
             Message::StarPressed => {
@@ -1469,12 +1481,13 @@ impl App {
                 self.site.close_panel();
                 self.set_focus(Focus::Site)
             },
+            Message::Keyboard(event) => Task::batch(
+                events::key_messages(event)
+                    .map(|message| self.update(message))
+                    .collect::<Vec<_>>(),
+            ),
             Message::Key(shortcut) => {
-                self.panel_closed_by_page = false;
-                self.downloads_said = None;
-                self.kept_said = None;
-                self.card_said = None;
-                self.tabs_said = None;
+                self.forget_what_was_said();
                 self.key(shortcut)
             },
             Message::CloseRequested => self.request_close(),

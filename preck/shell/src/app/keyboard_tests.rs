@@ -515,6 +515,80 @@ fn a_release_that_never_comes() {
     assert_eq!(seen(&mut app), "Escape ");
 }
 
+/// A press or a release as the window's one listener sends it.
+fn heard(app: &mut App, key: key::Named, code: key::Code, pressed: bool) {
+    let key = Key::Named(key);
+    let physical_key = key::Physical::Code(code);
+    let event = if pressed {
+        Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key,
+            location: Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        }
+    } else {
+        Event::KeyReleased {
+            key: key.clone(),
+            modified_key: key,
+            physical_key,
+            location: Location::Standard,
+            modifiers: Modifiers::empty(),
+        }
+    };
+    let _ = app.update(Message::Keyboard(event));
+}
+
+/// The release follows the press at once, as when both waited for a busy window.
+fn a_release_right_behind_its_press() {
+    let (mut app, _server, _gate, _folder) = start();
+    loaded(&mut app, "old");
+    let _ = app.update(Message::WindowFocused);
+    let old = app.tabs.active().id;
+    let _ = app.run(Command::NewTab);
+    enter(&mut app, strings::settings::ADDRESS);
+    let settings = app.tabs.active().id;
+    let place = app.tabs.place_of(old).expect("the first tab");
+    let _ = app.show_tab(place);
+    let page = app.settings.as_mut().expect("the page of settings");
+    page.focus = SettingsStop::Filter;
+
+    let enter_key = |app: &mut App| {
+        heard(app, key::Named::Enter, key::Code::Enter, true);
+        heard(app, key::Named::Enter, key::Code::Enter, false);
+    };
+    let _ = app.run(Command::FocusAddress);
+    let _ = app.update(Message::AddressEdited(
+        strings::settings::ADDRESS.to_owned(),
+    ));
+    // What was said before is over when the address is sent.
+    app.downloads_said = Some("a.zip finished".to_owned());
+    let _ = app.update(Message::AddressSubmitted);
+    assert_eq!(app.downloads_said, None);
+    enter_key(&mut app);
+    assert_eq!(app.tabs.active().id, settings);
+    assert!(!app.settings.as_ref().expect("still there").leaves);
+    // The next press is the row's.
+    enter_key(&mut app);
+    assert!(app.settings.as_ref().expect("still there").leaves);
+
+    let place = app.tabs.place_of(old).expect("the first tab");
+    let _ = app.show_tab(place);
+    let _ = seen(&mut app);
+    let escape_key = |app: &mut App| {
+        heard(app, key::Named::Escape, key::Code::Escape, true);
+        heard(app, key::Named::Escape, key::Code::Escape, false);
+    };
+    let _ = app.run(Command::FocusAddress);
+    escape_key(&mut app);
+    assert_eq!(app.focus, Focus::Page);
+    assert_eq!(seen(&mut app), "");
+    escape_key(&mut app);
+    assert_eq!(seen(&mut app), "Escape ");
+}
+
 /// The engine is one for each process, so each test runs in one of its own. What would leave
 /// this computer goes to a port where nothing listens.
 fn alone(test: &str, run: fn()) {
@@ -558,6 +632,14 @@ fn enter_that_brings_settings_forward_presses_nothing_there() {
     alone(
         "enter_that_brings_settings_forward_presses_nothing_there",
         settings_in_another_tab,
+    );
+}
+
+#[test]
+fn a_release_that_waited_with_its_press_is_heard_after_it() {
+    alone(
+        "a_release_that_waited_with_its_press_is_heard_after_it",
+        a_release_right_behind_its_press,
     );
 }
 
