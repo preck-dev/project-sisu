@@ -6,7 +6,8 @@
 
 //! Who may move the keyboard into a frame (issue #2521, `docs/design/third-party.md`).
 //! `a.localhost` is in the address field and frames `b.localhost`, `c.localhost` and itself. A
-//! key is pressed after each move, and the page hears which document got it.
+//! key is pressed after each move, and the page hears which document got it. The `https` case
+//! has `localhost` in the address field instead.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -111,7 +112,10 @@ fn serve(
 }
 
 impl Tab {
-    fn new(multiprocess: bool) -> Self {
+    /// `host` is the one in the address field. For a frame from the `https` server it has to be
+    /// `localhost`: that server listens on IPv6 only on Windows, so a name that the table below
+    /// sends to 127.0.0.1 does not reach it.
+    fn new(multiprocess: bool, host: &str) -> Self {
         let servo_test = ServoTest::new_with_builder(|builder| {
             let mut opts = opts::Opts::default();
             opts.multiprocess = multiprocess;
@@ -126,13 +130,13 @@ impl Tab {
         ));
         let (server, url) = make_server(serve);
         let (secure_server, secure_url) = make_ssl_server(serve);
-        let on_a = |url: Url| {
+        let on_host = |url: Url| {
             let mut url = url;
-            url.set_host(Some("a.localhost")).unwrap();
+            url.set_host(Some(host)).unwrap();
             url
         };
-        let address = on_a(url.url().into_url());
-        let mut secure = on_a(secure_url.url().into_url());
+        let address = on_host(url.url().into_url());
+        let mut secure = on_host(secure_url.url().into_url());
         secure.set_scheme("https").unwrap();
         let delegate = Rc::new(WebViewDelegateImpl::default());
         let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
@@ -237,7 +241,7 @@ impl Tab {
 }
 
 fn a_frame_of_another_site_does_not_take_the_keyboard(multiprocess: bool) {
-    let tab = Tab::new(multiprocess);
+    let tab = Tab::new(multiprocess, "a.localhost");
     tab.take_back();
 
     tab.tell("other", "take");
@@ -256,7 +260,7 @@ fn a_frame_of_another_site_does_not_take_the_keyboard(multiprocess: bool) {
 }
 
 fn the_page_hands_the_keyboard_to_a_frame(multiprocess: bool) {
-    let tab = Tab::new(multiprocess);
+    let tab = Tab::new(multiprocess, "a.localhost");
     tab.take_back();
 
     // The frame's window, which the page reaches only through the constellation. First, while
@@ -286,7 +290,7 @@ fn the_page_hands_the_keyboard_to_a_frame(multiprocess: bool) {
 }
 
 fn a_frame_that_was_clicked_takes_the_keyboard(multiprocess: bool) {
-    let tab = Tab::new(multiprocess);
+    let tab = Tab::new(multiprocess, "a.localhost");
     click_at_point(
         &tab.webview,
         webrender_api::units::DevicePoint::new(90., 180.),
@@ -307,7 +311,7 @@ fn a_frame_that_was_clicked_takes_the_keyboard(multiprocess: bool) {
 }
 
 fn a_frame_that_is_not_shown_gets_no_keyboard(multiprocess: bool) {
-    let tab = Tab::new(multiprocess);
+    let tab = Tab::new(multiprocess, "a.localhost");
     // Loaded by a form: the history keeps such a document with its frames when it is left.
     tab.run(
         "const mid = document.createElement('iframe'); mid.name = 'mid'; \
@@ -335,7 +339,7 @@ fn a_frame_that_is_not_shown_gets_no_keyboard(multiprocess: bool) {
 }
 
 fn the_page_focuses_an_https_frame_of_its_host(multiprocess: bool) {
-    let tab = Tab::new(multiprocess);
+    let tab = Tab::new(multiprocess, "localhost");
     let address = tab.secure.join("frame?secure").unwrap();
     tab.add_frame("secure", address.as_str(), "secure");
     tab.take_back();
