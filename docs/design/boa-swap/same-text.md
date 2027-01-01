@@ -69,12 +69,12 @@ The code is in `components/script/boa/runtime/kept_scripts.rs` and in the fork's
 
 Some pages have more scripts than fit into the 16 MiB of one thread, and then nothing of them is found again. So one script thread in the whole browser has room beside the 32 MiB (issue [#2478](https://github.com/preck-dev/project-sisu/issues/2478)): `js_kept_scripts_front_mib`.
 
-- **Who has it:** the thread of the top-level page of the tab in front. With several windows that is the tab that was last shown or whose window last got the focus. Workers never have it, nor do frames that have a thread of their own.
+- **Who has it:** the thread of the top-level page of the tab in front. With several windows that is the shown tab that has the focus or had it last. The address line or another program may have the focus meanwhile; that moves nothing. A tab that is shown in a window without the focus takes nothing from it, but comes next. Workers never have it, nor do frames that have a thread of their own.
 - **What it changes for the others:** nothing. The thread counts among the 32 MiB with its share, like any other, and the room comes on top: only what has no place in the share fills it. If the others come to need more, some of the share moves into the room, and it never moves back by itself. All threads together stay within the 32 MiB beside the room.
 - **When the room is taken back,** what filled it is dropped first and the room goes after that, so none of it ever counts among the 32 MiB, and no other thread has to drop anything. The share stays, as for any tab in the back, but for the rest of the last entry that goes. If the others came to need more since the tab last looked, the share goes down to its bound of that moment, as it would at its next look. A page that keeps little loses nothing. The texts that an open page holds count when it leaves, as before.
-- **It is taken back at once, with all that filled it:**
-  - when another tab is in front, or the tab is hidden;
-  - after five minutes in which the thread read no script and called no function for the first time (`js_kept_scripts_idle_seconds`). The next page of the thread has it again;
+- **It is taken back with all that filled it:**
+  - at once when another tab is in front, or the tab is hidden;
+  - after five minutes in which the thread read no script and called no function for the first time (`js_kept_scripts_idle_seconds`). The thread sees that when the browser looks the next time, so up to 30 seconds later. Its next page has the room again;
   - when less than a tenth of the system's memory is available (`js_kept_scripts_short_memory_percent`). It comes back when a fifth is. The browser asks every 30 seconds (`js_kept_scripts_look_seconds`), and only while a page could have the room.
 - **Where the system cannot be asked, there is no such room.** That is so on macOS today.
 - **Who shares with whom is the same as before.** The room has no say in it.
@@ -86,7 +86,8 @@ The constellation decides (`components/constellation/room_for_scripts.rs`) and t
 
 A page that keeps more than 16 MiB of its own scripts, is left and comes again can see by time whether they are still there. It could see before that they were dropped. New are the reasons for it:
 
-- **Its tab was not in front in between, or nobody used it for five minutes.** A page knows both already, from `visibilitychange` and a clock.
+- **Its tab was hidden, or nobody used it for five minutes.** A page knows both already, from `visibilitychange` and a clock.
+- **Its tab was shown, but a tab in another window got the focus.** `visibilitychange` does not tell that. `blur` and `document.hasFocus()` tell the page that it lost the focus, but not to whom. So this is new: the page can tell that the focus went to a page in another window of this browser, also a private one, and not to the address line or another program. It does not learn which page or site that is, nor whether the window is private.
 - **Memory was short.** This is new: one bit about the computer, for each time that the page is left and comes again, and not more often than every 30 seconds. It does not say which program or tab uses the memory.
 - **About how much memory is available.** A page that takes more and more memory itself can see at which amount its scripts are gone. It learns that amount only roughly, since the browser looks every 30 seconds and other programs change it too, and only by using up nine tenths of the memory.
 - **A sign from one tab to another:** a page in the back that takes and frees that much memory can give the page in front one bit in each such step. Pages of two sites that work together have easier ways while both are open.

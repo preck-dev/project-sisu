@@ -28,12 +28,23 @@ use crate::event_loop::EventLoop;
 pub(crate) struct FrontOrder(Vec<WebViewId>);
 
 impl FrontOrder {
-    /// A new tab. It may open in the back, so it takes nothing from the one in front, but it comes next.
+    /// A new tab, or one that is shown without the focus, as in a window behind another one. It takes nothing from
+    /// the one in front, but it comes next.
     pub(crate) fn add(&mut self, webview_id: WebViewId) {
         self.0.insert(self.0.len().saturating_sub(1), webview_id);
     }
 
-    /// The tab was shown, or its window got the focus.
+    /// The tab is shown again.
+    pub(crate) fn show(&mut self, webview_id: WebViewId, has_focus: bool) {
+        if has_focus {
+            self.bring_to_front(webview_id);
+        } else if self.0.last() != Some(&webview_id) {
+            self.remove(webview_id);
+            self.add(webview_id);
+        }
+    }
+
+    /// The tab got the focus. It stays in front when it loses it, until another one has it.
     pub(crate) fn bring_to_front(&mut self, webview_id: WebViewId) {
         self.remove(webview_id);
         self.0.push(webview_id);
@@ -187,5 +198,27 @@ mod tests {
         order.bring_to_front(one);
         assert_eq!(order.front(|_| true), Some(one));
         assert_eq!(order.front(|_| false), None);
+    }
+
+    #[test]
+    fn a_tab_shown_without_the_focus_takes_nothing() {
+        PipelineNamespace::install(TEST_NAMESPACE);
+        let new = || WebViewId::mock_for_testing(BrowsingContextId::new());
+        let (one, two, three) = (new(), new(), new());
+        let mut order = FrontOrder::default();
+        for id in [one, two, three] {
+            order.add(id);
+        }
+        order.bring_to_front(two);
+        order.bring_to_front(three);
+        order.show(one, false);
+        assert_eq!(order.front(|_| true), Some(three));
+        // It comes next, before a tab that had the focus earlier: its window may be the one in use.
+        assert_eq!(order.front(|id| id != three), Some(one));
+        // The one in front stays there when it is hidden and shown, as in a window that was minimised.
+        order.show(three, false);
+        assert_eq!(order.front(|_| true), Some(three));
+        order.show(two, true);
+        assert_eq!(order.front(|_| true), Some(two));
     }
 }

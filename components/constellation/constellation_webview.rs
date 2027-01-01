@@ -397,6 +397,11 @@ impl ConstellationWebView {
         old_hidden != self.hidden
     }
 
+    /// Whether or not this [`ConstellationWebView`] has system focus.
+    pub(crate) fn has_system_focus(&self) -> bool {
+        self.has_system_focus
+    }
+
     /// Set whether or not this [`ConstellationWebView`] has system focus, returning true
     /// if the value changed.
     pub(crate) fn set_has_system_focus(&mut self, has_system_focus: bool) -> bool {

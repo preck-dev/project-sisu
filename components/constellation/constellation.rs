@@ -10910,15 +10910,15 @@ where
 
     #[servo_tracing::instrument(skip_all)]
     fn set_webview_hidden(&mut self, webview_id: WebViewId, hidden: bool) {
-        if self
-            .webviews
-            .get_mut(&webview_id)
-            .is_none_or(|webview| !webview.set_hidden(hidden))
-        {
+        let Some(webview) = self.webviews.get_mut(&webview_id) else {
+            return;
+        };
+        if !webview.set_hidden(hidden) {
             return;
         }
         if !hidden {
-            self.room_for_scripts.order.bring_to_front(webview_id);
+            let has_focus = webview.has_system_focus();
+            self.room_for_scripts.order.show(webview_id, has_focus);
         }
 
         let mut pipeline_ids = Vec::new();

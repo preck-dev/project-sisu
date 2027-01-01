@@ -26,6 +26,8 @@ use crate::{page_limit, spin_for_at_most, wait_for_title};
 tests![
     test_the_room_goes_with_the_tab_in_front_in_one_process,
     test_the_room_goes_with_the_tab_in_front_in_several_processes,
+    test_the_room_follows_the_focus_between_windows_in_one_process,
+    test_the_room_follows_the_focus_between_windows_in_several_processes,
     test_the_room_goes_back_after_a_time_without_use_in_one_process,
     test_the_room_goes_back_after_a_time_without_use_in_several_processes,
     test_the_room_goes_back_when_memory_is_short_in_one_process,
@@ -176,7 +178,7 @@ fn test_the_room_goes_with_the_tab_in_front(multiprocess: bool) {
     // it can without it.
     let two = browser.tab();
     let in_front = browser.wait_for_kept(&two, "the other tab in front", is_long);
-    // As with two windows: both are shown, and the one that was shown last is in front.
+    // Both are shown now, and nobody said that this one has no focus.
     one.show();
     browser.wait_for_kept(&two, "the other tab in the back", |bytes| {
         bytes < in_front - 0.9 * LONG as f64
@@ -192,6 +194,67 @@ fn test_the_room_goes_with_the_tab_in_front_in_one_process() {
 fn test_the_room_goes_with_the_tab_in_front_in_several_processes() {
     if !cfg!(feature = "spidermonkey") {
         test_the_room_goes_with_the_tab_in_front(true);
+    }
+}
+
+/// Two tabs that are both shown, as in two windows.
+fn test_the_room_follows_the_focus_between_windows(multiprocess: bool) {
+    let browser = Browser::new(multiprocess, 64);
+    let one = browser.tab();
+    browser.wait_for_kept(&one, "the only tab", is_long);
+    one.set_focused(false);
+    browser.wait_for_kept(&one, "no window has the focus", is_long);
+
+    // A new tab has the focus until the window says otherwise.
+    let two = browser.tab();
+    two.set_focused(false);
+    two.set_focused(true);
+    // It has the room now, so it can keep what it reads from here on.
+    let there = evaluate_javascript(
+        &browser.servo_test,
+        two.clone(),
+        "location.href = '/long'; ''",
+    );
+    assert!(there.is_ok(), "{there:?}");
+    assert!(wait_for_title(&browser.servo_test, &two, "long"));
+    browser.leave(&two);
+    // The pages that were left go with the first questions, and only then all is counted.
+    let mut in_front = 0.;
+    for _ in 0..3 {
+        in_front = browser.wait_for_kept(&two, "the window with the focus", is_long);
+    }
+
+    // The questions go the same way as what the windows say, so an answer comes after the room has moved.
+    let still_there = |what: &str| {
+        for _ in 0..3 {
+            let bytes = evaluate_javascript(&browser.servo_test, two.clone(), KEPT);
+            let Ok(JSValue::Number(bytes)) = bytes else {
+                panic!("{what}: {bytes:?}");
+            };
+            assert!(bytes > in_front - 0.5 * LONG as f64, "{what}: {bytes}");
+        }
+    };
+    one.hide();
+    one.show();
+    still_there("the other tab was shown without the focus");
+    two.set_focused(false);
+    still_there("the focus went to another program");
+
+    one.set_focused(true);
+    browser.wait_for_kept(&two, "the other window has the focus", |bytes| {
+        bytes < in_front - 0.9 * LONG as f64
+    });
+}
+
+fn test_the_room_follows_the_focus_between_windows_in_one_process() {
+    if !cfg!(feature = "spidermonkey") {
+        test_the_room_follows_the_focus_between_windows(false);
+    }
+}
+
+fn test_the_room_follows_the_focus_between_windows_in_several_processes() {
+    if !cfg!(feature = "spidermonkey") {
+        test_the_room_follows_the_focus_between_windows(true);
     }
 }
 
