@@ -44,7 +44,17 @@ What is different from the trial, or was found while building:
 | `addEventListener`, ns | 300 (262 to 353) | 348 (274 to 474) |
 | A new property of `window`, ns | 596 (565 to 748) | 696 (632 to 1075) |
 
-The frames are faster beyond the spread. Of the look-ups, the 95 to 135 ns that the trial cost for a name that is not there are not seen any more; in every row of a look-up the two ranges overlap, so a smaller cost, most likely for a new property and for an inherited name, is neither shown nor ruled out. All these names begin with a small letter. One that is not there and begins with a letter of the table goes on to a search of the table, and was not measured here. Nor was the memory at position 78 measured again: the 941 MiB are the trial's. The web platform tests before and after, and the cycles at positions 57, 89 and 100, are in the pull request.
+The frames are faster beyond the spread. Of the look-ups, the 95 to 135 ns that the trial cost for a name that is not there are not seen any more; in every row of a look-up the two ranges overlap, so a smaller cost, most likely for a new property and for an inherited name, is neither shown nor ruled out. All these names begin with a small letter. One that is not there and begins with a letter of the table goes on to a search of the table, and was not measured here. Nor was the memory at position 78 measured again: the 941 MiB are the trial's.
+
+**Instructions of the script threads** of the same two programs over the replayed sites, in turns (median, and the least and the most, in thousand millions):
+
+| Position | Rounds | Before | After |
+| --- | --- | --- | --- |
+| 57 | 17 | 9.43 (8.51 to 9.54) | 9.32 (8.40 to 9.43) |
+| 89 | 17 | 57.0 (36.2 to 63.9) | 58.0 (29.7 to 65.0) |
+| 100 | 3 | 69.9 (69.8 to 69.9) | 69.7 (69.7 to 70.6) |
+
+57 does one of two amounts of work, in both programs equally often, and each is about 1 % less now. At 100 nothing changes beyond the spread. 89 does another amount of work in each visit, so a difference of a few per cent cannot be seen there. Cycles were not counted. The web platform tests before and after are in the pull request.
 
 ## What happened before
 
