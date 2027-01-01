@@ -521,7 +521,7 @@ impl Page {
                 let Some(gone) = self.history.borrow_mut().remove(&url) else {
                     return;
                 };
-                self.line = Some(words::deleted(gone.name()));
+                self.line = Some(words::deleted(&gone.name()));
                 self.deleted = Some(Deleted::Page(url));
                 self.removed = Some(vec![gone]);
                 self.menu = None;
@@ -648,14 +648,14 @@ mod tests {
     fn rows_are_the_pages_visited_last_first_and_a_search_narrows_them() {
         let mut page = page();
         let rows = page.rows();
-        let names: Vec<&str> = rows.iter().map(|entry| entry.name()).collect();
+        let names: Vec<_> = rows.iter().map(|entry| entry.name()).collect();
         assert_eq!(
             names,
             ["A local page", "Example B", "Example A", "The Rust Book"]
         );
         type_in(&mut page, "example");
         let rows = page.rows();
-        let names: Vec<&str> = rows.iter().map(|entry| entry.name()).collect();
+        let names: Vec<_> = rows.iter().map(|entry| entry.name()).collect();
         assert_eq!(names, ["Example B", "Example A"]);
         page.backspace();
         assert_eq!(page.search, "exampl");
@@ -927,7 +927,7 @@ mod tests {
         page.click(Stop::ClearYes);
         // The pages visited 600, 60 and 10 seconds ago go; the one from two hours ago stays.
         let rows = page.rows();
-        let names: Vec<&str> = rows.iter().map(|entry| entry.name()).collect();
+        let names: Vec<_> = rows.iter().map(|entry| entry.name()).collect();
         assert_eq!(names, ["The Rust Book"]);
         assert!(page.form.is_none());
         assert_eq!(page.focus, Stop::ClearOpen);

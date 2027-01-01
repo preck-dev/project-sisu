@@ -26,6 +26,8 @@ pub(super) struct Open {
     pub(super) list: List,
     /// Where the `<select>` is, in the page area's logical pixels.
     anchor: Place,
+    /// The width at which the longest entry is whole, measured once.
+    wanted: f32,
     /// How far the list is scrolled.
     pub(super) offset: f32,
 }
@@ -43,6 +45,7 @@ impl App {
         Some(select_view::place(
             &open.list,
             open.anchor,
+            open.wanted,
             size.width,
             size.height,
         ))
@@ -93,6 +96,7 @@ impl App {
         let current = list.current;
         self.select = Some(Open {
             number: ask.number,
+            wanted: select_view::wanted_width(&list),
             list,
             anchor: Place {
                 x: ask.area.x / scale,

@@ -56,3 +56,29 @@ A recommendation, as issue #2122 asks. Lines of Boa at the pin of 27 December 20
 
 | Date | Commit | Target | Processor hours | Result |
 | --- | --- | --- | --- | --- |
+| 28 December 2026 | `167508ef8` | `bridge` | 17.2 | exit 0, no finding |
+| 28 December 2026 | `167508ef8` | `module` | 27.5 | exit 0, no finding |
+| 28 December 2026 | `327027900` | `bridge` | 25.6 | exit 0, no finding |
+| 28 December 2026 | `327027900` | `module` | 34.9 | exit 0, no finding |
+| 29 December 2026, night | `799df7927` | `bridge` | 27.5 | exit 0, no finding |
+| 29 December 2026, night | `799df7927` | `module` | 38.0 | exit 0, no finding |
+| 29 December 2026 | `799df7927` | `bridge` | 29.3 | exit 0, no finding |
+| 29 December 2026 | `799df7927` | `module` | 37.6 | exit 0, no finding |
+| 30 December 2026 | `dd8d85c8bb3` | `bridge` | not counted | Loading the kept inputs took the whole of the first piece; the second did not run to its end |
+| 30 December 2026 | `dd8d85c8bb3` | `module` | 6.2 | exit 0, no finding; a second piece did not run to its end and is not counted |
+| 30 December 2026 | `717faf53b0b` | `module` | 9.2 | exit 0, no finding |
+| 30 to 31 December 2026 | `f14ae9b4c0e` | `module` | 53.8 | exit 0, no finding |
+| 30 to 31 December 2026 | `f14ae9b4c0e` | `bridge` | 51.3 | exit 0, no finding |
+| 31 December 2026 | `f14ae9b4c0e` | `bridge` | not counted | exit 1: one worker stopped at the 60 s limit for one input. A cost of the fuzz build; no crash and no memory report |
+| 31 December 2026 | `c8088515f21` | `bridge` | 32.8 | exit 0, no finding |
+| 31 December 2026 to 1 January 2027 | `7b9ebd4ba4a` | `bridge` | 22.7 | exit 0, no finding |
+
+Counted in all: `bridge` 206.5 hours, `module` 207.2 hours.
+
+How these runs were made and counted:
+
+- Each row is one or more pieces, each a call of `run.sh` with 6 workers at low priority on a shared machine. The corpus was kept from piece to piece.
+- Processor hours are the workers' time after loading the kept inputs. In every counted piece each worker's `DONE` is above its `INITED`.
+- libFuzzer writes an input that takes over 10 s as a `slow-unit` file, and `run.sh` takes any file in `artifacts` for a finding. A wrapper moved these files aside while the run went, so they did not change the exit code. Not all of them were timed alone; for those looked into, the time was the cost of the fuzz build.
+- Loading grew with the corpus of `bridge`, to more than 3 hours for each worker in the last runs. Shrink the corpus (libFuzzer `-merge=1`) before the next long run.
+- The runs were made on several commits of `dev` and several Boa pins. For a release, the rule above on the tree still has to be checked.

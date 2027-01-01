@@ -1123,7 +1123,10 @@ impl VirtualMethods for HTMLSelectElement {
         }
 
         // https://html.spec.whatwg.org/multipage/#select-open-picker
+        // Not for an element that the page took out of the document at this press: it is
+        // nowhere to be seen, and no unbinding would close its list (issue #2569).
         if event.IsTrusted() &&
+            self.upcast::<Node>().is_connected() &&
             !self
                 .upcast::<HTMLElement>()
                 .is_form_element_disabled(cx.no_gc()) &&

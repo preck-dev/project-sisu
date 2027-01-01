@@ -96,6 +96,15 @@ class Loop:
                 self.read(program, int(table[1], 16), int(found[1], 16) + 1, names)
                 self.dispatch = (int(listing[n - 3].split(":")[0], 16), int(listing[n + jump + 1].split(":")[0], 16))
                 break
+        if not self.starts:  # when every opcode has a way in the loop, the compiler leaves the comparison out
+            for n, line in enumerate(listing):
+                near = listing[n : n + 6]
+                table = next((re.search(r"# ([0-9a-f]+)", x) for x in near if "lea" in x and "rip" in x), None)
+                jump = next((k for k, x in enumerate(near) if re.search(r"jmp +\*", x)), None)
+                if "movzbl" in line and table and jump is not None:
+                    self.read(program, int(table[1], 16), len(names), ["", *names])
+                    self.dispatch = (int(line.split(":")[0], 16), int(listing[n + jump + 1].split(":")[0], 16))
+                    break
         assert self.starts, "no jump table"
         self.follow(listing)
 

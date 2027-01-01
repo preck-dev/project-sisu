@@ -35,6 +35,16 @@ pub fn line<'a, M: 'a>(words: String, size: f32, font: Font) -> Element<'a, M> {
     Element::new(Line { words, size, font })
 }
 
+/// How wide the whole of a [`line()`] is.
+pub(crate) fn width_of(words: &str, size: f32, font: Font) -> f32 {
+    Line {
+        words: String::new(),
+        size,
+        font,
+    }
+    .width_of(words)
+}
+
 struct Line {
     words: String,
     size: f32,

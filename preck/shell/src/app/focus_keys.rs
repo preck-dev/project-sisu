@@ -83,6 +83,14 @@ impl App {
             .or_else(|| self.side_focus_task(focus))
             .unwrap_or_else(|| focus_task(focus));
         let moved = scrolled.chain(moved);
+        // A message box in a low window scrolls to its field or check box.
+        let moved = match focus {
+            Focus::Message(stop) => match page_message::reveal(stop) {
+                Some(reveal) => moved.chain(widget::operate(reveal)),
+                None => moved,
+            },
+            _ => moved,
+        };
         if self.watched() {
             moved.chain(self.survey())
         } else {
