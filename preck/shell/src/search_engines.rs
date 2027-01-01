@@ -8,12 +8,12 @@
 //! level (issue #2666). Every sentence has its source in `docs/design/ux/search-engines.md`.
 //!
 //! A level is not written down: it follows from three questions, the same for all, answered only
-//! from the engine's own privacy policy. Nobody can pay for a level or for a place in the list.
+//! from the engine's own privacy policy and the help pages it points to. Nobody can pay for a level or for a place in the list.
 //! Nothing here uses the network.
 
 use url::Url;
 
-/// How private an engine is by its own privacy policy. The order is the order of the list.
+/// How private an engine is by its own privacy policy and help pages. The order is the order of the list.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Level {
     High,
@@ -49,10 +49,11 @@ pub const QUESTIONS: [&str; 3] = [
 ];
 
 /// Said over the list: whose words the short sentences are.
-pub const SHORT_SOURCE: &str = "Each sentence says what the engine's own privacy policy says.";
+pub const SHORT_SOURCE: &str =
+    "Each sentence says what the engine's own privacy policy and help pages say.";
 
 pub const HOW_HEADING: &str = "How we decide";
-pub const HOW_SOURCE: &str = "The answers come only from each engine's own privacy policy, read without an account and with optional cookies refused. We do not check what a company does.";
+pub const HOW_SOURCE: &str = "The answers come only from each engine's own privacy policy and the help pages it points to, read without an account and with optional cookies refused. We do not check what a company does.";
 pub const HOW_LEVELS: &str = "High: yes to all three. Medium: yes to question 3, and no or not stated for question 1 or 2. Low: no or not stated for question 3.";
 
 /// One engine of the list.
@@ -127,19 +128,6 @@ pub const DEFAULT: &str = "brave";
 /// The list, sorted by level and then by name.
 pub const ENGINES: [Engine; 9] = [
     Engine {
-        id: "brave",
-        name: "Brave Search",
-        address: "https://search.brave.com/search",
-        parameter: "q",
-        answers: [true, true, true],
-        why: "By its own privacy policy, it keeps nothing that links a search to you, does not share your IP address and builds no profile of you.",
-        short: "Keeps nothing that links a search to you; no profile.",
-        keeps: "the words of searches with the device type, country, language and date; IP addresses only for seconds, against bots.",
-        results: "its own index.",
-        country: "United States",
-        policy: "https://search.brave.com/help/privacy-policy",
-    },
-    Engine {
         id: "duckduckgo",
         name: "DuckDuckGo",
         address: "https://duckduckgo.com/",
@@ -177,6 +165,19 @@ pub const ENGINES: [Engine; 9] = [
         results: "Google and Microsoft Bing.",
         country: "Netherlands",
         policy: "https://www.startpage.com/en/privacy-policy",
+    },
+    Engine {
+        id: "brave",
+        name: "Brave Search",
+        address: "https://search.brave.com/search",
+        parameter: "q",
+        answers: [true, false, true],
+        why: "By its own privacy policy, it keeps nothing that links a search to you and builds no profile of you, but its help pages say that for some shopping searches it gives Amazon the words, your browser's name and part of your IP address.",
+        short: "No profile; shopping searches can share part of your IP.",
+        keeps: "the words of searches with the device type, country, language and date; IP addresses only for seconds, against bots. Its help pages say Amazon is given the first three quarters of an IPv4 address, or the first 48 bits of an IPv6 address.",
+        results: "its own index.",
+        country: "United States",
+        policy: "https://search.brave.com/help/privacy-policy",
     },
     Engine {
         id: "ecosia",
@@ -267,10 +268,10 @@ mod tests {
         assert_eq!(
             listed,
             [
-                (Level::High, "Brave Search"),
                 (Level::High, "DuckDuckGo"),
                 (Level::High, "Mojeek"),
                 (Level::High, "Startpage"),
+                (Level::Medium, "Brave Search"),
                 (Level::Medium, "Ecosia"),
                 (Level::Medium, "Qwant"),
                 (Level::Low, "Bing"),

@@ -12,7 +12,7 @@ Every policy was read on 1 January 2027, without an account and with optional co
 
 ## How an engine gets its level
 
-The same three questions for all, answered only from the engine's own privacy policy:
+The same three questions for all, answered only from the engine's own privacy policy and the help pages it points to (since 1 January 2027, issue #2711; the help pages of the engines other than Brave Search are still to be read for this):
 
 1. Does it say that searches are not kept together with the IP address or another mark of the person or device?
 2. Does it say that it passes neither the IP address (whole or in part) nor such a mark to another company with the search?
@@ -24,10 +24,10 @@ A company that hosts an engine or keeps attacks off it sees the IP address of ev
 
 | Engine | 1 | 2 | 3 | Level |
 | --- | --- | --- | --- | --- |
-| Brave Search | yes | yes | yes | High |
 | DuckDuckGo | yes | yes | yes | High |
 | Mojeek | yes | yes | yes | High |
 | Startpage | yes | yes | yes | High |
+| Brave Search | yes | no | yes | Medium |
 | Ecosia | no | no | yes | Medium |
 | Qwant | no | no | yes | Medium |
 | Bing | no | not stated | no | Low |
@@ -42,14 +42,14 @@ Qwant, Ecosia and Mojeek: results not seen by us: asked for a check against robo
 
 ## Brave Search
 
-By its own privacy policy, it keeps nothing that links a search to you, does not share your IP address and builds no profile of you.
+By its own privacy policy, it keeps nothing that links a search to you and builds no profile of you, but its help pages say that for some shopping searches it gives Amazon the words, your browser's name and part of your IP address.
 
-In its row: "Keeps nothing that links a search to you; no profile."
+In its row: "No profile; shopping searches can share part of your IP."
 
 Policy: <https://search.brave.com/help/privacy-policy>. Company: United States (<https://brave.com/terms-of-use/>, San Francisco).
 
 1. "We do not store any additional data associated with the search query that could link it with an individual user, their device, or IP address."
-2. "Brave Search will use the IP address broadcast by your device but without sharing that IP address and without storing it." The sentence stands under local results; with it the policy says "Brave Search results are served solely from this index." **Our reading:** no other company receives the search or the address.
+2. "Brave Search will use the IP address broadcast by your device but without sharing that IP address and without storing it." The sentence stands under local results; with it the policy says "Brave Search results are served solely from this index." **Our reading:** this is said of local results only. The help page <https://search.brave.com/help/integrations>, read on 1 January 2027, says that "For queries with shopping intent that we would consider relevant for Amazon, Brave provides Amazon with" the query, the user agent and a "Truncated IP address" (IPv4: "Only top 24 bits", IPv6: "Only top 48 bits"). The answer is therefore no.
 3. "We cannot link the measurement data back to individuals or their devices, nor build profiles of individuals or their devices over time."
 
 Keeps: "we collect and store de-identified search query data which includes the plain text of the search query itself, the device platform, operating system, country, language and the date"; "IP addresses are not retained but are deleted within seconds." Results: "Brave Search results are served solely from this index."

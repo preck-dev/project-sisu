@@ -1431,7 +1431,7 @@ mod tests {
     fn an_engine_is_chosen_by_keyboard_and_the_rows_follow_the_list_in_the_tab_order() {
         let mut page = engines(usual());
         page.focus_stop(Stop::Thing("search.engine"));
-        // Brave Search is the first; the next is DuckDuckGo.
+        // Brave Search is the fourth; the next is Ecosia.
         page.press(Key::Down);
         assert_eq!(
             page.value("search.engine"),
@@ -1439,11 +1439,11 @@ mod tests {
             "looking chooses nothing"
         );
         page.press(Key::Space);
-        assert_eq!(page.value("search.engine"), "duckduckgo");
+        assert_eq!(page.value("search.engine"), "ecosia");
         page.press(Key::Down);
         page.press(Key::Down);
         page.press(Key::Enter);
-        assert_eq!(page.value("search.engine"), "startpage");
+        assert_eq!(page.value("search.engine"), "bing");
         let stops = page.stops();
         let at = stops
             .iter()
@@ -1453,15 +1453,18 @@ mod tests {
             assert_eq!(stops[at + 1 + number], Stop::Details(engine.id));
         }
         page.press(Key::Tab);
-        assert_eq!(page.focus, Stop::Details("brave"));
-        page.press(Key::Enter);
-        assert_eq!(page.details, Some("brave"));
-        page.press(Key::Tab);
-        assert_eq!(page.focus, Stop::Policy("brave"));
-        page.press(Key::Enter);
-        assert_eq!(page.policy, Some(search_engines::engine("brave").policy));
-        page.press(Key::Tab);
         assert_eq!(page.focus, Stop::Details("duckduckgo"));
+        page.press(Key::Enter);
+        assert_eq!(page.details, Some("duckduckgo"));
+        page.press(Key::Tab);
+        assert_eq!(page.focus, Stop::Policy("duckduckgo"));
+        page.press(Key::Enter);
+        assert_eq!(
+            page.policy,
+            Some(search_engines::engine("duckduckgo").policy)
+        );
+        page.press(Key::Tab);
+        assert_eq!(page.focus, Stop::Details("mojeek"));
     }
 
     /// The row that is brought into view is the one that the keyboard is on, whole, not the
@@ -1479,7 +1482,7 @@ mod tests {
         page.focus_stop(Stop::Thing("search.engine"));
         assert_eq!(shown(&page), both("Brave Search", "Brave Search"));
         page.press(Key::Down);
-        assert_eq!(shown(&page), both("DuckDuckGo", "DuckDuckGo"));
+        assert_eq!(shown(&page), both("Ecosia", "Ecosia"));
         page.click(Stop::Details("yahoo"));
         assert_eq!(shown(&page), both("Yahoo", "Privacy policy of Yahoo"));
         page.focus_stop(Stop::Policy("yahoo"));
