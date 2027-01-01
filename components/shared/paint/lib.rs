@@ -241,11 +241,6 @@ pub enum PaintMessage {
         Vec<FontKey>,
         Vec<FontInstanceKey>,
     ),
-    /// Not a message. The gate of a content process puts it behind every batch that it passes
-    /// on, and does not put the next one before painting has taken this one, or the queue is
-    /// gone: either drops the sender (#719). It is never serialized, so no process can send one.
-    #[serde(skip)]
-    TakenByPainting(Sender<()>),
     /// Measure the current memory usage associated with `Paint`.
     /// The report must be sent on the provided channel once it's complete.
     CollectMemoryReport(ReportsChan),
@@ -254,6 +249,15 @@ pub enum PaintMessage {
     /// Let `Paint` know that the given WebView is ready to have a screenshot taken
     /// after the given pipeline's epochs have been rendered.
     ScreenshotReadinessReponse(WebViewId, FxHashMap<PipelineId, Epoch>),
+    /// Not a message. The gate of a content process puts it behind every batch that it passes
+    /// on, and does not put the next one before painting has taken this one, or the queue is
+    /// gone: either drops the sender (#719). It is never serialized, so no process can send one.
+    ///
+    /// **Keep it last.** serde writes a variant with its place among all variants and reads the
+    /// number as a place among those that are not skipped: a variant behind a skipped one would
+    /// be read as the next one.
+    #[serde(skip)]
+    TakenByPainting(Sender<()>),
 }
 
 impl Debug for PaintMessage {

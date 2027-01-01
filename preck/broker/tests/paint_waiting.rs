@@ -21,7 +21,7 @@ use paint_api::{
 };
 use preck_broker::ProcessRecord;
 use servo_base::Epoch;
-use servo_base::generic_channel::{GenericCallback, GenericSharedMemory, SendError};
+use servo_base::generic_channel::{GenericCallback, GenericSharedMemory, SendError, channel};
 use servo_base::id::{
     Index, PainterId, PipelineId, PipelineNamespace, PipelineNamespaceId, WebViewId,
 };
@@ -29,8 +29,11 @@ use servo_config::opts::{self, Opts};
 // The list of public suffixes is read through the resource reader, as in the engine.
 use servo_default_resources as _;
 use servo_url::ServoUrl;
-use webrender_api::units::DeviceIntSize;
-use webrender_api::{IdNamespace, ImageDescriptor, ImageDescriptorFlags, ImageFormat, ImageKey};
+use webrender_api::units::{DeviceIntSize, LayoutVector2D};
+use webrender_api::{
+    ExternalScrollId, FontInstanceKey, FontKey, IdNamespace, ImageDescriptor, ImageDescriptorFlags,
+    ImageFormat, ImageKey,
+};
 
 /// The bytes of one picture.
 const EACH: usize = 1 << 20;
@@ -266,5 +269,253 @@ fn a_page_whose_pictures_are_taken_loses_none() {
         process.epoch(number);
         assert_eq!(process.take_until(number).0, [key(number)]);
     }
+    assert_eq!(process.record.refused(), 0);
+}
+
+/// The kinds of message, to make sure that a new one is put in `messages`.
+fn listed(message: &PaintMessage) {
+    match message {
+        // Sent by `every_kind_arrives_as_itself_and_only_what_is_awaited_passes_a_full_queue`.
+        PaintMessage::PipelineExited(..) |
+        PaintMessage::SendInitialTransaction(..) |
+        PaintMessage::ScrollNodeByDelta(..) |
+        PaintMessage::ScrollNodeByKey(..) |
+        PaintMessage::SmoothScrollNode(..) |
+        PaintMessage::StopScrollGlide(..) |
+        PaintMessage::ScrollViewportByKey(..) |
+        PaintMessage::UpdateEpoch { .. } |
+        PaintMessage::UpdateProperties { .. } |
+        PaintMessage::GenerateFrame(..) |
+        PaintMessage::GenerateImageKey(..) |
+        PaintMessage::GenerateImageKeysForPipeline(..) |
+        PaintMessage::UpdateImages(..) |
+        PaintMessage::DelayNewFrameForCanvas(..) |
+        PaintMessage::AddFont(..) |
+        PaintMessage::AddFontInstance(..) |
+        PaintMessage::RemoveFonts(..) |
+        PaintMessage::Viewport(..) => {},
+        // Its data has a channel of its own: `tests/display_list.rs`.
+        PaintMessage::SendDisplayList { .. } => {},
+        // Only the first process sends these.
+        PaintMessage::ChangeRunningAnimationsState(..) |
+        PaintMessage::SetFrameTreeForWebView(..) |
+        PaintMessage::SetThrottled(..) |
+        PaintMessage::NewWebRenderFrameReady(..) |
+        PaintMessage::DisplayListReceived { .. } |
+        PaintMessage::GenerateFontKeys(..) |
+        PaintMessage::AddSystemFont(..) |
+        PaintMessage::FontsOfEndedProcess(..) |
+        PaintMessage::CollectMemoryReport(..) |
+        PaintMessage::ScreenshotReadinessReponse(..) |
+        PaintMessage::TakenByPainting(..) => panic!("no process sends this"),
+    }
+}
+
+impl Process {
+    /// One message of each kind, and whether it goes on over a full bound.
+    fn messages(&self) -> Vec<(PaintMessage, bool)> {
+        let painter = PainterId::from(IdNamespace(21));
+        let (view, page) = (self.webview, self.page);
+        let numbered: webrender_api::PipelineId = page.into();
+        let node = ExternalScrollId(0, numbered);
+        let offset = LayoutVector2D::new(0., 1.);
+        let font = FontKey::new(IdNamespace(21), 1);
+        let instance = FontInstanceKey::new(IdNamespace(21), 1);
+        self.record.hold_font_key(font);
+        self.record.hold_font_instance_key(instance);
+        let (reply, _answer) = channel::<ImageKey>().expect("a channel");
+        vec![
+            (PaintMessage::SendInitialTransaction(view, numbered), false),
+            (
+                PaintMessage::ScrollNodeByDelta(view, numbered, offset, node),
+                false,
+            ),
+            (
+                PaintMessage::ScrollNodeByKey(view, page, node, offset, false),
+                false,
+            ),
+            (
+                PaintMessage::SmoothScrollNode(view, page, node, offset),
+                false,
+            ),
+            (
+                PaintMessage::StopScrollGlide(view, page, node, offset),
+                true,
+            ),
+            (
+                PaintMessage::ScrollViewportByKey(view, offset, false),
+                false,
+            ),
+            (
+                PaintMessage::UpdateEpoch {
+                    webview_id: view,
+                    pipeline_id: page,
+                    epoch: Epoch(1),
+                },
+                false,
+            ),
+            (
+                PaintMessage::UpdateProperties {
+                    webview_id: view,
+                    pipeline_id: page,
+                    list_number: 1,
+                    update: Default::default(),
+                },
+                false,
+            ),
+            (PaintMessage::GenerateFrame(vec![painter, painter]), true),
+            (PaintMessage::GenerateImageKey(view, reply), false),
+            (
+                PaintMessage::GenerateImageKeysForPipeline(view, page, 1),
+                true,
+            ),
+            (
+                PaintMessage::UpdateImages(painter, Default::default()),
+                false,
+            ),
+            (
+                PaintMessage::DelayNewFrameForCanvas(view, page, Epoch(1), vec![key(1)]),
+                true,
+            ),
+            (
+                PaintMessage::AddFont(
+                    painter,
+                    font,
+                    Arc::new(GenericSharedMemory::from_byte(0, 16)),
+                    0,
+                ),
+                false,
+            ),
+            (
+                PaintMessage::AddFontInstance(
+                    painter,
+                    instance,
+                    font,
+                    12.,
+                    Default::default(),
+                    Default::default(),
+                    Vec::new(),
+                ),
+                false,
+            ),
+            (
+                PaintMessage::RemoveFonts(painter, Vec::new(), Vec::new()),
+                false,
+            ),
+            (PaintMessage::Viewport(view, Default::default()), false),
+            (
+                PaintMessage::PipelineExited(view, page, PipelineExitSource::Script),
+                true,
+            ),
+        ]
+    }
+
+    /// What painting takes next, the gate's markers left out.
+    fn next(&self) -> PaintMessage {
+        loop {
+            match self.painting.recv_timeout(Duration::from_secs(60)) {
+                Ok(Ok(PaintMessage::TakenByPainting(..))) => {},
+                Ok(Ok(message)) => return message,
+                _ => panic!("nothing arrived"),
+            }
+        }
+    }
+
+    /// Send epochs that painting does not take, until the gate waits with `left` of them.
+    fn block_the_gate(&self, left: usize) {
+        // Two halves of 8,192 are passed on, and then the gate waits.
+        for epoch in 0..8192 + left {
+            if epoch % 50 == 0 {
+                thread::sleep(Duration::from_millis(2));
+            }
+            self.epoch(epoch as u32);
+        }
+        self.counted(left);
+    }
+
+    /// Wait until `messages` are counted as waiting, and no more arrive.
+    fn counted(&self, messages: usize) {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            thread::sleep(Duration::from_millis(200));
+            if self.record.painting_waits_for_testing().1 == messages {
+                return;
+            }
+            assert!(
+                Instant::now() < end,
+                "{:?} wait",
+                self.record.painting_waits_for_testing()
+            );
+        }
+    }
+}
+
+#[test]
+fn every_kind_arrives_as_itself_and_only_what_is_awaited_passes_a_full_queue() {
+    let process = process(BOUND, 1 << 20);
+    for (message, _) in process.messages() {
+        listed(&message);
+        let name: &str = (&message).into();
+        process.send(message);
+        let arrived = process.next();
+        assert_eq!(<&str>::from(&arrived), name);
+    }
+    assert_eq!(process.record.refused(), 0);
+
+    process.record.bound_painting_waits_for_testing(BOUND, 0);
+    let (mut awaited, mut dropped) = (Vec::new(), 0);
+    for (message, goes_on) in process.messages() {
+        if goes_on {
+            awaited.push(<&str>::from(&message));
+        } else {
+            dropped += 1;
+        }
+        process.send(message);
+    }
+    process.settled(dropped);
+    assert_eq!(process.record.refused(), dropped);
+    for name in awaited {
+        match process.next() {
+            // No picture is waited for, and a window is named once.
+            PaintMessage::DelayNewFrameForCanvas(.., keys) => assert!(keys.is_empty()),
+            PaintMessage::GenerateFrame(painters) => assert_eq!(painters.len(), 1),
+            arrived => assert_eq!(<&str>::from(&arrived), name),
+        }
+    }
+}
+
+#[test]
+fn what_is_awaited_has_a_bound_of_its_own() {
+    let process = process(BOUND, 0);
+    process.record.bound_painting_waits_beyond_for_testing(0);
+    process.send(PaintMessage::GenerateFrame(vec![PainterId::from(
+        IdNamespace(21),
+    )]));
+    process.settled(1);
+    assert!(process.painting.is_empty());
+}
+
+#[test]
+fn a_waiting_message_counts_by_its_size_in_memory() {
+    const DELETED: usize = 100;
+    let process = process(1 << 30, 1 << 20);
+    process.block_the_gate(1);
+    for number in 0..DELETED {
+        process.add_picture(number as u32);
+    }
+    process.counted(1 + DELETED);
+    let before = process.record.painting_waits_for_testing().0;
+    process.send(PaintMessage::UpdateImages(
+        PainterId::from(IdNamespace(21)),
+        (0..DELETED)
+            .map(|number| ImageUpdate::DeleteImage(key(number as u32)))
+            .collect(),
+    ));
+    process.counted(2 + DELETED);
+    let counted = process.record.painting_waits_for_testing().0 - before;
+    assert!(
+        counted >= DELETED * size_of::<ImageUpdate>(),
+        "{counted} bytes"
+    );
     assert_eq!(process.record.refused(), 0);
 }

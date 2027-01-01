@@ -610,6 +610,10 @@ pub const MOST_BYTES_WAITING_FOR_PAINTING: usize = 1 << 30;
 /// The same in messages. An honest page was seen with 128.
 pub const MOST_MESSAGES_WAITING_FOR_PAINTING: usize = 65_536;
 
+/// The messages that may wait over a full bound because something waits for their answer, or
+/// because painting would keep something for ever without them ([`is_awaited`]). Each is small.
+const MOST_AWAITED_BEYOND_THE_BOUND: usize = 4096;
+
 /// The most of it that `Gate:paint` has passed on and painting has not taken, before it waits:
 /// bytes and messages. One message may be more.
 const UNTAKEN_BYTES_BY_PAINTING: usize = 16 << 20;
@@ -622,6 +626,7 @@ pub(crate) struct Waiting {
     messages: AtomicUsize,
     most_bytes: AtomicUsize,
     most_messages: AtomicUsize,
+    most_beyond: AtomicUsize,
 }
 
 impl Default for Waiting {
@@ -631,6 +636,7 @@ impl Default for Waiting {
             messages: AtomicUsize::new(0),
             most_bytes: AtomicUsize::new(MOST_BYTES_WAITING_FOR_PAINTING),
             most_messages: AtomicUsize::new(MOST_MESSAGES_WAITING_FOR_PAINTING),
+            most_beyond: AtomicUsize::new(MOST_AWAITED_BEYOND_THE_BOUND),
         }
     }
 }
@@ -641,6 +647,14 @@ impl Waiting {
         let bytes = self.bytes.load(Ordering::Relaxed);
         self.messages.load(Ordering::Relaxed) >= self.most_messages.load(Ordering::Relaxed) ||
             (bytes != 0 && bytes.saturating_add(size) > self.most_bytes.load(Ordering::Relaxed))
+    }
+
+    /// Whether one more of what is awaited may wait over a full bound.
+    fn has_room_beyond(&self) -> bool {
+        self.messages.load(Ordering::Relaxed) <
+            self.most_messages
+                .load(Ordering::Relaxed)
+                .saturating_add(self.most_beyond.load(Ordering::Relaxed))
     }
 
     fn add(&self, size: usize) {
@@ -664,6 +678,90 @@ impl ProcessRecord {
             .most_messages
             .store(messages, Ordering::Relaxed);
     }
+
+    /// Lower the bound on what may wait over a full bound.
+    pub fn bound_painting_waits_beyond_for_testing(&self, messages: usize) {
+        self.painting_waits
+            .most_beyond
+            .store(messages, Ordering::Relaxed);
+    }
+
+    /// The bytes and messages that are counted as waiting for painting.
+    pub fn painting_waits_for_testing(&self) -> (usize, usize) {
+        (
+            self.painting_waits.bytes.load(Ordering::Relaxed),
+            self.painting_waits.messages.load(Ordering::Relaxed),
+        )
+    }
+}
+
+/// Whether `message` is not to be dropped for the bound. The page's image cache waits for its
+/// batch of keys and asks for no other; a document that has asked to delay its frame is not
+/// rendered again until painting has answered, which it does when a frame is asked for; a page
+/// takes no scroll offset of a node until its stop is answered; and painting keeps a page until
+/// it hears that it is gone.
+fn is_awaited(message: &PaintMessage) -> bool {
+    matches!(
+        message,
+        PaintMessage::GenerateImageKeysForPipeline(..) |
+            PaintMessage::DelayNewFrameForCanvas(..) |
+            PaintMessage::GenerateFrame(..) |
+            PaintMessage::StopScrollGlide(..) |
+            PaintMessage::PipelineExited(..)
+    )
+}
+
+/// Make a message that goes on over a full bound as small as it can be.
+fn trim_awaited(message: &mut PaintMessage) {
+    match message {
+        // The canvases' new pictures were dropped, or may be: painting waits for none, and
+        // answers with the next frame.
+        PaintMessage::DelayNewFrameForCanvas(_, _, _, keys) => *keys = Vec::new(),
+        // A window that is named twice gets one frame.
+        PaintMessage::GenerateFrame(painters) => {
+            let mut named = HashSet::new();
+            painters.retain(|painter| named.insert(*painter));
+            painters.shrink_to_fit();
+        },
+        _ => {},
+    }
+}
+
+/// The bytes of memory that `message` holds beside what its serialized form and its shared memory
+/// count: a value that has been read can be many times as large as it was written (a deletion of
+/// an image is 3 bytes and an [`ImageUpdate`] about 100).
+fn held_in_memory(message: &PaintMessage) -> usize {
+    fn of<T>(vector: &Vec<T>) -> usize {
+        vector.capacity() * size_of::<T>()
+    }
+    let beside = match message {
+        PaintMessage::UpdateImages(_, updates) => {
+            let own = if updates.spilled() {
+                updates.capacity() * size_of::<ImageUpdate>()
+            } else {
+                0
+            };
+            let bundled: usize = updates
+                .iter()
+                .map(|update| match update {
+                    ImageUpdate::AddImages(bundle) => {
+                        bundle.iter().count() * size_of::<(ImageKey, ImageDescriptor, usize)>()
+                    },
+                    _ => 0,
+                })
+                .sum();
+            own + bundled
+        },
+        PaintMessage::DelayNewFrameForCanvas(_, _, _, keys) => of(keys),
+        PaintMessage::GenerateFrame(painters) => of(painters),
+        PaintMessage::RemoveFonts(_, keys, instances) => of(keys) + of(instances),
+        PaintMessage::AddFontInstance(.., variations) => of(variations),
+        PaintMessage::UpdateProperties { update, .. } => {
+            of(&update.transforms) + of(&update.opacities) + of(&update.scrolling_areas)
+        },
+        _ => 0,
+    };
+    size_of::<PaintMessage>() + beside
 }
 
 fn carries_channels(message: &PaintMessage) -> bool {
@@ -731,9 +829,13 @@ pub(crate) fn gate(
                 );
                     return None;
                 }
-                let size = measure_answer(&message).bytes;
-                let full = record.painting_waits.is_full(size);
+                let written = measure_answer(&message).bytes;
+                let full = record
+                    .painting_waits
+                    .is_full(written + held_in_memory(&message));
                 let message = rule_with_room(&record, message, full)?;
+                // What the rule has left of it.
+                let size = written + held_in_memory(&message);
                 if matches!(message, PaintMessage::SendDisplayList { .. }) {
                     match record
                         .answers()
@@ -884,6 +986,7 @@ fn only_what_is_given_back(message: PaintMessage) -> Option<PaintMessage> {
         PaintMessage::RemoveFonts(..) => Some(message),
         PaintMessage::UpdateImages(painter, mut updates) => {
             updates.retain(|update| matches!(update, ImageUpdate::DeleteImage(_)));
+            updates.shrink_to_fit();
             (!updates.is_empty()).then_some(PaintMessage::UpdateImages(painter, updates))
         },
         _ => None,
@@ -1225,7 +1328,9 @@ fn rule_with_room(
         return None;
     }
     // Before anything is noted of the message: what is dropped here has not happened.
-    if full {
+    if full && is_awaited(&message) && record.painting_waits.has_room_beyond() {
+        trim_awaited(&mut message);
+    } else if full {
         match &message {
             PaintMessage::UpdateImages(_, updates) => record.lose_images(updates),
             PaintMessage::AddFont(_, key, ..) => {
@@ -1240,10 +1345,7 @@ fn rule_with_room(
         );
         // What gives something back still goes, or painting would keep it for ever. Nothing
         // empty does: the process could send that without end.
-        message = match message {
-            PaintMessage::PipelineExited(..) => message,
-            message => only_what_is_given_back(message)?,
-        };
+        message = only_what_is_given_back(message)?;
     }
     // Before anything is noted of the message: one that is refused here has not happened. Only
     // that what it would have added is lost, because the process goes on naming it.
@@ -1293,6 +1395,7 @@ fn rule_with_room(
                 Ok(passes) => {
                     let mut passes = passes.into_iter();
                     updates.retain(|_| passes.next().unwrap_or(false));
+                    updates.shrink_to_fit();
                     record.note_passed(CHANNEL);
                     if full && updates.is_empty() {
                         return None;
@@ -1326,6 +1429,8 @@ fn rule_with_room(
                 let mut held = record.fonts();
                 keys.retain(|key| held.fonts.remove(key));
                 instances.retain(|instance| held.instances.remove(instance));
+                keys.shrink_to_fit();
+                instances.shrink_to_fit();
                 for key in &keys {
                     held.given_fonts.remove(key);
                 }
