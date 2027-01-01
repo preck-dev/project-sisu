@@ -9,8 +9,13 @@ name = "private-dialog-probe"
 version = "0.0.0"
 edition = "2024"
 publish = false
+license = "MPL-2.0"
 
-[workspace]
+# A workspace of its own: the browser's is not built for this probe.
+[workspace.lints]
+
+[lints]
+workspace = true
 
 [dependencies]
 raw-window-handle = "0.6"
