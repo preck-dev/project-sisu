@@ -49,6 +49,7 @@ for (const type of ['pointerdown', 'pointermove', 'pointerup', 'mousemove', 'mou
 /// The frame: a slider, which captures the pointer if the address says so.
 const FRAME: &str = "<!DOCTYPE html><body style='margin:0'>
 <div id=slider style='width:100px;height:100px'></div>
+<button disabled style='position:absolute;left:150px;top:0;width:40px;height:40px'></button>
 <script>
 const tell = what => parent.postMessage(what, '*');
 const name = target => target.id || target.localName;
@@ -59,6 +60,8 @@ slider.onpointerdown = e => {
   slider.setPointerCapture(e.pointerId);
   tell(`has ${slider.hasPointerCapture(e.pointerId)}`);
 };
+for (const type of ['mousedown', 'mouseup'])
+  addEventListener(type, e => e.button == 1 && tell(`middle ${type} ${e.target.localName == 'div' ? e.target.id : e.target.localName}`));
 slider.ongotpointercapture = () => tell('got');
 slider.onlostpointercapture = () => tell('lost');
 for (const type of ['pointerdown', 'pointermove', 'pointerup', 'mouseup', 'click'])
@@ -189,20 +192,57 @@ fn drag_out_of_the_frame(multiprocess: bool) -> Result<(), String> {
         take_log(&servo_test, &webview, "page mousemove")?;
     }
 
+    // A page with a drag going on in its frame.
+    let pressed = || -> Result<WebView, String> {
+        let webview = open("capture");
+        take_log(&servo_test, &webview, "loaded")?;
+        wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+        move_to(&webview, 50., 150.);
+        take_log(&servo_test, &webview, "pointermove slider 50 50")?;
+        button(&webview, MouseButtonAction::Down, 50., 150.);
+        take_log(&servo_test, &webview, "got")?;
+        Ok(webview)
+    };
+
+    // A further button, over a disabled control, is the capture target's.
+    let webview = pressed()?;
+    for action in [MouseButtonAction::Down, MouseButtonAction::Up] {
+        webview.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
+            action,
+            MouseButton::Auxiliary,
+            DevicePoint::new(170., 120.).into(),
+        )));
+    }
+    take_log(&servo_test, &webview, "mouseup slider 170 20")?
+        .contains("middle mousedown slider")
+        .then_some(())
+        .ok_or("the second button was not the capture target's")?;
+
     // A frame that goes away during a drag takes the press with it.
-    let webview = open("capture");
-    take_log(&servo_test, &webview, "loaded")?;
-    wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
-    move_to(&webview, 50., 150.);
-    take_log(&servo_test, &webview, "pointermove slider 50 50")?;
-    button(&webview, MouseButtonAction::Down, 50., 150.);
-    take_log(&servo_test, &webview, "got")?;
+    let webview = pressed()?;
     evaluate_javascript(
         &servo_test,
         webview.clone(),
         "document.querySelector('iframe').remove()",
     )
     .map_err(|error| format!("{error:?}"))?;
+    wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+    move_to(&webview, 60., 40.);
+    take_log(&servo_test, &webview, "page mousemove")?;
+
+    // So does a new page in the place of the page around the frame.
+    let webview = pressed()?;
+    evaluate_javascript(&servo_test, webview.clone(), "location = '/plain'")
+        .map_err(|error| format!("{error:?}"))?;
+    take_log(&servo_test, &webview, "loaded")?;
+    wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+    move_to(&webview, 60., 40.);
+    take_log(&servo_test, &webview, "page mousemove")?;
+
+    // And a tab that is hidden: the release goes to the tab that is shown then.
+    let webview = pressed()?;
+    webview.hide();
+    webview.show();
     wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
     move_to(&webview, 60., 40.);
     take_log(&servo_test, &webview, "page mousemove")?;

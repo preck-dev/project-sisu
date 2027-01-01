@@ -29,7 +29,7 @@ use servo_url::{ImmutableOrigin, ServoUrl};
 use crate::browsingcontext::{
     BrowsingContext, FullyActiveBrowsingContextsIterator, NewBrowsingContextInfo,
 };
-use crate::constellation::BrowsingContextGroup;
+use crate::constellation::{BrowsingContextGroup, is_in_shown_page, is_shown};
 use crate::event_loop::EventLoop;
 use crate::kept_history_states::KeptHistoryStates;
 use crate::pipeline::Pipeline;
@@ -457,6 +457,10 @@ impl ConstellationWebView {
     /// value changed.
     pub(crate) fn set_hidden(&mut self, hidden: bool) -> bool {
         let old_hidden = std::mem::replace(&mut self.hidden, hidden);
+        // The release of a press that a hidden tab holds goes to the tab that is shown.
+        if hidden {
+            self.held_press = None;
+        }
         old_hidden != self.hidden
     }
 
@@ -515,17 +519,18 @@ impl ConstellationWebView {
             warn!("Input event for {pipeline_id:?}, a page of another web view. Ignoring.");
             return false;
         }
-        let is_shown = |pipeline_id| {
-            pipelines
-                .get(&pipeline_id)
-                .and_then(|pipeline| browsing_contexts.get(&pipeline.browsing_context_id))
-                .is_some_and(|browsing_context| browsing_context.pipeline_id == pipeline_id)
+        // A frame goes on showing its document when a page around it has gone: look at all.
+        let is_on_screen = |pipeline_id| {
+            is_shown(pipelines, browsing_contexts, pipeline_id) &&
+                pipelines.get(&pipeline_id).is_some_and(|pipeline| {
+                    is_in_shown_page(pipelines, browsing_contexts, pipeline.browsing_context_id)
+                })
         };
         if !allowed_by_held_press(
             &mut self.held_press,
             &event.event.event,
             pipeline_id,
-            is_shown,
+            is_on_screen,
         ) {
             warn!("Input event for {pipeline_id:?} while another page has the press. Ignoring.");
             return false;

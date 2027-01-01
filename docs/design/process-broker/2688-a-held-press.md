@@ -8,7 +8,7 @@
 
 Part of [The first process checks what a content process asks for](../process-broker.md).
 
-**Rule.** While a mouse button is held, moves and buttons go only to the page that the press was made on, also when the pointer is over another frame, over the page around it, or outside the window. Which page that is, the first process records from the press itself; no message of a content process says it, and `setPointerCapture` only chooses an element inside the document that has the press. Painting, in the first process, gives such an event the press's page and a position in that page's own viewport, and tells nothing of what lies under the pointer. The constellation keeps its own record of the press and sends no other page a move or a button while it stands. The press ends with the release of its last button, when its page is no longer shown, or when a button that it holds is pressed again (its release was lost).
+**Rule.** While a mouse button is held, moves and buttons go only to the page that the press was made on, also when the pointer is over another frame, over the page around it, or outside the window. Which page that is, the first process records from the press itself; no message of a content process says it, and `setPointerCapture` only chooses an element inside the document that has the press. Painting, in the first process, gives such an event the press's page and a position in that page's own viewport, and tells nothing of what lies under the pointer. The constellation keeps its own record of the press and sends no other page a move or a button while it stands. The press ends with the release of its last button, when its page or a page around it is no longer shown, when its tab is hidden (the release goes to the tab that is shown then), or when a button that it holds is pressed again (its release was lost).
 
 **What it does not close.** Where the frame is no longer under the pointer at all, positions are reckoned from where its viewport last was: a frame that the page around it moves or scrolls during the drag, or that is drawn scaled or turned, is told positions that are off by that. A press by a finger is not part of this rule.
 
@@ -17,3 +17,5 @@ Part of [The first process checks what a content process asks for](../process-br
 | Painting hit tests a held move as any other | `test_a_drag_stays_with_its_frame_in_…` in `components/servo/tests/multiprocess/pointer_capture.rs` |
 | A move outside the viewport is not given to the root element | `test_a_drag_stays_with_its_frame_in_…` |
 | The constellation sends a held move to any page | `test_a_held_press_is_for_its_own_page_only` in `components/constellation/constellation_webview.rs` |
+| The constellation does not look at the pages around the frame of the press | `test_a_drag_stays_with_its_frame_in_…` |
+| A hidden tab keeps its press, in painting or in the constellation | `test_a_drag_stays_with_its_frame_in_…` |

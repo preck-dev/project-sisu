@@ -859,7 +859,20 @@ impl HeadedWindow {
             },
         }
 
-        if !consumed && let Some(webview) = window.active_webview() {
+        // A release that egui takes, over a menu or a dialog that the press opened, still
+        // ends the press on the page.
+        let ends_a_press = matches!(
+            &event,
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button,
+                ..
+            } if self.held_buttons.borrow().contains(button)
+        );
+
+        if (!consumed || ends_a_press) &&
+            let Some(webview) = window.active_webview()
+        {
             match event {
                 WindowEvent::KeyboardInput { event, .. } => {
                     self.handle_keyboard_input(state, &window, event)

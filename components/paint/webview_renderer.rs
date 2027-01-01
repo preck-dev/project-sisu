@@ -266,6 +266,10 @@ impl WebViewRenderer {
         if new_value == old_value {
             return false;
         }
+        // The release of a press goes to the web view that is shown then, not to this one.
+        if new_value {
+            self.pressed_buttons.clear();
+        }
 
         let _ = self.embedder_to_constellation_sender.send(
             EmbedderToConstellationMessage::SetWebViewHidden(self.id, new_value),

@@ -1629,6 +1629,9 @@ impl DocumentEventHandler {
 
         match mouse_button_event.action {
             MouseButtonAction::Down => {
+                // A further button that is pressed while the pointer is captured is the
+                // capture target's.
+                let mut capture_target = None;
                 // Step 6. Dispatch pointerdown event.
                 let pointer_event_result = if is_compatibility_event_for_touch {
                     true
@@ -1657,8 +1660,9 @@ impl DocumentEventHandler {
                         self.release_disconnected_pointer_capture(cx, pointer_id, "mouse", true);
 
                     // Get the current capture target (before processing pending changes)
-                    let pointer_target = self
-                        .get_pointer_capture_target(pointer_id)
+                    capture_target = self.get_pointer_capture_target(pointer_id);
+                    let pointer_target = capture_target
+                        .clone()
                         .map(DomRoot::upcast::<EventTarget>)
                         .unwrap_or_else(|| DomRoot::from_ref(node.upcast::<EventTarget>()));
 
@@ -1679,9 +1683,10 @@ impl DocumentEventHandler {
                 };
 
                 // Step 7. Let result = dispatch event at target
-                let result = mouse_event
-                    .upcast::<Event>()
-                    .dispatch(cx, node.upcast(), false);
+                let target = capture_target
+                    .as_deref()
+                    .map_or(node.upcast::<EventTarget>(), |element| element.upcast());
+                let result = mouse_event.upcast::<Event>().dispatch(cx, target, false);
 
                 // If neither the `mousedown` nor the `pointerdown` event had `preventDefault()`
                 // called on them, call the default mousdown handler on retargeted node

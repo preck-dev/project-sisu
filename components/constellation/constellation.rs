@@ -443,7 +443,7 @@ mod existing_contexts_tests {
 }
 
 /// Whether a browsing context shows the document of this pipeline.
-fn is_shown(
+pub(crate) fn is_shown(
     pipelines: &FxHashMap<PipelineId, Pipeline>,
     browsing_contexts: &FxHashMap<BrowsingContextId, BrowsingContext>,
     pipeline_id: PipelineId,
@@ -456,7 +456,7 @@ fn is_shown(
 }
 
 /// Whether every document above `browsing_context_id` is the one that its frame or tab shows.
-fn is_in_shown_page(
+pub(crate) fn is_in_shown_page(
     pipelines: &FxHashMap<PipelineId, Pipeline>,
     browsing_contexts: &FxHashMap<BrowsingContextId, BrowsingContext>,
     browsing_context_id: BrowsingContextId,
