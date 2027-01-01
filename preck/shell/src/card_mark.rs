@@ -72,7 +72,7 @@ pub fn start_anew(folder: &Path) {
     if !record.drawing {
         remove(&file);
     } else if let Err(error) = write(&file, &Record { ends: 0, ..record }) {
-        eprintln!("preck-shell: the note that the card draws stays: {error}");
+        note!("preck-shell: the note that the card draws stays: {error}");
     }
 }
 
@@ -83,11 +83,14 @@ pub struct Mark(PathBuf);
 impl Mark {
     /// Notes that the card draws the pages in this run, if it does. If not, it keeps the count
     /// of earlier ends, and takes the file away where there is none. Only for the program that
-    /// holds the folder.
+    /// holds the folder, at its start: no thread may run yet, so its lines are written by
+    /// `eprintln!` and not by `note!`, which starts one.
     pub fn put(folder: &Path, on_card: bool, ends: u32, driver: &str) -> Option<Mark> {
         let file = folder.join(FILE);
         if !on_card && ends == 0 {
-            remove(&file);
+            if let Err(error) = delete(&file) {
+                eprintln!("preck-shell: the note that the card draws stays: {error}");
+            }
             return None;
         }
         let record = Record {
@@ -114,11 +117,18 @@ impl Mark {
     }
 }
 
+/// Takes the file away. One that is not there is no error.
+fn delete(file: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(file) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// [`delete`] while the window is open.
 pub(crate) fn remove(file: &Path) {
-    if let Err(error) = std::fs::remove_file(file) &&
-        error.kind() != std::io::ErrorKind::NotFound
-    {
-        eprintln!("preck-shell: the note that the card draws stays: {error}");
+    if let Err(error) = delete(file) {
+        note!("preck-shell: the note that the card draws stays: {error}");
     }
 }
 
