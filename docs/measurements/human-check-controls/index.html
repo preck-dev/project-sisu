@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev. The outer page: see ask.html (#2680). -->
+<meta charset="utf-8">
+<title>controls</title>
+<style>
+  body { margin: 0; font: 14px sans-serif; }
+  iframe { position: absolute; left: 100px; top: 50px; width: 600px; height: 600px; border: 0; }
+</style>
+<p>Open this page from <code>localhost</code>: the frame then comes from <code>127.0.0.1</code>, another origin.</p>
+<iframe sandbox="allow-scripts allow-same-origin"></iframe>
+<script>
+document.querySelector("iframe").src = "http://127.0.0.1:" + location.port + "/ask.html";
+const seen = new Set();
+addEventListener("message", e => {
+  seen.add(e.data.name);
+  document.title = "controls: " + [...seen].join(" ");
+});
+</script>
