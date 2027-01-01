@@ -69,7 +69,7 @@ Time with everything below it, by the opcode that the loop called: calls 31.2 %,
 
 ## 4. V8 without its compilers in the same places
 
-**Whole visits can be compared only at 14.** At 89 the page gives Chromium other work: in two visits V8 spent no time in its opcodes for `|` and for a shift to the left by a written number, so it did not run this hash. At 100 both are cut by the clock. Cycles of the script thread at 14, V8 with `--jitless` (one visit, by chance with either amount of work, so read the ratios as rough):
+**Whole visits can be compared only at 14.** At 89 the page gives Chromium other work: in two visits V8 spent next to no time in its opcodes for `|` (at most 0.06 %) and none in the one for a shift to the left by a written number, so it did not run this hash. At 100 both are cut by the clock. Cycles of the script thread at 14, V8 with `--jitless` (one visit, by chance with either amount of work, so read the ratios as rough):
 
 | | Boa | V8 |
 | --- | ---: | ---: |
