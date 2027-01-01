@@ -75,6 +75,8 @@ A private session always refuses, whatever the two preferences say (`net_traits:
 
 The first process learns of a `sandbox` in a `Content-Security-Policy` header only from the document's process, which says what origin its document has. `Pipeline::origin` (`components/constellation/pipeline.rs`) is the one place that gives a document's origin: if the process says that it is opaque, it is, whatever the address. What the process says can only take a site away, never give one. A new place that compares sites asks there.
 
+What is below such a document counts it by one opaque origin, which the first process makes for the document and keeps. So two frames of one site below such a tab page still read each other's `blob:` addresses, and a frame below another such page does not.
+
 So such a document is a site of its own for the keyboard, for what is above the pages below it, for a site's saved leave to open tabs, for whether a click around it counts for it, for service workers and for storage events.
 
 **Not covered:** with content processes, the document shares the process of the site of its address, as the choice of process goes by the address.

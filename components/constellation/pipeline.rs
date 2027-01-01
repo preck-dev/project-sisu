@@ -124,6 +124,11 @@ pub struct Pipeline {
     /// answered from here, so that its script thread does not wait for this one's (#1260).
     pub document_origin_details: Option<(OriginSnapshot, Vec<ImmutableOrigin>)>,
 
+    /// The opaque origin that the pages below count this document by, if its origin is opaque.
+    /// It is made here, not taken from what the process says, and is the same at each use, so
+    /// that frames of one origin below it share what is partitioned by the site at the top.
+    pub(crate) opaque_origin_for_third_party: ImmutableOrigin,
+
     /// The active history state for this pipeline.
     pub history_state_id: Option<HistoryStateId>,
 
@@ -289,6 +294,7 @@ impl Pipeline {
             last_callbacks_active_sent_to_paint: false,
             load_data,
             document_origin_details: None,
+            opaque_origin_for_third_party: ImmutableOrigin::new_opaque(),
             history_state_id: None,
             inherited_history_states: Default::default(),
             left_at: None,

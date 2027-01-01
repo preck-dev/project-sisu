@@ -7339,13 +7339,22 @@ where
     }
 
     /// The origin that the page `pipeline_id` counts by (`net_traits::third_party`). An `about:`
-    /// page with no origin of its own gives `None`, a sandboxed one an opaque origin.
+    /// page that has no origin of its own, and has not said that it is opaque, gives `None`. An
+    /// opaque origin is the one that the constellation keeps for the document.
     fn origin_for_third_party(&self, pipeline_id: PipelineId) -> Option<ImmutableOrigin> {
         let pipeline = self.pipelines.get(&pipeline_id)?;
         let has_no_origin_of_its_own = pipeline.url().scheme() == "about" &&
             !matches!(pipeline.load_data.load_origin, LoadOrigin::Script(_)) &&
             !pipeline.is_sandboxed_from_its_origin();
-        (!has_no_origin_of_its_own).then(|| pipeline.origin())
+        if has_no_origin_of_its_own {
+            return None;
+        }
+        let origin = pipeline.origin();
+        Some(if origin.is_tuple() {
+            origin
+        } else {
+            pipeline.opaque_origin_for_third_party.clone()
+        })
     }
 
     /// [`third_party::site_above_an_opened_blob`] for a load of a tab, by what the constellation
