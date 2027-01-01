@@ -1033,8 +1033,9 @@ pub struct ReflowRequest {
     pub viewport_details: ViewportDetails,
     /// The goal of this reflow.
     pub reflow_goal: ReflowGoal,
-    /// Whether the viewport is on its way somewhere, gliding where the page is drawn.
-    pub viewport_gliding: bool,
+    /// Whether the viewport is on its way somewhere, gliding where the page is drawn, or a
+    /// glide of it or of a box is about to start.
+    pub gliding: bool,
     /// The current window origin
     pub origin: ImmutableOrigin,
     /// The current animation timeline value.

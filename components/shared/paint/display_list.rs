@@ -720,7 +720,7 @@ impl ScrollTree {
             .and_then(|parent| self.scroll_node_or_ancestor_inner(parent, scroll_location, context))
     }
 
-    fn node_with_external_scroll_node_id(
+    pub fn node_with_external_scroll_node_id(
         &self,
         external_id: ExternalScrollId,
     ) -> Option<ScrollTreeNodeId> {

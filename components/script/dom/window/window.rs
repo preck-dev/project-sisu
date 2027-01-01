@@ -408,6 +408,9 @@ pub(crate) struct Window {
     #[ignore_malloc_size_of = "a few numbers"]
     gliding: RefCell<HashSet<ExternalScrollId>>,
 
+    /// Set while the list is built that a glide starts with.
+    glide_starts: Cell<bool>,
+
     /// How many stops of a glide painting has yet to answer, for each node that has any.
     #[no_trace]
     #[ignore_malloc_size_of = "a few numbers"]
@@ -2949,11 +2952,13 @@ impl Window {
         // fires the scroll events. With less motion every scroll is instant.
         if self.scrolls_smoothly(cx, behavior, element) {
             self.prepare_to_glide(cx, scroll_id);
-            // A list that was cut does not hold all that a gliding page passes: with the page
-            // marked as gliding, this builds a whole one before the glide starts.
-            if scroll_id.is_root() && self.layout().whole_list_due_in().is_some() {
+            // A list that was cut does not hold all that a gliding page or box passes: this
+            // builds a whole one before the glide starts.
+            if self.layout().whole_list_due_in().is_some() {
                 let here = self.scroll_offset(cx);
+                self.glide_starts.set(true);
                 self.reflow_for_scroll(cx, scroll_id, here);
+                self.glide_starts.set(false);
             }
             self.paint_api().smooth_scroll_node(
                 self.webview_id(),
@@ -3303,10 +3308,12 @@ impl Window {
             viewport_details: self.viewport_details.get(),
             origin: self.origin().immutable().clone(),
             reflow_goal,
-            viewport_gliding: self
-                .gliding
-                .borrow()
-                .contains(&self.pipeline_id().root_scroll_id()),
+            // A box is not looked up in `gliding`: it stays there after its glide has ended,
+            // and then no list would be cut again.
+            gliding: self.glide_starts.get() ||
+                self.gliding
+                    .borrow()
+                    .contains(&self.pipeline_id().root_scroll_id()),
             animation_timeline_value: document.current_animation_timeline_value(),
             animations: document.animation_manager().sets(),
             animating_images: document.animation_manager().animating_images(),
@@ -4931,6 +4938,7 @@ impl Window {
             viewport_details_at_last_resize_steps: Cell::new(viewport_details),
             viewport_details: Cell::new(viewport_details),
             gliding: Default::default(),
+            glide_starts: Default::default(),
             stops_unanswered: Default::default(),
             layout_blocker: Cell::new(LayoutBlocker::WaitingForParse),
             current_state: Cell::new(WindowState::Alive),

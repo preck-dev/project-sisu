@@ -90,7 +90,8 @@ scrolls.
 ## What a person may notice
 
 Layout cuts a long list during a burst of lists to the part around the view: four viewports on
-each side, eight while the person scrolls. While script is busy no new list comes, and what has
+each side, eight while the person scrolls. A box with a scroll bar of its own is cut the same way,
+around what it shows, with viewports of its own size (issue #2363). While script is busy no new list comes, and what has
 piled up by then (scroll reports, events) is worked off before the next one. A person who scrolls
 further than the list reaches in that time sees the background until the next list. Before this
 change the page stood still instead.
