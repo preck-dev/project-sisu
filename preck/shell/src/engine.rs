@@ -223,6 +223,8 @@ struct Shared {
     failure: RefCell<Option<LoadFailure>>,
     /// Whether the address has changed in the turn of the engine's work that is going on.
     moved: Cell<bool>,
+    /// The engine has said that nothing is pending any more, since this was last looked at.
+    load_over: Cell<bool>,
     /// The address of the page that is waited for (`WebView::pending_load_url`).
     pending: RefCell<Option<String>>,
     /// The press of Escape that the page was given while it loaded and has not answered, and
@@ -836,6 +838,9 @@ impl WebViewDelegate for Delegate {
     }
 
     fn notify_pending_load_changed(&self, _webview: WebView, url: Option<Url>) {
+        if url.is_none() {
+            self.0.load_over.set(true);
+        }
         *self.0.pending.borrow_mut() = url.map(String::from);
         self.0.changed();
     }
@@ -1350,6 +1355,12 @@ impl View {
     /// only when the engine has handed over all that it had. The `WebView` is asked, which also
     /// knows of a reload that it did not report.
     fn settle_move(&self) {
+        // A load is over. One that brought a document has been told of it by now, whichever
+        // way the two words came; any other (204, 205) leaves the counts of the page's message
+        // boxes as they are (rule PM6).
+        if self.shared.load_over.take() {
+            self.shared.message.no_document();
+        }
         if self.shared.moved.take() && self.webview.load_status() != LoadStatus::Started {
             *self.shared.failure.borrow_mut() = None;
             self.shared.changed();

@@ -107,11 +107,12 @@ fn the_window_finds_the_entries_of_a_row_menu() {
     };
     let room = Size::new(900.0, 650.0);
     let address = "https://example.org/guide";
+    // One time for both windows: the width of a row's time depends on it.
+    let visited = crate::history::now() - 60;
     let open = || {
         let mut app = App::without_engine(Options::default(), system).0;
         app.history.keeping = true;
-        app.history
-            .visit(address, Some("Guide"), crate::history::now() - 60);
+        app.history.visit(address, Some("Guide"), visited);
         app.show_history();
         let _ = app.update(Message::HistoryAct(HistoryStop::More(address.to_owned())));
         app

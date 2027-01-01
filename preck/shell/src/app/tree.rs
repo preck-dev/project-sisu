@@ -379,10 +379,15 @@ impl App {
     /// that was asked for, the window's own idea of where the keyboard is follows: it is on the
     /// page, and the window's tree says so (issue #119).
     pub(super) fn page_action(&mut self, request: ActionRequest) -> Task<Message> {
-        let Some(engine) = &self.engine else {
-            return Task::none();
-        };
         if self.access.page_tree.is_none() {
+            return Task::none();
+        }
+        if !self.page_takes(request.action) {
+            note!(
+                "preck-shell: the page's message box is open: an assistive tool's {:?} is not \
+                 passed on",
+                request.action
+            );
             return Task::none();
         }
         note!(
@@ -391,7 +396,9 @@ impl App {
         );
         let keyboard = request.action == AccessAction::Focus;
         let press = request.action == AccessAction::Click;
-        engine.forward_page_action(request);
+        if let Some(engine) = &self.engine {
+            engine.forward_page_action(request);
+        }
         if keyboard {
             self.set_focus(Focus::Page)
         } else if press {
@@ -400,6 +407,12 @@ impl App {
         } else {
             Task::none()
         }
+    }
+
+    /// Whether the page is given what an assistive tool asks of it. Under a message box it is
+    /// given only what reading needs, the scrolling of a node into view (rule PM9).
+    pub(super) fn page_takes(&self, action: AccessAction) -> bool {
+        self.page_message.is_none() || action == AccessAction::ScrollIntoView
     }
 
     /// Does what an assistive tool asked for: pressing a button, putting the keyboard on a
