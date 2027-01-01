@@ -7,8 +7,10 @@
 //! A site's own icon, as it stands on the site's tab (issue #546).
 //!
 //! It is what the engine hands over for the page of a visit (`engine.rs`); nothing here asks for
-//! anything. It is kept in memory with the tab, and never written. A page chooses the picture, so
-//! it is made small before it is kept: at most [`SIDE`] pixels on a side.
+//! anything. A page chooses the picture, so it is made small before it is kept: at most [`SIDE`]
+//! pixels on a side. The tab has it in memory. For the tiles of the new tab page a copy of the
+//! first icon of a visit is written to the profile folder (`sites/icons.rs`), never of a private
+//! window and never while the history is off.
 
 use std::sync::Arc;
 

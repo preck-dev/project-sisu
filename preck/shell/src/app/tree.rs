@@ -20,12 +20,24 @@ impl App {
         {
             return None;
         }
+        let controls = self.tile_controls();
         let page = access::StartTree {
-            tiles: self.tiles.iter().map(|tile| tile.name.clone()).collect(),
+            stops: controls
+                .iter()
+                .map(|control| {
+                    let name = new_tab_view::label(*control, &self.tiles).to_owned();
+                    (name, self.tile_field_text(*control))
+                })
+                .collect(),
+            tiles: controls
+                .iter()
+                .filter(|control| matches!(control, crate::sites::edit::Control::Tile(_)))
+                .count(),
+            note: new_tab_view::note(&self.tile_edit),
             blocked: self.blocked_card(),
             closed: self.closed_names(),
         };
-        (!page.tiles.is_empty() || !page.closed.is_empty() || page.blocked.is_some())
+        (!page.stops.is_empty() || !page.closed.is_empty() || page.blocked.is_some())
             .then_some(page)
     }
 
@@ -760,6 +772,28 @@ impl App {
                 }
                 note!("preck-shell: an assistive tool pressed stop {index} of the report");
                 self.handle(Message::ReportPressed(index))
+            },
+            // The stops of the new tab page: a button is pressed, and a field of its form takes
+            // what an assistive tool writes in it.
+            AccessAction::Click | AccessAction::SetValue
+                if matches!(self.tabs.active().content, Content::Start(_)) &&
+                    self.ours().is_none() &&
+                    access::ours_button_of(request.target_node).is_some() =>
+            {
+                let index = access::ours_button_of(request.target_node).unwrap_or_default();
+                match (request.action, request.data) {
+                    (AccessAction::Click, _) => {
+                        note!("preck-shell: an assistive tool pressed stop {index} of the page");
+                        self.activate(index)
+                    },
+                    (_, Some(ActionData::Value(value))) => {
+                        if let Some(field) = self.tile_controls().get(index).copied() {
+                            self.write_in_tile_field(field, value.to_string());
+                        }
+                        Task::none()
+                    },
+                    _ => Task::none(),
+                }
             },
             // The buttons of a page of ours: "Details" and "More" keep a state, so that
             // UI Automation gives them Expand and Collapse as well as Invoke.

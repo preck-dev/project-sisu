@@ -34,7 +34,7 @@
 | Window button, maximise | Maximize, or Restore while maximised | [The title bar](title-bar.md) section 9 | **yes**: `title_bar_view.rs` `buttons` | Lucide, 12, in a 32 x 32 button. Button colours | `square` | The same picture while maximised |
 | Window button, close | Close | [The title bar](title-bar.md) section 9 | **yes**: `title_bar_view.rs` `buttons` | Lucide, 15, in a 32 x 32 button. Button colours | `x` | |
 | New tab button | Open a new tab ("Open a new tab") | [Tabs](tabs.md) TB1, TB4; sketches 1 | **yes**: `tab_view.rs` `tab_row` | Lucide, 16, in a 28 x 28 button. Button colours | `plus` | |
-| Tab icon, the site's | None: the name of the tab says what the page is | [Tabs](tabs.md) TB3 | **yes**: `tab_view.rs` `mark` | The site's own picture, 14 | | Not an interface icon; kept in memory only |
+| Tab icon, the site's | None: the name of the tab says what the page is | [Tabs](tabs.md) TB3 | **yes**: `tab_view.rs` `mark` | The site's own picture, 14 | | Not an interface icon; kept with the tab in memory. The tiles of the new tab page keep a copy in `site-icons.bin` ([where the data is](data-folder.md), section 5) |
 | Tab icon, a page without one | None | [Tabs](tabs.md) TB3 | **yes**: `tab_view.rs` `mark` | Lucide, 14, `text` | `file` | |
 | Tab icon, the new tab page | None | [Tabs](tabs.md) TB3 | **yes**: `tab_view.rs` `mark` | Lucide, 14 | `plus` | |
 | Tab icon, the window's own pages | None | [Tabs](tabs.md) TB3 | **yes**: `tab_view.rs` `mark` | Lucide, 14 | | `settings`, `bookmark`, `rotate-ccw-clock`, `download` |

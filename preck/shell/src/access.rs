@@ -180,6 +180,7 @@ const PRIVATE_PAGE_LINE: u64 = 46;
 /// [`ours_button_node`].
 const START_PAGE: NodeId = NodeId(58);
 const START_BLOCKED: NodeId = NodeId(59);
+const START_SITES_NOTE: NodeId = NodeId(87);
 /// Holds the graft. It is hidden while the window shows one of its own pages instead of a page
 /// of the web, so that the engine's blank page behind it is not offered to anyone.
 pub const PAGE_HOLDER: NodeId = NodeId(31);
@@ -1437,7 +1438,7 @@ fn keyboard_node(state: &State) -> NodeId {
         (state
             .start
             .as_ref()
-            .is_some_and(|page| index < page.tiles.len() + page.closed.len()) ||
+            .is_some_and(|page| index < page.stops.len() + page.closed.len()) ||
             state
                 .ours
                 .as_ref()

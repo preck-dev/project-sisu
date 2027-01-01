@@ -1116,7 +1116,7 @@ impl Script {
             Stage::Tabbing { pressed } => {
                 // The page is the one with the keyboard when it opens; each Tab goes on to the
                 // next stop, and the last of them is "Continue".
-                let last = start_page::stops(StartPage::Welcome, 0, 0).len();
+                let last = start_page::stops(StartPage::Welcome, &[], 0).len();
                 if focus != Focus::Stop(pressed - 1) {
                     return None;
                 }

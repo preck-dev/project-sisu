@@ -294,6 +294,7 @@ mod tests {
     #[test]
     fn a_stop_of_the_new_tab_page_in_a_low_window_is_scrolled_into_view() {
         const LOW: Size = Size::new(1000.0, 200.0);
+        let edit = crate::sites::edit::Edit::default();
         let mut element = new_tab_view::view(
             new_tab_view::NewTab {
                 paint: crate::paint::Paint::new(look::Colours::new(
@@ -306,6 +307,8 @@ mod tests {
                 blocked: Some(3),
                 closed: vec!["One".to_owned(), "Two".to_owned()],
                 backdrop: None,
+                edit: &edit,
+                controls: Vec::new(),
                 focus: Some(1),
             },
             |_| (),

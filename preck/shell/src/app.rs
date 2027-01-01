@@ -162,11 +162,13 @@ mod select;
 mod settings_page;
 mod sidebar;
 mod site_panel;
+mod sites;
 mod smooth;
 mod startup;
 mod tab_drag;
 mod tab_menu;
 mod tabs;
+mod tile_edit;
 mod tree;
 mod view;
 mod windows;
@@ -602,8 +604,8 @@ enum Message {
     Choose(Choice),
     /// "Continue" on the welcome page.
     Proceed,
-    /// A pinned site of the new tab page was opened.
-    OpenSite(usize),
+    /// Something of the tiles of the new tab page.
+    Tiles(crate::sites::edit::Said),
     /// A page of "Recently closed" on the new tab page, by its number there.
     ReopenClosed(usize),
     /// A button of a page of ours (a failed load, a warning) was pressed, by its number.
@@ -837,6 +839,12 @@ struct App {
     /// The background of the new tab page as it was last drawn, with the size it was drawn
     /// for: drawn once for each size, and kept.
     backdrop: RefCell<Option<((u32, u32), iced::widget::image::Handle)>>,
+    /// What of the profile the tiles were made from, and whether with sites visited often.
+    tiles_seen: Option<(u64, bool)>,
+    /// What is open under the tiles, and the tab it is open in.
+    tile_edit: crate::sites::edit::Edit,
+    tile_edit_tab: Option<TabId>,
+    sites: Rc<RefCell<crate::sites::kept::Kept>>,
     /// What is chosen on the welcome page. Neither is, in advance.
     choices: Choices,
     /// Whether the self-check wants the panel over the page to be shown.
@@ -1177,6 +1185,7 @@ impl App {
         self.site.set_failed(self.ours().is_some());
         self.refresh_bookmarks();
         self.refresh_history();
+        self.refresh_tiles();
         // What the page answered to the find bar, and the zoom that each page has (`app/find.rs`,
         // `app/zoom.rs`).
         self.find_follow();
@@ -1580,7 +1589,7 @@ impl App {
                 Task::none()
             },
             Message::Proceed => self.proceed(),
-            Message::OpenSite(index) => self.open_site(index),
+            Message::Tiles(said) => self.tiles_said(said),
             Message::ReopenClosed(number) => self.reopen_page(number),
             Message::NoticePressed(index) => {
                 // A click on a button of a page of ours puts the keyboard on it and presses it.
