@@ -173,7 +173,7 @@ pub static THINGS: [Thing; 56] = [
         free: false,
         leaves: "Nothing",
         sent: false,
-        words: &["sites", "tiles", "visited", "often", "shortcuts"],
+        words: &["sites", "tiles", "visited", "often"],
         back: Back::Usual,
         hidden: false,
         check: false,

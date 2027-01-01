@@ -129,7 +129,12 @@ mod tests {
         for size in [(1600, 900), (640, 1000), (320, 200)] {
             for backdrop in Backdrop::ALL {
                 let (_, _, rgba) = backdrop.draw(size.0, size.1).expect("a picture");
-                let lightest = rgba.chunks_exact(4).map(luminance).fold(0.0_f32, f32::max);
+                let lightest = rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|pixel| luminance(pixel))
+                    .fold(0.0_f32, f32::max);
                 let contrast = 1.05 / (lightest + 0.05);
                 assert!(contrast >= 4.5, "{backdrop:?} at {size:?}: {contrast}");
             }
@@ -141,7 +146,7 @@ mod tests {
         let (width, height, rgba) = Backdrop::Night.draw(300, 200).expect("a picture");
         assert_eq!((width, height), (300, 200));
         assert_eq!(rgba.len(), 300 * 200 * 4);
-        assert!(rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255));
     }
 
     #[test]

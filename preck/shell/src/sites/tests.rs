@@ -429,8 +429,10 @@ fn a_drag_moves_a_pinned_tile_and_a_press_opens() {
     let mut sites = Sites::default();
     sites.pin("One", "https://one.example/").unwrap();
     sites.pin("Two", "https://two.example/").unwrap();
-    let mut edit = Edit::default();
-    edit.dragged = Some(1);
+    let mut edit = Edit {
+        dragged: Some(1),
+        ..Default::default()
+    };
     assert!(edit.release(1, &mut sites));
     edit.dragged = Some(1);
     assert!(!edit.release(0, &mut sites));

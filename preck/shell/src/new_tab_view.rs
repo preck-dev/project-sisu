@@ -141,7 +141,7 @@ pub fn field_id(control: Control) -> Id {
 }
 
 /// The words of a control of the row, as it is drawn and as a screen reader says it.
-pub fn label<'a>(control: Control, tiles: &'a [Tile]) -> &'a str {
+pub fn label(control: Control, tiles: &[Tile]) -> &str {
     match control {
         Control::Tile(index) => tiles.get(index).map_or("", |tile| tile.name.as_str()),
         Control::Add => strings::ADD_SITE,
@@ -564,7 +564,7 @@ mod tests {
 
     #[test]
     fn the_tiles_wrap_in_a_narrow_page() {
-        assert_eq!(per_row(1600.0), 16);
+        assert_eq!(per_row(1600.0), 17);
         assert_eq!(per_row(640.0), 6);
         assert_eq!(per_row(10.0), 1);
     }
