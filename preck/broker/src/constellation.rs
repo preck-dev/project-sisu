@@ -550,15 +550,20 @@ fn only_ports_that_it_holds(
     content: &ScriptToConstellationMessage,
 ) -> Result<(), Refused> {
     use ScriptToConstellationMessage as M;
-    // Each port that is carried may stay on a list of the process for as long as it runs.
-    let mut carried = HashSet::new();
+    // A port number of the process's own that is made or carried takes room until the process
+    // disentangles it.
+    let mut numbers = HashSet::new();
     content.for_each_carried_port(&mut |port| {
-        carried.insert(port);
+        numbers.insert(port);
     });
-    if !carried.is_empty() && !record.has_room_for_ports(carried.len()) {
+    if let M::NewMessagePort(_, port) = content {
+        numbers.insert(*port);
+    }
+    if !numbers.is_empty() && !record.has_room_for_ports(&numbers) {
         return Err(Refused::asked_by_a_page(
             variant_name(content),
-            "it carries a port, and the process has as many port numbers as it may have".to_owned(),
+            "it makes or carries a port, and the process has as many port numbers as it may have"
+                .to_owned(),
         ));
     }
     let mut not_held = None;
@@ -1408,6 +1413,12 @@ fn rule_as(
             message
                 .2
                 .for_each_carried_port(&mut |port| record.pass_port_on(port));
+            match &message.2 {
+                M::NewMessagePort(_, port) => record.note_port_made(*port),
+                // The second port is not taken: the process need not hold it.
+                M::DisentanglePorts(port, _) => record.forget_port_number(*port),
+                _ => {},
+            }
             the_act_is_the_persons(record, &mut message);
             // The storage thread is given a callback of the first process, never the process's
             // own end (check 69).

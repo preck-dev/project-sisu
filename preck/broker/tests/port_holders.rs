@@ -478,28 +478,72 @@ fn many_of(namespace: u32, count: usize) -> Vec<MessagePortId> {
     .expect("the ports")
 }
 
-/// The lists of a process's ports end only with it, so they have a bound: at it, a message that
-/// carries a port is refused, and the process goes on.
+/// Data that carries `port` and nothing else.
+fn carrying_only(port: MessagePortId) -> StructuredSerializedData {
+    StructuredSerializedData {
+        ports: Some([(port, MessagePortImpl::new(port))].into_iter().collect()),
+        ..Default::default()
+    }
+}
+
+/// A message that carries the one port `port`.
+fn posting_port(port: MessagePortId) -> M {
+    post(carrying_only(port))
+}
+
+/// A process has room for so many port numbers of its own that it made or passed on and has not
+/// disentangled. Without room, a message that would take more is refused, and the process goes on.
 #[test]
 fn check_65_the_port_numbers_of_a_process_are_bounded() {
     let record = process();
-    for port in many_of(ANOTHERS, MOST_PORT_NUMBERS_OF_A_PROCESS - 1) {
-        record.hand_port(port);
+    let (router, _) = numbers_of(OWN);
+    let (webview, pipeline) = page();
+    let own = many_of(OWN, MOST_PORT_NUMBERS_OF_A_PROCESS + 3);
+    let makes = |port| M::NewMessagePort(router, port);
+    let most = MOST_PORT_NUMBERS_OF_A_PROCESS;
+    for port in &own[..most - 2] {
+        assert!(constellation::rule(&record, (webview, pipeline, makes(*port))).is_some());
     }
-    // Two ports of its own, each sent once: only the room differs.
-    let mut own = many_of(OWN, 2).into_iter();
-    let mut carried = || {
-        let port = own.next().expect("a port");
-        post(StructuredSerializedData {
-            ports: Some([(port, MessagePortImpl::new(port))].into_iter().collect()),
-            ..Default::default()
-        })
-    };
-    sends(&record, carried(), true);
-    sends(&record, carried(), false);
+    // A made port that is sent stays one number; one that was never made takes one too.
+    sends(&record, posting_port(own[0]), true);
+    sends(&record, posting_port(own[most - 2]), true);
+    sends(&record, makes(own[most - 1]), true);
+
+    sends(&record, makes(own[most]), false);
+    sends(&record, posting_port(own[most]), false);
+    // What is counted still goes, also what a transfer that has ended gives back.
+    sends(&record, posting_port(own[1]), true);
+    record.hand_port(own[0]);
+    let (_, another) = numbers_of(ANOTHERS);
+    record.hand_port(another);
+    sends(
+        &record,
+        given_back_in_two(carrying_only(own[0]), carrying_only(another)),
+        true,
+    );
     // What carries no port still goes.
     sends(&record, post(Default::default()), true);
+
+    // Disentangling frees the first port's number, and that one only.
+    sends(&record, M::DisentanglePorts(own[2], Some(own[3])), true);
+    sends(&record, makes(own[most]), true);
+    sends(&record, makes(own[most + 1]), false);
     assert_eq!(record.why_to_end(std::time::Duration::ZERO), None);
+}
+
+/// Who posts ports to a process cannot use up its room: they are not of its numbers.
+#[test]
+fn check_65_ports_that_a_process_is_handed_take_none_of_its_room() {
+    let record = process();
+    let theirs = many_of(ANOTHERS, MOST_PORT_NUMBERS_OF_A_PROCESS);
+    for port in &theirs {
+        record.hand_port(*port);
+    }
+    let (router, own) = numbers_of(OWN);
+    sends(&record, M::NewMessagePort(router, own), true);
+    sends(&record, posting_port(own), true);
+    // Nor do they when it passes them on.
+    sends(&record, posting_port(theirs[0]), true);
 }
 
 #[test]

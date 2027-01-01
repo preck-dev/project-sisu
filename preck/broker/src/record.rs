@@ -988,6 +988,9 @@ struct Held {
     /// The ports of the process's own namespaces that it has passed on in a message, and has not
     /// been handed back (check 65): that it made a port no longer lets it name the port.
     passed_on_ports: HashSet<MessagePortId>,
+    /// The ports of the process's own namespaces that it has made or passed on, and has not
+    /// disentangled since: what its room for port numbers counts (#1600).
+    port_numbers: HashSet<MessagePortId>,
     /// The ports that the constellation has handed to the process, and their other ends (check
     /// 65). Of those that it has passed on, only so many stay (`MOST_PASSED_ON_PORTS`).
     handed_ports: HandedPorts,
@@ -2447,12 +2450,31 @@ impl ProcessRecord {
             held.handed_ports.may_post_to(port)
     }
 
-    /// Whether the lists of the process's ports have room for `more` (#1600,
-    /// [`MOST_PORT_NUMBERS_OF_A_PROCESS`](crate::MOST_PORT_NUMBERS_OF_A_PROCESS)).
-    pub(crate) fn has_room_for_ports(&self, more: usize) -> bool {
+    /// Whether the process has room for the port numbers that a message of it makes or carries
+    /// (#1600, [`MOST_PORT_NUMBERS_OF_A_PROCESS`](crate::MOST_PORT_NUMBERS_OF_A_PROCESS)). Only
+    /// its own that are not counted yet take room: a message that gives back or sends on what is
+    /// counted passes also when there is none.
+    pub(crate) fn has_room_for_ports(&self, ports: &HashSet<MessagePortId>) -> bool {
+        let own: Vec<&MessagePortId> = ports
+            .iter()
+            .filter(|port| self.may_name_as_its_own(port.namespace_id))
+            .collect();
         let held = self.held();
-        held.passed_on_ports.len() + held.handed_ports.held_count() + more <=
-            MOST_PORT_NUMBERS_OF_A_PROCESS
+        let new = own
+            .into_iter()
+            .filter(|port| !held.port_numbers.contains(*port))
+            .count();
+        new == 0 || held.port_numbers.len() + new <= MOST_PORT_NUMBERS_OF_A_PROCESS
+    }
+
+    /// The process has made the port `port`, of its own numbers.
+    pub(crate) fn note_port_made(&self, port: MessagePortId) {
+        self.held().port_numbers.insert(port);
+    }
+
+    /// The process has disentangled the port `port`: its number takes no room any more.
+    pub(crate) fn forget_port_number(&self, port: MessagePortId) {
+        self.held().port_numbers.remove(&port);
     }
 
     /// The process sends a message that carries the port `port`: the port is the receiver's from
@@ -2463,6 +2485,7 @@ impl ProcessRecord {
         held.handed_ports.pass_on(port);
         if made_here {
             held.passed_on_ports.insert(port);
+            held.port_numbers.insert(port);
         }
     }
 
