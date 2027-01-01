@@ -78,6 +78,7 @@ Some pages have more scripts than fit into the 16 MiB of one thread, and then no
   - when less than a tenth of the system's memory is available (`js_kept_scripts_short_memory_percent`). It comes back when a fifth is. The browser asks every 30 seconds (`js_kept_scripts_look_seconds`), and only while a page could have the room.
 - **Where the system cannot be asked, there is no such room.** That is so on macOS today.
 - **Who shares with whom is the same as before.** The room has no say in it.
+- **The size is 96 MiB,** chosen at position 78 among 32, 64, 96 and 128: the smallest with which the second visit took fewer cycles beyond the spread of five rounds. What the two visits keep there is 86 MiB, so it all fits. 64 is too little: the parts that are dropped are read again.
 
 The constellation decides (`components/constellation/room_for_scripts.rs`) and tells the thread with `ScriptThreadMessage::SetRoomForReadScripts`. No message goes the other way, so a content process cannot ask for the room. The tests are `components/servo/tests/multiprocess/read_scripts_front.rs`.
 

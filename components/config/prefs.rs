@@ -724,7 +724,7 @@ impl Preferences {
             js_disable_jit: false,
             js_ion_enabled: true,
             js_ion_unsafe_eager_compilation_enabled: false,
-            js_kept_scripts_front_mib: 64,
+            js_kept_scripts_front_mib: 96,
             js_kept_scripts_idle_seconds: 300,
             js_kept_scripts_look_seconds: 30,
             js_kept_scripts_short_memory_percent: 10,
