@@ -503,11 +503,14 @@ pub struct ScriptThread {
     /// change that requires a rendering update.
     needs_rendering_update: Arc<AtomicBool>,
 
-    /// A page was discarded and what it held waits for a collection (issue #2638).
-    garbage_of_a_page_due: Arc<AtomicBool>,
+    /// The tab pages discarded since the last collection made for them (issue #2638).
+    pages_to_collect: Cell<usize>,
 
-    /// Whether the timer that sets `garbage_of_a_page_due` runs.
-    garbage_of_a_page_scheduled: Cell<bool>,
+    /// Set by a timer: it is time to look whether they can be collected.
+    pages_to_collect_due: Arc<AtomicBool>,
+
+    /// When the last input reached a page of this thread.
+    last_input: Cell<Option<Instant>>,
 
     #[cfg(feature = "devtools")]
     debugger_global: Option<Dom<DebuggerGlobalScope>>,
@@ -1223,8 +1226,9 @@ impl ScriptThread {
                     layout_factory,
                     scheduled_update_the_rendering: Default::default(),
                     needs_rendering_update: Arc::new(AtomicBool::new(false)),
-                    garbage_of_a_page_due: Default::default(),
-                    garbage_of_a_page_scheduled: Default::default(),
+                    pages_to_collect: Default::default(),
+                    pages_to_collect_due: Default::default(),
+                    last_input: Default::default(),
                     #[cfg(feature = "devtools")]
                     debugger_global: debugger_global
                         .map(|debugger_global| debugger_global.as_traced()),
@@ -1330,25 +1334,45 @@ impl ScriptThread {
         document.event_handler().handle_pending_input_events(cx);
     }
 
-    /// Collects the garbage of a discarded page, a moment from now (issue #2638). Neither engine
+    /// Counts a discarded tab page whose garbage is to be collected (issue #2638). Neither engine
     /// does so by itself soon: much of what a document holds is outside its heap, which alone
     /// says when it is time. Without this, pages stay that nothing can show again.
     fn collect_garbage_of_a_page_later(&self) {
-        if self.garbage_of_a_page_scheduled.replace(true) {
-            return;
+        let waiting = self.pages_to_collect.get();
+        self.pages_to_collect.set(waiting + 1);
+        if waiting == 0 {
+            self.look_at_pages_to_collect_later();
         }
-        let due = self.garbage_of_a_page_due.clone();
+    }
+
+    fn look_at_pages_to_collect_later(&self) {
+        let due = self.pages_to_collect_due.clone();
         self.schedule_timer(TimerEventRequest {
             callback: Box::new(move || due.store(true, Ordering::Relaxed)),
             duration: Duration::from_secs(1),
         });
     }
 
+    /// A collection stops every page of this thread, for some hundred milliseconds with large
+    /// pages. So it waits until nobody scrolls, types or points at one of them, and then one
+    /// does for all the pages left since. The bound keeps input without an end from keeping
+    /// them all.
     fn collect_garbage_of_a_page_if_due(&self, cx: &mut JSContext) {
-        if !self.garbage_of_a_page_due.swap(false, Ordering::Relaxed) {
+        const QUIET: Duration = Duration::from_secs(2);
+        const MOST_PAGES_WAITING: usize = 10;
+
+        if !self.pages_to_collect_due.swap(false, Ordering::Relaxed) {
             return;
         }
-        self.garbage_of_a_page_scheduled.set(false);
+        let in_use = self
+            .last_input
+            .get()
+            .is_some_and(|last_input| last_input.elapsed() < QUIET);
+        if in_use && self.pages_to_collect.get() < MOST_PAGES_WAITING {
+            self.look_at_pages_to_collect_later();
+            return;
+        }
+        self.pages_to_collect.set(0);
         #[expect(unsafe_code)]
         unsafe {
             JS_GC(cx, GCReason::API);
@@ -2579,6 +2603,7 @@ impl ScriptThread {
                 self.handle_media_session_action(cx, pipeline_id, action)
             },
             ScriptThreadMessage::SendInputEvent(webview_id, id, event) => {
+                self.last_input.set(Some(Instant::now()));
                 self.handle_input_event(webview_id, id, event)
             },
             #[cfg(feature = "webgpu")]

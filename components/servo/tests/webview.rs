@@ -3516,6 +3516,89 @@ fn test_a_discarded_page_is_collected() {
     server.close();
 }
 
+/// Spins until `done` while the pointer moves over the page all the time.
+fn spin_with_the_pointer_moving(
+    servo_test: &ServoTest,
+    webview: &WebView,
+    what: &str,
+    done: impl Fn() -> bool,
+) {
+    let last = Cell::new(Instant::now());
+    spin_for(servo_test, what, || {
+        if last.get().elapsed() >= Duration::from_millis(100) {
+            last.set(Instant::now());
+            webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(
+                DevicePoint::new(10., 10.).into(),
+            )));
+        }
+        done()
+    });
+}
+
+/// A page with much in its heap, shown by a tab that keeps no page it has left.
+fn large_page_in_a_tab_that_keeps_none(url: &Url) -> (ServoTest, WebView, usize, usize) {
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        preferences.session_history_max_kept_pages = 0;
+        builder.preferences(preferences)
+    });
+    let webview = web_view_showing(&servo_test, url);
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview);
+    let empty = script_heap_bytes(&servo_test);
+    run_script(
+        &servo_test,
+        &webview,
+        "window.kept = Array.from({length: 200000}, (_, i) => ({i}))",
+    );
+    let full = script_heap_bytes(&servo_test);
+    (servo_test, webview, empty, full)
+}
+
+/// The collection stops the pages, so it waits while one of them is in use (issue #2638).
+#[test]
+fn test_a_discarded_page_is_not_collected_while_a_page_is_in_use() {
+    let (server, url, _) = page_server();
+    let (servo_test, webview, empty, full) =
+        large_page_in_a_tab_that_keeps_none(&url.join("/a").unwrap());
+
+    let next = url.join("/b").unwrap();
+    webview.load(next.clone());
+    spin_with_the_pointer_moving(&servo_test, &webview, next.as_str(), || {
+        webview.url().as_ref() == Some(&next) && webview.load_status() == LoadStatus::Complete
+    });
+    let loaded = Instant::now();
+    spin_with_the_pointer_moving(&servo_test, &webview, "three seconds", || {
+        loaded.elapsed() >= Duration::from_secs(3)
+    });
+    assert!(script_heap_bytes(&servo_test) > empty + (full - empty) / 2);
+
+    spin_for(&servo_test, "the discarded page's garbage to go", || {
+        script_heap_bytes(&servo_test) < empty + (full - empty) / 2
+    });
+    server.close();
+}
+
+/// Input without an end does not keep the discarded pages for ever (issue #2638).
+#[test]
+fn test_many_discarded_pages_are_collected_while_a_page_is_in_use() {
+    let (server, url, _) = page_server();
+    let (servo_test, webview, empty, full) =
+        large_page_in_a_tab_that_keeps_none(&url.join("/a").unwrap());
+
+    for n in 0..10 {
+        let next = url.join(&format!("/{n}")).unwrap();
+        webview.load(next.clone());
+        spin_with_the_pointer_moving(&servo_test, &webview, next.as_str(), || {
+            webview.url().as_ref() == Some(&next) && webview.load_status() == LoadStatus::Complete
+        });
+    }
+    spin_with_the_pointer_moving(&servo_test, &webview, "the garbage to go", || {
+        script_heap_bytes(&servo_test) < empty + (full - empty) / 2
+    });
+    server.close();
+}
+
 fn web_view_showing(servo_test: &ServoTest, url: &Url) -> WebView {
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .delegate(Rc::new(WebViewDelegateImpl::default()))
