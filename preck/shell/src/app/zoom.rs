@@ -46,7 +46,7 @@ impl ZoomState {
         let store = profile.map(ZoomStore::new);
         let opened = store.as_ref().map(ZoomStore::open).unwrap_or_default();
         if let Some(why) = &opened.unreadable {
-            eprintln!(
+            note!(
                 "preck-shell: the file of zoom levels could not be read, and is left as it is: {why}"
             );
         }
@@ -154,7 +154,7 @@ impl App {
         if let Some(store) = &self.zoom.store &&
             let Err(error) = store.write(&self.zoom.memory.hosts())
         {
-            eprintln!(
+            note!(
                 "preck-shell: the zoom levels could not be written to the profile folder: {error}"
             );
         }

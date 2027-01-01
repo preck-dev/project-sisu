@@ -45,7 +45,7 @@ pub fn forget_websites(folder: &Path) {
         Ok(entries) => entries,
         Err(error) => {
             if error.kind() != io::ErrorKind::NotFound {
-                eprintln!(
+                note!(
                     "preck-shell: {} could not be emptied: {error}",
                     folder.display()
                 );
@@ -57,7 +57,7 @@ pub fn forget_websites(folder: &Path) {
         let path = entry.path();
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             if let Err(error) = fs::remove_dir_all(&path) {
-                eprintln!(
+                note!(
                     "preck-shell: {} could not be removed: {error}",
                     path.display()
                 );
@@ -72,7 +72,7 @@ fn remove(path: &Path) {
     if let Err(error) = fs::remove_file(path) &&
         error.kind() != io::ErrorKind::NotFound
     {
-        eprintln!(
+        note!(
             "preck-shell: {} could not be removed: {error}",
             path.display()
         );

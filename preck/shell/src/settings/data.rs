@@ -34,7 +34,7 @@ const PROXY_WORDS: &[&str] = &[
     "firewall",
 ];
 
-pub static THINGS: [Thing; 53] = [
+pub static THINGS: [Thing; 54] = [
     Thing {
         id: "startup.open",
         cat: Cat::General,
@@ -1071,6 +1071,34 @@ pub static THINGS: [Thing; 53] = [
         leaves: "Nothing",
         sent: false,
         words: &["favourites", "favorites", "toolbar"],
+        back: Back::Usual,
+        hidden: false,
+        check: false,
+    },
+    Thing {
+        id: "appearance.graphics_card",
+        cat: Cat::Appearance,
+        group: "",
+        kind: Kind::Setting,
+        control: Control::Switch,
+        name: words::GRAPHICS_CARD_NAME,
+        says: words::GRAPHICS_CARD_SAYS,
+        extra: &[],
+        always: &[],
+        folded: &[],
+        values: &[("off", "Off"), ("on", "On")],
+        usual: Usual::Same("on"),
+        no_usual: false,
+        free: false,
+        leaves: "Nothing",
+        sent: false,
+        words: &[
+            "gpu",
+            "graphics",
+            "hardware acceleration",
+            "scrolling",
+            "driver",
+        ],
         back: Back::Usual,
         hidden: false,
         check: false,

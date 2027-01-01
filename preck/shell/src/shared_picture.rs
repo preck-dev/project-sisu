@@ -171,7 +171,7 @@ impl Picture {
             if matches!(state.way, Way::Copy(_)) {
                 return;
             }
-            eprintln!("preck-shell: the page's picture is copied to the window: {why}");
+            note!("preck-shell: the page's picture is copied to the window: {why}");
             state.wants_copy = state.way == Way::Shared;
             state.way = Way::Copy(why);
             state.ring = None;
@@ -772,7 +772,7 @@ impl primitive::Primitive for Drawing {
             Ok(()) => {
                 let mut state = self.0.state();
                 if state.way == Way::Untried && state.slots.shown().is_some() {
-                    eprintln!("preck-shell: the page's picture is shared with the window");
+                    note!("preck-shell: the page's picture is shared with the window");
                     state.way = Way::Shared;
                 }
             },

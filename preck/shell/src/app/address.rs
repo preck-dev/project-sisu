@@ -115,7 +115,7 @@ impl App {
     /// its end, and a line break, which a single line cannot hold, is left out.
     pub(super) fn set_address_from_outside(&mut self, value: &str) -> Task<Message> {
         let value = field::one_line(value);
-        eprintln!(
+        note!(
             "preck-shell: an assistive tool put a text of {} characters in the address field",
             field::length(&value)
         );
@@ -155,9 +155,10 @@ impl App {
         let Some(caret) = access::caret_asked(selection, length) else {
             return Task::none();
         };
-        eprintln!(
+        note!(
             "preck-shell: an assistive tool moved the caret of the address field to {}..{}",
-            caret.anchor, caret.focus
+            caret.anchor,
+            caret.focus
         );
         let keyboard = if self.focus == Focus::Address {
             Task::none()

@@ -400,12 +400,12 @@ impl App {
                     self.submit_address()
                 },
                 Err(error @ AddressError::CannotOpen(_)) => {
-                    eprintln!("{}", refused_line(&error));
+                    note!("{}", refused_line(&error));
                     self.notice.sent_to(address);
                     Task::none()
                 },
                 Err(error) => {
-                    eprintln!("{}", refused_line(&error));
+                    note!("{}", refused_line(&error));
                     let tab = self.tabs.active_mut();
                     tab.address = address;
                     tab.refuse_address(&error);

@@ -35,6 +35,11 @@ pub fn option_id(option: usize) -> Id {
     Id::from(format!("select-option-{option}"))
 }
 
+/// The id of the words of a group, by the group's place among the groups.
+pub fn group_id(group: usize) -> Id {
+    Id::from(format!("select-group-{group}"))
+}
+
 /// The room of the card round its rows, above and below together.
 const FRAME: f32 = 2.0 * look::MENU_PADDING;
 
@@ -81,6 +86,7 @@ fn line<'a, M: Clone + 'static>(
     list: &List,
     row_of: &Row,
     scale: f32,
+    group: usize,
     press: &impl Fn(usize) -> M,
 ) -> Element<'a, M> {
     let words = |words: &str| {
@@ -98,6 +104,7 @@ fn line<'a, M: Clone + 'static>(
             .height(look::MENU_ROW)
             .padding([0.0, look::MENU_ROW_SIDE])
             .style(paint.quiet(true))
+            .id(group_id(group))
             .into(),
         Row::Option {
             index,
@@ -159,8 +166,11 @@ where
     let last = (first + (place.height / look::MENU_ROW) as usize + 2 * SPARE_ROWS + 1).min(count);
     let mut body =
         column![Space::new().height(Length::Fixed(first as f32 * look::MENU_ROW))].width(Fill);
+    // The number of the next group: those above the rows that are built are counted.
+    let mut group = headings(&list.rows[..first]);
     for row_of in &list.rows[first..last] {
-        body = body.push(line(paint, list, row_of, scale, &handlers.press));
+        body = body.push(line(paint, list, row_of, scale, group, &handlers.press));
+        group += usize::from(matches!(row_of, Row::Heading(_)));
     }
     body = body.push(Space::new().height(Length::Fixed((count - last) as f32 * look::MENU_ROW)));
 
@@ -213,23 +223,57 @@ where
     .into()
 }
 
-/// The parts whose place is asked for, each with the id it has in Iced.
+fn headings(rows: &[Row]) -> usize {
+    rows.iter()
+        .filter(|row| matches!(row, Row::Heading(_)))
+        .count()
+}
+
+/// The parts whose place is asked for, each with the id it has in Iced: also the entries that
+/// cannot be chosen and the words of the groups, which a screen reader shows the place of too.
 pub fn wanted(state: &State) -> Vec<(Id, Part)> {
     let Some(list) = &state.select else {
         return Vec::new();
     };
     std::iter::once((Id::new(LIST_ID), Part::SelectList))
-        .chain(
-            list.enabled()
-                .into_iter()
-                .map(|option| (option_id(option), Part::SelectOption(option))),
-        )
+        .chain(list.rows.iter().filter_map(|row| match row {
+            Row::Option { index, .. } => Some((option_id(*index), Part::SelectOption(*index))),
+            Row::Heading(_) => None,
+        }))
+        .chain((0..headings(&list.rows)).map(|group| (group_id(group), Part::SelectGroup(group))))
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_places_of_disabled_entries_and_of_group_words_are_asked_for() {
+        let choice = |disabled| crate::select::Choice {
+            label: "a".to_owned(),
+            disabled,
+        };
+        let group = crate::select::Group {
+            label: Some("Fruit".to_owned()),
+            options: vec![choice(false), choice(true)],
+        };
+        let list = List::new(&[group], &[0], false);
+        let state = State {
+            select: Some(list),
+            ..State::default()
+        };
+        let parts: Vec<Part> = wanted(&state).into_iter().map(|(_, part)| part).collect();
+        assert_eq!(
+            parts,
+            [
+                Part::SelectList,
+                Part::SelectOption(0),
+                Part::SelectOption(1),
+                Part::SelectGroup(0)
+            ]
+        );
+    }
 
     #[test]
     fn the_list_is_scrolled_only_as_far_as_the_row_needs() {

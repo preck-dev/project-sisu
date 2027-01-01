@@ -98,7 +98,7 @@ pub(super) fn open_settings() {
             .and_then(|uri| Launcher::LaunchUriAsync(&uri))
             .and_then(|opening| opening.join());
         if let Err(error) = opened {
-            eprintln!("preck-shell: Windows' settings could not be opened: {error}");
+            note!("preck-shell: Windows' settings could not be opened: {error}");
         }
     });
 }

@@ -6,6 +6,7 @@ mod conic;
 mod cur_decoder;
 mod decoder_panic;
 mod default_image_codec;
+mod pixel_data;
 mod snapshot;
 mod svg_entities;
 mod traits;
@@ -23,6 +24,7 @@ use image::imageops::{self, FilterType};
 use image::{ImageBuffer, Luma, Rgba};
 use log::error;
 use malloc_size_of_derive::MallocSizeOf;
+pub use pixel_data::PixelData;
 use serde::{Deserialize, Serialize};
 use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_base::generic_channel::GenericSharedMemory;
@@ -381,8 +383,7 @@ pub struct RasterImage {
     pub id: Option<ImageKey>,
     pub cors_status: CorsStatus,
     pub load_time: Option<CrossProcessInstant>,
-    #[conditional_malloc_size_of]
-    pub bytes: Arc<Vec<u8>>,
+    pub pixels: PixelData,
     pub frames: Vec<ImageFrame>,
     /// Whether or not all of the frames of this image are opaque.
     pub is_opaque: bool,
@@ -400,7 +401,7 @@ impl RasterImage {
             id: None,
             cors_status,
             load_time: None,
-            bytes: Arc::new(decoded_image.bytes),
+            pixels: PixelData::new(decoded_image.bytes),
             frames: decoded_image.frames,
             is_opaque: decoded_image.is_opaque,
             loop_count: decoded_image.loop_count,
@@ -438,14 +439,28 @@ impl ImageFrame {
 }
 
 /// A non-owning reference to the data of an [ImageFrame]
-pub struct ImageFrameView<'a> {
+pub struct ImageFrameView {
     pub delay: Option<Duration>,
-    pub bytes: &'a [u8],
+    pub bytes: FrameBytes,
     pub width: u32,
     pub height: u32,
 }
 
-impl ImageFrameView<'_> {
+/// The pixels of one frame. They stay in memory as long as this is held.
+pub struct FrameBytes {
+    all: Arc<Vec<u8>>,
+    range: Range<usize>,
+}
+
+impl std::ops::Deref for FrameBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.all[self.range.clone()]
+    }
+}
+
+impl ImageFrameView {
     pub fn delay(&self) -> Option<Duration> {
         self.delay.map(sensible_delay)
     }
@@ -456,20 +471,73 @@ impl RasterImage {
         self.frames.len() > 1
     }
 
-    fn frame_view<'image>(&'image self, frame: &ImageFrame) -> ImageFrameView<'image> {
+    fn frame_view(&self, frame: &ImageFrame) -> ImageFrameView {
         ImageFrameView {
             delay: frame.delay,
-            bytes: self.bytes.get(frame.byte_range.clone()).unwrap(),
+            bytes: FrameBytes {
+                all: self.pixels.load(),
+                range: frame.byte_range.clone(),
+            },
             width: frame.width,
             height: frame.height,
         }
     }
 
-    pub fn frame(&self, index: usize) -> Option<ImageFrameView<'_>> {
+    pub fn frame(&self, index: usize) -> Option<ImageFrameView> {
         self.frames.get(index).map(|frame| self.frame_view(frame))
     }
 
-    pub fn first_frame(&self) -> ImageFrameView<'_> {
+    /// Whether the pixels may be given back while nobody sees the picture: a still picture that
+    /// is in painting, whose source was kept.
+    pub fn can_give_back_pixels(&self) -> bool {
+        self.id.is_some() &&
+            self.frames.len() == 1 &&
+            matches!(self.format, PixelFormat::RGBA8 | PixelFormat::BGRA8) &&
+            self.pixels.can_be_given_back()
+    }
+
+    /// A small stand-in for a picture for which [`Self::can_give_back_pixels`]: an eighth of its
+    /// width and height. It takes the place of the picture in painting, which stretches it, so
+    /// that nothing is blank while the picture is decoded again.
+    pub fn preview_descriptor_and_data(&self) -> (ImageDescriptor, GenericSharedMemory) {
+        const SCALE: usize = 8;
+        let (width, height) = (self.metadata.width as usize, self.metadata.height as usize);
+        let (small_width, small_height) = (width.div_ceil(SCALE), height.div_ceil(SCALE));
+        let frame = self.first_frame();
+        let mut small = Vec::with_capacity(small_width * small_height * 4);
+        for y in 0..small_height {
+            for x in 0..small_width {
+                // The colors are multiplied with alpha already, so each channel has its mean.
+                let mut sum = [0u32; 4];
+                let mut count = 0;
+                for row in y * SCALE..((y + 1) * SCALE).min(height) {
+                    for column in x * SCALE..((x + 1) * SCALE).min(width) {
+                        let start = (row * width + column) * 4;
+                        for (sum, value) in sum.iter_mut().zip(&frame.bytes[start..start + 4]) {
+                            *sum += u32::from(*value);
+                        }
+                        count += 1;
+                    }
+                }
+                small.extend(sum.map(|sum| (sum / count) as u8));
+            }
+        }
+        let mut flags = ImageDescriptorFlags::ALLOW_MIPMAPS;
+        flags.set(ImageDescriptorFlags::IS_OPAQUE, self.is_opaque);
+        let descriptor = ImageDescriptor {
+            size: DeviceIntSize::new(small_width as i32, small_height as i32),
+            stride: None,
+            format: match self.format {
+                PixelFormat::BGRA8 => WebRenderImageFormat::BGRA8,
+                _ => WebRenderImageFormat::RGBA8,
+            },
+            offset: 0,
+            flags,
+        };
+        (descriptor, GenericSharedMemory::from_vec(small))
+    }
+
+    pub fn first_frame(&self) -> ImageFrameView {
         self.frame(0)
             .expect("All images should have at least one frame")
     }
@@ -492,7 +560,7 @@ impl RasterImage {
             size.cast(),
             format,
             alpha_mode,
-            self.bytes.clone(),
+            self.pixels.load(),
             self.frames[0].byte_range.clone(),
         )
     }
@@ -517,16 +585,17 @@ impl RasterImage {
         let (format, data, should_animate) = match self.format {
             PixelFormat::BGRA8 => (
                 WebRenderImageFormat::BGRA8,
-                GenericSharedMemory::from_arc_vec(self.bytes.clone()),
+                GenericSharedMemory::from_arc_vec(self.pixels.load()),
                 self.should_animate(),
             ),
             PixelFormat::RGBA8 => (
                 WebRenderImageFormat::RGBA8,
-                GenericSharedMemory::from_arc_vec(self.bytes.clone()),
+                GenericSharedMemory::from_arc_vec(self.pixels.load()),
                 self.should_animate(),
             ),
             PixelFormat::RGB8 => {
-                let frame_bytes = &self.bytes[frame.byte_range.clone()];
+                let pixels = self.pixels.load();
+                let frame_bytes = &pixels[frame.byte_range.clone()];
                 let mut bytes = Vec::with_capacity(frame_bytes.len() / 3 * 4);
                 for rgb in frame_bytes.chunks(3) {
                     bytes.extend_from_slice(&[rgb[2], rgb[1], rgb[0], 0xff]);
@@ -596,7 +665,7 @@ impl RasterImage {
             format: self.format,
             id: self.id,
             cors_status: self.cors_status,
-            bytes: Arc::new(GenericSharedMemory::from_arc_vec(self.bytes.clone())),
+            bytes: Arc::new(GenericSharedMemory::from_arc_vec(self.pixels.load())),
             frames: self.frames.clone(),
             is_opaque: self.is_opaque,
         })

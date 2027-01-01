@@ -124,6 +124,10 @@ impl App {
 
     /// Does what a key press asks, if it is one the window knows.
     pub(super) fn key(&mut self, shortcut: Shortcut) -> Task<Message> {
+        // The keys of the box of a page's message.
+        if let Some(task) = self.message_key(shortcut) {
+            return task;
+        }
         // The keys of the open drop-down list of the page.
         if let Some(task) = self.select_key(shortcut) {
             return task;
@@ -413,6 +417,11 @@ pub(super) fn focus_task(focus: Focus) -> Task<Message> {
             operation::focus(find::FIELD_ID),
             operation::select_all(find::FIELD_ID),
         ]),
+        // The field of a page's `prompt`: what the page put in it is selected.
+        Focus::Message(crate::page_message::Stop::Field) => Task::batch([
+            operation::focus(page_message::FIELD_ID),
+            operation::select_all(page_message::FIELD_ID),
+        ]),
         Focus::Tab(_) |
         Focus::Group(_) |
         Focus::Window(_) |
@@ -431,6 +440,7 @@ pub(super) fn focus_task(focus: Focus) -> Task<Message> {
         Focus::Menu(_) |
         Focus::TabMenu(_) |
         Focus::Select(_) |
+        Focus::Message(_) |
         Focus::GroupMenu(Some(
             crate::group_menu::Stop::Colour(_) |
             crate::group_menu::Stop::NewTab |

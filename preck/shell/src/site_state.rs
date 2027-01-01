@@ -185,7 +185,7 @@ impl SiteState {
         if let Some(profile) = &profile {
             match profile.read() {
                 Ok(sites) => settings.off_sites = sites,
-                Err(error) => eprintln!(
+                Err(error) => note!(
                     "preck-shell: the list of sites where blocking is off could not be read, \
                      and is empty: {error}"
                 ),
@@ -295,7 +295,7 @@ impl SiteState {
         if let Some(profile) = &self.profile &&
             let Err(error) = profile.write(&self.settings.borrow().off_sites)
         {
-            eprintln!(
+            note!(
                 "preck-shell: the list of sites where blocking is off could not be written: {error}"
             );
         }
@@ -458,7 +458,7 @@ impl SiteState {
             if let Some(profile) = &self.profile &&
                 let Err(error) = profile.write(&self.settings.borrow().off_sites)
             {
-                eprintln!(
+                note!(
                     "preck-shell: the list of sites where blocking is off could not be written: {error}"
                 );
             }

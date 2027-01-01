@@ -74,6 +74,7 @@ mod find;
 mod select;
 pub use select::SelectAsk;
 mod location;
+mod page_message;
 mod page_size;
 mod stop;
 mod websites;
@@ -108,7 +109,7 @@ pub fn ask_the_real_service_once() -> Option<Result<crate::permission::location:
             let found = match windows_location::ask(false) {
                 Ok(found) => found,
                 Err(error) => {
-                    eprintln!("preck-shell: the system's real service failed: {error}");
+                    note!("preck-shell: the system's real service failed: {error}");
                     windows_location::found(Err(error))
                 },
             };
@@ -170,7 +171,7 @@ pub struct Frame {
     pub width: u32,
     pub height: u32,
     /// `width * height * 4` bytes, RGBA, top row first. None where the window has the picture
-    /// as a shared texture (`--share-picture`).
+    /// as a shared texture.
     pub rgba: Option<Vec<u8>>,
     pub timing: FrameTiming,
     /// From the start of the clock's last picture to the start of the engine's drawing.
@@ -268,6 +269,8 @@ struct Shared {
     input_method: RefCell<Option<(EmbedderControlId, InputArea)>>,
     /// The `<select>` whose list the page waits for (`engine/select.rs`).
     select: select::Selects,
+    /// The `alert`, `confirm` or `prompt` that the page waits for (`engine/page_message.rs`).
+    message: page_message::PageMessages,
     /// The notifications that pages were allowed to show and that the window has not taken yet,
     /// in order (`Engine::take_notifications`).
     notifications: RefCell<Vec<Incoming>>,
@@ -693,6 +696,7 @@ impl WebViewDelegate for Delegate {
         // The field of the old document has gone with it, and so has its list.
         *self.0.input_method.borrow_mut() = None;
         self.0.select.drop_all();
+        self.0.message.new_document(document);
         // A new document replaces the one on screen (the site button's rule SN3).
         self.0
             .seen
@@ -750,6 +754,7 @@ impl WebViewDelegate for Delegate {
         if crate::broken::line::cannot_open(&address).is_some() {
             request.deny();
             if top_level {
+                self.0.message.no_document();
                 self.0.refused.borrow_mut().push(address);
                 self.0.changed();
             }
@@ -859,17 +864,22 @@ impl WebViewDelegate for Delegate {
     /// DL1). The page stays; the file goes in the queue that the window takes
     /// (`Engine::take_downloads`). Nothing is read until the window does.
     fn request_download(&self, _webview: WebView, download: Download) {
+        self.0.message.no_document();
         self.0.downloads.borrow_mut().push(download);
         self.0.changed();
     }
 
     /// A field of the page took the keyboard and wants the system's input method beside it, or a
-    /// `<select>` wants its list (`engine/select.rs`). The other kinds of control (a colour, a
-    /// file, a dialog of the page, a menu) are not drawn by the window yet and are left
-    /// unanswered, which the engine takes as no answer (`docs/shell.md`).
+    /// `<select>` wants its list (`engine/select.rs`), or the page has a message to show
+    /// (`engine/page_message.rs`). The other kinds of control (a colour, a file, a menu) are not
+    /// drawn by the window yet and are left unanswered, which the engine takes as no answer
+    /// (`docs/shell.md`).
     fn show_embedder_control(&self, _webview: WebView, control: EmbedderControl) {
         if let EmbedderControl::SelectElement(select) = control {
             self.0.select.show(select);
+            self.0.changed();
+        } else if let EmbedderControl::SimpleDialog(dialog) = control {
+            self.0.message.show(dialog);
             self.0.changed();
         } else if let EmbedderControl::InputMethod(method) = control {
             let area = method.position();
@@ -976,6 +986,7 @@ impl WebViewDelegate for Delegate {
 
     fn notify_crashed(&self, _webview: WebView, reason: String, backtrace: Option<String>) {
         self.0.select.drop_all();
+        self.0.message.drop_all();
         *self.0.crashed.borrow_mut() = Some(Crash::new(reason, backtrace.as_deref()));
         *self.0.failure.borrow_mut() = None;
         self.0.asked_after_crash.set(false);
@@ -1108,7 +1119,7 @@ fn read_failure(shared: &Rc<Shared>, webview: &WebView) {
                 .as_ref()
                 .and_then(|failure| load_error_line(failure, wanted))
             {
-                eprintln!("{line}");
+                note!("{line}");
             }
             if failure.is_some() {
                 shared.proxy_question.borrow_mut().failure_read(document);
@@ -1465,7 +1476,7 @@ pub struct Engine {
     shrink: Cell<f32>,
     /// The longest side of a picture that `context` can draw.
     largest: u32,
-    /// With `--share-picture`: what hands this window's picture to it as a shared texture.
+    /// Where the card draws: what hands this window's picture to it as a shared texture.
     #[cfg(windows)]
     shared: Option<SharedPicture>,
     /// What every page is given when it is made: the scale (the window's, made smaller by
@@ -1576,7 +1587,7 @@ fn is_listed(luid: (u32, i32)) -> bool {
 static SHARE_PICTURE: OnceLock<()> = OnceLock::new();
 
 /// Has the engine hand its picture to the window as a shared texture and not as a copy through
-/// memory (`--share-picture`, issue #1225; Windows only). Where that cannot be done, the
+/// memory (issue #1225; Windows only). Where that cannot be done, the
 /// picture is copied. Call it before the engine is started.
 pub fn share_the_picture() {
     let _ = SHARE_PICTURE.set(());
@@ -1628,12 +1639,12 @@ fn page_context(
         .make_current()
         .map_err(|error| EngineError(format!("the rendering context is not usable: {error:?}")))?;
     if on_card {
-        eprintln!(
+        note!(
             "preck-shell: pages are drawn on the system's graphics adapter: {}",
             context.gleam_gl_api().get_string(GL_RENDERER)
         );
         if !cfg!(windows) {
-            eprintln!(
+            note!(
                 "preck-shell: the pages' graphics adapter: {}",
                 crate::drawing::adapters_note(None, None, false)
             );
@@ -1705,14 +1716,14 @@ impl Engine {
     fn lose_or_find_pages_card(&self) {
         match PAGES_CARD.load(Ordering::SeqCst) {
             PAGES_CARD_TO_LOSE if self.frames_taken.get() >= 2 => {
-                eprintln!("preck-shell: the pages' graphics device is taken away");
+                note!("preck-shell: the pages' graphics device is taken away");
                 PAGES_CARD.store(PAGES_CARD_LOST, Ordering::SeqCst);
                 self.context.lose_for_testing();
                 // The engine notices a loss when it next draws.
                 self.view().webview.paint();
             },
             PAGES_CARD_LOST if !self.context.is_device_lost() => {
-                eprintln!("preck-shell: a new graphics device draws the pages");
+                note!("preck-shell: a new graphics device draws the pages");
                 PAGES_CARD.store(PAGES_CARD_REPLACED, Ordering::SeqCst);
             },
             _ => {},
@@ -2489,7 +2500,7 @@ impl Engine {
     #[doc(hidden)]
     pub fn break_drawing_for_testing(&self) {
         // Says so in the log of a check: the panic that follows is not a fault (issue #1361).
-        eprintln!("preck-shell: ending drawing on purpose: WRSceneBuilder will panic");
+        note!("preck-shell: ending drawing on purpose: WRSceneBuilder will panic");
         crate::panics::drawing_ends_on_purpose();
         self.servo
             .break_drawing_thread_for_testing(&self.view().webview);
@@ -2609,6 +2620,8 @@ impl Engine {
 
     /// Loads `url`. It becomes a new entry in the history.
     pub fn load(&self, url: Url) {
+        // A page that waits for an answer cannot be left.
+        self.view().shared.message.person_leaves(true);
         self.view()
             .shared
             .requested
@@ -2621,6 +2634,7 @@ impl Engine {
 
     pub fn go_back(&self) {
         if self.view().webview.can_go_back() {
+            self.view().shared.message.person_leaves(false);
             self.ask_after_crash();
             self.forget_escape();
             let _ = self.view().webview.go_back(1);
@@ -2629,6 +2643,7 @@ impl Engine {
 
     pub fn go_forward(&self) {
         if self.view().webview.can_go_forward() {
+            self.view().shared.message.person_leaves(false);
             self.ask_after_crash();
             self.forget_escape();
             let _ = self.view().webview.go_forward(1);
@@ -2636,6 +2651,7 @@ impl Engine {
     }
 
     pub fn reload(&self) {
+        self.view().shared.message.person_leaves(true);
         self.ask_after_crash();
         self.forget_escape();
         self.view().webview.reload();
@@ -2981,7 +2997,7 @@ impl Engine {
         {
             SoftwareRenderingContext::draw_beside(window);
         }
-        eprintln!(
+        note!(
             "preck-shell: the pages' graphics adapter: {}",
             crate::drawing::adapters_note(window, Some(pages), processor)
         );
@@ -3088,7 +3104,7 @@ impl Engine {
         let after_the_clock = self.clock.since_last();
         let started = Instant::now();
         if let Err(error) = self.context.make_current() {
-            eprintln!("preck-shell: the rendering context is not usable: {error:?}");
+            note!("preck-shell: the rendering context is not usable: {error:?}");
             return None;
         }
         self.view().webview.paint();
