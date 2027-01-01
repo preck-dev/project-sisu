@@ -11105,7 +11105,14 @@ where
         }
         if !hidden {
             let has_focus = webview.has_system_focus();
-            self.room_for_scripts.order.show(webview_id, has_focus);
+            let shown = |id| {
+                self.webviews
+                    .get(&id)
+                    .is_some_and(|webview| !webview.hidden())
+            };
+            self.room_for_scripts
+                .order
+                .show(webview_id, has_focus, shown);
         }
 
         let mut pipeline_ids = Vec::new();

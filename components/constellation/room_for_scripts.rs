@@ -34,9 +34,16 @@ impl FrontOrder {
         self.0.insert(self.0.len().saturating_sub(1), webview_id);
     }
 
-    /// The tab is shown again.
-    pub(crate) fn show(&mut self, webview_id: WebViewId, has_focus: bool) {
-        if has_focus {
+    /// The tab is shown again. If the last one is hidden, this one comes in its place, also without the focus: it is a
+    /// new tab whose window still has the keyboard, and a tab of another window must not go before it later.
+    pub(crate) fn show(
+        &mut self,
+        webview_id: WebViewId,
+        has_focus: bool,
+        is_shown: impl Fn(WebViewId) -> bool,
+    ) {
+        let last_is_shown = self.0.last().is_some_and(|last| is_shown(*last));
+        if has_focus || !last_is_shown {
             self.bring_to_front(webview_id);
         } else if self.0.last() != Some(&webview_id) {
             self.remove(webview_id);
@@ -242,14 +249,37 @@ mod tests {
         }
         order.bring_to_front(two);
         order.bring_to_front(three);
-        order.show(one, false);
+        order.show(one, false, |_| true);
         assert_eq!(order.front(|_| true), Some(three));
         // It comes next, before a tab that had the focus earlier: its window may be the one in use.
         assert_eq!(order.front(|id| id != three), Some(one));
         // The one in front stays there when it is hidden and shown, as in a window that was minimised.
-        order.show(three, false);
+        order.show(three, false, |_| true);
         assert_eq!(order.front(|_| true), Some(three));
-        order.show(two, true);
+        order.show(two, true, |_| true);
         assert_eq!(order.front(|_| true), Some(two));
+    }
+
+    #[test]
+    fn a_new_tab_without_the_focus_keeps_its_place_before_other_windows() {
+        PipelineNamespace::install(TEST_NAMESPACE);
+        let new = || WebViewId::mock_for_testing(BrowsingContextId::new());
+        // The first window shows `old`, the second one `over`, with `under` behind it.
+        let (old, under, over, opened) = (new(), new(), new(), new());
+        let mut order = FrontOrder::default();
+        for id in [old, under, over] {
+            order.add(id);
+        }
+        order.bring_to_front(old);
+        // A new tab in the first window. The address line has the keyboard, so the page has no focus.
+        order.add(opened);
+        let shown = |id| id == opened || id == over;
+        order.show(opened, false, shown);
+        assert_eq!(order.front(shown), Some(opened));
+        // The tab of the second window closes itself, and the one behind it is shown.
+        order.remove(over);
+        let shown = |id| id == opened || id == under;
+        order.show(under, false, shown);
+        assert_eq!(order.front(shown), Some(opened));
     }
 }
