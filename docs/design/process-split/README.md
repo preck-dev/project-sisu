@@ -17,9 +17,10 @@ lockdown can do what the user can.
 ## In brief
 
 - **In a trial on Windows nothing failed under the split, with or without the lockdown, that works in one process**
-  (section 3). Ten small tabs of ten sites take 1.4 times the private memory of one process.
-- **Before the split is the default** there are two things to do: an open point about memory shared between the
-  processes in a long session, and a way to turn the split off, with the checks run both ways (sections 2 and 6).
+  (section 3). Ten small tabs of ten sites take 1.8 times the memory of one process, counted as the decided limit counts
+  it (shared memory once); the limit is twice.
+- **Before the split is the default:** measure what an honest page can leave waiting in the first process, have a way to
+  turn the split off, and have checks that are reliable in both modes; on Linux also #1882 and #2040 (sections 2 and 6).
 - **WebAssembly does not come with the split alone.** A release on Boa offers it only with content processes *and*
   the lockdown (issue #2131), and only after the audit of the lockdown (#1595). So a switch to Boa that is not to
   lose WebAssembly waits for both defaults and the audit. It is a decision and not a limit of the program: a
@@ -41,7 +42,7 @@ lockdown can do what the user can.
 | A tab does not keep the process of every site it has left | Done (#1170) |
 
 Of the issues that the decision on the defaults named, those for the split (#934, #940, #843, #532, #805, #788) are
-closed, and so are #935 to #939, #941 and #943. #944 and #945 are open for a box or two each.
+closed, and so are #935 to #939, #941, #943, #1601 and #1656. #944 and #945 are open for a box or two each.
 
 ## 2. The two lists
 
@@ -55,13 +56,21 @@ closed, and so are #935 to #939, #941 and #943. #944 and #945 are open for a box
 | The window's option, frames and redirects of other sites, shared workers, the descriptor budget, `document.open()` | Done | Done | — |
 | Large answers, many IndexedDB requests, Back in a window a page opened, painting's share, WebGL translation (#1617, #1628, #1618, #1647, #1579) | Done | Done | — |
 | A failed channel no longer ends the first process or a gate (#1804, #2399, #2444) | Done | Done | — |
-| What waits for a process is bounded (#719) | Built; one point open: a long-lived process may use up its share of shared memory through messages that nobody read | Same question not looked at | split |
+| What an honest page can leave waiting in the first process stays small (#719). One point is open: a long-lived process may use up its share of shared memory through messages that nobody read | A bound is built; a fast sender and a heavy real page are still to be measured | Same questions not looked at | split |
 | A way to turn the split off again, and the checks run with the split as the default | Missing | Missing | split |
 | A script of another site served with a general type is emptied (#949) | Open; 1 of 1,001 scripts counted | Same | neither |
-| About once in 5,000 runs a window is gone (#1882); once in 3,000 a `blob:` video is refused (#2040) | Releases play no audio or video; not seen without it | Open | split, on Linux |
+| About once in 5,000 runs a window is gone while videos are taken back (#1882). `no such window` was also reported twice on 29 December on pages without video; whether the cause is the same is not known | Not seen: no `no such window` in the logs of 700 failed Windows jobs, 2 December to 1 January (the checks and the one-off jobs; not runs that ended green, nor throwaway workflows) | Open: which process ends and why | split, on Linux |
+| Once in 3,000 runs a `blob:` video is refused (#2040) | Releases play no video; not looked for | Open | split, on Linux |
+| Web fonts in a worker and in two tabs, and no panic without descriptors (#1197) | Done (tests, and pull request #713); the issue's last box asks only that this comes before the default | Done | — |
+| The checks pass with several processes: some engine tests fail on a busy Windows machine, or now and then when repeated (#1795, #1084) | Open; whether the tests or the engine are at fault is not settled | Open (#1084) | split (piece 2) |
 | Audio and video under the lockdown (#460) | Releases play none in any mode. A build that plays would lose it under `--sandbox`: there is no media process for Windows | A media process exists behind a preference; releases have no media library; on Ubuntu it needs a profile (#610) | lockdown, once there is media |
+| The content security policy tests of `WebAssembly` do not run on Windows or with content processes (#2128); [download.md](../boa-swap/download.md) has them as later work | Open | Open with content processes | `WebAssembly` on (piece 8) |
 | The trace of a crash under the lockdown has no names (#2005) | Open; hinders us, not a page | Same | lockdown |
 | Time zone and language without opening a file (#1976) | Both were right under the lockdown in the trial | Open | lockdown, Linux |
+
+Looked at and left out: #678 (the next Servo merge: its condition is on the merge, and the Cache API is off), and
+#2521 and #2563 (who may move the keyboard into a frame: the same in one process and with content processes). File
+and colour pickers and the context menu are not built in any mode (#2492 has the file dialog and the menu).
 
 ### What a content process that was taken over must not be able to do
 
@@ -71,16 +80,25 @@ closed, and so are #935 to #939, #941 and #943. #944 and #945 are open for a box
 | The lockdown itself | Built (#943, #945, #1566); open in #944 and #945: Windows 10, and "it is a boundary" | Built as an allow list (#935 to #939); what is left of #700 is to be read against it | lockdown |
 | Numbers that are not pages are held to their sender (#1600) | Partly done | Partly done | lockdown (see below) |
 | Look at a shared memory region before using it (#1999) | Open | — | lockdown (see below) |
-| Bounds: descriptors written to a process (#2108), request bodies (#1530), cursors (#1783), memory of a process (#2127), the rest of #719 | Open | Open | lockdown; #2127 also serves honest heavy use |
+| What a content process can leave waiting in the first process is bounded against one that was taken over (#719) | Partly done | Partly done | lockdown (see below) |
+| Bounds: descriptors written to a process (#2108), request bodies (#1530), cursors (#1783), memory of a process (#2127) | Open | Open | lockdown; #2127: before `WebAssembly` on Boa is in a download |
 | The first process does not wait without end for a process (#771, #533) | Open | Open | lockdown |
 | Fonts are checked before the first process reads them (#684) | Open | Open | lockdown |
 | Narrower answers about other pages (#737, #2001, #513) | Open | Open | lockdown |
 | Gates for WebGPU, service workers and WebXR (#509, #512) | Off | Off | neither, until switched on |
 | **The audit by somebody who wrote none of it (#1595)** | Open | Open | **lockdown** (section 5) |
 
-The issues #1600 and #1999 ask for their work before the *split* is the default. This page puts them with the
-lockdown: without the lockdown a content process already has the user's rights, so they protect nothing on their own.
-Changing that order is a decision, not part of this page.
+**What comes before which default** ([decided on 1 January](https://github.com/preck-dev/project-sisu/issues/942#issuecomment-8269601615)).
+
+- **The split may become the default before #1600, #1999 and #719**, in the order of #942's fifth box. These three
+  concern a content process that has been taken over; without the lockdown it has the rights of the person's account,
+  and one process is no better. They are conditions for the *lockdown* being the default. Until then no text promises
+  protection (window, limitations, release notes).
+- **Except for what an honest page can reach.** If a heavy page can fill the first process's queue under the split and
+  not in one process, that part of #719 comes before the split. It is to be measured with one fast sender and one heavy
+  real page; nothing needs to change if it stays far below 1 GiB.
+- **The memory budget (#2127)** is not needed before the split. It comes before `WebAssembly` on Boa is in a download;
+  the fixed counts stay until then.
 
 ## 3. The trial on Windows
 
@@ -89,7 +107,8 @@ Our window (`preck-shell`), built by GitHub from `dev`, on a Windows 11 virtual 
 Small pages written for the trial came from a server on the same machine.
 
 The program was a release build without a recorded profile (`dev` at `214059eb5c`, SpiderMonkey). Each comparison
-was run once unless said, on a machine that other jobs used before and after.
+was run once unless said (the pages of features and of opened windows twice, with the same answers), on a machine that
+other jobs used before and after.
 
 | Tried | One process | Split | Split and lockdown |
 | --- | --- | --- | --- |
@@ -98,17 +117,25 @@ was run once unless said, on a machine that other jobs used before and after.
 | A window opened by a click (`window.open`, and a link with `rel=opener`) to another origin: message there and back, `window.close()` | works | works | works |
 | A `file:` page with a picture and a script | works | works | works |
 | A sign-in form, without signing in: typing, copy and paste, password, drop-down list | works | works | works |
-| A click on the file field | no dialog seen | no dialog seen | no dialog seen |
+| A file field | opens no dialog: not built (#2492) | the same | the same |
 | Audio and video (MP3, Ogg, MP4, WebM) | media error | media error | media error |
 | IndexedDB (off unless switched on) | absent | absent | absent |
 
 **Nothing was found to fail under the split, with or without the lockdown, that works in one process.** Audio, video and
 the file dialog fail in one process too.
 
-**Ten websites**, front pages, positions 1, 2, 5, 6, 7, 10, 12, 13, 14 and 15: the pictures taken after half a minute
-show the same pages in all three modes (the one difference: at position 15 the picture in one process was scrolled
-down). The titles, which were read for positions 1 to 13, were the same. The ten were also opened as ten tabs of one
-window, once in each mode; no process ended, and switching, closing and reopening a tab gave the same titles.
+**Ten websites**, front pages, positions 1, 2, 5, 6, 7, 10, 12, 13, 14 and 15. In the first round, one visit in each
+mode with a new profile, the pictures taken after half a minute show the same pages but for two: position 14 was dark in
+one process and light in the other two, with other names in its menu, and at position 15 the picture in one process was
+scrolled down. Both were then visited three more times in each mode, by turns, with new profiles:
+
+- Position 14 came dark once in one process, once under the split and once under the lockdown, and light the other six
+  times. The menu names differed from visit to visit too. The site gives a visit one look or another in every mode.
+- Position 15 was at the top of the page in all nine pictures, which look the same. The scrolled picture was not seen
+  again; its cause is not known.
+
+The titles were the same in all modes. The ten were also opened as ten tabs of one window, once in each mode; no process
+ended, and switching, closing and reopening a tab gave the same titles.
 
 **Memory**, private MiB, all processes together:
 
@@ -126,15 +153,28 @@ Two numbers are two rounds; the second round ended early for one process, before
 among the processes that share it, ten small tabs take 141, 246 to 252 and 246 to 249 MiB: 1.8 times one process, inside
 the limit of twice.
 
-**Times.** Start until the first page's title, two rounds: one process 535 and 635 ms, split 576 and 662 ms, lockdown 629
-and 678 ms. In one of the two rounds the lockdown was more than 100 ms behind one process, so the limit on the first page
-is neither shown to hold nor to fail; it needs more runs. A new tab until its title, typical: 34 ms in one process and
-79 ms in the other two modes.
+The memory counted is what was in RAM (the working set): private MiB is its private part, not all private memory. On a
+machine with 6 GB Windows may have trimmed it, most likely where much is used. The real websites with ten tabs show
+almost no surplus, while with five tabs the split takes 270 MiB more; this does not show that the split costs nothing.
+With 11 processes 1.8 is the upper end, since Windows counts at most seven sharers of a page
+([how it was measured](../../measurements/process-split.md)).
 
-**The same on Boa** (a release build of the same kind, `dev` at `7abc1d25`). The pages above and the sign-in form gave
-the same answers as with SpiderMonkey in all three modes, but for WebAssembly, as issue #2131 decides: there is none in
-one process and none under the split alone, and it works with the split and the lockdown, on the page and in a worker.
-The ten small tabs, one round: 148, 199 and 195 MiB of private memory.
+**Times.** The window's title was looked at every 40 ms, so a time can be off by about that much. Start until the first
+page's title, in one process, split and lockdown: 635, 662 and 629 ms in the first round; 535, 576 and 678 ms in the
+second. The differences to one process are thus between nothing measurable and 143 ms; one was over 100 ms, so the
+limit on the first page is neither shown to hold nor to fail. A new tab until its title, typical: 34 ms in one process
+and 79 ms in the other two modes, a difference of about one step of the clock.
+
+**On Boa** (a release build of the same kind, but of the older `dev` at `7abc1d25`). Run: the page of features, the
+`file:` page, the sign-in form and the ten small tabs. **Not run: the page that opens windows, and the ten websites.**
+Two answers differed from SpiderMonkey's:
+
+- WebAssembly, as issue #2131 decides: there is none in one process and none under the split alone, and it works with
+  the split and the lockdown, on the page and in a worker.
+- The drop-down list: the chosen entry did not change, in all three modes. This build is from before pull request
+  #2507, which made the lists open.
+
+The other answers were the same. The ten small tabs, one round: 148, 199 and 195 MiB of private memory.
 
 ### Not covered
 
@@ -197,14 +237,14 @@ Sizes: small is one card or less, middle is two or three, large is more.
 
 | # | What | Who is hindered without it | Size |
 | --- | --- | --- | --- |
-| 1 | Measure the share of shared memory in a long session and mend it if it fills (#719's open point) | A person with a tab open for long | middle |
-| 2 | **Split** on by default on Windows, with a way off, the checks in both modes, and the texts | Everyone: one failing page can end the whole browser | small |
+| 1 | Measure what an honest page can leave waiting in the first process (one fast sender, one heavy real page; the share of shared memory in a long session); a change only if it is not far below 1 GiB (#719) | A person with a heavy page or a tab open for long | middle |
+| 2 | **Split** on by default on Windows, with a way off, the checks in both modes (with #1197's last box, #1795 and #1084, and the texts, which promise no protection) | Everyone: one failing page can end the whole browser | middle |
 | 3 | **Lockdown** on by default on Windows: a page for a system where it cannot start, Windows 10 tried (#944), the texts say "not a boundary" | Everyone, as protection | middle |
 | 4 | Numbers held to their sender and the shared region looked at (#1600, #1999) | Protection | middle |
-| 5 | Bounds and waits (#2108, #1530, #1783, #771, #533) | Protection: one page can stop the browser | large |
-| 6 | A memory budget for each content process (#2127) | A person with heavy pages; protection | middle |
+| 5 | Bounds and waits (#2108, #1530, #1783, #771, #533, the rest of #719) | Protection: one page can stop the browser | large |
+| 6 | A memory budget for each content process (#2127), before `WebAssembly` on Boa is in a download | A person with heavy pages; protection | middle |
 | 7 | Fonts checked before the first process reads them (#684), narrower answers (#737, #2001, #513), the open rows of section 5 | Protection and privacy | large |
-| 8 | **Audit** (#1595) and its findings; then WebAssembly on in a release, and #945 closed | Sites that need WebAssembly on Boa | large |
+| 8 | **Audit** (#1595) and its findings; the rest of what [download.md](../boa-swap/download.md) asks before `WebAssembly`: the bridge fuzzed (#2122, starts beside the others), compile waits measured (#2125), the compiler tried on a desktop Windows 10 and 11 (#2119); the policy's tests (#2128); then `WebAssembly` on in a release, and #945 closed | Sites that need WebAssembly on Boa | large |
 
 The split needs 1 and 2; the lockdown as a default 3; the word "boundary", and WebAssembly on Boa, all eight. For
 Linux, beside these: #1882 and #2040 before the split, #1976, #610 and the rest of #700 before the lockdown.
