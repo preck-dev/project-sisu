@@ -1,0 +1,14 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The trials behind docs/design/calls.md. A workspace of its own: nothing here
+# is built with the browser.
+[workspace]
+resolver = "3"
+members = ["common", "with-rtc", "with-str0m", "encoders"]
+
+[profile.release]
+debug = 1
