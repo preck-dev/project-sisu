@@ -101,10 +101,11 @@ pub fn shown_address(address: &str) -> String {
 /// What a page that has no title is called: the host of its address and the last part of its
 /// path (`example.org/report.pdf`), or the host alone. Both stay as the address holds them, so
 /// that the name says nothing that the address field would not. An address with no host is the
-/// file's name, or, with no file either, the whole address.
+/// file's name, or, with no file either, the whole address. No name is longer than
+/// [`MAX_PAGE_NAME`] characters: a `data:` address can be megabytes long.
 pub fn page_name(address: &str) -> String {
     let Ok(url) = Url::parse(address) else {
-        return shown_address(address);
+        return name_start(address);
     };
     let last = url
         .path_segments()
@@ -116,13 +117,22 @@ pub fn page_name(address: &str) -> String {
                 .map(|port| format!(":{port}"))
                 .unwrap_or_default();
             match last {
-                Some(last) => format!("{host}{port}/{last}"),
-                None => format!("{host}{port}"),
+                Some(last) => name_start(&format!("{host}{port}/{}", name_start(last))),
+                None => name_start(&format!("{host}{port}")),
             }
         },
-        (None, Some(last)) if url.scheme() == "file" => last.to_owned(),
-        _ => shown_address(address),
+        (None, Some(last)) if url.scheme() == "file" => name_start(last),
+        // With no host there is no user name or password to take out.
+        _ => name_start(address),
     }
+}
+
+/// The most characters of a name made from an address.
+const MAX_PAGE_NAME: usize = 200;
+
+/// The first [`MAX_PAGE_NAME`] characters, copying no more than those.
+fn name_start(text: &str) -> String {
+    text.chars().take(MAX_PAGE_NAME).collect()
 }
 
 /// The search address of the engine, with the text in its parameter `q` (section 5.3). Nothing
@@ -365,6 +375,24 @@ mod tests {
         parse_address(typed)
             .unwrap_or_else(|error| panic!("{typed:?} should be an address: {error}"))
             .to_string()
+    }
+
+    #[test]
+    fn a_name_made_from_an_address_has_a_bound() {
+        let long = "é".repeat(3 * MAX_PAGE_NAME);
+        let data = format!("data:text/html,{long}");
+        let start: String = data.chars().take(MAX_PAGE_NAME).collect();
+        assert_eq!(page_name(&data), start);
+        // What is not an address at all is bounded too.
+        assert_eq!(page_name(&long).chars().count(), MAX_PAGE_NAME);
+        let part = "a".repeat(3 * MAX_PAGE_NAME);
+        for address in [
+            format!("https://example.org/{part}"),
+            format!("file:///tmp/{part}"),
+            format!("https://{part}/"),
+        ] {
+            assert_eq!(page_name(&address).chars().count(), MAX_PAGE_NAME);
+        }
     }
 
     #[test]
