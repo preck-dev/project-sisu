@@ -225,6 +225,7 @@ use crate::frame_request::{FrameLoad, load_for_parent, route_frame_load};
 use crate::kept_history_states::origin_to_keep;
 use crate::left_page::left_page_to_discard;
 use crate::load_checks::{is_address_of_a_page, is_initial_about_blank, load_after_crash};
+use crate::manager_sender::ManagerSender;
 #[cfg(feature = "multiprocess")]
 use crate::media_processes::{MediaProcessSetup, MediaProcesses, web_view_of_page};
 #[cfg(feature = "multiprocess")]
@@ -403,7 +404,7 @@ struct SharedWorkerChannels {
 
 /// What the constellation keeps of a service worker manager that it sends to.
 struct ServiceWorkerManagerHandle {
-    sender: GenericSender<ServiceWorkerMsg>,
+    sender: ManagerSender<ServiceWorkerMsg>,
     compile_share: ManagerShare,
 }
 
@@ -4782,6 +4783,12 @@ where
                 };
 
                 let compile_share = ManagerShare::new(starter_share);
+                // Before the record goes to what watches the process.
+                let manager_sender = ManagerSender::new(
+                    own_sender,
+                    manager_record.as_ref().filter(|_| opts::get().multiprocess),
+                    "service-worker-manager-port",
+                );
                 #[cfg(feature = "multiprocess")]
                 if opts::get().multiprocess {
                     let Some((sender, receiver)) = generic_channel::channel() else {
@@ -4828,7 +4835,7 @@ where
                 }
 
                 entry.insert(ServiceWorkerManagerHandle {
-                    sender: own_sender,
+                    sender: manager_sender,
                     compile_share,
                 })
             },
