@@ -17,16 +17,36 @@ use servo_base::id::{PipelineId, WorkerId};
 /// channel of the first process.
 pub const MOST_ANIMATION_PROVIDERS_OF_A_PAGE: usize = 256;
 
+/// The same for all pages of one process together: a process can name pages that have no
+/// document, and the constellation never takes those from it.
+pub const MOST_ANIMATION_PROVIDERS_OF_A_PROCESS: usize = 4096;
+
 /// The providers that one process has registered, each with the page that it was registered for.
 #[derive(Default)]
 pub(crate) struct Providers(HashMap<WorkerId, PipelineId>);
 
 impl Providers {
-    /// Whether `page` may have a provider for `worker`: it has it already, or has room.
-    pub(crate) fn has_room(&self, worker: WorkerId, page: PipelineId) -> bool {
-        self.holds(worker, page) ||
-            self.0.values().filter(|held| **held == page).count() <
-                MOST_ANIMATION_PROVIDERS_OF_A_PAGE
+    /// Whether `page` may have a provider for `worker`: it has it already, or the worker is
+    /// new and the process and the page have room. A worker belongs to one page, and the
+    /// constellation keeps the first one's provider. `Err` says why not.
+    pub(crate) fn may_register(
+        &self,
+        worker: WorkerId,
+        page: PipelineId,
+    ) -> Result<(), &'static str> {
+        match self.0.get(&worker) {
+            Some(held) if *held == page => Ok(()),
+            Some(_) => Err("the process registered it for another page"),
+            None if self.0.len() >= MOST_ANIMATION_PROVIDERS_OF_A_PROCESS => {
+                Err("the process has as many as it may have")
+            },
+            None if self.0.values().filter(|held| **held == page).count() >=
+                MOST_ANIMATION_PROVIDERS_OF_A_PAGE =>
+            {
+                Err("the page has as many as it may have")
+            },
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn holds(&self, worker: WorkerId, page: PipelineId) -> bool {

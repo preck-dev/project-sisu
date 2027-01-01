@@ -116,7 +116,7 @@ the code:
 | --- | --- |
 | Before the lockdown is the default | #1600, #1999, #719, #2108, #1530, #1783, #771, #533, #684; F27, F28, F29, F33, F34, F39, F42 |
 | Before "boundary" | #737, #2001, F26, F30, F37, F53, #1595, and the last box of #945 (#2127: by the decision above) |
-| Before the feature is switched on | F7, F11, F20, F35, F43, F54 |
+| Before the feature is switched on | F7, F11, F35, F43, F54 |
 
 #1783 itself says "before the split"; what it bounds is kept in one process too, so this page does not hold the split
 for it. [#700](https://github.com/preck-dev/project-sisu/issues/700) names #945 before the lockdown default; this page

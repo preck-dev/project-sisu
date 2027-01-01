@@ -22,8 +22,11 @@ sender:
 * a message that sets going or removes a provider of a worker that the process did not register for
   that page;
 * a registration of a worker that another process has registered;
+* a registration of a worker that the process has registered for another of its pages (the
+  constellation keeps the first, so noting the second would lose count of it);
 * a registration beyond 256 workers of one page at a time
-  (`MOST_ANIMATION_PROVIDERS_OF_A_PAGE`).
+  (`MOST_ANIMATION_PROVIDERS_OF_A_PAGE`), or 4,096 of all pages of the process
+  (`MOST_ANIMATION_PROVIDERS_OF_A_PROCESS`).
 
 The refusal does not end a process (check 50). The numbers of a process are free again when it
 removes the provider, when the constellation takes the page from it and when it ends. Messages that

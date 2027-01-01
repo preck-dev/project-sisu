@@ -16,9 +16,8 @@ Part of [The first process checks what a content process asks for](../process-br
 
 | Row | State | What is missing | Issue |
 | --- | --- | --- | --- |
-| F20 | Open | An identifier that is not a page is not compared with what the sender made: the jobs, clients, workers and registrations of service workers. Routers, ports (checks 64 and 65) and the animation frame providers of workers are held | #1600 |
 | F27 | Open | The namespaces of the threads of a worker's manager are on its record (check 64), but the numbers of its history states and cookie listeners are not held to them | #512 |
 | F28 | Open | An "allow" is noted for a window and not for the site that asked, and taking it back is not told to the first process | #513 |
 | F30 | Open | The nodes of an accepted accessibility update may graft any tree | #513 |
 
-F25 (a process may name any blob of an origin that it holds) is accepted, and F49 is closed by check 67 ([the page on both](1601-referrers-and-blobs.md)). F17 (a redirect to another site) is closed by #941 ([the page on redirects](941-redirects.md)). F43 (two ways to storage round the gates): the connection to client storage has a gate since #2268 (check 69), and the handle of a cache is still refused.
+F20 (identifiers that are not pages) is closed by #1600: the jobs and clients of service workers carry no number, and the numbers that a service worker's manager names stay within its own origin and kind of session. F25 (a process may name any blob of an origin that it holds) is accepted, and F49 is closed by check 67 ([the page on both](1601-referrers-and-blobs.md)). F17 (a redirect to another site) is closed by #941 ([the page on redirects](941-redirects.md)). F43 (two ways to storage round the gates): the connection to client storage has a gate since #2268 (check 69), and the handle of a cache is still refused.

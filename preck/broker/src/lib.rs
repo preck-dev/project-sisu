@@ -68,7 +68,9 @@ pub use crate::admit::{
     admit_service_worker_manager, admit_storage_threads, admit_time_profiler, admit_with,
     admit_worker, admit_worker_script_to_constellation, may_start_worker, worker_origin,
 };
-pub use crate::animation_providers::MOST_ANIMATION_PROVIDERS_OF_A_PAGE;
+pub use crate::animation_providers::{
+    MOST_ANIMATION_PROVIDERS_OF_A_PAGE, MOST_ANIMATION_PROVIDERS_OF_A_PROCESS,
+};
 pub use crate::answers::{
     AnswerBounds, Answers, ChannelAnswers, MOST_ANSWER_CHANNELS, MOST_LARGE_UNSENT_BYTES,
     MOST_UNSENT_BYTES, MOST_UNSENT_PORT_BYTES, ProcessSender,

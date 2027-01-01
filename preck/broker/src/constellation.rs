@@ -705,8 +705,8 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
         M::AddTupleToUpgradeInsecureNavigationsSet(_) |
         // The sender's own page. The constellation keeps only frames that the page has.
         M::SetDocumentTreeChildren(_) => Ok(()),
-        // A worker's number is held to the process that registered it, and a page has no more
-        // than its share of providers (#1600).
+        // A worker's number is held to the process that registered it, and a page and a process
+        // have no more than their share of providers (#1600).
         M::RegisterWorkerAnimationFrameProvider(worker, _) => record
             .may_register_animation_provider(*worker, pipeline)
             .map_err(|why| {

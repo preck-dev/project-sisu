@@ -92,7 +92,7 @@ inventory! {
     Checked("10, 65") => [ConnectSharedWorker],
     Checked("13, 14") => [ServiceWorkerStateUpdateDone, TitleChanged],
     Checked("13, 14, 44") => [MediaSessionEvent],
-    Partly("13, 62", "F20") => [ServiceWorkerAlgorithm],
+    Checked("13, 62") => [ServiceWorkerAlgorithm],
     Checked("13, 64, 65") => [CompleteMessagePortTransfer, NewMessagePort],
     Checked("13, 64") => [NewMessagePortRouter, RemoveMessagePortRouter],
     Checked("13, 64, 65, the router that was sent the port") => [MessagePortTransferResult],
@@ -121,7 +121,7 @@ inventory! {
 // A service worker's manager to the constellation.
 inventory! {
     service_worker_manager: servo_constellation_traits::ServiceWorkerManagerMsg;
-    Partly("the manager's own gate, #1307", "F20") => [UpdateWorkerState, UpdateFound],
+    Checked("the manager's own gate, #1307") => [UpdateWorkerState, UpdateFound],
 }
 
 // What a worker's manager sends to a page's process, over a channel that the page made.
@@ -446,7 +446,7 @@ fn every_row_that_the_inventory_names_is_open_in_the_design() {
 #[test]
 fn the_open_rows_about_other_sites_stand_at_a_message() {
     let named = rows_named();
-    for row in ["F20", "F27", "F28", "F30"] {
+    for row in ["F27", "F28", "F30"] {
         assert!(
             named.iter().any(|(_, other)| *other == row),
             "no message of the inventory names {row}"

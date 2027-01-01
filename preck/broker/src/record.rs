@@ -4292,8 +4292,8 @@ impl ProcessRecord {
     }
 
     /// Whether the process may register an animation frame provider of `worker` for `page`
-    /// (#1600): no other process has one for that number, and the page has room. `Err` says why
-    /// not.
+    /// (#1600): no other process has one for that number, and the process's own list allows it
+    /// (`Providers::may_register`). `Err` says why not.
     pub(crate) fn may_register_animation_provider(
         &self,
         worker: WorkerId,
@@ -4302,10 +4302,7 @@ impl ProcessRecord {
         if ANIMATION_PROVIDERS.taken_by_another(&worker, self.owner) {
             return Err("another process has registered that worker");
         }
-        if !self.held().animation_providers.has_room(worker, page) {
-            return Err("the page has as many as it may have");
-        }
-        Ok(())
+        self.held().animation_providers.may_register(worker, page)
     }
 
     /// The registration was passed on. One of a process that has ended, or for a page that has
