@@ -38,8 +38,8 @@ use servo_url::ServoUrl;
 use crate::Refused;
 use crate::budget::DESCRIPTORS_OF_A_CHANNEL;
 use crate::record::{
-    Allowed, MOST_OPEN_QUESTIONS, PASTE_WINDOW, ProcessRecord, READ_WINDOW, Shown, UserInput,
-    WRITE_WINDOW,
+    Allowed, MOST_OPEN_QUESTIONS, PASTE_WINDOW, PictureChoice, ProcessRecord, READ_WINDOW, Shown,
+    UserInput, WRITE_WINDOW,
 };
 
 pub const CHANNEL: &str = "embedder";
@@ -797,14 +797,18 @@ pub fn check(record: &ProcessRecord, message: &EmbedderMsg) -> Result<Timing, Re
                     ),
                 ));
             }
-            if !record.use_picture_choice(*webview, WRITE_WINDOW) {
-                return Err(Refused::asked_by_a_page(
+            let choice = record.use_picture_choice(*webview, WRITE_WINDOW);
+            if choice != PictureChoice::InTime {
+                // A busy page answers a choice too late; only a process that was taken over
+                // sends a picture for none, so that one is counted.
+                return Err(Refused::new(
                     name,
                     format!(
                         "it copied a picture, and \"Copy picture\" has not been chosen in a menu of {webview:?} in the last {} s without a picture since",
                         WRITE_WINDOW.as_secs()
                     ),
-                ));
+                )
+                .asked_by_a_page_if(choice == PictureChoice::TooLate));
             }
         },
         EmbedderMsg::GetClipboardText(webview, reader, _) => {

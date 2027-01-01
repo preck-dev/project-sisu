@@ -319,12 +319,15 @@ impl App {
 
     /// Runs a command that keys asked for. A Cancel that gives the page the keyboard, by leaving
     /// the address field or by stopping a typed address, is done with that press: the same press
-    /// comes to the page as well, maybe after this, and it is not the page's.
+    /// comes to the page as well, maybe after this, and it is not the page's. Keys that a person
+    /// gave the command that sends the address are done with their press too.
     fn run_from_keys(&mut self, command: Command, keys: String) -> Task<Message> {
         let had = self.page_has_keyboard();
         let task = self.run(command);
-        if command == Command::Cancel && !had && self.page_has_keyboard() {
-            self.cancel_took = Some(keys);
+        if command == Command::GoToAddress ||
+            (command == Command::Cancel && !had && self.page_has_keyboard())
+        {
+            self.key_used = Some(keys);
         }
         task
     }

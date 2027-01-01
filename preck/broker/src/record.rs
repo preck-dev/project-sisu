@@ -673,6 +673,18 @@ pub(crate) const TOLD_AGAIN_AFTER: Duration = Duration::from_secs(1);
 /// How many activations of one page are kept for middle-clicked links.
 const MOST_LINK_ACTS: usize = 8;
 
+/// What [`ProcessRecord::use_picture_choice`] found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PictureChoice {
+    /// A choice, which is now used up.
+    InTime,
+    /// A choice that no picture used, made too long ago (the page was busy), which is now used
+    /// up.
+    TooLate,
+    /// No choice that is still open.
+    None,
+}
+
 /// What the constellation says the user did to a page: the kinds of act that one input event is.
 /// One event can be several (Ctrl+V is a key going down and a paste).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -998,6 +1010,11 @@ struct Held {
     /// The ports of the process's own namespaces that it has made or passed on, and has not
     /// disentangled since: what its room for port numbers counts (#1600).
     port_numbers: HashSet<MessagePortId>,
+    /// The highest port that the process has made in each namespace (check 65).
+    last_ports: HashMap<PipelineNamespaceId, MessagePortId>,
+    /// The counted ports that the process has disentangled itself, and that the constellation
+    /// has not dropped yet.
+    awaiting_drop: HashSet<MessagePortId>,
     /// The ports that the constellation has handed to the process, and their other ends (check
     /// 65). Of those that it has passed on, only so many stay (`MOST_PASSED_ON_PORTS`).
     handed_ports: HandedPorts,
@@ -2476,17 +2493,56 @@ impl ProcessRecord {
             .into_iter()
             .filter(|port| !held.port_numbers.contains(*port))
             .count();
-        new == 0 || held.port_numbers.len() + new <= MOST_PORT_NUMBERS_OF_A_PROCESS
+        // Those that await their drop are bounded too: the constellation still has them.
+        new == 0 ||
+            (held.port_numbers.len() + new <= MOST_PORT_NUMBERS_OF_A_PROCESS &&
+                held.awaiting_drop.len() < MOST_PORT_NUMBERS_OF_A_PROCESS)
+    }
+
+    /// Whether the process has never made the port `port`, or a later one of its namespace
+    /// (check 65). A thread counts its numbers up and tells of each port as soon as it has made
+    /// it, so the highest is all that has to be kept.
+    pub(crate) fn is_new_port(&self, port: MessagePortId) -> bool {
+        self.held()
+            .last_ports
+            .get(&port.namespace_id)
+            .is_none_or(|last| *last < port)
     }
 
     /// The process has made the port `port`, of its own numbers.
     pub(crate) fn note_port_made(&self, port: MessagePortId) {
-        self.held().port_numbers.insert(port);
+        let mut held = self.held();
+        held.last_ports.insert(port.namespace_id, port);
+        held.port_numbers.insert(port);
     }
 
-    /// The process has disentangled the port `port`: its number takes no room any more.
-    pub(crate) fn forget_port_number(&self, port: MessagePortId) {
-        self.held().port_numbers.remove(&port);
+    /// The process has disentangled the port `port`: its number takes no room any more, and
+    /// if it was handed the port, it keeps it only among the last ones that it disentangled.
+    pub(crate) fn note_port_disentangled(&self, port: MessagePortId) {
+        let mut held = self.held();
+        if held.port_numbers.remove(&port) {
+            held.awaiting_drop.insert(port);
+        }
+        held.handed_ports.disentangle(port);
+    }
+
+    /// The constellation has dropped the port `port`, which is of this process's numbers,
+    /// whichever process closed it: it takes no room any more (#1600). Nor is it still noted
+    /// as passed on, so that list is bounded with the numbers.
+    ///
+    /// The drop comes later than the gate, which may have noted more about the port since. It
+    /// takes back only what was noted before the message that caused it: nothing if the process
+    /// disentangled the port itself, as the gate has freed the number then. Else the process had
+    /// passed the port on, and cannot make it again.
+    pub fn port_dropped(&self, port: MessagePortId) {
+        let mut held = self.held();
+        if held.awaiting_drop.remove(&port) {
+            return;
+        }
+        held.passed_on_ports.remove(&port);
+        if held.port_numbers.remove(&port) && crate::trail::is_kept() {
+            crate::trail::note_port_freed(&self.label, held.port_numbers.len());
+        }
     }
 
     /// The process sends a message that carries the port `port`: the port is the receiver's from
@@ -3606,14 +3662,15 @@ impl ProcessRecord {
     }
 
     /// A copied picture: whether "Copy picture" was chosen in the menu of a page of `webview`
-    /// within `window` before now and no picture has used the choice yet, and then uses it up
-    /// (check 28).
-    pub fn use_picture_choice(&self, webview: WebViewId, window: Duration) -> bool {
+    /// and no picture has used the choice yet. A choice made within `window` before now is used
+    /// up; only if there is none, an older one is (check 28).
+    pub fn use_picture_choice(&self, webview: WebViewId, window: Duration) -> PictureChoice {
         let mut held = self.held();
         let now = Instant::now();
         let Held {
             pipelines, inputs, ..
         } = &mut *held;
+        let mut late = None;
         for (id, inputs) in inputs.iter_mut() {
             if pipelines
                 .get(id)
@@ -3622,14 +3679,23 @@ impl ProcessRecord {
                 continue;
             }
             if let Some(stamp) = &mut inputs.picture &&
-                !stamp.used &&
-                stamp.is_within(window, now)
+                !stamp.used
             {
-                stamp.used = true;
-                return true;
+                if stamp.is_within(window, now) {
+                    stamp.used = true;
+                    return PictureChoice::InTime;
+                }
+                late = Some(stamp);
             }
         }
-        false
+        // One late picture for each choice: the next one counts against the process.
+        match late {
+            Some(stamp) => {
+                stamp.used = true;
+                PictureChoice::TooLate
+            },
+            None => PictureChoice::None,
+        }
     }
 
     /// The person's read of the clipboard: whether a page of `webview` was given a paste command

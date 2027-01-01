@@ -102,6 +102,10 @@ fn test_copy_image_hands_over_the_pixels_in_several_processes() {
     PngEncoder::new(&mut png)
         .write_image(&PIXELS, 3, 1, image::ExtendedColorType::Rgba8)
         .expect("a picture");
+    let mut other_png = Vec::new();
+    PngEncoder::new(&mut other_png)
+        .write_image(&[0, 0, 255, 255], 1, 1, image::ExtendedColorType::Rgba8)
+        .expect("a picture");
     let (_server, url) = make_server(
         move |request: HyperRequest<Incoming>,
               response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
@@ -118,6 +122,7 @@ fn test_copy_image_hands_over_the_pixels_in_several_processes() {
             };
             let (kind, body) = match request.uri().path() {
                 "/picture.png" => ("image/png", png.clone()),
+                "/other.png" => ("image/png", other_png.clone()),
                 "/vector.svg" => (
                     "image/svg+xml",
                     b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>".to_vec(),
@@ -194,6 +199,30 @@ fn test_copy_image_hands_over_the_pixels_in_several_processes() {
         assert_eq!(pixels[11], 0, "transparent");
     }
 
+    // The page gives the element another picture while the menu is open: the one that the menu
+    // was opened on is copied.
+    let menu = menu_at(&servo_test, &webview, &delegate, 50.0);
+    let changed = evaluate_javascript(
+        &servo_test,
+        webview.clone(),
+        "const picture = document.images[0]; \
+         picture.onload = () => document.title = 'changed'; \
+         picture.src = '/other.png';",
+    );
+    assert!(changed.is_ok(), "{changed:?}");
+    assert!(wait_for_title(&servo_test, &webview, "changed"));
+    menu.select_for_user(ContextMenuAction::CopyImage);
+    let waiting = pictures.clone();
+    servo_test.spin_for(
+        || "the picture of before".to_owned(),
+        move || waiting.0.borrow().len() < 3,
+    );
+    {
+        let pictures = pictures.0.borrow();
+        assert_eq!((pictures[2].width, pictures[2].height), (3, 1));
+        assert_eq!(pictures[2].pixels()[..4], PIXELS[..4]);
+    }
+
     // A picture that did not load, and one that is not made of pixels.
     for y in [150.0, 250.0] {
         let menu = menu_at(&servo_test, &webview, &delegate, y);
@@ -203,7 +232,7 @@ fn test_copy_image_hands_over_the_pixels_in_several_processes() {
 
     assert_eq!(
         evaluate_javascript(&servo_test, webview, "document.title"),
-        Ok(JSValue::String("ready".to_owned())),
+        Ok(JSValue::String("changed".to_owned())),
         "the page was told"
     );
 }

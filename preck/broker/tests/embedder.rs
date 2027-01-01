@@ -1003,10 +1003,21 @@ fn copy_picture_chosen(world: &World) {
 fn check_28_a_picture_takes_its_own_choice_in_the_menu_and_uses_it_up() {
     let world = world();
     let picture = || message("SetClipboardImage", world.webview, world.page);
-    let refused = |why: &str| {
-        let reason = says(&world.record, &picture()).expect_err(why);
+    // Whether the refusal counts against the process.
+    let refused_and = |why: &str, counted: bool| {
+        let before = world.record.counted_refusals();
+        assert!(
+            embedder::rule(&world.record, picture()).is_none(),
+            "{why}: passed on"
+        );
+        let after = before + usize::from(counted);
+        assert_eq!(world.record.counted_refusals(), after, "{why}");
+        let refusals = world.record.refusals();
+        let reason = &refusals.last().expect(why).reason;
         assert!(reason.contains("has not been chosen"), "{why}: {reason}");
     };
+    // One that nobody chose is what a taken-over process sends.
+    let refused = |why: &str| refused_and(why, true);
     refused("nothing done");
     world.record.note_input(world.page, click());
     refused("a click alone");
@@ -1033,7 +1044,9 @@ fn check_28_a_picture_takes_its_own_choice_in_the_menu_and_uses_it_up() {
         input_of_answer(&answer),
         Instant::now() - WRITE_WINDOW - Duration::from_secs(2),
     );
-    refused("an old choice");
+    // A page that was busy answers a choice too late: that is not held against it.
+    refused_and("an old choice", false);
+    refused("a second late picture for one choice");
 }
 
 /// Check 28, writing to the clipboard: `written` in `src/embedder.rs`.

@@ -303,5 +303,7 @@ fn open_tabs_and_load_in_them(multiprocess: bool) {
         }
     }
     let _ = server.close();
+    // The tabs hold the delegate that holds them: Servo would never be shut down.
+    popups.opened.borrow_mut().clear();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
