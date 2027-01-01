@@ -2761,6 +2761,14 @@ impl Window {
         self.scroll_offset_query_with_external_scroll_id(cx, self.pipeline_id().root_scroll_id())
     }
 
+    /// Where the viewport is scrolled to, as layout has it now: without a reflow, which a
+    /// `pushState` must not cost.
+    pub(crate) fn scroll_offset_without_reflow(&self) -> Vector2D<f32, LayoutPixel> {
+        self.scroll_offset_query_with_external_scroll_id_no_reflow(
+            self.pipeline_id().root_scroll_id(),
+        )
+    }
+
     // https://heycam.github.io/webidl/#named-properties-object
     /// <https://html.spec.whatwg.org/multipage/#named-access-on-the-window-object>
     pub(crate) fn create_named_properties_object(
