@@ -139,6 +139,37 @@ impl Paint {
         }
     }
 
+    /// The badge of a privacy level: its words and its line in the colour of the level.
+    pub fn badge(self, colour: Role) -> impl Fn(&Theme) -> container::Style {
+        move |_| container::Style {
+            text_color: Some(self.colour(colour)),
+            border: self.edge(colour, look::SMALL_RADIUS),
+            ..container::Style::default()
+        }
+    }
+
+    /// One bar of the shape of a level: filled with the level's colour, or only its outline.
+    pub fn level_bar(self, colour: Role, filled: bool) -> impl Fn(&Theme) -> container::Style {
+        move |_| container::Style {
+            background: filled.then(|| self.colour(colour).into()),
+            border: self.edge(if filled { colour } else { Role::Outline }, 1.0),
+            ..container::Style::default()
+        }
+    }
+
+    /// The mark "In use" of the search engine that is chosen.
+    pub fn in_use(self) -> impl Fn(&Theme) -> container::Style {
+        move |_| container::Style {
+            text_color: Some(self.colour(Role::CheckMark)),
+            background: Some(Background::Color(self.colour(Role::Check))),
+            border: Border {
+                radius: look::SMALL_RADIUS.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        }
+    }
+
     /// Iced's theme, made of the same colours.
     pub fn theme(&self) -> Theme {
         Theme::custom(

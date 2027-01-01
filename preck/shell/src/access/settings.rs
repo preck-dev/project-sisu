@@ -148,6 +148,11 @@ fn settings_item_node(item: &SettingsItem) -> Node {
             node
         },
         SettingsKind::Button => named(Role::Button),
+        SettingsKind::Disclosure { open } => {
+            let mut node = named(Role::Button);
+            node.set_expanded(open);
+            node
+        },
         SettingsKind::Categories => named(Role::List),
         SettingsKind::Category { selected } => {
             let mut node = named(Role::ListItem);

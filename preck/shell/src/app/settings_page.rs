@@ -372,7 +372,19 @@ impl App {
         };
         // An engine is measured where it is: the proportion below counts items, and the
         // engines are much taller than the lines under them (issue #2666).
-        if let Some(at) = settings_describe::engine_keyboard(&self.settings_items, page) {
+        if let Some((first, last)) = settings_describe::engine_keyboard(&self.settings_items, page)
+        {
+            return self.reveal(
+                Stands::Main,
+                settings_view::item_id(first),
+                settings_view::item_id(last),
+            );
+        }
+        // Search has just been opened: the engine in use is in view. A narrow window scrolls as
+        // one, and its categories keep their place.
+        if !self.is_narrow() &&
+            let Some(at) = settings_describe::engine_in_use(&self.settings_items, page)
+        {
             return self.reveal(
                 Stands::Main,
                 settings_view::item_id(at),
