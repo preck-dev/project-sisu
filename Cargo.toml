@@ -158,6 +158,7 @@ ipc-channel = { git = "https://github.com/Preckster/ipc-channel", rev = "5d1d994
 ipnet = "2"
 itertools = "0.16"
 jiff = "1.0.0"
+jiff-tzdb = "1.0"
 jni = "0.22"
 k12 = "0.5"
 keccak = "0.2"
