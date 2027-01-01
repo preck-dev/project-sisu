@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 
+use crate::card_list::Asks;
 use crate::check_tabs;
 use crate::data_folder::Nothing;
 use crate::look::{Choice, Scheme};
@@ -388,6 +389,19 @@ impl Options {
         turned_off: impl FnOnce() -> bool,
     ) -> bool {
         self.multiprocess || (default_on && !self.one_process && !turned_off())
+    }
+
+    /// What this start asks of the card (`card_list.rs`). What is known of earlier ends is
+    /// filled in once the profile is held (`card_start.rs`).
+    pub fn card_asks(&self, turned_off: bool) -> Asks {
+        Asks {
+            software: self.software,
+            card_for_pages: self.card_for_pages,
+            turned_off,
+            ended_early: false,
+            ended_often: false,
+            sandbox: self.sandbox,
+        }
     }
 
     /// Whether the run has a time limit (`limit.rs`): a check in the window, or a run that
@@ -896,6 +910,7 @@ fn parse_size(text: &str) -> Result<(u32, u32), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::card_list::{Asked, Driver, Entry, Maker, System, decide, needs_asking};
 
     #[test]
     fn the_system_title_bar_is_kept_only_when_it_is_asked_for() {
@@ -961,6 +976,44 @@ mod tests {
             "--check-smooth",
         ] {
             assert!(!runs(&[check, "--one-process"], true, false), "{check}");
+        }
+    }
+
+    #[test]
+    fn the_list_gives_the_card_in_every_mode_but_the_lockdown() {
+        const LIST: &[Entry] = &[Entry {
+            system: System::Windows,
+            maker: Maker::Intel,
+            lowest: &[1],
+        }];
+        let system = Some(System::Windows);
+        let tried = Asked::Driver(Driver::of_windows(0x8086, [2, 0, 0, 0], "ANGLE (Intel)"));
+        // The arguments, whether content processes are the default, whether they run, and
+        // whether the list gives the card.
+        for (args, default_on, apart, card) in [
+            (&["--one-process"][..], true, false, true),
+            (&[][..], true, true, true),
+            (&["--multiprocess"][..], false, true, true),
+            (&["--sandbox"][..], true, true, false),
+        ] {
+            let Ok(Command::Run(mut options)) = parse_all(args) else {
+                panic!("{args:?}");
+            };
+            // As `main` does before it asks about the card.
+            options.multiprocess = options.runs_content_processes(default_on, || false);
+            assert_eq!(options.multiprocess, apart, "{args:?}");
+            let asks = options.card_asks(false);
+            let way = decide(LIST, system, asks, &tried);
+            assert_eq!((way.card, way.by_the_list), (card, card), "{args:?}");
+            assert_eq!(
+                needs_asking(LIST, system, asks, false, false),
+                card,
+                "{args:?}"
+            );
+            // The option takes the card in every mode.
+            options.card_for_pages = true;
+            let way = decide(LIST, system, options.card_asks(false), &tried);
+            assert!(way.card && !way.by_the_list, "{args:?}");
         }
     }
 

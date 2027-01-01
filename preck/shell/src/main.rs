@@ -249,14 +249,7 @@ fn run() -> ExitCode {
     // (issue #2584).
     options.multiprocess =
         options.runs_content_processes(cfg!(windows), || content_processes_turned_off(&options));
-    let asks = card_list::Asks {
-        software: options.software,
-        card_for_pages: options.card_for_pages,
-        turned_off,
-        ended_early: false,
-        ended_often: false,
-        multiprocess: options.multiprocess,
-    };
+    let asks = options.card_asks(turned_off);
     let (marks, check_smooth) = (!options.has_time_limit(), options.check_smooth);
     // Where this run keeps things, and the lock on that folder, which is held until the window
     // and the engine are gone (`data_folder.rs`); then the mark and the way (`card_start.rs`).
