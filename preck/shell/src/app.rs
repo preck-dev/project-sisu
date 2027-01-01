@@ -1641,12 +1641,14 @@ impl App {
             Message::Minimised(minimised) => self.set_minimised(minimised),
             Message::WindowFocused => {
                 self.focused = true;
+                // A page that comes back from minimised is visible before it has the focus.
+                let shown = self.set_minimised(false);
                 if let Some(engine) = &self.engine {
                     engine.set_window_focused(true);
                 }
                 // A question of this window appears again: its half second starts now (PQ10).
                 self.permissions.set_front(self.shows_a_site());
-                self.set_minimised(false)
+                shown
             },
             // Linux says nothing of the size: the window is asked when it loses the keyboard.
             // X11 reports the loss again when a window is mapped, so one that comes back

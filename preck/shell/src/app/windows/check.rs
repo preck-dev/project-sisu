@@ -8,11 +8,12 @@
 //! WN9 of `docs/design/ux/windows.md`), in real windows: a page of the first sets a cookie and
 //! is bookmarked, Ctrl+N opens a second window with one tab, whose page reads the cookie,
 //! Ctrl+Shift+W closes it, the first goes on, and its page is told when its window loses the
-//! focus and gets it back. Then rule WN5: a new tab's field is typed into, the
-//! tab's menu moves it to a new window and back, its page still holds what was typed, and the
-//! server counts one request. Ctrl+Shift+W ends the program. With `--screenshot FILE` it saves a
-//! picture of the second window (`…-second.png`), of the menu of the tab (`…-tab-menu.png`), of
-//! the window the tab moved to (`…-moved.png`) and of the menu of the first (`…-menu.png`).
+//! focus and gets it back, and not when the menu of a tab opens and closes. Then rule WN5: a
+//! new tab's field is typed into, the tab's menu moves it to a new window and back, its page
+//! still holds what was typed, and the server counts one request. Ctrl+Shift+W ends the
+//! program. With `--screenshot FILE` it saves a picture of the second window (`…-second.png`),
+//! of the menu of the tab (`…-tab-menu.png`), of the window the tab moved to (`…-moved.png`)
+//! and of the menu of the first (`…-menu.png`).
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -50,6 +51,10 @@ enum Step {
     Unfocused,
     /// It is told that it has the focus again, and its page is asked.
     Refocused,
+    /// The page notes every `focus` and `blur` from now on.
+    Noting,
+    /// The menu of its tab was opened and closed, and the page is asked what it noted.
+    Noted,
     /// A new tab of the first window loads a page with a field.
     Field,
     /// Something is typed into the field.
@@ -181,6 +186,12 @@ pub(super) fn picture_of(id: window::Id) -> Task<Routed> {
 const TYPE: &str = "window.kept = 'same'; document.querySelector('input').value = 'typed'; 'set'";
 /// Whether the page has the focus, as text.
 const HAS_FOCUS: &str = "String(document.hasFocus())";
+/// Makes the page note every `focus` and `blur` of its window.
+const NOTE: &str = "window.heard = []; \
+    for (const kind of ['focus', 'blur']) addEventListener(kind, () => heard.push(kind)); \
+    'noting'";
+/// What the page noted.
+const NOTED: &str = "'noted:' + heard.join()";
 /// What the field and the mark hold.
 const HELD: &str = "document.querySelector('input').value + ':' + window.kept";
 
@@ -402,6 +413,36 @@ impl Windows {
             },
             (Step::Refocused, [(id, a)]) if answered(a, "true") => {
                 ok("the page is told when its window loses the focus and gets it back");
+                let id = *id;
+                ask(a, NOTE);
+                (Step::Noting, Task::none())
+            },
+            (Step::Noting, [(id, a)]) if answered(a, "noting") => {
+                let id = *id;
+                let menu = self.check_opens_tab_menu(0, 0);
+                if !matches!(&self.open[..], [(_, a)] if a.tab_menu_data().is_some()) {
+                    return self.check_fails("the menu of the tab did not open");
+                }
+                let closed = self.one(id, Message::CloseTabMenu);
+                if let [(_, a)] = &self.open[..] {
+                    ask(a, NOTED);
+                }
+                (Step::Noted, Task::batch([menu, closed]))
+            },
+            (Step::Noted, [(id, a)]) => {
+                let noted = a.engine.as_ref().and_then(|engine| {
+                    let read = engine.take_read();
+                    read.into_iter().find(|read| read.starts_with("noted:"))
+                });
+                let Some(noted) = noted else {
+                    return Task::none();
+                };
+                if noted != "noted:" {
+                    return self.check_fails(&format!(
+                        "the menu of a tab told the page of the focus ({noted})"
+                    ));
+                }
+                ok("the page keeps the focus while the menu of a tab is open");
                 let id = *id;
                 let opened = self.one(id, Message::Command(Command::NewTab));
                 (
