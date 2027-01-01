@@ -92,7 +92,7 @@ inventory! {
     Checked("10, 65") => [ConnectSharedWorker],
     Checked("13, 14") => [ServiceWorkerStateUpdateDone, TitleChanged],
     Checked("13, 14, 44") => [MediaSessionEvent],
-    Checked("13, 62") => [ServiceWorkerAlgorithm],
+    Partly("13, 62", "F21") => [ServiceWorkerAlgorithm],
     Checked("13, 64, 65") => [CompleteMessagePortTransfer, NewMessagePort],
     Checked("13, 64") => [NewMessagePortRouter, RemoveMessagePortRouter],
     Checked("13, 64, 65, the router that was sent the port") => [MessagePortTransferResult],
@@ -406,6 +406,7 @@ const INVENTORY: &[(&str, &[(&str, Stands)])] = &[
 
 const DESIGN: &str = include_str!("../../../docs/design/process-broker.md");
 const WINDOW: &str = include_str!("../../shell/Cargo.toml");
+const SPLIT: &str = include_str!("../../../docs/design/process-split/README.md");
 
 /// The rows that the list names, each with the message that names it.
 fn rows_named() -> Vec<(String, &'static str)> {
@@ -492,6 +493,25 @@ fn the_row_of_the_service_worker_manager_stands_at_what_it_holds() {
             .iter()
             .any(|(message, row)| *row == "F21" && message.starts_with("painting::")),
         "no message of painting names F21"
+    );
+}
+
+/// What a job of a service worker carries is open under F21, which comes before the feature is
+/// switched on (#1600).
+#[test]
+fn the_numbers_of_a_service_worker_job_stay_on_an_open_row() {
+    let (_, text) = DESIGN
+        .split_once("\n- **F21.** ")
+        .expect("the design has no row F21");
+    let text = text.lines().next().unwrap_or_default();
+    assert!(text.contains("`ScopeThings`"), "F21: {text}");
+    let row = SPLIT
+        .lines()
+        .find(|line| line.starts_with("| Before the feature is switched on |"))
+        .expect("no row of what comes before a feature is switched on");
+    assert!(
+        row.split([' ', ',', '|']).any(|item| item == "F21"),
+        "{row}"
     );
 }
 
