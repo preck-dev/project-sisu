@@ -697,7 +697,7 @@ jobs:
         if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'window' }}
         timeout-minutes: 15
         run: |
-          foreach ($processes in @(), @('--multiprocess')) {
+          foreach ($processes in @(), @('--one-process')) {
             python etc\ci\check_private_session.py target\debug\preck-shell.exe @processes
             if ($LASTEXITCODE -ne 0) { throw "check_private_session.py $processes failed" }
           }
@@ -711,8 +711,8 @@ jobs:
           target\debug\preck-shell.exe --check-private-look --size 600x700 --screenshot "$env:RUNNER_TEMP\preck-shell-check-windows-look.png" 2>&1 | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) { throw 'preck-shell --check-private-look failed' }
           if (-not (Select-String -Path $log -Pattern 'preck-shell: the check passed' -Quiet)) { throw 'preck-shell --check-private-look did not finish' }
-          target\debug\preck-shell.exe --multiprocess --check-private-look --size 600x700 --screenshot "$env:RUNNER_TEMP\preck-shell-check-windows-look-processes.png"
-          if ($LASTEXITCODE -ne 0) { throw 'preck-shell --multiprocess --check-private-look failed' }
+          target\debug\preck-shell.exe --one-process --check-private-look --size 600x700 --screenshot "$env:RUNNER_TEMP\preck-shell-check-windows-look-one-process.png"
+          if ($LASTEXITCODE -ne 0) { throw 'preck-shell --one-process --check-private-look failed' }
 
       - name: Keep the pictures of the page test of a second window (kept for 14 days)
         if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'window' }}
@@ -737,22 +737,24 @@ jobs:
           target\debug\preck-shell.exe --check-downloads --profile $profile --downloads-folder $files --screenshot "$env:RUNNER_TEMP\preck-shell-check-downloads.png"
           if ($LASTEXITCODE -ne 0) { throw 'preck-shell --check-downloads failed' }
 
-      # Issue #934: the same three checks with the pages in content processes.
-      - name: The window with pages in content processes (preck-shell --multiprocess)
+      # Issues #934 and #2584: on Windows the checks above run with the pages in content processes,
+      # which is the default; here the same three run with the split turned off.
+      - name: The window with pages in its own process (preck-shell --one-process)
         if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'window' }}
         timeout-minutes: 10
         run: |
           function Test-Shell {
-            target\debug\preck-shell.exe --multiprocess @args | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "preck-shell --multiprocess $args failed" }
+            target\debug\preck-shell.exe --one-process @args | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "preck-shell --one-process $args failed" }
           }
           Test-Shell --check
           $profile = Join-Path $env:RUNNER_TEMP 'preck-split-profile'
           Test-Shell --check-tabs --profile $profile
           Test-Shell --check-tabs-again --profile $profile
           Test-Shell --check-downloads --profile (Join-Path $env:RUNNER_TEMP 'preck-split-downloads-profile') --downloads-folder (Join-Path $env:RUNNER_TEMP 'preck-split-downloads')
-          # Issue #945: the window's own option for the lockdown.
-          Test-Shell --sandbox --check
+          # Issue #945: the window's own option for the lockdown, which takes content processes.
+          target\debug\preck-shell.exe --sandbox --check | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw 'preck-shell --sandbox --check failed' }
 
       - name: Keep the pictures of the page test of downloads (kept for 14 days)
         if: ${{ !cancelled() && steps.build-shell.conclusion == 'success' && github.job == 'window' }}

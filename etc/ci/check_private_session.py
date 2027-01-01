@@ -9,7 +9,7 @@
 """No file and no line of output holds anything of a private session (rule PV7 of
 docs/design/ux/windows.md, issues #608 and #1874). Linux and Windows.
 
-Usage: check_private_session.py PRECK_SHELL [--multiprocess]
+Usage: check_private_session.py PRECK_SHELL [--multiprocess|--one-process]
 
 Runs `preck-shell --check-private WORD` with a word made up for the run, and fails if the word is
 in the name or the content of a file under the profile, `HOME` or `TMPDIR`, or in a line of

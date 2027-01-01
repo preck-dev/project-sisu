@@ -34,7 +34,7 @@ const PROXY_WORDS: &[&str] = &[
     "firewall",
 ];
 
-pub static THINGS: [Thing; 54] = [
+pub static THINGS: [Thing; 55] = [
     Thing {
         id: "startup.open",
         cat: Cat::General,
@@ -152,6 +152,28 @@ pub static THINGS: [Thing; 54] = [
         leaves: "Nothing",
         sent: false,
         words: &["count", "counter", "statistics", "hide"],
+        back: Back::Usual,
+        hidden: false,
+        check: false,
+    },
+    Thing {
+        id: "pages.separate_processes",
+        cat: Cat::General,
+        group: "Pages",
+        kind: Kind::Setting,
+        control: Control::Switch,
+        name: words::SEPARATE_PROCESSES_NAME,
+        says: words::SEPARATE_PROCESSES_SAYS,
+        extra: &[],
+        always: &[],
+        folded: &[],
+        values: &[("off", "Off"), ("on", "On")],
+        usual: Usual::Same("on"),
+        no_usual: false,
+        free: false,
+        leaves: "Nothing",
+        sent: false,
+        words: &["process", "processes", "multiprocess", "memory"],
         back: Back::Usual,
         hidden: false,
         check: false,

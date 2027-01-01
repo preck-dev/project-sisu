@@ -79,7 +79,9 @@ fn ringed<'a, M: 'a>(
 /// It says nothing that the heading does not, so it has no name of its own.
 fn heading_icon(which: Which) -> Icon {
     match which {
-        Which::Failure(_) | Which::Proxy | Which::NoPrivateSession => Icon::Failed,
+        Which::Failure(_) | Which::Proxy | Which::NoPrivateSession | Which::NoProcess => {
+            Icon::Failed
+        },
         Which::Certificate | Which::Ask | Which::NoLockdown => Icon::NotSecure,
     }
 }
