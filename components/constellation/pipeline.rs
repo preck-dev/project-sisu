@@ -322,8 +322,11 @@ impl Pipeline {
         &self.url
     }
 
-    /// The origin of this pipeline's document, by what the constellation knows of it, and not by
-    /// what its process says (`document_origin_details`).
+    /// The origin of this pipeline's document: the one place that says of which site a document
+    /// is. It goes by what the constellation knows of the document, and what its process says
+    /// (`document_origin_details`) can only take the site away: a document that says that its
+    /// origin is opaque, as one does that a `sandbox` in its `Content-Security-Policy` header
+    /// sandboxes, gets an opaque one here too. Two calls then give two origins that are not equal.
     ///
     /// Its address may be used, because a content process cannot choose it: `SetFinalUrl` is held
     /// to what the network answered (check 16 of docs/design/process-broker.md), and the address
@@ -333,7 +336,22 @@ impl Pipeline {
             &self.url,
             &self.load_data.load_origin,
             self.sandboxing_flags,
+            self.says_it_is_opaque(),
         )
+    }
+
+    fn says_it_is_opaque(&self) -> bool {
+        self.document_origin_details
+            .as_ref()
+            .is_some_and(|(origin, _)| !origin.immutable().is_tuple())
+    }
+
+    /// Whether the document has an opaque origin whatever its address is, by a `sandbox` of the
+    /// frame around it or by what its process says.
+    pub(crate) fn is_sandboxed_from_its_origin(&self) -> bool {
+        self.sandboxing_flags
+            .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG) ||
+            self.says_it_is_opaque()
     }
 
     /// The origin of this pipeline's document, if the document has the same one at `claimed`, an
@@ -344,6 +362,7 @@ impl Pipeline {
             claimed,
             &self.load_data.load_origin,
             self.sandboxing_flags,
+            self.says_it_is_opaque(),
         )
     }
 
@@ -506,7 +525,7 @@ impl Pipeline {
 /// `load_origin` started its load, and `sandboxing_flags` are those that it was made with.
 ///
 /// The flags that a response adds are not known here. Script gives such a document an opaque
-/// origin, which is never equal to the one that this gives. Each opaque origin that this gives is
+/// origin and says so (`said_opaque`). Each opaque origin that this gives is
 /// a new one, so a document that has one is never found to have the origin that it names. That
 /// goes for an opaque origin of the page that started the load too: script lets a `srcdoc` or
 /// blank document inherit it, and this does not.
@@ -514,7 +533,11 @@ fn origin_of_document(
     url: &ServoUrl,
     load_origin: &LoadOrigin,
     sandboxing_flags: SandboxingFlagSet,
+    said_opaque: bool,
 ) -> ImmutableOrigin {
+    if said_opaque {
+        return ImmutableOrigin::new_opaque();
+    }
     // A document can go to a fragment of its address, and keeps its origin. Only the addresses
     // that inherit one are compared whole; another may be long (`data:`), and is not copied.
     let mut url = url.clone();
@@ -538,9 +561,11 @@ fn origin_if_at(
     claimed: &ServoUrl,
     load_origin: &LoadOrigin,
     sandboxing_flags: SandboxingFlagSet,
+    said_opaque: bool,
 ) -> Option<ImmutableOrigin> {
-    let origin = origin_of_document(url, load_origin, sandboxing_flags);
-    (origin_of_document(claimed, load_origin, sandboxing_flags) == origin).then_some(origin)
+    let of = |url| origin_of_document(url, load_origin, sandboxing_flags, said_opaque);
+    let origin = of(url);
+    (of(claimed) == origin).then_some(origin)
 }
 
 #[cfg(test)]
@@ -565,6 +590,7 @@ mod tests {
             &url("https://www.own.example/page.html#top"),
             &started_by("https://other.example/"),
             SandboxingFlagSet::empty(),
+            false,
         );
         assert_eq!(origin, url("https://www.own.example/").origin());
     }
@@ -582,6 +608,7 @@ mod tests {
                 &url(address),
                 &started_by("https://www.own.example/page.html"),
                 SandboxingFlagSet::empty(),
+                false,
             );
             assert_eq!(
                 origin,
@@ -604,7 +631,7 @@ mod tests {
             ("about:srcdoc", LoadOrigin::WebDriver, none),
             ("data:text/html,page", own(), none),
         ] {
-            let origin = || origin_of_document(&url(address), &load_origin, flags);
+            let origin = || origin_of_document(&url(address), &load_origin, flags, false);
             assert!(!origin().is_tuple(), "{address}");
             assert_ne!(origin(), origin(), "{address}");
         }
@@ -615,8 +642,8 @@ mod tests {
         let opaque = ImmutableOrigin::new_opaque();
         let load_origin = LoadOrigin::Script(MutableOrigin::new(opaque.clone()).snapshot());
         for address in ["about:srcdoc", "about:blank", "about:blank#top"] {
-            let origin =
-                origin_of_document(&url(address), &load_origin, SandboxingFlagSet::empty());
+            let none = SandboxingFlagSet::empty();
+            let origin = origin_of_document(&url(address), &load_origin, none, false);
             assert!(!origin.is_tuple(), "{address}");
             assert_ne!(origin, opaque, "{address}");
         }
@@ -637,7 +664,7 @@ mod tests {
             ("about:blank", page, &by_own),
         ] {
             assert_eq!(
-                origin_if_at(&url(address), &url(claimed), load_origin, none),
+                origin_if_at(&url(address), &url(claimed), load_origin, none, false),
                 Some(own.clone()),
                 "{claimed} at {address}"
             );
@@ -651,15 +678,31 @@ mod tests {
             ("data:text/html,page", "data:text/html,page", &by_own),
         ] {
             assert_eq!(
-                origin_if_at(&url(address), &url(claimed), load_origin, none),
+                origin_if_at(&url(address), &url(claimed), load_origin, none, false),
                 None,
                 "{claimed} at {address}"
             );
         }
         let sandboxed = SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG;
         assert_eq!(
-            origin_if_at(&url(page), &url(page), &by_own, sandboxed),
+            origin_if_at(&url(page), &url(page), &by_own, sandboxed, false),
             None
+        );
+    }
+
+    #[test]
+    fn a_document_that_says_its_origin_is_opaque_has_the_origin_of_no_other() {
+        let page = url("https://www.own.example/");
+        let load_origin = LoadOrigin::Constellation;
+        let none = SandboxingFlagSet::empty();
+        let of = |said_opaque| origin_of_document(&page, &load_origin, none, said_opaque);
+        assert_eq!(of(false), page.origin());
+        assert!(!of(true).is_tuple());
+        assert_ne!(of(true), of(true));
+        assert_eq!(
+            origin_if_at(&page, &page, &load_origin, none, true),
+            None,
+            "a storage event of it is not sent on"
         );
     }
 
