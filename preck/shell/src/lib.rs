@@ -104,6 +104,7 @@ pub mod address;
 pub mod animate;
 pub mod appearance;
 pub mod autoscroll;
+pub mod backdrop;
 pub mod blocked_days;
 pub mod bookmarks;
 pub mod broken;
