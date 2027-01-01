@@ -1183,6 +1183,16 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test merged_layers
 
+      # The page test of when a site's message boxes are counted anew (issue #2557,
+      # docs/checks.md): a load by the person that brings no new document leaves a stopped site
+      # stopped. It needs no display.
+      - name: Message boxes after a load with no new document (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test message_page
+
       # The page test of a minimised window (issue #990, docs/checks.md): the page is told that it
       # is hidden and keeps its size, no tab is shown meanwhile, and it is shown again. It needs
       # no display.

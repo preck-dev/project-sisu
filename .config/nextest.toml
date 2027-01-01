@@ -85,6 +85,11 @@ slow-timeout = { period = "15s", terminate-after = 4 }
 filter = 'test(test_sandboxed_page_with_many_workers)'
 slow-timeout = { period = "15s", terminate-after = 4 }
 
+# It waits out the ten seconds before freed memory is given back (issue #2528).
+[[profile.default.overrides]]
+filter = 'package(servo) & binary(=engine) & test(/^engine::memory_trim::/)'
+slow-timeout = { period = "20s", terminate-after = 4 }
+
 # Makes some thousand IndexedDB requests and a thousand transactions (issue #1628): with 2000,
 # one run took more than 20 s.
 [[profile.default.overrides]]

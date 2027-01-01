@@ -52,7 +52,7 @@
 | Order | What | Issue | Why here |
 | --- | --- | --- | --- |
 | 1 | The audit of the lockdown, the compiler's included | [#1595](https://github.com/preck-dev/project-sisu/issues/1595) | The release relies on it |
-| 2 | A memory budget for each content process | [#2127](https://github.com/preck-dev/project-sisu/issues/2127) | Before content processes are the default |
+| 2 | A memory budget for each content process | [#2127](https://github.com/preck-dev/project-sisu/issues/2127) | Not needed before content processes are the default; needed before `WebAssembly` on Boa is in a download. The fixed counts stay until then |
 | 3 | The limit of descriptors | [#2108](https://github.com/preck-dev/project-sisu/issues/2108) | It concerns content processes, and a compile adds two to an answer |
 | 4 | The compiler in the release package, and a module compiled from that package, also on a desktop Windows | [#2119](https://github.com/preck-dev/project-sisu/issues/2119) | Without it the download has no working `WebAssembly` |
 | 5 | Done: the `WebAssembly` memories of removed frames are given back, and no target site met a fixed count ([#2106](https://github.com/preck-dev/project-sisu/issues/2106)) | [#2120](https://github.com/preck-dev/project-sisu/issues/2120) | Kept, so that the numbers of the others stay |

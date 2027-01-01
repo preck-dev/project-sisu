@@ -238,3 +238,34 @@ fn tab_leaves_a_menu_and_presses_nothing() {
     assert_eq!(app.wants_window, None);
     assert_eq!(app.focus, Focus::Page);
 }
+
+#[test]
+fn the_list_grows_with_its_longest_entry_up_to_the_page_area() {
+    let width = |labels: Vec<String>| {
+        let mut app = window();
+        app.page_size = Some(iced::Size::new(1000.0, 700.0));
+        let mut asked = ask(1).expect("a request");
+        asked.groups[0].options = labels
+            .into_iter()
+            .map(|label| Choice {
+                label,
+                disabled: false,
+            })
+            .collect();
+        let _ = app.follow_select_of(Some(1), Some(asked));
+        app.select_place().expect("a list").width
+    };
+    let short = "Art".to_owned();
+    assert_eq!(width(vec![short.clone()]), 200.0);
+    // Past the 480 of before, and as far as the words go.
+    let long = width(vec![short.clone(), "Beauty & Personal Care ".repeat(4)]);
+    assert!(long > 480.0 && long < 1000.0 - 2.0 * look::GAP, "{long}");
+    assert_eq!(
+        width(vec![short.clone(), "Beauty ".repeat(60)]),
+        1000.0 - 2.0 * look::GAP
+    );
+    // Among very many, the long one is still found.
+    let mut many = vec![short; 1000];
+    many.push("Beauty & Personal Care ".repeat(4));
+    assert_eq!(width(many), long);
+}

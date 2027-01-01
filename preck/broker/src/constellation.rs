@@ -450,7 +450,8 @@ fn asked_frame_load(record: &ProcessRecord, load: &IFrameLoadInfoWithData) -> Re
 ///   paused when it is left, and the window would show them playing for good.
 /// * `ForwardKeyboardScroll` and `FocusRemoteBrowsingContext` scroll another page and move the
 ///   focus into it. That page may be the one that took the sender's place, so the **sender** is
-///   asked about: the constellation hands both on without looking at it.
+///   asked about: the constellation does not ask whether the sender is still shown. Who may
+///   have the focus moved is its own rule (`keyboard_focus`).
 fn shown_and_needed(record: &ProcessRecord, message: &Message) -> Option<(Shown, Shown)> {
     use ScriptToConstellationMessage as M;
     let (webview, pipeline, content) = message;
