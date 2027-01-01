@@ -54,7 +54,7 @@ pub fn is_finished(folder: &Path) -> bool {
         })
 }
 
-/// The list and every "Details" after it, as in Settings, then the buttons.
+/// The list and every "Details" after it, as in Settings, "How we decide", then the buttons.
 const fn search_order<const N: usize>(buttons: &[Stop]) -> [Stop; N] {
     let mut order = [Stop::Engines; N];
     let mut at = 0;
@@ -62,16 +62,17 @@ const fn search_order<const N: usize>(buttons: &[Stop]) -> [Stop; N] {
         order[at + 1] = Stop::Details(at);
         at += 1;
     }
+    order[at + 1] = Stop::How;
     let mut button = 0;
     while button < buttons.len() {
-        order[at + 1 + button] = buttons[button];
+        order[at + 2 + button] = buttons[button];
         button += 1;
     }
     order
 }
 
-const SEARCH_ALONE: [Stop; ENGINES.len() + 2] = search_order(&[Stop::Start]);
-const SEARCH_STEP: [Stop; ENGINES.len() + 4] = search_order(&[Stop::Quit, Stop::Back, Stop::Start]);
+const SEARCH_ALONE: [Stop; ENGINES.len() + 3] = search_order(&[Stop::Start]);
+const SEARCH_STEP: [Stop; ENGINES.len() + 5] = search_order(&[Stop::Quit, Stop::Back, Stop::Start]);
 
 /// What the screen asks at this start.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -249,6 +250,8 @@ pub enum Stop {
     Engines,
     /// "Details" of the engine at this place in the list.
     Details(usize),
+    /// "How we decide", which opens the questions behind the levels.
+    How,
     Quit,
     Accept,
     Back,
@@ -305,6 +308,8 @@ pub struct Screen {
     pub engine: usize,
     /// The engine whose details are shown: one at a time.
     pub open: Option<usize>,
+    /// The questions behind the levels are shown.
+    pub how: bool,
 }
 
 /// The two steps, without the search engine.
@@ -335,6 +340,7 @@ impl Screen {
                 .position(|engine| engine.id == search_engines::DEFAULT)
                 .expect("the default engine is in the list"),
             open: None,
+            how: false,
         }
     }
 
@@ -433,6 +439,7 @@ impl Screen {
             Stop::Compare => self.go(View::Comparison, Stop::Heading),
             Stop::Back => self.back(),
             Stop::Details(at) => self.open = (self.open != Some(at)).then_some(at),
+            Stop::How => self.how = !self.how,
             Stop::Start => match (self.view, self.mode) {
                 (View::Search, mode) => return Outcome::Finish(mode),
                 (_, Some(_)) if self.due.search => self.go(View::Search, Stop::Heading),
@@ -447,11 +454,16 @@ impl Screen {
         Outcome::Stay
     }
 
-    /// Expand and Collapse of an assistive tool: "Details" is pressed only where that gives what
-    /// was asked for.
-    pub fn expand(&mut self, engine: usize, open: bool) {
-        if (self.open == Some(engine)) != open {
-            self.press(Stop::Details(engine));
+    /// Expand and Collapse of an assistive tool: "Details" or "How we decide" is pressed only
+    /// where that gives what was asked for.
+    pub fn expand(&mut self, stop: Stop, open: bool) {
+        let is = match stop {
+            Stop::Details(engine) => self.open == Some(engine),
+            Stop::How => self.how,
+            _ => return,
+        };
+        if is != open {
+            self.press(stop);
         }
     }
 
@@ -563,6 +575,7 @@ fn node_of(screen: &Screen, stop: Stop) -> NodeId {
         Stop::Accept => NodeId(14),
         Stop::Back => NodeId(15),
         Stop::Start => NodeId(16),
+        Stop::How => NodeId(17),
         Stop::Engines => NodeId(FIRST_ENGINE + screen.engine as u64),
         Stop::Details(at) => NodeId(FIRST_DETAILS + at as u64),
     }
@@ -740,12 +753,21 @@ pub fn tree(screen: &Screen, https_only: bool) -> TreeUpdate {
                 });
                 into.nodes.push((details_id, details));
             }
-            into.words(31, Role::Heading, search_engines::HOW_HEADING);
-            let how = search_engines::QUESTIONS
-                .into_iter()
-                .chain([search_engines::HOW_LEVELS, search_engines::HOW_SOURCE]);
-            for (id, text) in (32..).zip(how) {
-                into.words(id, Role::Label, text);
+            let mut how = button(search_engines::HOW_HEADING, None);
+            how.set_expanded(screen.how);
+            how.add_action(if screen.how {
+                Action::Collapse
+            } else {
+                Action::Expand
+            });
+            into.add(node_of(screen, Stop::How), how);
+            if screen.how {
+                let lines = search_engines::QUESTIONS
+                    .into_iter()
+                    .chain([search_engines::HOW_LEVELS, search_engines::HOW_SOURCE]);
+                for (id, text) in (32..).zip(lines) {
+                    into.words(id, Role::Label, text);
+                }
             }
             if let Some(line) = &screen.line {
                 let mut alert = Node::new(Role::Alert);

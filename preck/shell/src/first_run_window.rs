@@ -26,7 +26,7 @@ use iced::{Element, Size, Subscription, Task, event, keyboard, system, theme};
 use crate::app::reveal::Reveal;
 use crate::bridge::{self, FromPlatform};
 use crate::cli::Options;
-use crate::first_run::{self, Arrow, Due, Key, Outcome, Screen, Stop};
+use crate::first_run::{self, Arrow, Due, Key, Outcome, Screen, Stop, View};
 use crate::first_run_view::{self, Press};
 use crate::paint::Paint;
 use crate::settings::tree::Mode;
@@ -63,6 +63,9 @@ enum Message {
     Called,
     Frame,
     Screenshot(Screenshot),
+    Resized(Size),
+    /// The size of the screen that the window is on.
+    Monitor(Option<Size>),
 }
 
 /// A step of `--check-first-run`, which goes through the screen with the keys.
@@ -124,6 +127,8 @@ struct FirstRun {
     check: VecDeque<Step>,
     frames: u32,
     picture: Option<PathBuf>,
+    /// The size of the window.
+    size: Size,
 }
 
 /// Opens the screen and runs until it is finished or closed. The exit code says which.
@@ -136,12 +141,7 @@ pub fn run(options: Options, due: Due) -> Result<u8, iced::Error> {
         // Nothing else sets it: the program runs one screen.
         let _ = CLAIM.set(claim);
     }
-    // The size of the drawing, unless one was asked for.
-    let (width, height) = if options.size == Options::default().size {
-        (look::FIRST_RUN_WIDTH, look::FIRST_RUN_HEIGHT)
-    } else {
-        (options.size.0 as f32, options.size.1 as f32)
-    };
+    let size = opening_size(&options, due);
     let folder = options.profile.clone().filter(|_| !options.no_profile);
     iced::application(
         move || FirstRun::boot(options.clone(), due),
@@ -155,9 +155,15 @@ pub fn run(options: Options, due: Due) -> Result<u8, iced::Error> {
     .font(fonts::BOLD_BYTES)
     .default_font(fonts::REGULAR)
     .window(window::Settings {
-        size: Size::new(width, height),
+        size,
+        // A window that is made for the list is in the middle, so that it is on the screen whole.
+        position: if due.search {
+            window::Position::Centered
+        } else {
+            window::Position::Default
+        },
         min_size: Some(Size::new(
-            width.min(look::FIRST_RUN_WIDTH),
+            size.width.min(look::FIRST_RUN_WIDTH),
             crate::toolbar::MIN_WINDOW.1,
         )),
         visible: !bridge::HIDE_UNTIL_INSTALLED,
@@ -178,6 +184,28 @@ pub fn run(options: Options, due: Due) -> Result<u8, iced::Error> {
         return Ok(first_run::SEARCH_ONLY_CODE);
     }
     Ok(code)
+}
+
+/// The size that was asked for; else that of the drawing, or, where the screen has the list of
+/// search engines, one in which all of them are seen at once.
+fn opening_size(options: &Options, due: Due) -> Size {
+    if options.size != Options::default().size {
+        Size::new(options.size.0 as f32, options.size.1 as f32)
+    } else if due.search {
+        Size::new(look::FIRST_RUN_SEARCH_WIDTH, look::FIRST_RUN_SEARCH_HEIGHT)
+    } else {
+        Size::new(look::FIRST_RUN_WIDTH, look::FIRST_RUN_HEIGHT)
+    }
+}
+
+/// `size`, made smaller where it does not fit on a screen of the size `monitor` with room left
+/// for the title bar and the task bar.
+fn fitted(size: Size, monitor: Size) -> Size {
+    let room = look::FIRST_RUN_SCREEN_ROOM;
+    Size::new(
+        size.width.min(monitor.width),
+        size.height.min(monitor.height - room),
+    )
 }
 
 fn write(folder: &Path, mode: Option<Mode>, engine: Option<&str>) -> std::io::Result<()> {
@@ -201,6 +229,7 @@ impl FirstRun {
             VecDeque::new()
         };
         let mut app = FirstRun {
+            size: opening_size(&options, due),
             screen: Screen::new(due),
             folder: (!options.no_profile)
                 .then(|| options.profile.clone())
@@ -233,14 +262,27 @@ impl FirstRun {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        first_run_view::view(self.paint, &self.screen, first_run::https_only_is_built())
-            .map(Message::Press)
+        first_run_view::view(
+            self.paint,
+            &self.screen,
+            first_run::https_only_is_built(),
+            self.size.width,
+        )
+        .map(Message::Press)
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
         let before = self.screen.clone();
         let task = self.act(message);
-        let place = |screen: &Screen| (screen.view, screen.focus, screen.engine, screen.open);
+        let place = |screen: &Screen| {
+            (
+                screen.view,
+                screen.focus,
+                screen.engine,
+                screen.open,
+                screen.how,
+            )
+        };
         if place(&self.screen) != place(&before) {
             return Task::batch([task, self.show_focus()]);
         }
@@ -254,6 +296,17 @@ impl FirstRun {
     fn show_focus(&mut self) -> Task<Message> {
         self.publish();
         let down = match self.screen.focus {
+            // The list opens at its top, with the engine that is set in view.
+            Stop::Heading if self.screen.view == View::Search => {
+                return operation::snap_to(
+                    first_run_view::scroll_id(),
+                    RelativeOffset {
+                        x: None,
+                        y: Some(0.0),
+                    },
+                )
+                .chain(reveal(first_run_view::engine_id(self.screen.engine)));
+            },
             Stop::Heading | Stop::ShowPrivacy | Stop::Region => 0.0,
             Stop::ShowTerms | Stop::Modes => 0.5,
             Stop::Compare => 1.0,
@@ -263,13 +316,9 @@ impl FirstRun {
                     Stop::Details(at) => at,
                     _ => self.screen.engine,
                 };
-                let id = first_run_view::engine_id(at);
-                return iced::advanced::widget::operate(Reveal::new(
-                    id.clone(),
-                    id,
-                    first_run_view::scroll_id(),
-                ));
+                return reveal(first_run_view::engine_id(at));
             },
+            Stop::How => return reveal(first_run_view::how_id()),
             // The buttons under the column are always in view.
             Stop::Quit | Stop::Accept | Stop::Back | Stop::Start => return Task::none(),
         };
@@ -391,14 +440,26 @@ impl FirstRun {
                     note!("preck-shell: no screen reader can read the window: {error}");
                     false
                 });
-                self.publish();
+                let shown = self.show_focus();
                 note!("preck-shell: first-run: the screen is open");
                 match self.window {
-                    Some(id) if bridge::HIDE_UNTIL_INSTALLED => Task::batch([
-                        window::set_mode(id, window::Mode::Windowed),
-                        window::gain_focus(id),
-                    ]),
-                    _ => Task::none(),
+                    Some(id) => {
+                        let fit = if self.options.size == Options::default().size {
+                            window::monitor_size(id).map(Message::Monitor)
+                        } else {
+                            Task::none()
+                        };
+                        let show = if bridge::HIDE_UNTIL_INSTALLED {
+                            Task::batch([
+                                window::set_mode(id, window::Mode::Windowed),
+                                window::gain_focus(id),
+                            ])
+                        } else {
+                            Task::none()
+                        };
+                        Task::batch([shown, fit, show])
+                    },
+                    None => shown,
                 }
             },
             Message::Platform(FromPlatform::Activated) => {
@@ -426,8 +487,15 @@ impl FirstRun {
                         AccessAction::Expand | AccessAction::Collapse,
                         Press::Stop(Stop::Details(engine)),
                     ) => {
+                        self.screen.expand(
+                            Stop::Details(engine),
+                            request.action == AccessAction::Expand,
+                        );
+                        Task::none()
+                    },
+                    (AccessAction::Expand | AccessAction::Collapse, Press::Stop(Stop::How)) => {
                         self.screen
-                            .expand(engine, request.action == AccessAction::Expand);
+                            .expand(Stop::How, request.action == AccessAction::Expand);
                         Task::none()
                     },
                     (AccessAction::Focus, Press::Stop(stop)) => {
@@ -478,6 +546,20 @@ impl FirstRun {
                     None => Task::none(),
                 }
             },
+            Message::Resized(size) => {
+                self.size = size;
+                // A smaller window may have left the engine that is set below its edge.
+                if self.screen.view == View::Search {
+                    return self.show_focus();
+                }
+                Task::none()
+            },
+            Message::Monitor(monitor) => match (monitor, self.window) {
+                (Some(monitor), Some(id)) if fitted(self.size, monitor) != self.size => {
+                    window::resize(id, fitted(self.size, monitor))
+                },
+                _ => Task::none(),
+            },
             Message::Frame => self.check_frame(),
             Message::Screenshot(screenshot) => {
                 if let Some(path) = self.picture.take() &&
@@ -518,6 +600,7 @@ impl FirstRun {
         let mut subscriptions = vec![
             event::listen_with(input_of),
             window::open_events().map(Message::Opened),
+            window::resize_events().map(|(_, size)| Message::Resized(size)),
             // The screen is the only window of its program.
             Subscription::run(bridge::events).map(|(_, event)| Message::Platform(event)),
             system::theme_changes().map(Message::Dark),
@@ -533,6 +616,11 @@ impl FirstRun {
         }
         Subscription::batch(subscriptions)
     }
+}
+
+/// Scrolls as far as it takes for the widget to be in view.
+fn reveal(id: iced::advanced::widget::Id) -> Task<Message> {
+    iced::advanced::widget::operate(Reveal::new(id.clone(), id, first_run_view::scroll_id()))
 }
 
 /// The other starts that ask for the screen: a thread waits for them.
@@ -592,5 +680,26 @@ pub fn allow_the_next_window_to_the_front() {
         use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
         // SAFETY: the call takes a process number and nothing else.
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_with_the_list_is_larger_and_fits_a_low_screen() {
+        let size = |search| {
+            let due = Due {
+                legal: true,
+                search,
+            };
+            opening_size(&Options::default(), due)
+        };
+        assert_eq!(size(false), Size::new(470.0, 560.0));
+        assert_eq!(size(true), Size::new(760.0, 800.0));
+        let low = fitted(size(true), Size::new(1366.0, 768.0));
+        assert_eq!(low, Size::new(760.0, 688.0));
+        assert_eq!(fitted(size(true), Size::new(1920.0, 1080.0)), size(true));
     }
 }

@@ -35,6 +35,11 @@ pub fn engine_id(at: usize) -> widget::Id {
     widget::Id::from(format!("first-run-engine-{at}"))
 }
 
+/// "How we decide" and what it opens, to be scrolled to.
+pub fn how_id() -> widget::Id {
+    widget::Id::new("first-run-how")
+}
+
 fn words_of<'a>(words: impl text::IntoFragment<'a>, size: f32) -> text::Text<'a> {
     text(words)
         .size(size)
@@ -231,14 +236,15 @@ fn part<'a>(
     .into()
 }
 
-/// One of the search engines: the row of the settings, with the badge and "Details" under the
-/// sentence, as the window is narrow. Nothing may leave to a website from here, so the details
-/// have no button to the policy.
+/// One of the search engines: the row of the settings, on one line, or, in a narrow window, with
+/// the badge and "Details" under the sentence. Nothing may leave to a website from here, so the
+/// details have no button to the policy.
 fn engine<'a>(
     paint: Paint,
     screen: &Screen,
     at: usize,
     engine: &'static Engine,
+    narrow: bool,
 ) -> Element<'a, Press> {
     let chosen = screen.engine == at;
     let row = engine_row(
@@ -250,7 +256,7 @@ fn engine<'a>(
             ring: screen.focus == Stop::Engines && chosen,
             ring_details: screen.focus == Stop::Details(at),
             ring_policy: false,
-            stacked: true,
+            stacked: narrow,
             choose: Press::Engine(at),
             details: Press::Stop(Stop::Details(at)),
             policy: None,
@@ -259,25 +265,32 @@ fn engine<'a>(
     );
     container(row)
         .id(engine_id(at))
+        // On one line the room of the ring is enough, so that all engines are seen at once.
         .padding([
-            look::FIRST_RUN_BOX_PAD - RING,
+            if narrow {
+                look::FIRST_RUN_BOX_PAD - RING
+            } else {
+                0.0
+            },
             look::FIRST_RUN_BOX_SIDE - RING,
         ])
         .into()
 }
 
-/// The three questions and what follows from them, as in Settings.
-fn how_we_decide<'a>() -> Element<'a, Press> {
-    let mut body =
-        column![words_of(search_engines::HOW_HEADING, look::SUBHEADING).font(fonts::BOLD)]
-            .spacing(look::FIRST_RUN_PART_GAP);
-    for line in search_engines::QUESTIONS
-        .into_iter()
-        .chain([search_engines::HOW_LEVELS, search_engines::HOW_SOURCE])
-    {
-        body = body.push(words_of(line, look::SMALL_TEXT));
+/// "How we decide", and once it is pressed the three questions and what follows from them, as in
+/// Settings.
+fn how_we_decide<'a>(paint: Paint, screen: &Screen) -> Element<'a, Press> {
+    let mut body = column![small(paint, screen, Stop::How, search_engines::HOW_HEADING)]
+        .spacing(look::FIRST_RUN_PART_GAP);
+    if screen.how {
+        for line in search_engines::QUESTIONS
+            .into_iter()
+            .chain([search_engines::HOW_LEVELS, search_engines::HOW_SOURCE])
+        {
+            body = body.push(plain(words_of(line, look::SMALL_TEXT)));
+        }
     }
-    plain(body)
+    container(body).id(how_id()).into()
 }
 
 /// One of the two modes: a circle, filled when chosen, the name and what it does.
@@ -366,7 +379,10 @@ fn table<'a>(paint: Paint, https_only: bool) -> Element<'a, Press> {
     body.into()
 }
 
-pub fn view<'a>(paint: Paint, screen: &Screen, https_only: bool) -> Element<'a, Press> {
+/// The screen in a window `width` wide.
+pub fn view<'a>(paint: Paint, screen: &Screen, https_only: bool, width: f32) -> Element<'a, Press> {
+    // Below the width of the column the row of an engine does not fit on one line.
+    let narrow = width < look::PAGE_COLUMN;
     let mut body =
         column![heading(paint, screen, screen.step())].spacing(look::FIRST_RUN_GAP - RING);
     let buttons = match screen.view {
@@ -437,7 +453,7 @@ pub fn view<'a>(paint: Paint, screen: &Screen, https_only: bool) -> Element<'a, 
                 if at > 0 {
                     list = list.push(line(paint));
                 }
-                list = list.push(engine(paint, screen, at, one));
+                list = list.push(engine(paint, screen, at, one, narrow));
             }
             body = body
                 .push(plain(words_of(
@@ -449,7 +465,7 @@ pub fn view<'a>(paint: Paint, screen: &Screen, https_only: bool) -> Element<'a, 
                     look::SMALL_TEXT,
                 )))
                 .push(plain(container(list).width(Fill).style(paint.panel())))
-                .push(how_we_decide());
+                .push(how_we_decide(paint, screen));
             let start = large(paint, screen, Stop::Start, screen.start_words());
             if screen.due.legal {
                 row![
@@ -512,3 +528,6 @@ pub fn view<'a>(paint: Paint, screen: &Screen, https_only: bool) -> Element<'a, 
     .style(paint.ground())
     .into()
 }
+
+#[cfg(test)]
+mod tests;

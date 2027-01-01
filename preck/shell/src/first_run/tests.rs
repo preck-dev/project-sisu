@@ -257,6 +257,7 @@ fn default_engine() -> usize {
 fn with_details(buttons: &[Stop]) -> Vec<Stop> {
     let mut order = vec![Stop::Engines];
     order.extend((0..ENGINES.len()).map(Stop::Details));
+    order.push(Stop::How);
     order.extend(buttons);
     order
 }
@@ -289,8 +290,12 @@ fn expand_and_collapse_of_an_assistive_tool_do_what_they_say() {
         (true, Some(2)),
         (false, None),
     ] {
-        screen.expand(2, open);
+        screen.expand(Stop::Details(2), open);
         assert_eq!(screen.open, now, "{open}");
+    }
+    for open in [false, true, true, false] {
+        screen.expand(Stop::How, open);
+        assert_eq!(screen.how, open);
     }
 }
 
@@ -463,9 +468,20 @@ fn a_screen_reader_is_given_the_engines_as_in_the_settings() {
             .iter()
             .any(|(_, node)| node.value() == Some(why.as_str()))
     );
-    // The nine "Details" and the one button that goes on: none to a policy.
+    // The nine "Details", "How we decide" and the one button that goes on: none to a policy.
     let buttons = named(&update, Role::Button);
-    assert_eq!(buttons.len(), ENGINES.len() + 1);
+    assert_eq!(buttons.len(), ENGINES.len() + 2);
+    let how = node(search_engines::HOW_HEADING, Role::Button);
+    assert_eq!(how.is_expanded(), Some(false));
+    let read = |update: &TreeUpdate| {
+        update
+            .nodes
+            .iter()
+            .any(|(_, node)| node.value() == Some(search_engines::HOW_LEVELS))
+    };
+    assert!(!read(&update), "folded up");
+    screen.press(Stop::How);
+    assert!(read(&tree(&screen, false)), "one press opens it");
     assert_eq!(buttons.last().expect("there").0, words::START);
     assert!(
         update
