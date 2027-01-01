@@ -37,7 +37,7 @@ The `unsafe` column counts lines that hold the word in `src`, in the version nam
 
 **Linux.** `libasound.so.2` (LGPL 2.1 or later) is taken from the system and not shipped: a row in [licences-native.md, section 2.1](../licences-native.md#21-libraries-that-the-programs-load-from-the-system), in the release's list of system libraries, and `alsa-sys` on that page's list of crates with native code. `cpal` can also speak to PulseAudio in Rust, but it needs `libasound` either way, so one path is taken.
 
-**MP3's patents have run out; Vorbis, FLAC and Opus ask for no fee.** AAC does not belong to these: Symphonia's AAC decoder stays off.
+**MP3's patents have run out, Vorbis and FLAC ask for no fee, and the makers of Opus license their own patents on it without one** ([their licences](https://opus-codec.org/license/)). Microsoft's licence there covers a decoder only if it has every required part of the standard, so none is left out. AAC does not belong to these: Symphonia's AAC decoder stays off.
 
 ## Where each part runs
 
