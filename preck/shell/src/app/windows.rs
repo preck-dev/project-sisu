@@ -107,7 +107,7 @@ impl Windows {
             let pictures = options.screenshot.take();
             tabs_check::Run::start(which, &mut options, pictures)
                 // The run goes on with no test, and ends at its time limit with an error.
-                .inspect_err(|why| eprintln!("preck-shell: the check failed: {why}"))
+                .inspect_err(|why| note!("preck-shell: the check failed: {why}"))
                 .ok()
         });
         let private_check = options

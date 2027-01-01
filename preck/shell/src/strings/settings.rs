@@ -170,6 +170,8 @@ pub const PALETTE_AURORA_SAYS: &str =
     "Neutral greys with a violet accent. A little more playful and distinct.";
 pub const PALETTE_KAAMOS: &str = "Kaamos";
 pub const PALETTE_KAAMOS_SAYS: &str = "For OLED screens: true black with an ice blue. Named after the Finnish word for the polar night. Dark only.";
+pub const GRAPHICS_CARD_NAME: &str = "Draw pages with the graphics card";
+pub const GRAPHICS_CARD_SAYS: &str = "Makes scrolling smoother where the card's driver has been tried with this browser. Turn it off if pages look wrong or the browser ends by itself. It takes effect when you next start the browser.";
 pub const MOTION_PAGES_NAME: &str = "Ask websites for less motion";
 pub const MOTION_PAGES_SAYS: &str = "Asks every web page to show less motion, which not every page does. Every page can tell that you asked, and few people do, so it helps to recognise you.";
 pub const MOTION_PAGES_LEAVES: &str =

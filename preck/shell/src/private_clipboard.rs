@@ -30,14 +30,14 @@ pub fn write(kind: Kind, text: String) {
     SYSTEM.with_borrow_mut(|system| {
         if system.is_none() {
             *system = arboard::Clipboard::new()
-                .map_err(|error| eprintln!("preck-shell: no clipboard: {error}"))
+                .map_err(|error| note!("preck-shell: no clipboard: {error}"))
                 .ok();
         }
         let Some(system) = system else {
             return;
         };
         if let Err(error) = set(system, kind, text) {
-            eprintln!("preck-shell: could not copy: {error}");
+            note!("preck-shell: could not copy: {error}");
         }
     });
 }

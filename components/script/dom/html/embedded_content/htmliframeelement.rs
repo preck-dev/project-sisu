@@ -87,7 +87,7 @@ enum LazyLoadResumptionSteps {
 }
 
 /// A page, and what part of its frame it was told can be seen.
-type ToldVisiblePart = (PipelineId, Option<Rect<f32, CSSPixel>>);
+type ToldVisiblePart = (PipelineId, Option<Rect<f32, CSSPixel>>, bool);
 
 #[dom_struct]
 pub(crate) struct HTMLIFrameElement {
@@ -1019,14 +1019,15 @@ impl HTMLIFrameElement {
         self.pipeline_id.get()
     }
 
-    /// Note that the page `pipeline_id` in this frame is being told `visible_part`. Returns
-    /// false if it was told that already.
+    /// Note that the page `pipeline_id` in this frame is being told `visible_part` and
+    /// `frame_hidden`. Returns false if it was told that already.
     pub(crate) fn note_told_visible_part(
         &self,
         pipeline_id: PipelineId,
         visible_part: Option<Rect<f32, CSSPixel>>,
+        frame_hidden: bool,
     ) -> bool {
-        let told = Some((pipeline_id, visible_part));
+        let told = Some((pipeline_id, visible_part, frame_hidden));
         self.told_visible_part.replace(told) != told
     }
 

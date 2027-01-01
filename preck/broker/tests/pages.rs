@@ -1558,6 +1558,7 @@ fn check_41_a_visible_part_is_a_rectangle_of_a_frame_of_the_process() {
             M::IFrameVisibleParts(vec![IFrameVisiblePart {
                 browsing_context_id: frame,
                 visible_part,
+                frame_hidden: false,
             }]),
         )
     };
