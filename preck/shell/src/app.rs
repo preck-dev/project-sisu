@@ -706,6 +706,8 @@ enum Message {
     TabsLeft,
     /// A dragged tab has been held on another tab or a label for half a second (`app/tab_drag.rs`).
     TabHeld(u64),
+    /// The time that a page had to hand over a picture to copy is over (`app/page_menu.rs`).
+    PictureWaitOver,
     /// The window's own title bar was used, or something about it changed (`chrome.rs`).
     Chrome(ChromeMessage),
     /// The left button was let go, wherever the pointer is (or over the row of tabs, which says
@@ -1358,6 +1360,10 @@ impl App {
             Message::TabsPressed => self.tabs_pressed(),
             Message::TabsReleased => self.tabs_released(),
             Message::TabsMiddle => self.tabs_middle(),
+            Message::PictureWaitOver => {
+                self.picture_wait_over();
+                Task::none()
+            },
             Message::TabHeld(hold) => {
                 self.tab_held(hold);
                 Task::none()

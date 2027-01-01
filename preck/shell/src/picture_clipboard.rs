@@ -7,16 +7,83 @@
 //! "Copy picture" (issue #2575): the pixels that the page's process handed over go on the
 //! system's clipboard. Nothing is decoded here. A private window's picture carries the marks that
 //! keep it out of the clipboard's history and the cloud (rule PV2), as its copied text does.
+//!
+//! Packing a large picture takes about a second, so it is done on a thread of its own (issue
+//! #2619), which also holds the clipboard that the picture is on.
+
+use std::sync::{Mutex, mpsc};
+use std::thread;
 
 use servo::ClipboardImage;
 
-/// Puts `image` on the clipboard. One whose sizes do not fit its pixels, or the limit, is dropped.
-pub(crate) fn write(private: bool, image: &ClipboardImage) {
+type Job = Box<dyn FnOnce() + Send>;
+
+/// The thread that copies pictures, from the first picture on.
+static WRITER: Mutex<Option<(mpsc::Sender<Job>, thread::JoinHandle<()>)>> = Mutex::new(None);
+
+/// Runs `job` on the thread that copies pictures, after those that were given to it before.
+fn on_writer(job: impl FnOnce() + Send + 'static) {
+    let mut writer = WRITER.lock().unwrap_or_else(|held| held.into_inner());
+    if writer.is_none() {
+        let (sender, jobs) = mpsc::channel::<Job>();
+        let started = thread::Builder::new()
+            .name("PictureClipboard".to_owned())
+            .spawn(move || jobs.into_iter().for_each(|job| job()));
+        match started {
+            Ok(handle) => *writer = Some((sender, handle)),
+            Err(error) => note!("preck-shell: could not copy a picture: {error}"),
+        }
+    }
+    if let Some((sender, _)) = writer.as_ref() &&
+        sender.send(Box::new(job)).is_err()
+    {
+        note!("preck-shell: could not copy a picture: the thread for it has ended");
+    }
+}
+
+/// Waits until the pictures given so far are on the clipboard and lets go of it, as the window
+/// does when it ends: on X11 a clipboard manager is handed what was copied then.
+pub(crate) fn finish() {
+    let writer = WRITER
+        .lock()
+        .unwrap_or_else(|held| held.into_inner())
+        .take();
+    if let Some((sender, handle)) = writer {
+        drop(sender);
+        if handle.join().is_err() {
+            note!("preck-shell: the thread that copies pictures failed");
+        }
+    }
+}
+
+/// Returns when the pictures given so far are on the clipboard, which is still held.
+#[cfg(test)]
+pub(crate) fn wait() {
+    let (done, waiting) = mpsc::channel();
+    on_writer(move || {
+        let _ = done.send(());
+    });
+    waiting.recv().expect("the thread that copies pictures");
+}
+
+/// Holds the thread back until what is returned is dropped.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn hold() -> mpsc::Sender<()> {
+    let (release, held) = mpsc::channel::<()>();
+    on_writer(move || {
+        let _ = held.recv();
+    });
+    release
+}
+
+/// Puts `image` on the clipboard, without waiting for that. One whose sizes do not fit its
+/// pixels, or the limit, is dropped.
+pub(crate) fn write(private: bool, image: ClipboardImage) {
     if !image.fits() {
         note!("preck-shell: a picture that does not fit was not copied");
         return;
     }
-    set(private, image);
+    on_writer(move || set(private, &image));
 }
 
 /// Linux: a PNG, which keeps transparency, on X11 and Wayland.

@@ -673,6 +673,18 @@ pub(crate) const TOLD_AGAIN_AFTER: Duration = Duration::from_secs(1);
 /// How many activations of one page are kept for middle-clicked links.
 const MOST_LINK_ACTS: usize = 8;
 
+/// What [`ProcessRecord::use_picture_choice`] found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PictureChoice {
+    /// A choice, which is now used up.
+    InTime,
+    /// A choice that no picture used, made too long ago (the page was busy), which is now used
+    /// up.
+    TooLate,
+    /// No choice that is still open.
+    None,
+}
+
 /// What the constellation says the user did to a page: the kinds of act that one input event is.
 /// One event can be several (Ctrl+V is a key going down and a paste).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -3650,14 +3662,15 @@ impl ProcessRecord {
     }
 
     /// A copied picture: whether "Copy picture" was chosen in the menu of a page of `webview`
-    /// within `window` before now and no picture has used the choice yet, and then uses it up
-    /// (check 28).
-    pub fn use_picture_choice(&self, webview: WebViewId, window: Duration) -> bool {
+    /// and no picture has used the choice yet. A choice made within `window` before now is used
+    /// up; only if there is none, an older one is (check 28).
+    pub fn use_picture_choice(&self, webview: WebViewId, window: Duration) -> PictureChoice {
         let mut held = self.held();
         let now = Instant::now();
         let Held {
             pipelines, inputs, ..
         } = &mut *held;
+        let mut late = None;
         for (id, inputs) in inputs.iter_mut() {
             if pipelines
                 .get(id)
@@ -3666,14 +3679,23 @@ impl ProcessRecord {
                 continue;
             }
             if let Some(stamp) = &mut inputs.picture &&
-                !stamp.used &&
-                stamp.is_within(window, now)
+                !stamp.used
             {
-                stamp.used = true;
-                return true;
+                if stamp.is_within(window, now) {
+                    stamp.used = true;
+                    return PictureChoice::InTime;
+                }
+                late = Some(stamp);
             }
         }
-        false
+        // One late picture for each choice: the next one counts against the process.
+        match late {
+            Some(stamp) => {
+                stamp.used = true;
+                PictureChoice::TooLate
+            },
+            None => PictureChoice::None,
+        }
     }
 
     /// The person's read of the clipboard: whether a page of `webview` was given a paste command
