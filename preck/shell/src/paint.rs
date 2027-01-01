@@ -162,6 +162,27 @@ impl Paint {
         }
     }
 
+    /// A colour that a page's colour field is offered (`app/page_message.rs`): the colour
+    /// itself, with the palette's line round it, which is wider where it is the chosen one, so
+    /// that this does not rest on colour alone.
+    pub fn offered(
+        self,
+        [red, green, blue]: [u8; 3],
+        chosen: bool,
+    ) -> impl Fn(&Theme, button::Status) -> button::Style {
+        move |_, _| {
+            let mut border = self.edge(Role::Text, look::CARD_RADIUS);
+            if chosen {
+                border.width = look::RING_WIDTH * 2.0;
+            }
+            button::Style {
+                background: Some(Background::Color(Color::from_rgb8(red, green, blue))),
+                border,
+                ..button::Style::default()
+            }
+        }
+    }
+
     /// A panel: a tab, the status over the page, a tooltip.
     pub fn panel(self) -> impl Fn(&Theme) -> container::Style {
         move |_| container::Style {

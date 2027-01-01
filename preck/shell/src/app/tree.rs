@@ -532,6 +532,9 @@ impl App {
                 (AccessAction::Click, crate::page_message::Stop::Tick, _) => {
                     return self.message_ticked();
                 },
+                (AccessAction::Click, crate::page_message::Stop::Swatch(at), _) => {
+                    return self.message_swatch(at);
+                },
                 (
                     AccessAction::SetValue,
                     crate::page_message::Stop::Field,
