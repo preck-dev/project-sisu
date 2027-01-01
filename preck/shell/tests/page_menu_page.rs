@@ -93,6 +93,16 @@ fn answer(mut stream: TcpStream) {
         "/around" => framing_page(&format!("http://localhost:{port}/inside")),
         "/own" => framing_page("/inside"),
         "/inside" => inside_page(),
+        // A frame of another site whose page is slow to let its menu come.
+        "/beside" => beside_page(&format!("http://localhost:{port}/slow")),
+        "/slow" => slow_page(),
+        // A page that is slow to let its menu come, and counts the presses it was asked for.
+        "/twice" => page(
+            "twice",
+            "words",
+            "let asked = 0; oncontextmenu = () => { const until = Date.now() + 500; \
+             while (Date.now() < until) {} document.title = String(++asked); };",
+        ),
         "/chooses" => page(
             "chooses",
             "<select style='position:fixed;inset:0;width:100%;height:100%'>\
@@ -106,6 +116,13 @@ fn answer(mut stream: TcpStream) {
             "document.querySelector('a').onclick = e => { e.preventDefault(); \
              document.querySelector('input').click(); window.open('/child'); \
              document.title = 'asked'; };",
+        ),
+        // A tab that the page's script asks for well after the click's file dialog.
+        "/after" => page(
+            "after",
+            "<input type=file>",
+            "document.querySelector('input').onclick = () => setTimeout(() => { \
+             window.open('/child'); document.title = 'asked'; }, 2000);",
         ),
         "/kinds" => page("kinds", "<input type=file accept='image/*,.pdf'>", ""),
         "/any" => page("any", "<input type=file accept='*/*'>", ""),
@@ -185,6 +202,30 @@ fn inside_page() -> String {
      document.querySelector('#up').onclick = () => say('up');\
      onmessage = () => { field.click(); say('tried'); };\
      field.onchange = async () => say('got ' + await field.files[0].text());\
+     onload = () => say('ready');</script></body></html>"
+        .to_owned()
+}
+
+/// A page with the frame `source` in its left half and a button of its own in the right half.
+fn beside_page(source: &str) -> String {
+    format!(
+        "<!doctype html><html><head><meta charset=utf-8><title>beside</title><style>\
+         iframe, button {{ position: fixed; top: 0; width: 50%; height: 100% }}\
+         iframe {{ left: 0; border: 0 }} button {{ right: 0 }}</style></head><body>\
+         <iframe src='{source}'></iframe><button>go</button>\
+         <script>document.querySelector('button').onclick = () => document.title = 'pressed';\
+         onmessage = e => document.title = e.data;</script></body></html>"
+    )
+}
+
+/// The page in that frame: words whose menu comes two seconds after it was asked for, which
+/// it tells the page around first, and again when the menu is on its way. Not a field: one
+/// that loses the keyboard takes its menu away again by itself.
+fn slow_page() -> String {
+    "<!doctype html><html><head><meta charset=utf-8></head><body>words<script>\
+     const say = word => parent.postMessage(word, '*');\
+     oncontextmenu = () => { say('asked'); const until = Date.now() + 2000;\
+     while (Date.now() < until) {} setTimeout(() => say('done'), 0); };\
      onload = () => say('ready');</script></body></html>"
         .to_owned()
 }
@@ -438,6 +479,72 @@ fn a_press_is_a_dialog_or_a_tab(engine: &Engine, address: &impl Fn(&str) -> Url)
     if let Some(asked) = dialog {
         engine.answer_files(asked.number, None);
     }
+}
+
+/// A file dialog uses the click up: a script's `window.open` after it gets no tab on a site
+/// that may not open them by itself (rule FF1).
+fn no_tab_after_the_dialog_of_a_click(engine: &Engine, address: &impl Fn(&str) -> Url) {
+    show(engine, address("after"), "after");
+    press(engine, PageButton::Left);
+    let asked = file_request(engine);
+    titled(engine, "asked");
+    work(engine, Duration::from_secs(2));
+    assert_eq!(engine.take_new_tabs().len(), 0, "the dialog had the click");
+    engine.answer_files(asked.number, None);
+}
+
+/// The menu is only for a frame that the press reaches (issue #2613, rule PG3): a frame of
+/// another site whose menu comes after a press on the page around it does not get it.
+fn a_menu_is_for_the_frames_that_the_press_reaches(
+    engine: &Engine,
+    address: &impl Fn(&str) -> Url,
+) {
+    // The frame that was pressed, and the same frame for the keyboard, which it has.
+    show(engine, address("beside"), "ready");
+    press_at(engine, PageButton::Right, 100.0, 100.0);
+    let asked = menu(engine);
+    engine.dismiss_menu(asked.number);
+    titled(engine, "done");
+    // The frame says `asked` again: it is the one that has the keyboard.
+    let pressed_keys = |state| {
+        key(
+            engine,
+            NamedKey::ContextMenu,
+            Code::ContextMenu,
+            Modifiers::empty(),
+            state,
+        );
+    };
+    pressed_keys(KeyState::Down);
+    pressed_keys(KeyState::Up);
+    titled(engine, "asked");
+    let asked = menu(engine);
+    engine.dismiss_menu(asked.number);
+
+    // The frame asks, and the person presses the page around before its menu has come.
+    show(engine, address("beside"), "ready");
+    press_at(engine, PageButton::Right, 100.0, 100.0);
+    titled(engine, "asked");
+    press_at(engine, PageButton::Left, 600.0, 100.0);
+    titled(engine, "pressed");
+    titled(engine, "done");
+    work(engine, Duration::from_secs(2));
+    assert!(
+        engine.menu_ask().is_none(),
+        "a frame of another site used the press"
+    );
+}
+
+/// Two presses of the right button before the page has handled the first: the page takes the
+/// first menu away for the second, which is there then (rule PG3).
+fn the_second_of_two_quick_presses_has_the_menu(engine: &Engine, address: &impl Fn(&str) -> Url) {
+    show(engine, address("twice"), "twice");
+    press(engine, PageButton::Right);
+    press(engine, PageButton::Right);
+    titled(engine, "2");
+    work(engine, Duration::from_secs(1));
+    let asked = engine.menu_ask().expect("the menu of the second press");
+    engine.dismiss_menu(asked.number);
 }
 
 /// A new document while the dialog is open: what is chosen there is for nobody, whichever
@@ -700,6 +807,9 @@ fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
     file_requests_and_tabs(&mut engine, &address, &one);
     a_press_counts_for_the_frames_that_it_reaches(&engine, &address, &one);
     a_press_is_a_dialog_or_a_tab(&engine, &address);
+    no_tab_after_the_dialog_of_a_click(&engine, &address);
+    a_menu_is_for_the_frames_that_the_press_reaches(&engine, &address);
+    the_second_of_two_quick_presses_has_the_menu(&engine, &address);
     a_new_document_ends_the_file_request(&engine, &address, &one);
     save_waits_when_asked(&engine, &address);
     save_picture_and_page(&engine, &address);

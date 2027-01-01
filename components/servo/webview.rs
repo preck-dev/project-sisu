@@ -1050,6 +1050,7 @@ impl WebView {
                 if let Some(old_id) = self.inner().open_context_menu.replace(Some(control_id)) &&
                     old_id.pipeline_id != control_id.pipeline_id
                 {
+                    self.servo().forget_awaiting_activation(old_id);
                     self.delegate().hide_embedder_control(self.clone(), old_id);
                 }
 
@@ -1076,6 +1077,7 @@ impl WebView {
                     selected_text: context_menu_request.selected_text,
                     constellation_proxy,
                     response_sent: false,
+                    activation: None,
                 })
             },
             EmbedderControlRequest::FilePicker { .. } => {
@@ -1089,6 +1091,10 @@ impl WebView {
             },
         };
 
+        if matches!(embedder_control, EmbedderControl::ContextMenu(_)) {
+            self.servo().show_once_activation_is_known(embedder_control);
+            return;
+        }
         self.delegate()
             .show_embedder_control(self.clone(), embedder_control);
     }

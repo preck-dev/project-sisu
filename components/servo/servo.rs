@@ -384,9 +384,9 @@ struct ServoInner {
     /// When accessed, `Servo` will be reponsible for cleaning up the invalid `Weak`
     /// references.
     webviews: RefCell<FxHashMap<WebViewId, Weak<RefCell<WebViewInner>>>>,
-    /// The requests for a file dialog that wait for the constellation's word on the user's
-    /// last press (`ConstellationToEmbedderMsg::ActivationReaching`).
-    pending_file_pickers: RefCell<Vec<FilePicker>>,
+    /// The requests for a file dialog or a context menu that wait for the constellation's word
+    /// on the user's last press (`ConstellationToEmbedderMsg::ActivationReaching`).
+    awaiting_activation: RefCell<Vec<EmbedderControl>>,
     servo_errors: ServoErrorChannel,
     /// For single-process Servo instances, this field controls the initialization
     /// and deinitialization of the JS Engine. Multiprocess Servo instances have their
@@ -411,6 +411,24 @@ struct ServoInner {
 }
 
 impl ServoInner {
+    /// Keeps a control that a page may only have after a press of the user until the
+    /// constellation has said whether the last one counts for that page, and shows it then.
+    pub(crate) fn show_once_activation_is_known(&self, control: EmbedderControl) {
+        let id = control.id();
+        self.awaiting_activation.borrow_mut().push(control);
+        self.constellation_proxy
+            .send(EmbedderToConstellationMessage::ActivationReaching(id));
+    }
+
+    pub(crate) fn take_awaiting_activation(
+        &self,
+        id: EmbedderControlId,
+    ) -> Option<EmbedderControl> {
+        let mut awaiting = self.awaiting_activation.borrow_mut();
+        let at = awaiting.iter().position(|control| control.id() == id)?;
+        Some(awaiting.remove(at))
+    }
+
     fn get_webview_handle(&self, id: WebViewId) -> Option<WebView> {
         self.webviews
             .borrow()
@@ -615,18 +633,12 @@ impl ServoInner {
                     let _ = response_sender.send(Some(file_picker_request.current_paths));
                     return;
                 }
-                // The embedder is shown the dialog's request once the constellation has said
-                // whether a press of the user counts for the page that makes it.
-                self.pending_file_pickers.borrow_mut().push(FilePicker {
+                self.show_once_activation_is_known(EmbedderControl::FilePicker(FilePicker {
                     id: control_id,
                     file_picker_request,
                     response_sender: Some(response_sender),
                     activation: None,
-                });
-                self.constellation_proxy
-                    .send(EmbedderToConstellationMessage::ActivationReaching(
-                        control_id,
-                    ));
+                }));
             },
             NetToEmbedderMsg::WebResourceRequested(
                 webview_id,
@@ -1007,6 +1019,8 @@ impl ServoInner {
                 }
             },
             EmbedderMsg::HideEmbedderControl(control_id) => {
+                // A control that still waits must not be shown after it was hidden.
+                self.take_awaiting_activation(control_id);
                 if let Some(webview) = self.get_webview_handle(control_id.webview_id) {
                     webview
                         .delegate()
@@ -1086,20 +1100,15 @@ impl ServoInner {
                 }
             },
             ConstellationToEmbedderMsg::ActivationReaching(control_id, activation) => {
-                let picker = {
-                    let mut pending = self.pending_file_pickers.borrow_mut();
-                    pending
-                        .iter()
-                        .position(|picker| picker.id == control_id)
-                        .map(|at| pending.remove(at))
-                };
-                if let Some(mut picker) = picker &&
+                if let Some(mut control) = self.take_awaiting_activation(control_id) &&
                     let Some(webview) = self.get_webview_handle(control_id.webview_id)
                 {
-                    picker.activation = activation;
-                    webview
-                        .delegate()
-                        .show_embedder_control(webview, EmbedderControl::FilePicker(picker));
+                    match &mut control {
+                        EmbedderControl::FilePicker(picker) => picker.activation = activation,
+                        EmbedderControl::ContextMenu(menu) => menu.activation = activation,
+                        _ => {},
+                    }
+                    webview.delegate().show_embedder_control(webview, control);
                 }
             },
             ConstellationToEmbedderMsg::AllowOpeningWebView(
@@ -1225,6 +1234,15 @@ type DevtoolsMessage = ();
 pub struct Servo(Rc<ServoInner>);
 
 impl Servo {
+    pub(crate) fn show_once_activation_is_known(&self, control: EmbedderControl) {
+        self.0.show_once_activation_is_known(control);
+    }
+
+    /// Drops a control that still waits for that, if it is there: it was hidden.
+    pub(crate) fn forget_awaiting_activation(&self, id: EmbedderControlId) {
+        self.0.take_awaiting_activation(id);
+    }
+
     #[servo_tracing::instrument(name = "Servo::new", skip(builder))]
     fn new(builder: ServoBuilder) -> Self {
         // Global configuration options, parsed from the command line.
@@ -1457,7 +1475,7 @@ impl Servo {
             constellation_embedder_receiver,
             shutdown_state,
             webviews: Default::default(),
-            pending_file_pickers: Default::default(),
+            awaiting_activation: Default::default(),
             servo_errors: ServoErrorChannel::default(),
             _js_engine_setup: js_engine_setup,
             _constellation_memory_report: constellation_memory_report,
