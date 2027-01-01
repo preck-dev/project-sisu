@@ -60,7 +60,9 @@ use net_traits::image_cache::{
     ImageCache, ImageCacheResponseCallback, ImageCacheResponseMessage, ImageLoadListener,
     ImageResponse, PendingImageId, PendingImageResponse, RasterizationCompleteResponse,
 };
-use net_traits::request::{Origin, Referrer, RequestClient, UpgradeInsecureNavigations};
+use net_traits::request::{
+    InternalRequest, Origin, Referrer, RequestClient, UpgradeInsecureNavigations,
+};
 use net_traits::{ResourceFetchTiming, ResourceThreads};
 use num_traits::ToPrimitive;
 use paint_api::display_list::scroll_range_for_scrolling_area_and_scrollport;
@@ -309,6 +311,9 @@ struct PendingLayoutImageAncillaryData {
     node: Dom<Node>,
     #[no_trace]
     destination: LayoutImageDestination,
+    /// Whether the engine made the picture itself, as that of an inline `<svg>`.
+    #[no_trace]
+    is_internal_request: InternalRequest,
 }
 
 #[dom_struct]
@@ -936,6 +941,18 @@ impl Window {
                 nodes.remove();
             },
         }
+    }
+
+    /// Whether layout has asked for a picture that will change the size of a box when it comes.
+    fn is_waiting_for_box_images(&self) -> bool {
+        self.pending_layout_images
+            .borrow()
+            .values()
+            .flatten()
+            .any(|data| {
+                data.destination == LayoutImageDestination::BoxTreeConstruction &&
+                    data.is_internal_request == InternalRequest::No
+            })
     }
 
     /// Whether layout has asked for an image for this node, or for the rasterization of one, that is
@@ -3311,6 +3328,7 @@ impl Window {
             viewport_details: self.viewport_details.get(),
             origin: self.origin().immutable().clone(),
             reflow_goal,
+            box_images_outstanding: self.is_waiting_for_box_images(),
             viewport_gliding: self
                 .gliding
                 .borrow()
@@ -4605,6 +4623,7 @@ impl Window {
                 nodes.push(PendingLayoutImageAncillaryData {
                     node: Dom::from_ref(&*node),
                     destination: image.destination,
+                    is_internal_request: image.is_internal_request,
                 });
             }
         }
