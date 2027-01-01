@@ -165,7 +165,9 @@ use crate::dom::document::named_access::NamedAccessCache;
 use crate::dom::document::script_animations::ScriptAnimations;
 use crate::dom::document::tree_ordered_index_map::TreeOrderedIndexMap;
 use crate::dom::document::websocket::WebSocket;
-use crate::dom::document_embedder_controls::DocumentEmbedderControls;
+use crate::dom::document_embedder_controls::{
+    DocumentEmbedderControls, can_be_seen, is_in_a_hidden_frame,
+};
 use crate::dom::document_event_handler::DocumentEventHandler;
 use crate::dom::document_overlay_handler::DocumentOverlayHandler;
 use crate::dom::documentfragment::DocumentFragment;
@@ -4359,7 +4361,8 @@ impl Document {
     }
 
     /// Tell the page in each `<iframe>` of this document that runs in another script thread
-    /// what part of it can be seen, if that is not what it was told last.
+    /// what part of it can be seen and whether its frame is hidden, if that is not what it
+    /// was told last.
     pub(crate) fn tell_remote_iframes_their_visible_part(&self, cx: &mut JSContext) {
         let remote_iframes: Vec<_> = self
             .iframes()
@@ -4376,6 +4379,7 @@ impl Document {
         self.window()
             .reflow_for_non_flushing_update_the_rendering_queries(cx);
 
+        let document_hidden = is_in_a_hidden_frame(cx, self);
         let mut parts = Vec::new();
         for iframe in remote_iframes {
             let (Some(pipeline_id), Some(browsing_context_id)) =
@@ -4388,10 +4392,12 @@ impl Document {
                 continue;
             };
             let visible_part = visible_part_of_iframe(cx, iframe.upcast(), size.size);
-            if iframe.note_told_visible_part(pipeline_id, visible_part) {
+            let frame_hidden = document_hidden || !can_be_seen(cx, iframe.upcast());
+            if iframe.note_told_visible_part(pipeline_id, visible_part, frame_hidden) {
                 parts.push(IFrameVisiblePart {
                     browsing_context_id,
                     visible_part,
+                    frame_hidden,
                 });
             }
         }

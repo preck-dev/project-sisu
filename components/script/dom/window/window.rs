@@ -376,6 +376,10 @@ pub(crate) struct Window {
     #[ignore_malloc_size_of = "plain numbers"]
     visible_part: ToldVisiblePart,
 
+    /// Whether the frame that leads to this window is hidden, as a parent page that runs in
+    /// another script thread said.
+    hidden_by_embedder: Cell<bool>,
+
     /// The viewport at the time of the last "run the resize steps".
     ///
     /// This allows us to detect ABA changes, and suppress firing the event in that case.
@@ -4194,6 +4198,15 @@ impl Window {
         self.visible_part.set(part)
     }
 
+    pub(crate) fn hidden_by_embedder(&self) -> bool {
+        self.hidden_by_embedder.get()
+    }
+
+    /// Set [`Self::hidden_by_embedder`]. Returns whether it changed.
+    pub(crate) fn set_hidden_by_embedder(&self, hidden: bool) -> bool {
+        self.hidden_by_embedder.replace(hidden) != hidden
+    }
+
     pub(crate) fn add_resize_event(&self, event: ViewportDetails, event_type: WindowSizeType) {
         if self.viewport_details() == event {
             return;
@@ -4899,6 +4912,7 @@ impl Window {
             bluetooth_extra_permission_data: BluetoothExtraPermissionData::new(),
             unhandled_resize_event: Default::default(),
             visible_part: Default::default(),
+            hidden_by_embedder: Default::default(),
             viewport_details_at_last_resize_steps: Cell::new(viewport_details),
             viewport_details: Cell::new(viewport_details),
             gliding: Default::default(),

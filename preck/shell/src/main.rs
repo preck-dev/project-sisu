@@ -102,6 +102,7 @@ fn take_folder(options: &mut Options) -> Option<Option<Held>> {
 
 fn main() -> ExitCode {
     let code = run();
+    preck_shell::error_output::flush();
     // A check fails when a thread panicked while it ran (`panics.rs`).
     preck_shell::panics::verdict(code)
 }
