@@ -229,7 +229,7 @@ mod tests {
                 true,
                 true,
                 no_driver,
-                |seen, there, before_asking| {
+                |seen, _, before_asking| {
                     assert!(!seen.ended_early);
                     before_asking();
                     (way(card), None)
