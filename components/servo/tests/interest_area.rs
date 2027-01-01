@@ -418,8 +418,11 @@ fn wheel_until_scrolled(test: &ServoTest, webview: &WebView, delta: f32, offset:
 fn test_a_scroll_that_leaves_the_listed_area_of_a_scroll_frame_brings_a_new_list() {
     let (test, webview) = open(BOXED, "always");
     assert_eq!(number(&test, &webview, "change()"), 3.0);
-    let offset = "document.getElementById('box').scrollTop";
-    wheel_until_scrolled(&test, &webview, 20020., offset);
+    // One turn, as for the page: a second one would take the box to its end.
+    webview.notify_scroll_event(
+        Scroll::Delta(DeviceVector2D::new(0., 20020.).into()),
+        DevicePoint::new(100., 100.).into(),
+    );
     wait_for_left_out(&test, &webview, 2.0);
 }
 
