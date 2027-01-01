@@ -171,7 +171,7 @@ pub struct Frame {
     pub width: u32,
     pub height: u32,
     /// `width * height * 4` bytes, RGBA, top row first. None where the window has the picture
-    /// as a shared texture (`--share-picture`).
+    /// as a shared texture.
     pub rgba: Option<Vec<u8>>,
     pub timing: FrameTiming,
     /// From the start of the clock's last picture to the start of the engine's drawing.
@@ -1487,7 +1487,7 @@ pub struct Engine {
     shrink: Cell<f32>,
     /// The longest side of a picture that `context` can draw.
     largest: u32,
-    /// With `--share-picture`: what hands this window's picture to it as a shared texture.
+    /// Where the card draws: what hands this window's picture to it as a shared texture.
     #[cfg(windows)]
     shared: Option<SharedPicture>,
     /// What every page is given when it is made: the scale (the window's, made smaller by
@@ -1598,7 +1598,7 @@ fn is_listed(luid: (u32, i32)) -> bool {
 static SHARE_PICTURE: OnceLock<()> = OnceLock::new();
 
 /// Has the engine hand its picture to the window as a shared texture and not as a copy through
-/// memory (`--share-picture`, issue #1225; Windows only). Where that cannot be done, the
+/// memory (issue #1225; Windows only). Where that cannot be done, the
 /// picture is copied. Call it before the engine is started.
 pub fn share_the_picture() {
     let _ = SHARE_PICTURE.set(());

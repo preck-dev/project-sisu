@@ -224,8 +224,10 @@ function Get-Element([string]$pattern) {
         foreach ($element in (Elements)) {
             $now = $element.Current
             # An element that left the tree since it was listed has no type any more.
-            if ($null -eq $now.ControlType) { continue }
-            $said = $now.ControlType.ProgrammaticName.Substring(12) + ' ' + $now.Name
+            # Each read asks the window again, so the type is read only once.
+            $type = $now.ControlType
+            if ($null -eq $type) { continue }
+            $said = $type.ProgrammaticName.Substring(12) + ' ' + $now.Name
             if ($said -match $pattern -and -not $now.BoundingRectangle.IsEmpty) { return $element }
         }
         Start-Sleep -Milliseconds 500
