@@ -10,7 +10,8 @@
 
 Runs kernels/KERNEL.js with its loop made endless, runs the main thread one instruction at a time for a while, finds
 the round of the loop by the address that comes back, and prints for one round (mean over ROUNDS) the instructions by
-function; with --lines the order of the functions in one round. Root (ptrace), nothing to install.
+function; with --lines the order of the functions in one round. ADDRESSES=FILE in the
+environment keeps the addresses of all ROUNDS for steps_table.py. Root (ptrace), nothing to install.
 """
 
 import bisect
@@ -96,6 +97,8 @@ def main() -> None:
     starts = [a for a, _ in table]
     names = [table[max(bisect.bisect_right(starts, a) - 1, 0)][1] for a in addresses]
     print(f"{kernel}: {len(addresses) / rounds:.1f} instructions a round")
+    if out := os.environ.get("ADDRESSES"):
+        pathlib.Path(out).write_text("\n".join(f"{a:x}" for a in addresses))
     if "--lines" in sys.argv:
         last, run = None, 0
         for name in names[: len(names) // rounds]:
@@ -108,8 +111,6 @@ def main() -> None:
         return
     for name, number in collections.Counter(names).most_common(40):
         print(f"{number / rounds:8.1f} {name[:120]}")
-    if out := os.environ.get("ADDRESSES"):
-        pathlib.Path(out).write_text("\n".join(f"{a:x}" for a in addresses))
 
 
 main()

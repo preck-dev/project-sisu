@@ -16,8 +16,9 @@
 
 - **A call of a one-line function costs 298 cycles, V8 without its compilers 52.** The gap is three decisions: V8 does not count what is on its stack, its frame holds only what the return needs, and what a function is stands in one word.
 - **A crude call that does only the needed steps costs about half of today's.** On the sites it takes **9.7 % ± 2.7 of the script thread's cycles off at position 57**; the number of calls explains about half of that. At 89 it is 4.1 % ± 3.2, but calls explain only 0.5 % there. At 100 (2.9 % ± 3.7) a gain is **not shown**.
-- **Nearly all of it comes from one thing: the call and the return stay in the machine's loop,** with the frame written in place. Borrowing the frame's pointers, making `this` later and an opcode that names registers each win nothing that stands out of the spread.
-- **So one step is worth building, not three,** and for sites like 57. For 89 and 100 I would not build it: calls are too few there.
+- **The gain is in a short way for plain functions, taken as a whole:** the call and the return stay in the machine's loop, one flag takes the place of the tests, the arguments move during the call, the result goes straight to the caller, and the frame is written in place. Of these only the frame was measured by itself: it is 16 of about 120 cycles. Borrowing the frame's pointers, making `this` later and an opcode that names registers each win nothing that stands out of the spread.
+- **So one step is worth building, not three,** and for sites like 57. By the number of calls it brings **3.6 % there on top of #2476**, or 4.2 % if #2476 does not land. That is not far above the 3 % below which it would not be worth it.
+- **At 100 a gain is not shown; calls explain up to 3.3 %. At 89 they explain 0.5 %.** For these two alone I would not build it.
 
 ## 1. Today: 298 cycles for a call, V8 without compilers 52
 
@@ -95,12 +96,28 @@ The second column is the form that the browser of section 4 was built with (with
 | | Pointers of the frame | `this` of sloppy code | `one(i)`, cycles | no argument | three arguments | `o.m(i)` | `one(i)`, instructions |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | Today | counted | at the call | 324 | 300 | 400 | 418 | 1,014 |
-| **In the loop, nothing else** | counted | at the call | **185** | **160** | **236** | **306** | 773 |
+| **The short way without these two** | counted | at the call | **185** | **160** | **236** | **306** | 773 |
 | | counted | when read | 179 | 151 | 251 | 311 | 725 |
 | | borrowed | at the call | 176 | 158 | 249 | 296 | 720 |
 | Whole crude call | borrowed | when read | 182 | 148 | 233 | 313 | 672 |
 
 The last four rows cannot be told apart in cycles: single runs of one form lie 40 and more apart. Borrowing and the later `this` take 100 instructions off, but no cycles that can be shown. That agrees with #2245, where borrowing alone won nothing. Borrowing is also the only part whose safety rests on what else the collector and the function object do. **It should not be built.** In the table of section 1 these two steps *can* go; it does not pay to make them go.
+
+**What is in the short way.** The bold row is more than "stay in the loop". It also has the frame written in place, the arguments moved without their opcodes, one flag in place of the tests, the result handed straight to the caller, and a return that has nothing to drop in the frame but the counted pointers. Leaving the loop is only 42 of the 298 cycles in the table of section 1, and one of its three times stays, so most of the gain must come from the other parts. They were not built one by one.
+
+**The frame by itself.** One part is being built already, the frame written in place (#2476). So `dab28f42d` with only that change (fork commit `9c6f07792`) was measured beside today's and the short way: twelve rounds in two series, load 4 to 5. Cycles for one call, medians; the changes are means of the pairs with their 95 % range.
+
+| Loop | Today | Frame in place | The short way | The frame alone | What the short way adds to it |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `one(i)` | 303 | 287 | 182 | −16 ± 10 | **−110 ± 8** |
+| the same in strict code | 249 | 264 | 166 | +15 ± 14 | −94 ± 19 |
+| no argument, no result | 282 | 260 | 143 | −23 ± 10 | −116 ± 7 |
+| three arguments | 372 | 356 | 221 | −31 ± 21 | −125 ± 16 |
+| `o.m(i)` | 377 | 378 | 284 | +3 ± 13 | −97 ± 10 |
+| a body of one operator, `a + b` | 186 | 184 | 165 | +4 ± 13 | −26 ± 13 |
+| a call that makes a closure | 1,500 | 1,485 | 1,335 | −2 ± 35 | −158 ± 30 |
+
+The frame alone takes 35 instructions *more* (1,049 for `one(i)`) and about 11 of 33 failed store forwards away. **Its cycles are a small part of what the short way wins, so little is counted twice.** There is one build of each program, and differences of ten or twenty cycles may be the layout of the code.
 
 **Correct as far as looked at.** All loops give V8's results. A script of 40 kinds of calls (unwinding, generators, proxies, `arguments`, `eval`, `with`, the limit of depth) prints the same with and without. The engine's tests pass but for one, which counts results by a counter that the crude way does not raise. **Not shown:** Test262, a sanitizer, and that borrowing is sound with a collection at every allocation.
 
@@ -114,7 +131,7 @@ Two browsers with a recorded profile each, `dab28f42d` and the same with the who
 | 100 | 52.6 G | −2.9 % ± 3.7 | −2.6 % ± 3.9 | −2.2 % ± 0.7 | −20.5 % ± 0.7 |
 | 89 | 89.4 G | −4.1 % ± 3.2 | −3.8 % ± 3.6 | **+3.1 % ± 0.1** | −18.4 % ± 2.3 |
 
-- **What the small loop leads one to expect** is 136 cycles for each call with a frame: 19.0 million calls at 57, 12.6 at 100 and 3.3 at 89 (counted earlier) make 4.7, 3.3 and 0.5 %. At 100 that lies within the range. **At 57 and 89 more was measured than the calls explain.** Fewer missed indirect jumps, which the small loop does not show, may be a part of it: at 57 they are 0.07 G fewer, at 89 0.02 G. The rest is not explained, and with one build of each program it may be the layout of the code. **So I would count on 4 to 5 % at 57, not on 9, and on nothing at 89.**
+- **What the small loop leads one to expect** is 136 cycles for each call with a frame: 19.0 million calls at 57, 12.6 at 100 and 3.3 at 89 (counted earlier) make 4.7, 3.3 and 0.5 %. At 100 that lies within the range. **At 57 and 89 more was measured than the calls explain.** Fewer missed indirect jumps, which the small loop does not show, may be a part of it: at 57 they are 0.07 G fewer, at 89 0.02 G. If one costs 15 to 20 cycles, which is an assumption, that is 2.0 to 2.7 % at 57, and with the calls it reaches the lower end of the measured range; at 89 it is 0.3 %, and most of the change there stays unexplained. With one build of each program it may also be the layout of the code. **So I count on what calls explain, not on 9 %;** section 5 has the figures for the form that is proposed.
 - **At 89 the program runs more instructions.** Loops without any call do so too: the empty small loop has 261 in place of 255 a round, spread over lines that did not change. Probably the compiler keeps fewer values in registers once the call's code is in the loop's function; this is a reading, not shown. Whoever builds it should look at this first.
 - **Calls of built-ins still go the old way.** The steps of a call fall from 13.5 to 11.2 % of the samples at 57, from 7.4 to 6.6 at 100, and hardly at 89 (3.8 to 3.5; means of the ten profiles). What stays in the old handler of calls is 1.2, 2.0 and 2.3 %.
 - **Limits of this measurement.** Other work ran on the machine. Each pair ran under a lock that all replays on this host take. One doubt is left: just before round 7 another card's visit was broken off, and the lock does not hold a browser that is left over, so one may have run beside that round. Without round 7 the changes are −9.6 % ± 3.0, −2.8 % ± 4.2 (100) and −3.7 % ± 3.6 (89). A pair in which a visit began or ended above load 9 was put away and repeated. A first series of ten rounds was thrown away whole, because other replays or counts had run beside 22 of its 30 pairs. Position 100 never comes to rest, and its visits are cut after 25 s, so the two programs need not have done the same work there. One build of each program: how the compiler happened to lay out the code is part of the difference.
@@ -135,13 +152,27 @@ The third row overlaps with no other: `by_kind.py` counts it under numbers, test
 
 ## 5. What to build
 
-**One step: a call and its return stay in the loop.** For an ordinary script function that is compiled, called by script:
+**One step: a short way for the call and the return of a plain function, inside the loop.** For an ordinary script function that is compiled, called by script:
 
 1. One flag, set when the function is compiled, says that it is plain. Everything else goes to today's handler after one test.
-2. The frame is written into its place, **with counted pointers** and with `this` made at the call, as today. It builds on #2476, which has the frame in place with safe code only.
+2. The frame is written into its place, **with counted pointers** and with `this` made at the call, as today.
 3. The arguments move into their registers during the call, and the return hands its result straight to the caller's register.
 
-It is done when `one(i)` costs 200 cycles or less in the small program that needs 298 today; loops without a call run no more instructions than before; Test262 is unchanged; and replays at 57, 89 and 100 are in the pull request. Expected: 4 to 5 % at 57, up to 3 % at 100, nothing that calls explain at 89. **This exact form was measured only on the small loops**; the browser of section 4 had the whole crude call. If #2476 shows a gain at 57, part of this one is already in it.
+**What it is expected to win**, from the cycles of `one(i)` in the twelve rounds of section 3 and the number of calls:
+
+| | Cycles for one call | 57 | 100 | 89 |
+| --- | ---: | ---: | ---: | ---: |
+| #2476 by itself | 16 | 0.6 % | 0.4 % | 0.1 % |
+| **If #2476 lands:** this step on top of it | 105 | **3.6 %** | 2.5 % | 0.4 % |
+| **If #2476 is closed:** this step with a frame of its own | 121 | **4.2 %** | 2.9 % | 0.4 % |
+
+- **It is worth a card at either end of #2476, but not by much.** At 57 it stays above 3 %, also with the other kinds of calls that make a frame: 94 to 125 cycles on top of #2476 are 3.2 to 4.3 %. Should the loops promise more than a well-built form can keep, it falls below.
+- **At 100 a gain is not shown, and calls explain up to 3.3 %, with the whole crude call. At 89 calls explain nothing worth having.**
+- **This form was measured only on the small loops;** the browser of section 4 had the whole crude call. Sites and loops need not agree: the whole crude call won more at 57 than its calls explain, and for the frame alone ten rounds there gave −5.4 % ± 5.6, where the loops lead one to expect 0.6 %. If the frame really wins more on the sites, the loops do not say how much of the rest is left for this step. Only its own replays can.
+
+**If #2476 lands,** it gives this step its frame, made with safe code only. **If it is closed,** the step writes the frame in place itself, and may take the code from that branch.
+
+It is done when `one(i)` costs 200 cycles or less in the small program (`dab28f42d`: 298 to 303; with #2476: 287); loops without a call run no more instructions than before; Test262 is unchanged; and replays at 57, 89 and 100 are in the pull request, **against the tree as it is then, with or without #2476, and not against `dab28f42d`**. It lands by the team's rule for speed: cycles fall beyond the spread at one of them and rise at none.
 
 **Not proposed:** frames that borrow, `this` made when it is read, and the opcode that names registers (section 3). A short way for calls of built-ins could win at most the 2 % that is left in the handler at 89 and 100, and so stays under 3 % by itself.
 

@@ -6,7 +6,8 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-"""rounds_table.py LOG BEFORE AFTER [OUT.tsv]: the busiest script thread of each replay in the log of rounds.sh.
+"""rounds_table.py replays.tsv|LOG BEFORE AFTER [OUT.tsv]: the busiest script thread of each replay, from the table here or
+from a log with one line for each visit, which OUT.tsv turns into such a table.
 
 Prints the mean of both programs at each position and the mean of the paired change with its 95 % range (Student's t).
 Only the last try of a visit counts.
@@ -26,7 +27,10 @@ COLUMNS = "position program round try load_began load_ended served missing secon
 log, before, after = sys.argv[1:4]
 rows = {}
 for line in open(log, encoding="utf-8"):
-    if found := LINE.match(line):
+    fields = line.rstrip("\n").split("\t")
+    if len(fields) == len(COLUMNS.split()) and fields[0].isdigit():
+        rows[int(fields[0]), fields[1], int(fields[2])] = fields[3:]
+    elif found := LINE.match(line):
         site, name, number, *rest = found.groups()
         rows[int(site), name, int(number)] = rest
 if len(sys.argv) > 4:

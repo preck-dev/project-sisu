@@ -8,8 +8,11 @@
 
 """steps_table.py PROGRAM KERNEL CYCLES EMPTY_CYCLES: the steps of a call, in instructions and cycles for one round.
 
-ins-*.txt hold the addresses of 20 rounds (steps.py), at-*.txt the samples (cycles_at.py). The loop itself (`empty`)
-is taken off place by place. Each place of the source goes to the first step whose pattern it matches.
+Reads from the working directory ins-KERNEL.txt, the addresses of 20 rounds (steps.py with ADDRESSES), and at-KERNEL.txt,
+the samples (cycles_at.py), for KERNEL and for `empty`. CYCLES are those of one round (counts.py). The loop itself
+(`empty`) is taken off place by place. Each place of the source goes to the first step whose pattern it matches.
+
+The patterns hold line numbers of the fork at dab28f42d. With another commit the steps come out wrong, without an error.
 """
 
 import collections

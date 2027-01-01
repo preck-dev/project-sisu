@@ -21,7 +21,8 @@ The tools and figures of [call-steps.md](../../../design/boa-swap/call-steps.md)
 | Figures | |
 | --- | --- |
 | `loops.tsv` | Every run of the small loops, 31 December 2026. `base` is the fork at `dab28f42d`; the four `bare` forms are the branch `spike/bare-call-561`: the call as a function or put into the loop (`inline`), and with an opcode that takes its values from registers (`registers`); `v8` is Node 22.23.3 with `--jitless` |
-| `parts.tsv` | The crude call taken apart, two series of five rounds. `bare` borrows the frame's pointers and makes `this` when it is read; `counted` counts the pointers, `this` makes `this` at each call, `counted-this` does both, so that only the way through the loop is new |
+| `parts.tsv` | The crude call taken apart, two series of five rounds. `bare` borrows the frame's pointers and makes `this` when it is read; `counted` counts the pointers, `this` makes `this` at each call, `counted-this` does both: the short way through the loop (frame in place, moved arguments, one flag, the result handed straight over) without these two |
+| `frame.tsv` | Today's call (`base`), the same with only the frame written in place (`frame`, fork commit `9c6f07792`, issue 2476) and `counted-this`: two series of six rounds, 1 January 2027, rounds 0 to 5 and 6 to 11 |
 | `replays.tsv` | The ten rounds at positions 57, 89 and 100, 31 December 2026 to 1 January 2027. Good pairs only: a pair with a visit that began or ended above load 9 was repeated and is not in the file |
 
 ```sh
@@ -29,9 +30,22 @@ cd docs/measurements/boa-speed/calls
 python3 kernels.py
 python3 counts.py 5 loops.tsv all base=.../call_run bare=.../call_run-bare v8=/usr/bin/node,--jitless
 python3 steps.py one 20 .../call_run --lines
-python3 cycles_at.py one .../call_run at-one.txt
 nm -n --defined-only -C .../servoshell > SYMBOLS && python3 call_share.py SYMBOLS VISIT.json...
-python3 rounds_table.py ROUNDS.log base bare replays.tsv
+python3 rounds_table.py replays.tsv base bare
 ```
+
+The table of the steps, from addresses and samples of the loop with the call and of the empty one. The two last numbers are the cycles of one round of each, the medians of `base` in `loops.tsv`:
+
+```sh
+for kernel in one empty; do
+    ADDRESSES=ins-$kernel.txt python3 steps.py $kernel 20 .../call_run
+    ROUNDS=150000000 python3 cycles_at.py $kernel .../call_run at-$kernel.txt
+done
+python3 steps_table.py .../call_run one 379.4 81.2
+```
+
+With fewer `ROUNDS` the empty loop has ended before the sampling begins, half a second after the start.
+
+**`steps_table.py` fits the fork at `dab28f42d` and no other commit:** it finds the steps by line numbers of the source. With another commit it gives a wrong table and no error.
 
 `call_run` is an example of `boa_engine` on the branch that runs one script file, built with `annex-b,float16,intl_bundled,xsum`, `lto=fat`, one codegen unit and line tables. The replays use [`../replay/`](../replay/README.md); recordings hold other people's scripts and stay outside the repository.
