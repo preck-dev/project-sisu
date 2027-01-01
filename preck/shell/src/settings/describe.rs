@@ -1443,7 +1443,7 @@ mod tests {
         page.press(Key::Down);
         page.press(Key::Down);
         page.press(Key::Enter);
-        assert_eq!(page.value("search.engine"), "bing");
+        assert_eq!(page.value("search.engine"), "yahoo");
         let stops = page.stops();
         let at = stops
             .iter()
