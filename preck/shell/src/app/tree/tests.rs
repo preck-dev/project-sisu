@@ -34,6 +34,21 @@ fn new_tab_window(kind: WindowKind) -> App {
     app
 }
 
+/// Blocking is on, and one request of today was stopped.
+fn count_one_blocked(app: &mut App) {
+    app.site.set_blocker(crate::switch::Blocker::On);
+    app.blocked_days.borrow_mut().see(
+        &crate::site_state::Seen::Answered {
+            document: None,
+            cause: preck_blocker::policy::Cause::Page,
+            answer: preck_blocker::Answer::Stop,
+            kind: preck_blocker::RequestKind::Script,
+            address: "https://ads.tracker.example/banner.js".to_owned(),
+        },
+        crate::blocked_days::today(),
+    );
+}
+
 #[test]
 fn the_new_tab_page_has_a_stop_and_a_node_for_each_tile_and_closed_page() {
     let app = new_tab_window(WindowKind::Ordinary);
@@ -45,7 +60,13 @@ fn the_new_tab_page_has_a_stop_and_a_node_for_each_tile_and_closed_page() {
 
 #[test]
 fn a_private_new_tab_page_offers_no_closed_page_and_counts_nothing() {
-    let app = new_tab_window(WindowKind::Private);
+    // The same count is a number in an ordinary window, so there is something to leave out.
+    let mut ordinary = new_tab_window(WindowKind::Ordinary);
+    count_one_blocked(&mut ordinary);
+    assert_eq!(ordinary.blocked_card(), Some(1));
+
+    let mut app = new_tab_window(WindowKind::Private);
+    count_one_blocked(&mut app);
     assert_eq!(app.closed_names(), Vec::<String>::new());
     assert_eq!(app.blocked_card(), None);
     assert_eq!(app.access_state().start, None);
