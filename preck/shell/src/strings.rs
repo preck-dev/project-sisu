@@ -19,6 +19,7 @@ pub mod history;
 pub mod legal;
 pub mod location;
 pub mod menu;
+pub mod page_menu;
 pub mod permission;
 pub mod private;
 pub mod settings;

@@ -73,6 +73,11 @@ mod clear;
 mod find;
 mod select;
 pub use select::SelectAsk;
+
+mod file_picker;
+
+mod page_menu;
+pub use page_menu::MenuAsk;
 mod location;
 mod page_message;
 mod page_size;
@@ -271,6 +276,13 @@ struct Shared {
     input_method: RefCell<Option<(EmbedderControlId, InputArea)>>,
     /// The `<select>` whose list the page waits for (`engine/select.rs`).
     select: select::Selects,
+    /// The menu of the right mouse button that the page waits with (`engine/page_menu.rs`).
+    menu: page_menu::Menus,
+    /// The file field whose dialog the page waits for (`engine/file_picker.rs`).
+    files: file_picker::FilePickers,
+    /// When the person last pressed a button or a key on the page: only then does the page get a
+    /// file dialog or a menu, so that its own process cannot bring them up.
+    pressed: Cell<Option<Instant>>,
     /// The `alert`, `confirm` or `prompt` that the page waits for (`engine/page_message.rs`).
     message: page_message::PageMessages,
     /// The notifications that pages were allowed to show and that the window has not taken yet,
@@ -695,9 +707,14 @@ impl WebViewDelegate for Delegate {
     /// Told for every document, also for one after which the load status does not change.
     fn notify_new_document(&self, webview: WebView, document: PipelineId) {
         self.0.document.set(self.0.document.get() + 1);
-        // The field of the old document has gone with it, and so has its list.
+        // The field of the old document has gone with it, and so has its list, its menu and
+        // its request for a file, whose dialog may still be open.
         *self.0.input_method.borrow_mut() = None;
         self.0.select.drop_all();
+        self.0.menu.drop_all();
+        self.0.files.drop_all();
+        // A press on the page before was not for this one.
+        self.0.pressed.set(None);
         self.0.message.new_document(document);
         // A new document replaces the one on screen (the site button's rule SN3).
         self.0
@@ -875,14 +892,33 @@ impl WebViewDelegate for Delegate {
     }
 
     /// A field of the page took the keyboard and wants the system's input method beside it, or a
-    /// `<select>` wants its list (`engine/select.rs`), or the page has a message to show
-    /// (`engine/page_message.rs`). The other kinds of control (a colour, a file, a menu) are not
-    /// drawn by the window yet and are left unanswered, which the engine takes as no answer
-    /// (`docs/shell.md`).
+    /// `<select>` wants its list (`engine/select.rs`), a file field its dialog
+    /// (`engine/file_picker.rs`), the right mouse button a menu (`engine/page_menu.rs`), or the
+    /// page has a message to show (`engine/page_message.rs`). The other kinds of control (a
+    /// colour, a tooltip) are not drawn by the window yet and are left unanswered, which the
+    /// engine takes as no answer (`docs/shell.md`).
     fn show_embedder_control(&self, _webview: WebView, control: EmbedderControl) {
+        // A request that is not kept is answered by the engine's own `Drop` as dismissed.
+        let pressed_lately = self
+            .0
+            .pressed
+            .get()
+            .is_some_and(|at| at.elapsed() < new_tab::LEAVE_LASTS);
         if let EmbedderControl::SelectElement(select) = control {
             self.0.select.show(select);
             self.0.changed();
+        } else if let EmbedderControl::FilePicker(picker) = control {
+            // One dialog for each press (issue #2492).
+            if pressed_lately {
+                self.0.pressed.set(None);
+                self.0.files.show(picker);
+                self.0.changed();
+            }
+        } else if let EmbedderControl::ContextMenu(menu) = control {
+            if pressed_lately {
+                self.0.menu.show(menu);
+                self.0.changed();
+            }
         } else if let EmbedderControl::SimpleDialog(dialog) = control {
             self.0.message.show(dialog);
             self.0.changed();
@@ -902,6 +938,7 @@ impl WebViewDelegate for Delegate {
 
     fn hide_embedder_control(&self, _webview: WebView, control: EmbedderControlId) {
         self.0.select.hide(control);
+        self.0.menu.hide(control);
         let mut shown = self.0.input_method.borrow_mut();
         if shown.is_some_and(|(id, _)| id == control) {
             *shown = None;
@@ -991,6 +1028,8 @@ impl WebViewDelegate for Delegate {
 
     fn notify_crashed(&self, _webview: WebView, reason: String, backtrace: Option<String>) {
         self.0.select.drop_all();
+        self.0.menu.drop_all();
+        self.0.files.drop_all();
         self.0.message.drop_all();
         *self.0.crashed.borrow_mut() = Some(Crash::new(reason, backtrace.as_deref()));
         *self.0.failure.borrow_mut() = None;
@@ -1339,6 +1378,9 @@ impl Home {
         }
         // A page that is not shown is not in what the engine paints.
         webview.hide();
+        // Nor has it the focus until it is shown: `document.hasFocus()` answers `false` in a tab
+        // that was never in front too.
+        webview.set_focused(false);
         View {
             webview,
             shared,
@@ -1497,6 +1539,9 @@ pub struct Engine {
     /// What the pages of this window are made from.
     home: Rc<Home>,
     keyboard: Cell<bool>,
+    /// Whether the window has the system's focus (issue #2581). The shown page has the focus only
+    /// while this and `keyboard` are both set.
+    window_focused: Cell<bool>,
     /// Whether the window is minimised: no page is shown then ([`Engine::set_minimised`]).
     minimised: Cell<bool>,
     /// The kind of the pages that are made from now on.
@@ -2020,6 +2065,7 @@ impl Engine {
             zoom: home.zoom.clone(),
             home,
             keyboard: Cell::new(true),
+            window_focused: Cell::new(true),
             minimised: Cell::new(false),
             kind: WindowKind::Ordinary,
             forget_private: Cell::new(false),
@@ -2037,6 +2083,7 @@ impl Engine {
         let first = self.make_view(url, None);
         first.webview.show();
         self.views.push(first);
+        self.tell_focus();
         self
     }
 
@@ -2091,6 +2138,7 @@ impl Engine {
     /// The person pressed a button or a key on the shown page, which was the input `input`: it
     /// may open one tab, `behind` this one if Ctrl was held (rules NT2 and NT5).
     pub fn give_leave(&self, input: u64, behind: bool) {
+        self.view().shared.pressed.set(Some(Instant::now()));
         self.view().shared.leave.set(Leave::Given {
             at: Instant::now(),
             behind,
@@ -2245,6 +2293,8 @@ impl Engine {
             self.select_tab(coming + usize::from(coming >= index));
         }
         let view = self.views.remove(index);
+        // A dialog that is open belongs to this window, which can no longer answer the page.
+        view.shared.files.drop_all();
         if index < self.active {
             self.active -= 1;
         }
@@ -2299,8 +2349,13 @@ impl Engine {
         left.shared.tree_updates.take();
         // A list is only ever that of the page on screen: a page in the back has none.
         left.shared.select.drop_all();
+        left.shared.menu.drop_all();
+        left.shared.files.drop_untaken();
         self.active = index;
         self.view().shared.select.drop_all();
+        self.view().shared.menu.drop_all();
+        // One that came while the page was behind is not opened now.
+        self.view().shared.files.drop_untaken();
         self.show_active();
     }
 
@@ -2310,7 +2365,7 @@ impl Engine {
         if !self.minimised.get() {
             view.webview.show();
         }
-        view.webview.set_focused(self.keyboard.get());
+        self.tell_focus();
         view.shared.frame_ready.set(true);
         view.shared.changed();
         // A page that watches and was told nothing while it was behind is told now (LP3).
@@ -2719,7 +2774,13 @@ impl Engine {
     /// An input that the page need not be given more often than once a picture.
     fn arrived(&self, input: Input) {
         let now = self.gather.borrow_mut().arrived(input, self.clock.ticks());
+        let given = !now.is_empty();
         self.give(now);
+        // The engine acts on what it was given when it next runs, and it may have no other
+        // reason to run before the clock's next picture (issue #2540).
+        if given {
+            (self.wake)();
+        }
         self.ask_for_the_gathered();
     }
 
@@ -2941,7 +3002,24 @@ impl Engine {
     /// the person types an address. The engine starts with the keyboard on.
     pub fn set_has_keyboard(&self, has: bool) {
         self.keyboard.set(has);
-        self.view().webview.set_focused(has);
+        self.tell_focus();
+    }
+
+    /// Says whether the window has the system's focus: another window or program may be in
+    /// front (issue #2581). The shown page, and no other, then gets `blur` or `focus`, and
+    /// `document.hasFocus()` answers accordingly. A page that did not have the keyboard, because
+    /// the address line had it, is told nothing when the window comes back.
+    pub fn set_window_focused(&self, focused: bool) {
+        self.window_focused.set(focused);
+        self.tell_focus();
+    }
+
+    /// The shown page has the focus if its window has it and the page has the keyboard.
+    fn tell_focus(&self) {
+        if let Some(view) = self.views.get(self.active) {
+            view.webview
+                .set_focused(self.keyboard.get() && self.window_focused.get());
+        }
     }
 
     /// The name that OpenGL gives of what the pages are drawn with, for `--check-smooth`.
@@ -3142,6 +3220,7 @@ impl Engine {
         self.frames_taken
             .set(self.frames_taken.get().saturating_add(1));
         self.lose_or_find_pages_card();
+        crate::pace::page_picture_taken();
 
         Some(Frame {
             width,

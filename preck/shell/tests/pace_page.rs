@@ -12,6 +12,7 @@
 //!
 //! The engine starts once in a process, so this is one test.
 
+use std::cell::Cell;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -70,6 +71,10 @@ impl Screen for Fake {
         }
         false
     }
+}
+
+thread_local! {
+    static WOKEN_HERE: Cell<u64> = const { Cell::new(0) };
 }
 
 fn serve(listener: TcpListener) {
@@ -182,7 +187,9 @@ fn the_engine_keeps_to_the_windows_picture_clock() {
     thread::spawn(move || serve(listener));
     let address = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
 
-    let mut engine = Engine::new(|| {}, PhysicalSize::new(800, 600), 1.0, address.clone())
+    // Each thread counts its own wake-ups, so the test sees those that its own calls made.
+    let wake = || WOKEN_HERE.set(WOKEN_HERE.get() + 1);
+    let mut engine = Engine::new(wake, PhysicalSize::new(800, 600), 1.0, address.clone())
         .expect("the engine starts");
     let screen = Arc::new(Fake::default());
     engine.clock().set_screen(screen.clone());
@@ -207,7 +214,14 @@ fn the_engine_keeps_to_the_windows_picture_clock() {
     // Three moves and then a press: the newest place comes before the press, and nothing of the
     // pointer after it.
     hold(&engine, &screen);
+    // The first of them is given at once, and the window is woken for it before the call is
+    // back: no picture of the clock is waited for (issue #2540).
+    let woken = WOKEN_HERE.get();
     engine.mouse_moved(10.0, 100.0);
+    assert!(
+        WOKEN_HERE.get() > woken,
+        "not woken for an input that was given"
+    );
     engine.mouse_moved(20.0, 100.0);
     engine.mouse_moved(30.0, 100.0);
     engine.mouse_button(true, PageButton::Left, 30.0, 100.0);

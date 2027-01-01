@@ -7,7 +7,7 @@ use content_security_policy as csp;
 use headers::{ContentType, HeaderMap, HeaderMapExt};
 use js::context::JSContext;
 use net_traits::request::{
-    CredentialsMode, Destination, RequestBody, RequestId, create_request_body_with_content,
+    CredentialsMode, Destination, RequestBody, RequestId, request_body_on_demand_with_content,
 };
 use net_traits::{FetchMetadata, NetworkError, ResourceFetchTiming};
 use script_bindings::str::DOMString;
@@ -77,7 +77,9 @@ impl CSPViolationReportTask {
             csp_report: self.violation_report.clone().into(),
         };
         // Step 4. Return the result of serialize an infra value to JSON bytes given «[ "csp-report" → body ]».
-        create_request_body_with_content(serde_json::to_string(&report_body).unwrap_or_default())
+        Some(request_body_on_demand_with_content(
+            serde_json::to_string(&report_body).unwrap_or_default(),
+        ))
     }
 
     /// Step 3.4 of <https://www.w3.org/TR/CSP/#report-violation>
