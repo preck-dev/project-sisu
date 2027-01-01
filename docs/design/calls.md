@@ -114,7 +114,7 @@ The rows in C were made with `ffmpeg` and include its own work. The likeness is 
 
 | Encoder | Processor | Delay: middle, 95 % | Likeness |
 | --- | --- | --- | --- |
-| `vp8-encoder` | 34 to 36 % of a core | 11 to 12 ms, 13 ms | The same stream size |
+| `vp8-encoder` | 34 to 36 % of a core | 11 to 12 ms, 13 ms | Not worked out there |
 | `rusty_h264` | 34 to 37 % | 11 to 12 ms, 13 ms | 38.7 dB |
 | Windows' H.264 in software (Media Foundation) | 23 to 25 % | 3.5 ms, 4 ms | 39.8 dB |
 | Windows' H.264 on the graphics card | **Not measured yet:** GitHub's machines have no such encoder | | |
@@ -135,7 +135,7 @@ What follows from it:
 | `opus-rs` 0.1.42 | 181 µs | 320 µs | 30,600 |
 | `ropus` 0.14.0 | 199 µs | 344 µs | 30,600 |
 
-Every one of them takes about 1 to 2 % of a core, so speed does not decide. `opus-pure` behaves most like libopus at nearly its speed. `rusty-opus` is a little faster and sends 11 % more. Sound quality was only compared by a rough measure, in which all were alike; nobody listened. `opus-pure` has vector instructions in `unsafe` code (about 140 lines with the word), and it reads packets from strangers: it gets a fuzz target before use. The codecs G.711 and telephone tones are required too ([RFC 7874](https://www.rfc-editor.org/rfc/rfc7874)); they are small.
+Every one of them takes less than 2 % of a core, so speed does not decide. `opus-pure` behaves most like libopus at nearly its speed. `rusty-opus` is a little faster and sends 11 % more. Sound quality was only compared by a rough measure, in which all were alike; nobody listened. `opus-pure` has vector instructions in `unsafe` code (about 140 lines with the word), and it reads packets from strangers: it gets a fuzz target before use. The codecs G.711 and telephone tones are required too ([RFC 7874](https://www.rfc-editor.org/rfc/rfc7874)); they are small.
 
 ## 3. Microphone, camera, echo
 
@@ -209,7 +209,9 @@ Screen sharing comes after that and needs a study of its own. The web platform t
 
 [`calls/trial`](calls/trial) is a workspace of its own and no part of the browser's build. `job.sh` runs everything as a [job by hand](../checks.md): on Linux in two parts, the sound and the encoders; on Windows the encoders. The clip is `FourPeople` (1280 x 720) of [media.xiph.org](https://media.xiph.org/video/derf/), every second picture. The speech is `speech.wav` of the web platform tests, 3 seconds.
 
+- What the programs printed is in [`calls/trial/results`](calls/trial/results). `linux-1` is the run on the faster machine, before the sound trial numbered its frames, so its sound part is left out.
+- The trial has no `Cargo.lock` in the repository. The libraries and encoders are pinned; what they bring is taken new at each run.
 - The machines are shared virtual ones. Differences of a few per cent mean nothing.
 - On Windows processor time is counted in cycles. Windows' usual counter missed up to half of it in a first run.
-- The Opus figures are from the slower Linux machine. On the faster one all were 10 to 20 % lower, in the same order.
+- The Opus figures are from the slower Linux machine. On the faster one all were 14 to 21 % lower, in nearly the same order.
 - Figures of upkeep, downloads and versions are of 1 January 2027, from GitHub and crates.io.
