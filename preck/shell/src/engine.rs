@@ -2708,7 +2708,13 @@ impl Engine {
     /// An input that the page need not be given more often than once a picture.
     fn arrived(&self, input: Input) {
         let now = self.gather.borrow_mut().arrived(input, self.clock.ticks());
+        let given = !now.is_empty();
         self.give(now);
+        // The engine acts on what it was given when it next runs, and it may have no other
+        // reason to run before the clock's next picture (issue #2540).
+        if given {
+            (self.wake)();
+        }
         self.ask_for_the_gathered();
     }
 
