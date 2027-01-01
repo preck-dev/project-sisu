@@ -99,6 +99,7 @@ use url::{Host, Position};
 use crate::css::stylesheet_loader::StylesheetContextId;
 use crate::css::stylesheet_set::StylesheetSetRef;
 use crate::dom::animation::Animation;
+use crate::dom::animations::eventorder::send_animation_events;
 use crate::dom::animationtimeline::AnimationTimeline;
 use crate::dom::attr::Attr;
 use crate::dom::audio::baseaudiocontext::BaseAudioContext;
@@ -6055,10 +6056,8 @@ impl Document {
         // > 3. Perform a microtask checkpoint.
         self.window().perform_a_microtask_checkpoint(cx);
 
-        // Steps 4 through 7 occur inside `send_pending_events().`
-        self.animation_manager()
-            .send_pending_events(self.window(), cx);
-        self.script_animations.send_events(cx, self);
+        // Steps 4 through 7.
+        send_animation_events(cx, self);
     }
 
     pub(crate) fn script_animations(&self) -> &ScriptAnimations {
