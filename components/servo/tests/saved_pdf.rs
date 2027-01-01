@@ -55,8 +55,8 @@ fn test_a_page_is_saved_as_a_pdf_of_one_sheet_with_its_title() {
     servo_test.spin(move || waiting.iter().any(|answer| answer.borrow().is_none()));
 
     for (answer, media_box) in [
-        (a4, "/MediaBox [0 0 595.276 841.89]"),
-        (letter, "/MediaBox [0 0 612 792]"),
+        (a4, "/MediaBox[0 0 595.276 841.89]"),
+        (letter, "/MediaBox[0 0 612 792]"),
     ] {
         let pdf = answer.take().expect("an answer").expect("a PDF");
         assert!(pdf.starts_with(b"%PDF-"));
@@ -64,7 +64,7 @@ fn test_a_page_is_saved_as_a_pdf_of_one_sheet_with_its_title() {
         assert!(pdf.contains(media_box), "{pdf}");
         assert!(pdf.contains("/Count 1"), "{pdf}");
         assert!(pdf.contains("(Saved page)"), "{pdf}");
-        assert!(pdf.contains("/Lang (de)"), "{pdf}");
+        assert!(pdf.contains("/Lang(de)"), "{pdf}");
         assert!(!pdf.contains("data:text"), "{pdf}");
     }
     assert_eq!(no_paper.take(), Some(Err(PdfError::PaperSize)));

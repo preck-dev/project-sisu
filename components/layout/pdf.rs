@@ -60,10 +60,10 @@ mod tests {
     fn one_sheet_of_the_size_with_the_title_and_the_language() {
         let pdf = text(PaperSize::LETTER, "A page's title", "de");
         assert!(pdf.starts_with("%PDF-"), "{pdf}");
-        assert!(pdf.contains("/MediaBox [0 0 612 792]"), "{pdf}");
+        assert!(pdf.contains("/MediaBox[0 0 612 792]"), "{pdf}");
         assert!(pdf.contains("/Count 1"), "{pdf}");
         assert!(pdf.contains("(A page's title)"), "{pdf}");
-        assert!(pdf.contains("de"), "{pdf}");
+        assert!(pdf.contains("/Lang(de)"), "{pdf}");
     }
 
     #[test]

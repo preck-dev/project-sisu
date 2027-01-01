@@ -60,7 +60,7 @@ fn test_a_page_of_a_content_process_is_saved_as_a_pdf() {
     let pdf = answer.take().expect("an answer").expect("a PDF");
     assert!(pdf.starts_with(b"%PDF-"));
     let pdf = String::from_utf8_lossy(&pdf);
-    assert!(pdf.contains("/MediaBox [0 0 595.276 841.89]"), "{pdf}");
+    assert!(pdf.contains("/MediaBox[0 0 595.276 841.89]"), "{pdf}");
     assert!(pdf.contains("(saved)"), "{pdf}");
 
     // A question that waits behind a script that never ends is answered when the process ends.
