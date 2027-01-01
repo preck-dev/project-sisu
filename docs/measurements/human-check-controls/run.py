@@ -131,6 +131,8 @@ def answer(label, command):
             time.sleep(1)
             for x in (300, 320, 340):
                 move(x, 400)
+            # A cursor that rested over the window is reported too: let the last movement arrive.
+            time.sleep(2)
             if wait_for(["mouse-at"], 10):
                 answer_controls(seen)
             else:
@@ -145,10 +147,11 @@ def answer(label, command):
 
 
 def answer_controls(seen):
-    at = next(r["value"] for r in reports if r["name"] == "mouse-at")
+    at = [r["value"] for r in reports if r["name"] == "mouse-at"][-1]
     seen["pixel_ratio"] = at[2]
-    # The first movement the frame saw was the first of the three above.
-    left, top = 300 - at[0], 400 - at[1]
+    # The last movement was the last of the three above.
+    left, top = 340 - at[0], 400 - at[1]
+    seen["frame_on_screen"] = [left, top]
     for name, y in (("pointer", 65), ("mouse", 165)):
         for where, to in (("inside", 345), ("outside", 650)):
             reports.append({"name": "step", "value": f"{name} slider, released {where} the frame"})

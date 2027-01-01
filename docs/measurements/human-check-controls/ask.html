@@ -28,8 +28,8 @@ function report(name, value) {
   fetch("/report", { method: "POST", body: JSON.stringify({ name, value }) });
 }
 
-// run.py learns from the first movement where the frame is on the screen.
-addEventListener("mousemove", e => report("mouse-at", [e.clientX, e.clientY, devicePixelRatio]), { once: true });
+// run.py learns from the last movement without a button where the frame is on the screen.
+addEventListener("mousemove", e => e.buttons || report("mouse-at", [e.clientX, e.clientY, devicePixelRatio]));
 
 // A drag keeps what it saw: a check of this kind looks at the path, not only at the end.
 function newDrag(e) {
