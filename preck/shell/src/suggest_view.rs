@@ -115,7 +115,7 @@ fn line<'a, M: Clone + 'a>(
 
 fn enter_line<'a, M: Clone + 'a>(paint: Paint, said: &EnterLine, scale: f32) -> Element<'a, M> {
     let shape = match said {
-        EnterLine::Search(_) => Icon::Find,
+        EnterLine::Search { .. } => Icon::Find,
         EnterLine::Go { .. } => Icon::Page,
         EnterLine::Switch(_) => Icon::Forward,
         EnterLine::Refused(_) => Icon::NotSecure,
