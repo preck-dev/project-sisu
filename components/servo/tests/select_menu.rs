@@ -7,7 +7,7 @@
 //! What a `<select>` shows the embedder, and what its answer sets (issue #2509).
 
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use euclid::Point2D;
 use http_body_util::combinators::BoxBody;
@@ -606,4 +606,128 @@ fn test_select_closes_when_its_frame_is_hidden() {
         }
     }
     drop(server);
+}
+
+/// A page for a press that the page itself does something at (issue #2569). `window.s` is the
+/// list that is pressed, `anew()` puts a new one in its place, and `done` is set after the
+/// press by a timer that is queued behind every timer of the press.
+fn pressed_page(servo_test: &ServoTest, script: &str) -> (WebView, Rc<WebViewDelegateImpl>) {
+    select_page(
+        servo_test,
+        &format!(
+            "make(select, 'option', 'a'); make(select, 'option', 'b');\
+             const box = document.body.appendChild(document.createElement('div'));\
+             box.append(select);\
+             const other = document.body.appendChild(document.createElement('button'));\
+             window.s = select;\
+             function anew() {{\
+                 const next = box.firstElementChild.cloneNode(true);\
+                 box.replaceChildren(next);\
+                 return next;\
+             }}\
+             function once(type, run) {{ s.addEventListener(type, run, {{once: true}}); }}\
+             var done = false;\
+             document.addEventListener('mouseup', () => setTimeout(() => done = true), true);\
+             {script}"
+        ),
+    )
+}
+
+/// The lists that the embedder has on the screen. A hidden one was shown before.
+fn lists_shown(delegate: &WebViewDelegateImpl) -> usize {
+    let shown = delegate
+        .controls_shown
+        .borrow()
+        .iter()
+        .filter(|control| matches!(control, EmbedderControl::SelectElement(_)))
+        .count();
+    shown - delegate.number_of_controls_hidden.get()
+}
+
+/// Issue #2569: a page that moves the focus at the press, or builds its field anew. Chromium
+/// and Firefox do the same in each case here but `focus`, where Firefox has no list and
+/// Chromium has one; ours is Firefox's.
+#[test]
+fn test_select_at_a_press_that_the_page_acts_on() {
+    let servo_test = ServoTest::new();
+    servo_test.set_deadline(Duration::from_secs(120));
+    for (script, expected) in [
+        ("", "1 true select"),
+        ("once('mousedown', () => other.focus())", "1 true select"),
+        ("once('pointerdown', () => other.focus())", "1 true select"),
+        (
+            "s.focus(); once('mousedown', () => s.blur())",
+            "1 true select",
+        ),
+        ("once('focus', () => other.focus())", "0 false other"),
+        (
+            "once('mousedown', () => setTimeout(() => other.focus()))",
+            "0 false other",
+        ),
+        ("once('mousedown', anew)", "0 false none"),
+        ("once('mousedown', () => anew().focus())", "0 false none"),
+        ("once('pointerdown', anew)", "0 false none"),
+        ("once('pointerdown', () => anew().focus())", "0 false none"),
+        ("once('focus', anew)", "0 false none"),
+        ("once('focus', () => anew().focus())", "0 false select"),
+        ("once('mousedown', () => setTimeout(anew))", "0 false none"),
+    ] {
+        let (webview, delegate) = pressed_page(&servo_test, script);
+        click_at_point(&webview, Point2D::new(50., 50.), MouseButton::Primary);
+        servo_test.spin_for(
+            || format!("the press to be over ({script})"),
+            || {
+                evaluate_javascript(&servo_test, webview.clone(), "done") !=
+                    Ok(JSValue::Boolean(true))
+            },
+        );
+        let state = text_of(
+            &servo_test,
+            &webview,
+            "const now = box.firstElementChild, at = document.activeElement; \
+             now.matches(':open') + ' ' + \
+             (at == now ? 'select' : at == other ? 'other' : 'none')",
+        );
+        assert_eq!(
+            format!("{} {state}", lists_shown(&delegate)),
+            expected,
+            "{script}"
+        );
+    }
+}
+
+/// Issue #2569: one press while the page's script is busy opens the list once it is free.
+#[test]
+fn test_select_opens_after_one_press_on_a_busy_page() {
+    let servo_test = ServoTest::new();
+    servo_test.set_deadline(Duration::from_secs(120));
+    let (webview, delegate) = pressed_page(&servo_test, "");
+    run_script(
+        &servo_test,
+        &webview,
+        "setTimeout(() => {\
+             const end = performance.now() + 5000;\
+             while (performance.now() < end) {}\
+         }, 100)",
+    );
+    // Well into the five seconds, of which the assertion below makes sure.
+    std::thread::sleep(Duration::from_secs(1));
+    let pressed = Instant::now();
+    click_at_point(&webview, Point2D::new(50., 50.), MouseButton::Primary);
+    servo_test.spin_for(
+        || "the list of the busy page".to_owned(),
+        || lists_shown(&delegate) == 0,
+    );
+    assert!(
+        pressed.elapsed() > Duration::from_secs(2),
+        "the page was not busy at the press: {:?}",
+        pressed.elapsed()
+    );
+    // The release comes after the press that opened the list, and leaves it open.
+    servo_test.spin_for(
+        || "the release to be handled".to_owned(),
+        || evaluate_javascript(&servo_test, webview.clone(), "done") != Ok(JSValue::Boolean(true)),
+    );
+    assert_eq!(lists_shown(&delegate), 1);
+    assert!(is_open(&servo_test, &webview));
 }
