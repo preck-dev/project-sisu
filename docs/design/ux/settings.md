@@ -14,6 +14,7 @@
 - **Changed:** 22 December 2026, with [the design of proxy settings](../proxy.md) (issue #539): the group "Network" under General, marked "(changed with the proxy, #539)" where it stands. The model that printed the tables was not run again, so what is said of its counts and drawings is of the page without this group
 - **Changed:** 30 December 2026, with issue #2390: `cookies.third_party` is refused or allowed, the same in both modes, and has a list of exceptions, `cookies.third_party_sites`, both in the group "Embedded sites". So a mode gives values to two settings of the page, not three. The model's tables and drawings elsewhere in this document were not run again
 - **Changed:** 31 December 2026, with issue [#2511](https://github.com/preck-dev/project-sisu/issues/2511): the list `windows.popup_sites`, "Sites that may open new tabs", in the group "New tabs" of Privacy and protection ([rule NT7 of new tabs](new-tabs.md#when-a-tab-may-be-opened)). The counts of things and lists in this document are those of before it.
+- **Changed:** 1 January 2027, with issue #2584: the switch `pages.separate_processes` in the group "Pages" of General, shown on Windows. The counts of things in this document are those of before it
 - **Changed:** 24 December 2026, with issue #852: the setting `accessibility.motion_pages`, "Ask websites for less motion", marked "(changed with #852)" where it stands. It decides part of EY1: a page can be told of less motion, only when the person turns this on. The model was not run again
 - **Issue:** [#79](https://github.com/Preckster/project-sisu/issues/79)
 - **Builds on:** [the UX direction](../ux-direction.md), section 5.9 and the owner's decisions 1 to 4 and 7 of its section 7; [the specification of the first-run screen](../first-run.md), sections 7, 8 and 15; [the specification of the requests the browser makes on its own](../own-requests.md), sections 9, 10 and 14; and the specifications of [the address field](address-field.md), [the site button](site-button.md) and [permission prompts](permission-prompts.md), each in its section "Settings this specification needs"
@@ -221,6 +222,8 @@ General
     Ask where to save each file  [switch, `downloads.ask`]
   New tab page
     Show how much was blocked  [switch, `new_tab.blocked_count`]
+  Pages
+    Run pages in processes of their own  [switch, `pages.separate_processes`; Windows only]
   Scrolling
     Scroll with the middle button  [switch, `scrolling.middle_button`]
   Network
@@ -381,6 +384,7 @@ The table that opens each of the sections 5.1 to 5.7 was printed by the model. "
 | `downloads.folder` | Save downloaded files in (folder) | Files you download are saved in this folder. | the system's folder for downloads, for this account | the system's folder for downloads, for this account | Nothing | [the UX direction](../ux-direction.md#59-settings), section 5.9, "downloads folder" |
 | `downloads.ask` | Ask where to save each file (switch) | Each file you download waits in the downloads panel, with its name and folder, until you choose Save. Nothing is fetched while it waits. | `off`: Off | `off`: Off | Nothing | [Downloads](downloads.md), rule DL3 (issue #348) |
 | `new_tab.blocked_count` | Show how much was blocked (switch) | The new tab page shows one line that counts the requests blocked in the last 7 days, counted on this computer and sent nowhere. | `on`: On | `on`: On | Nothing | [the UX direction](../ux-direction.md#55-the-new-tab-page), section 5.5: the line "can be hidden". Shown when the new tab page has that line, which waits for the blocker |
+| `pages.separate_processes` | Run pages in processes of their own (switch) | A page that fails then does not end the whole browser, and the browser uses more memory. This does not protect you from a harmful page. It takes effect when you next start the browser. | `on`: On | `on`: On | Nothing | [the process split](../process-split/README.md), issue #2584. Shown on Windows |
 | `scrolling.middle_button` | Scroll with the middle button (switch) | A click with the middle mouse button on a page shows a sign, and the page moves the way you move the pointer from it. | `on`: On (Windows); elsewhere `off`: Off | the same | Nothing | issue #1227 |
 | `network.proxy` | Proxy (choice) | Decides whether this browser connects to sites itself or sends everything, names included, through a proxy, which then sees which sites you contact. | `none`: No proxy | `none`: No proxy | `none`: nothing more. `system`, `manual`: every request and name lookup goes to the proxy | [the design of proxy settings](../proxy.md), sections 2 and 5 (changed with the proxy, #539) |
 | `network.proxy_server` | Proxy server (server) | The proxy that everything is sent to when you set one; your user name and password reach it unencrypted. | none | none | To this server: every request. It cannot read pages that use encryption | [the design of proxy settings](../proxy.md), rules XP6 and XP9. Shown with `manual` (changed with the proxy, #539) |
@@ -982,6 +986,7 @@ Rows 7, 12 and 14 are the cases in which the question has no rows: only a settin
 | `downloads.folder` | Put back to its usual value |
 | `downloads.ask` | Put back to its usual value |
 | `new_tab.blocked_count` | Put back to its usual value |
+| `pages.separate_processes` | Put back to its usual value |
 | `scrolling.middle_button` | Put back to its usual value |
 | `network.proxy` | Left alone (changed with the proxy, #539) |
 | `network.proxy_server` | Left alone (changed with the proxy, #539) |

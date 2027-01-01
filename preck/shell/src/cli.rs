@@ -154,8 +154,13 @@ Options:
                        without it.
   --lose-card          With --check: take the graphics device away under the window, which must
                        go on with a new one; with --card-for-pages the pages' device too.
-  --multiprocess       Run pages in content processes of their own, apart from the window. Off
-                       without it. The processes are locked down only with --sandbox.
+  --multiprocess       Run pages in content processes of their own, apart from the window. On
+                       without it on Windows, unless Settings turn it off; off elsewhere. The
+                       processes are locked down only with --sandbox, and without that the split
+                       is no protection against a harmful page.
+  --one-process        Run pages in the window's own process, whatever the system and Settings
+                       say. It cannot be combined with --multiprocess or --sandbox. A window that
+                       is open already keeps the way it was started.
   --sandbox            Lock the content processes down, as far as the lockdown is built for this
                        system; it implies --multiprocess. Off without it. The lockdown is for
                        testing and is not a security boundary: docs/shell.md says what it holds
@@ -293,6 +298,8 @@ pub struct Options {
     pub check_private: Option<PrivateCheck>,
     /// Run pages in content processes (`content_process.rs`).
     pub multiprocess: bool,
+    /// `--one-process`: pages run in the window's process, whatever the setting says.
+    pub one_process: bool,
     /// Lock the content processes down; `multiprocess` is then set too.
     pub sandbox: bool,
     /// `--software`: the processor draws the window (`drawing.rs`).
@@ -350,6 +357,7 @@ impl Default for Options {
             check_windows: false,
             check_private: None,
             multiprocess: false,
+            one_process: false,
             sandbox: false,
             software: false,
             card_for_pages: false,
@@ -369,6 +377,17 @@ impl Options {
             self.licences ||
             self.welcome ||
             self.sandbox
+    }
+
+    /// Whether this start runs pages in content processes. What the command line asks for holds;
+    /// without either option they are used where they are the default (`default_on`), unless
+    /// Settings turn them off (`turned_off`, which is read only then).
+    pub fn runs_content_processes(
+        &self,
+        default_on: bool,
+        turned_off: impl FnOnce() -> bool,
+    ) -> bool {
+        self.multiprocess || (default_on && !self.one_process && !turned_off())
     }
 
     /// Whether the run has a time limit (`limit.rs`): a check in the window, or a run that
@@ -503,6 +522,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
                 options.downloads_folder = Some(PathBuf::from(path));
             },
             "--multiprocess" => options.multiprocess = true,
+            "--one-process" => options.one_process = true,
             "--sandbox" => options.sandbox = true,
             "--software" => options.software = true,
             "--card-for-pages" => options.card_for_pages = true,
@@ -566,6 +586,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
     }
     // There is nothing to lock down without content processes.
     options.multiprocess |= options.sandbox;
+    if options.one_process && options.multiprocess {
+        return Err("give --one-process without --multiprocess and --sandbox".to_string());
+    }
     if options.card_for_pages && options.software {
         return Err("give --card-for-pages or --software, not both".to_string());
     }
@@ -777,13 +800,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
         let alone = Options {
             check_location: true,
             multiprocess: options.multiprocess,
+            one_process: options.one_process,
             sandbox: options.sandbox,
             ..Options::default()
         };
         if options != alone {
             return Err(
                 "--check-location starts the engine with no window and runs alone: leave every \
-                 option but --multiprocess, --sandbox and the address out"
+                 option but --multiprocess, --one-process, --sandbox and the address out"
                     .to_string(),
             );
         }
@@ -792,13 +816,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
         let alone = Options {
             check_system_location: true,
             multiprocess: options.multiprocess,
+            one_process: options.one_process,
             sandbox: options.sandbox,
             ..Options::default()
         };
         if options != alone {
             return Err(
                 "--check-system-location starts the engine with no window and runs alone: leave \
-                 every option but --multiprocess, --sandbox and the address out"
+                 every option but --multiprocess, --one-process, --sandbox and the address out"
                     .to_string(),
             );
         }
@@ -813,6 +838,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             colours: options.colours,
             palette: options.palette,
             multiprocess: options.multiprocess,
+            one_process: options.one_process,
             sandbox: options.sandbox,
             software: options.software,
             card_for_pages: options.card_for_pages,
@@ -823,7 +849,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             return Err(
                 "--check-smooth runs alone and keeps nothing: give it at most an address, --size, \
                  --lists, --colours, --palette, --system-title-bar, --software, \
-                 --card-for-pages, --share-picture, --multiprocess and --sandbox"
+                 --card-for-pages, --share-picture, --multiprocess, --one-process and --sandbox"
                     .to_string(),
             );
         }
@@ -886,7 +912,7 @@ mod tests {
     }
 
     #[test]
-    fn content_processes_are_off_unless_asked_for() {
+    fn content_processes_are_not_asked_for_without_an_option() {
         let asked = |args: &[&str]| match parse_all(args) {
             Ok(Command::Run(options)) => options.multiprocess,
             other => panic!("{other:?}"),
@@ -912,6 +938,30 @@ mod tests {
             (true, true)
         );
         assert_eq!(asked(&["--sandbox", "--check-smooth"]), (true, true));
+    }
+
+    #[test]
+    fn the_default_for_content_processes_gives_way_to_the_setting_and_the_command_line() {
+        let runs = |args: &[&str], default_on, off| match parse_all(args) {
+            Ok(Command::Run(options)) => options.runs_content_processes(default_on, || off),
+            other => panic!("{other:?}"),
+        };
+        assert!(runs(&[], true, false));
+        assert!(!runs(&[], true, true));
+        assert!(!runs(&[], false, false));
+        assert!(!runs(&["--one-process"], true, false));
+        for asked in ["--multiprocess", "--sandbox"] {
+            assert!(runs(&[asked], true, true), "{asked}");
+            assert!(runs(&[asked], false, false), "{asked}");
+            assert!(parse_all(&["--one-process", asked]).is_err(), "{asked}");
+        }
+        for check in [
+            "--check-location",
+            "--check-system-location",
+            "--check-smooth",
+        ] {
+            assert!(!runs(&[check, "--one-process"], true, false), "{check}");
+        }
     }
 
     #[test]

@@ -252,7 +252,7 @@ pub struct Asks {
     pub ended_early: bool,
     /// It has ended so more than once with this driver (`card_start.rs`).
     pub ended_often: bool,
-    /// `--multiprocess`: the card's driver would run beside what content processes are kept
+    /// Pages run in content processes (the default on Windows): the card's driver would run beside what content processes are kept
     /// from, so the card is not taken by itself.
     pub multiprocess: bool,
 }
@@ -274,7 +274,7 @@ impl Asks {
         } else if self.ended_early {
             Some("the browser ended last time while the card drew them")
         } else if self.multiprocess {
-            Some("with --multiprocess the card is not taken by itself")
+            Some("with pages in content processes the card is not taken by itself")
         } else {
             None
         }
@@ -555,7 +555,7 @@ mod tests {
                     multiprocess: true,
                     ..none
                 },
-                "--multiprocess",
+                "content processes",
             ),
         ]
     }
