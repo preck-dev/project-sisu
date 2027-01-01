@@ -391,6 +391,13 @@ impl Options {
         self.multiprocess || (default_on && !self.one_process && !turned_off())
     }
 
+    /// Whether this start locks its content processes down (`--sandbox`). `main` turns the
+    /// lockdown on by this and [`Options::card_asks`] holds the card back by it, so a lockdown
+    /// that becomes a default is decided here, for both.
+    pub fn locks_down_content_processes(&self) -> bool {
+        self.sandbox
+    }
+
     /// What this start asks of the card (`card_list.rs`). What is known of earlier ends is
     /// filled in once the profile is held (`card_start.rs`).
     pub fn card_asks(&self, turned_off: bool) -> Asks {
@@ -400,7 +407,7 @@ impl Options {
             turned_off,
             ended_early: false,
             ended_often: false,
-            sandbox: self.sandbox,
+            sandbox: self.locks_down_content_processes(),
         }
     }
 
@@ -1003,6 +1010,12 @@ mod tests {
             options.multiprocess = options.runs_content_processes(default_on, || false);
             assert_eq!(options.multiprocess, apart, "{args:?}");
             let asks = options.card_asks(false);
+            // The card is held back by what `main` locks down by.
+            assert_eq!(
+                asks.sandbox,
+                options.locks_down_content_processes(),
+                "{args:?}"
+            );
             let way = decide(LIST, system, asks, &tried);
             assert_eq!((way.card, way.by_the_list), (card, card), "{args:?}");
             assert_eq!(
