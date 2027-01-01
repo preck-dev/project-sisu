@@ -6,7 +6,7 @@
 
 # What a call costs, and which of its steps could go
 
-- **Status:** measured with a trial; a safe form of part of the step of section 5 was built on 1 January 2027 and is **not** landed (section 6)
+- **Status:** measured with a trial; a safe form of part of the step of section 5 was built on 1 January 2027 and is **not** landed (section 6). Taken apart on the same day: **the step is not worth building** (section 7)
 - **Date:** 31 December 2026; the sites (section 4) in the night to 1 January 2027
 - **Issue:** [#561](https://github.com/preck-dev/project-sisu/issues/561). It follows [#2245](https://github.com/preck-dev/project-sisu/issues/2245) (a trial of frames that borrow) and goes beside [#2476](https://github.com/preck-dev/project-sisu/issues/2476) (the frame written in place, landed). The step proposed here is [#2585](https://github.com/preck-dev/project-sisu/issues/2585).
 - **Code of the trial:** branch `spike/bare-call-561` of the fork, on `dab28f42d`. **Not for merging.**
@@ -14,11 +14,12 @@
 
 **In short.**
 
-- **Built afterwards, a safe form of part of the step did not win what is promised below** (section 6). The other parts were not tried. Read the sections before it as the study of a crude trial.
+- **The answer, from section 7: do not build the step.** No single part wins the 103 cycles of the short way: the frame written in place wins 36, the straight return 16, and 44 are left without any of the parts. Without new `unsafe` code about 74 of them can be had, by the number of calls 2.6 % at 57 at best and less elsewhere, under the 3 % that make a step worth it.
+- **Built afterwards, a safe form of part of the step did not win what is promised below** (section 6). The other parts were tried after that (section 7). Read the sections before section 6 as the study of a crude trial.
 - **A call of a one-line function costs 298 cycles, V8 without its compilers 52.** The gap is three decisions: V8 does not count what is on its stack, its frame holds only what the return needs, and what a function is stands in one word.
 - **A crude call that does only the needed steps costs about half of today's.** On the sites it takes **9.7 % ± 2.7 of the script thread's cycles off at position 57**; the number of calls explains about half of that. At 89 it is 4.1 % ± 3.2, but calls explain only 0.5 % there. At 100 (2.9 % ± 3.7) a gain is **not shown**.
 - **The gain is in a short way for plain functions, taken as a whole:** the call and the return stay in the machine's loop, one flag takes the place of the tests, the arguments move during the call, the result goes straight to the caller, and the frame is written in place. Of these only the frame was measured by itself: it is 16 of about 120 cycles. Borrowing the frame's pointers, making `this` later and an opcode that names registers each win nothing that stands out of the spread.
-- **So one step is worth building, not three,** and for sites like 57. By the number of calls it brings **3.6 % there on top of #2476**, which has landed since (section 6). That is not far above the 3 % below which it would not be worth it.
+- **So one step looked worth building, not three,** and for sites like 57 (section 7 says no). By the number of calls it brings **3.6 % there on top of #2476**, which has landed since (section 6). That is not far above the 3 % below which it would not be worth it.
 - **At 100 a gain is not shown; calls explain up to 3.3 %. At 89 they explain 0.5 %.** For these two alone I would not build it.
 
 ## 1. Today: 298 cycles for a call, V8 without compilers 52
@@ -153,6 +154,8 @@ The third row overlaps with no other: `by_kind.py` counts it under numbers, test
 
 ## 5. What to build
 
+**Overtaken by section 7, which advises against it.** This is the proposal as it stood before the parts were measured.
+
 **One step: a short way for the call and the return of a plain function, inside the loop.** For an ordinary script function that is compiled, called by script:
 
 1. One flag, set when the function is compiled, says that it is plain. Everything else goes to today's handler after one test.
@@ -225,10 +228,62 @@ The column of the loop of simple opcodes is an **older form** (fork commit `8306
 - **Between the loop and the handlers** is the form in which call and return both stay in the machine's loop. It makes loops without a call dearer in cycles.
 - **In the handler of `Call`** the return goes as today. Small calls are a few percent cheaper, but not `o.m(i)`; every other call runs more instructions for being refused.
 - **Only the arguments** (no second way for a call at all) was counted in instructions but **not timed**. With no gain in instructions for calls of up to one argument, no gain is claimed for it.
-- **The crude trial's figures were not reproduced.** It took `one(i)` from 1,014 instructions to 660, and the form without borrowed pointers to 773. For `one(i)` the forms here take off 25 to 46. Which of the three differences above, or what else, holds the missing instructions was not looked for.
+- **The crude trial's figures were not reproduced.** It took `one(i)` from 1,014 instructions to 660, and the form without borrowed pointers to 773. For `one(i)` the forms here take off 25 to 46. Which of the three differences above, or what else, holds the missing instructions is the question of section 7.
 
 **Why there are no replays.** The best fall here is some tens of cycles a call, not 105. With 19.0 million calls at 57 that is about 1 % of the script thread's cycles, well inside the spread of the replays in section 4, which is 2.7 to 3.7 %. This is worked out from the loops, not measured on a site.
 
-**Recommendation:** do not build the step **in this safe, partial form**. This says nothing about the whole step: the trial's figures are neither reached nor refuted. Whoever takes it up again should first try the three missing parts in the small loops.
+**Recommendation:** do not build the step **in this safe, partial form**. This says nothing about the whole step: the trial's figures are neither reached nor refuted. The three missing parts were tried in the small loops after this was written: section 7.
 
 The code is in the fork and is not reviewed. The head of branch `topic/plain-call` (`99eedf0a4`) holds two places, between the loops and in the handler; the third, in the loop of simple opcodes, is only in `8306c14a3`. Branch `topic/moved-arguments` is the arguments alone. Test262 with `-O` gave the same counts before and after for it (43,967 passed, 8,134 failed). **The tests written for either branch have not run:** they did not compile (on `topic/moved-arguments` that is mended in `b2b056ded`, which was not run). The figures are in [`measurements/boa-speed/calls/`](../../measurements/boa-speed/calls/README.md).
+
+## 7. The short way taken apart: which part wins it (1 January 2027)
+
+**No single part does, and the step is not worth building.** The short way was put on the fork at `e173b4ea8` (with #2476) and measured whole, with one part left out at a time, and with all of them left out. It falls there as it did before: `one(i)` from 1,038 to 767 instructions and by 95 cycles.
+
+Change against today's call, as a mean over the five loops whose call makes a frame and does little else (no argument, `one(i)`, the same in strict code, three arguments, `o.m(i)`):
+
+| Form | Instructions | Cycles | Cycles of each of three links | So the part wins |
+| --- | ---: | ---: | --- | ---: |
+| **The whole short way** | −260 | **−103** | −111, −92, −105 | |
+| without frame and registers written after one check for room | −160 | −67 | −83, −54, −64 | **36** |
+| without the result straight into the caller's register | −224 | −86 | −106, −52, −101 | 16 |
+| without finding the function uncounted (no handle, no borrow) | −226 | −96 | −106, −94, −88 | 7, not shown |
+| without bodies of one operator | −261 | −113 | −117, −110, −112 | nothing for these calls |
+| **without all four** | −95 | −44 | −45, −37, −49 | |
+
+- **The largest share, 44 cycles, is in none of the three parts that were asked about.** It is what is left without them: call and return stay in the loop, one flag takes the place of the tests, the arguments move during the call. These were not separated further.
+- **Writing the frame and the registers in place is the largest single part,** 36 cycles. The straight return is 16, and one link of that form is far off the other two.
+- **Differences of about 10 cycles mean nothing here.** Leaving the operator bodies out changes these five loops by one instruction and still moved them by 10 cycles.
+- **Bodies of one operator** matter only to their own loop: 23 cycles less than today with the part, 10 more without it.
+
+**Without `unsafe`.** The same call was written twice without unsafe code of its own (`safe_call.rs`, which forbids it): `safe` in the plainest way, `tuned` with the frame made in one piece. Both answer operator bodies and return straight. Each was built in two places. In the loop, the loop's own unsafe code has to promise more than today: it holds a pointer to the code of the frame, and now the frame changes under it. Between the loop and the handlers nothing unsafe changes at all.
+
+| Form | Instructions | Cycles | By the number of calls: 57 | 100 | 89 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| The whole short way, `unsafe` | −260 | −103 | −3.5 % | −2.5 % | −0.4 % |
+| `safe`, in the loop | −131 | −74 | **−2.6 %** | −1.8 % | −0.3 % |
+| `tuned`, in the loop | −189 | −73 | **−2.5 %** | −1.7 % | −0.3 % |
+| `safe`, between loop and handlers | −110 | −58 | −2.0 % | −1.4 % | −0.2 % |
+| `tuned`, between loop and handlers | −168 | −51 | −1.8 % | −1.2 % | −0.2 % |
+
+So about seven tenths of the gain can be had without new unsafe code, and about half without touching the promise of the old. The last three columns count only calls that make a frame. **At 57 as many calls again make none** (39.1 million calls, 19.0 million with a frame): built-ins and bodies of one operator. How many are of which kind was not counted. The safe forms make them dearer or leave them as they are:
+
+| Loop, change in cycles | Whole | `safe` | `tuned` | `safe`, between | `tuned`, between |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| a body of one operator | −23 | +9 | +14 | +8 | +6 |
+| a built-in | +11 | +11 | −3 | +35 | +17 |
+| no call (the empty loop) | −1 | −11 | −7 | −2 | −2 |
+
+Ten cycles on each of these 20.1 million calls are 0.4 % at 57. That would leave the best safe form at about 2.2 %. Loops without a call run 5 instructions a round more in every form in the loop and 10 more between loop and handlers; in cycles that does not show.
+
+**Recommendation: no, do not build the step.**
+
+- **The safe forms stay under 3 % at every one of the three sites,** the line below which this page does not call a step worth it. Replays could hardly show a gain of that size either: their spread was 2.7 to 3.7 %.
+- **The unsafe form reaches 3.5 % at 57 and nowhere else.** What it has over the safe one is mostly the frame and the registers written field by field, about fifty lines of `unsafe` whose safety rests on every later change of the frame. That is too much for one point at one site.
+- **What speaks against this "no":** all percentages are worked out from small loops. The crude call won more at 57 (−9.7 % ± 2.7) than its calls explain. That was one build of each program, and the same kind of surplus was gone with the next build of #2476 (section 4). If somebody shows it with two builds of each side, the question is open again.
+
+**How it was measured.** Small programs as in section 1, without a recorded profile. Each form was compiled once and linked three times, twice with its functions in another order (lld's `--shuffle-sections`). Twelve rounds, all programs in a new random order for each loop, medians, load 5 to 9, the empty loop of the same program taken off. The instructions are the same in all three links. All forms print the same as today's on the loops and on the script of 40 kinds of calls. The engine's tests pass with `safe` and with `tuned` in the loop, but for the one that limits the size of a code block: the trial adds two fields to it. The two forms between loop and handlers did not run the tests. **Not done:** Test262, sites, builds with a profile.
+
+**Against section 6:** without a profile the form of section 6 in the loop takes 51 instructions off `one(i)`, the form here without all four parts 110, from the same 1,038. So the parts that section 6 names as missing do not explain the whole distance to the trial. Where the other 59 lie was not looked for.
+
+The code is the branch `spike/bare-parts-561` of the fork (`740c232f`), **not for merging**. The figures are `split.tsv` in [`measurements/boa-speed/calls/`](../../measurements/boa-speed/calls/README.md).
