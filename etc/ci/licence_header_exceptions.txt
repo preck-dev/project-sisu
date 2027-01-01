@@ -75,6 +75,7 @@ preck/headless/tests/pages/media-red.webm | a video for the media test pages (is
 # Results of a measurement.
 docs/measurements/boa-speed/*.tsv | the frozen list of scripts, the baseline and the runs of the steps of issue #561, written by bench.py beside them; tables of tab separated columns that the script reads back, so a header would be a row of them; the README there says how they are made
 docs/design/boa-swap/reftests-on-boa-differences.tsv | the 134 tests whose result differs between the two builds (issue #445), written by measure/reftest_compare.py and measure/reftest_causes.py from the raw logs; a table of tab separated columns that those scripts read back, so a header would be a row of it; the page reftests-on-boa.md says how it was made
+docs/design/extensions/calls.tsv | the functions that four extensions name (issue #2703), written by count_calls.py beside it; a table of tab separated columns, so a header would be a row of it; the page extensions.md says how they were counted
 preck/shell/data/fonts/LICENSE.txt | the licence of the Inter typeface (SIL Open Font License 1.1), as its project publishes it, byte for byte (preck/shell/data/fonts/README.md, docs/licences.md)
 
 # Iced's GPU renderer, taken into the tree with a change of ours (issue #1221).

@@ -24,7 +24,11 @@ default = ["aws-lc-rs", "bundled", "clipboard", "default_tooling", "multiprocess
 ## The engine, handed on to `layout` and `script` (docs/design/boa-swap/milestone-4.md, D1): exactly one of the
 #  two, and `boa` is the default. The build on SpiderMonkey is `--no-default-features` with `spidermonkey` and
 #  `js_jit`; `./mach build --features spidermonkey` writes it so. With both on, the engine is SpiderMonkey's only.
-spidermonkey = ["layout/spidermonkey", "script/spidermonkey"]
+spidermonkey = [
+    "layout/spidermonkey",
+    "script/spidermonkey",
+    "preck-process?/engine-reads-the-time-zone",
+]
 boa = ["layout/boa", "script/boa"]
 
 # Conformance checks of the storage SQL implementation, for development.
