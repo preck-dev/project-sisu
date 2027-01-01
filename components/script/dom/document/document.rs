@@ -630,6 +630,9 @@ pub(crate) struct Document {
     salvageable: Cell<bool>,
     /// Whether the document was aborted with an active parser
     active_parser_was_aborted: Cell<bool>,
+    /// How often `document.open()` has stopped the navigation of this document's browsing
+    /// context. A navigation compares it to know whether it was stopped (issue #2771).
+    navigations_stopped_by_open: Cell<u32>,
     /// Whether the unload event has already been fired.
     fired_unload: Cell<bool>,
     /// List of responsive images
@@ -3451,6 +3454,10 @@ impl Document {
             .allow_layout_if_necessary(cx, PerformReflow::No);
     }
 
+    pub(crate) fn navigations_stopped_by_open(&self) -> u32 {
+        self.navigations_stopped_by_open.get()
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#abort-a-document-and-its-descendants>
     pub(crate) fn abort_a_document_and_its_descendants(
         &self,
@@ -5096,6 +5103,7 @@ impl Document {
             page_showing: Cell::new(false),
             salvageable: Cell::new(true),
             active_parser_was_aborted: Cell::new(false),
+            navigations_stopped_by_open: Cell::new(0),
             fired_unload: Cell::new(false),
             responsive_images: Default::default(),
             navigation_timing: Default::default(),
@@ -8134,6 +8142,8 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
         }
         // The navigation is the constellation's to stop: it holds the page that is on its way.
         if self.is_fully_active() {
+            self.navigations_stopped_by_open
+                .set(self.navigations_stopped_by_open.get().wrapping_add(1));
             self.window()
                 .send_to_constellation(ScriptToConstellationMessage::StopNavigationForDocumentOpen);
         }
