@@ -252,8 +252,8 @@ pub struct Asks {
     pub ended_early: bool,
     /// It has ended so more than once with this driver (`card_start.rs`).
     pub ended_often: bool,
-    /// Pages run in content processes (the default on Windows): the card's driver would run beside what content processes are kept
-    /// from, so the card is not taken by itself.
+    /// Pages run in content processes (the default on Windows): the card's driver would run
+    /// beside what content processes are kept from, so the card is not taken by itself.
     pub multiprocess: bool,
 }
 

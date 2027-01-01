@@ -39,7 +39,7 @@ lockdown can do what the user can.
 | Measurements in three modes | Made on Linux and Windows. Left out then: our own window (Windows: section 3 below), sound and video |
 | Why a tab keeps the process of its first `about:blank` | Found |
 | How much more memory is acceptable | Decided: at most twice one process with ten tabs of ten sites, at most 100 ms more to the first page; sites never share a process |
-| The split becomes the default first | **Open** |
+| The split becomes the default first | Done on Windows (#2584); **open** on Linux (#1882, #2040) |
 | No user namespace and no Landlock: a page says why | Done (#1171) |
 | A tab does not keep the process of every site it has left | Done (#1170) |
 
@@ -209,21 +209,23 @@ each by turns: median 1,007 ms in one process (721 to 1,196, and 5,178 for the f
 split (651 to 1,218). The split was not slower by the median, so the limit of 100 ms more held in this run. Single
 runs of one mode differ by more than that limit.
 
-**Memory**, MiB in RAM of all processes, a shared page counted once; two rounds of small pages of different sites, one
-round of the ten websites:
+**Memory**, MiB in RAM of all processes, a shared page divided among the processes that share it; two rounds of small
+pages of different sites, one round of the ten websites. Windows counts at most seven sharers of a page, so with more
+than seven processes the split's sums and ratios here are upper ends:
 
 | | One process | Split | Split against one |
 | --- | ---: | ---: | ---: |
 | Small pages, 1 tab | 98, 101 | 107, 111 | 1.1 |
 | 5 tabs | 123, 126 | 172, 171 | 1.4 |
-| 10 tabs | 140, 140 | 231, 243 | 1.7 |
-| 20 tabs | 172, 169 | 351, 370 | 2.0 to 2.2 |
+| 10 tabs | 140, 140 | 231, 243 | 1.5 to 1.7 |
+| 20 tabs | 172, 169 | 351, 370 | 1.6 to 2.2 |
 | The ten websites, 1 tab | 266 | 289 | 1.1 |
 | 5 tabs | 931 | 1,059 | 1.1 |
 | 10 tabs | 1,303 | 1,461 | 1.1 |
 
-Ten tabs are inside the decided limit of twice one process. With twenty small tabs the split takes a little more than
-twice; the limit was decided for ten. With the split there was one process for the window and one for each small tab,
+The lower ends take the shared part of the split's sum times seven divided by the number of processes. Ten tabs are
+inside the decided limit of twice one process. With twenty small tabs the figures do not show whether the split takes
+more or less than twice; the limit was decided for ten. With the split there was one process for the window and one for each small tab,
 and 16 processes with the ten websites.
 
 **Ten websites**, the same positions, opened as ten tabs, each looked at after 20 seconds: the titles were the same in
