@@ -347,7 +347,8 @@ const NEAR: &str = "<!DOCTYPE html><style>\
 #[test]
 fn test_more_is_listed_while_the_person_scrolls() {
     let (test, webview) = open(NEAR, "burst");
-    assert_eq!(number(&test, &webview, BURST), 2.0);
+    // At rest `#near`, the box after it and the last box are left out.
+    assert_eq!(number(&test, &webview, BURST), 3.0);
     let deadline = Instant::now() + Duration::from_secs(10);
     while number(&test, &webview, "scrollY") == 0.0 {
         webview.notify_scroll_event(
