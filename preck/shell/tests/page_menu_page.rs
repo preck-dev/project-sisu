@@ -96,7 +96,7 @@ fn answer(mut stream: TcpStream) {
         "/chooses" => page(
             "chooses",
             "<select style='position:fixed;inset:0;width:100%;height:100%'>\
-             <option>one</option><option>two</option></select><input type=file hidden>",
+             <option>one</option><option>two</option></select><input type=file style='display:none'>",
             "document.querySelector('select').onchange = () =>\
              document.querySelector('input').click();",
         ),
@@ -356,17 +356,19 @@ fn a_press_counts_for_the_frames_that_it_reaches(
     let left = PageButton::Left;
 
     // The frame's own field, in a frame of another site.
+    let request = |what| wait_for(engine, what, Engine::take_file_request);
     show(engine, address("around"), "ready");
     press_at(engine, left, 100.0, 500.0);
-    let asked = file_request(engine);
+    let asked = request("the field of the frame of another site");
     assert!(!asked.multiple, "the frame's");
     engine.answer_files(asked.number, Some(vec![one.to_owned()]));
     titled(engine, "got 1");
 
-    // A press in the frame of another site, and the page around it asks.
-    show(engine, address("around"), "ready");
+    // A press in a frame, and the page around it asks. The frame is of the page's own site:
+    // the engine gives a page no activation for a press in a frame of another one.
+    show(engine, address("own"), "ready");
     press_at(engine, left, 100.0, 300.0);
-    let asked = file_request(engine);
+    let asked = request("the field of the page around");
     assert!(asked.multiple, "the page around");
     engine.answer_files(asked.number, None);
 
@@ -378,7 +380,7 @@ fn a_press_counts_for_the_frames_that_it_reaches(
     titled(engine, "held");
     press_at(engine, left, 600.0, 100.0);
     titled(engine, "tried");
-    let asked = file_request(engine);
+    let asked = request("the page's field after the frame of another site");
     assert!(asked.multiple, "a frame of another site used the press");
     engine.answer_files(asked.number, None);
 
@@ -386,7 +388,7 @@ fn a_press_counts_for_the_frames_that_it_reaches(
     show(engine, address("own"), "ready");
     press_at(engine, left, 600.0, 100.0);
     titled(engine, "tried");
-    let asked = file_request(engine);
+    let asked = request("the field of the frame of the same origin");
     assert!(!asked.multiple, "the frame of the same origin");
     engine.answer_files(asked.number, None);
 
@@ -395,7 +397,7 @@ fn a_press_counts_for_the_frames_that_it_reaches(
     press(engine, left);
     let list = wait_for(engine, "the list", Engine::select_number);
     engine.answer_select(list, Some(vec![1]), false);
-    let asked = file_request(engine);
+    let asked = request("the field that the choice in the list clicks");
     engine.answer_files(asked.number, None);
 }
 
