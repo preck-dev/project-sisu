@@ -1594,10 +1594,7 @@ impl WebViewRenderer {
             .retain(|&told| told != (pipeline_id, node));
     }
 
-    /// Perform a hit test at the given [`DevicePoint`] and apply the [`Scroll`]
-    /// scrolling to the applicable scroll node under that point. If a scroll was
-    /// performed, returns the hit test result contains [`PipelineId`] of the node
-    /// scrolled, the id, and the final scroll delta.
+    /// What a scroll at the given [`DevicePoint`] is over.
     fn hit_test_for_scroll(
         &mut self,
         render_api: &RenderApi,
@@ -1626,6 +1623,9 @@ impl WebViewRenderer {
         scroll_result
     }
 
+    /// Apply the [`Scroll`] of a step to the applicable scroll node of what was hit. If a scroll
+    /// was performed, returns the hit test result contains [`PipelineId`] of the node scrolled,
+    /// the id, and the final scroll delta.
     fn scroll_hit_nodes(
         &mut self,
         hit_test_results: Vec<PaintHitTestResult>,

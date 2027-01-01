@@ -79,10 +79,11 @@ there, also after `load`. The step would be lost, or would move what is behind t
 
 A display list therefore says whether such a picture is on its way
 (`PaintDisplayListInfo::layout_outstanding`; pictures that are only painted, such as backgrounds,
-do not count). A step of the wheel over such a page is held if the innermost box that a person can
-scroll that way has no room at all, or if nothing would move. It is tried once more: when a new
-list has brought something to scroll or says that nothing is on its way, and after 100 ms at the
-latest (`input_wheel_layout_wait_ms`). Web fonts on their way do not count, and a finger and keys
+do not count, and neither does the picture that the engine makes of an inline `<svg>`, whose size
+comes from its attributes). A step of the wheel over such a page is held if the innermost box that a
+person can scroll that way has no room at all, or if nothing would move. It is tried once more: when
+a new list has brought something to scroll or says that nothing is on its way, and after 100 ms at
+the latest (`input_wheel_layout_wait_ms`). Web fonts on their way do not count, and a finger and keys
 are not held.
 
 ## Frames and content processes

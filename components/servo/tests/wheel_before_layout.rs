@@ -19,6 +19,7 @@ use dpi::PhysicalSize;
 use servo::{
     InputEvent, JSValue, Preferences, WebView, WebViewBuilder, WheelDelta, WheelEvent, WheelMode,
 };
+use servo_base::threadpool::ThreadPool;
 use url::Url;
 use webrender_api::units::DevicePoint;
 
@@ -103,13 +104,27 @@ struct Page {
 }
 
 impl Page {
+    /// Load the page and ask for its picture.
     fn open(page: &str, limit: i64) -> Self {
+        let page = Self::load(page, limit);
+        // Only now is the picture asked for: one that is asked for before the load holds the
+        // load back for as long as it is kept.
+        page.run("document.body.className = 'full'; 0");
+        page.servo_test
+            .spin(|| page.pictures.asked.try_recv().is_err());
+        page.settle();
+        page
+    }
+
+    fn load(page: &str, limit: i64) -> Self {
         let pictures = Pictures::new();
         let servo_test = ServoTest::new_with_builder(move |builder| {
             let mut preferences = Preferences::default();
             preferences.network_proxy_mode = "none".into();
             preferences.layout_scroll_glide_enabled = true;
             preferences.input_wheel_layout_wait_ms = limit;
+            // So that one job can hold every picture back that is decoded in the pool.
+            preferences.thread_pool_workers_max = 1;
             builder.preferences(preferences)
         });
         servo_test.set_deadline(Duration::from_secs(15));
@@ -125,18 +140,11 @@ impl Page {
         webview.show();
         webview.resize(PhysicalSize::new(500, 500));
         show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
-        let page = Self {
+        Self {
             servo_test,
             webview,
             pictures,
-        };
-        // Only now is the picture asked for: one that is asked for before the load holds the
-        // load back for as long as it is kept.
-        page.run("document.body.className = 'full'; 0");
-        page.servo_test
-            .spin(|| page.pictures.asked.try_recv().is_err());
-        page.settle();
-        page
+        }
     }
 
     fn run(&self, script: &str) -> JSValue {
@@ -244,6 +252,46 @@ fn a_background_that_is_on_its_way_holds_nothing_back() {
     page.settle();
     page.send_wheel(false);
     page.wait_until_moved("scrollY");
+}
+
+/// A step over a box with nothing to scroll, while the picture of an inline SVG is on its way.
+fn a_step_goes_on_at_once_past_an_inline_svg(a_later_list: bool) {
+    let page = Page::load(
+        &(boxed("") + "<svg width='10' height='10'><rect width='5' height='5'/></svg>"),
+        NEVER,
+    );
+    page.settle();
+    // The SVG's picture is decoded in the pool, so it stays on its way while the pool is held.
+    // Dropped before the page, which lets the pool end.
+    let (_release, held) = channel::<()>();
+    ThreadPool::global().spawn(move || {
+        let _ = held.recv();
+    });
+    let (ran, has_run) = channel();
+    ThreadPool::global().spawn(move || {
+        let _ = ran.send(());
+    });
+
+    page.run("document.querySelector('rect').setAttribute('width', '6'); 0");
+    page.settle();
+    if a_later_list {
+        // Of a layout that does not come by the SVG again.
+        page.run("other.style.color = 'red'; 0");
+        page.settle();
+    }
+    page.send_wheel(false);
+    page.wait_until_moved("scrollY");
+    assert!(has_run.try_recv().is_err(), "the pool was not held");
+}
+
+#[test]
+fn an_inline_svg_that_the_first_list_asks_for_holds_nothing_back() {
+    a_step_goes_on_at_once_past_an_inline_svg(false);
+}
+
+#[test]
+fn an_inline_svg_that_is_on_its_way_holds_nothing_back() {
+    a_step_goes_on_at_once_past_an_inline_svg(true);
 }
 
 #[test]

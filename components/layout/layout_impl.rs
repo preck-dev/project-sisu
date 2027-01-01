@@ -37,6 +37,7 @@ use layout_api::{
 use log::{debug, warn};
 use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
 use net_traits::image_cache::ImageCache;
+use net_traits::request::InternalRequest;
 use paint_api::display_list::{
     AxesScrollSensitivity, PaintDisplayListInfo, ScriptBlocks, ScrollType, SpatialTreeNodeInfo,
 };
@@ -2177,11 +2178,11 @@ impl LayoutThread {
         stacking_context_tree.paint_info.paint_timing_report = paint_timing_report;
         stacking_context_tree.paint_info.blocks_everywhere = *blocks_everywhere;
         // Those that were asked for before, and those that this layout found it needs.
-        stacking_context_tree.paint_info.layout_outstanding =
-            reflow_request.box_images_outstanding ||
-                image_resolver.pending_images.lock().iter().any(|image| {
-                    image.destination == LayoutImageDestination::BoxTreeConstruction
-                });
+        stacking_context_tree.paint_info.layout_outstanding = reflow_request.box_images_outstanding ||
+            image_resolver.pending_images.lock().iter().any(|image| {
+                image.destination == LayoutImageDestination::BoxTreeConstruction &&
+                    image.is_internal_request == InternalRequest::No
+            });
 
         if let Some(candidate) = &lcp_candidate {
             stacking_context_tree.paint_info.lcp_candidate = Some((candidate.id, candidate.size));
