@@ -3137,6 +3137,7 @@ impl Engine {
         self.frames_taken
             .set(self.frames_taken.get().saturating_add(1));
         self.lose_or_find_pages_card();
+        crate::pace::page_picture_taken();
 
         Some(Frame {
             width,

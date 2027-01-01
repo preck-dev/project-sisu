@@ -13,17 +13,14 @@ use embedder_traits::RefreshDriver;
 use euclid::default::Size2D as UntypedSize2D;
 use image::RgbaImage;
 use servo::{
-    InputEvent, JSValue, Modifiers, MouseMoveEvent, RenderingContext, WebView, WebViewBuilder,
-    WheelDelta, WheelEvent, WheelMode,
+    InputEvent, JSValue, LoadStatus, Modifiers, MouseMoveEvent, RenderingContext, WebView,
+    WebViewBuilder, WheelDelta, WheelEvent, WheelMode,
 };
 use surfman::{Error, Surface, SurfaceTexture};
 use url::Url;
 use webrender_api::units::{DeviceIntRect, DevicePoint};
 
-use crate::common::{
-    ServoTest, WebViewDelegateImpl, evaluate_javascript,
-    show_webview_and_wait_for_rendering_to_be_ready,
-};
+use crate::common::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
 
 /// A [`RefreshDriver`] whose frames only start when the test starts them.
 #[derive(Default)]
@@ -263,7 +260,12 @@ fn test_a_wheel_step_on_a_page_at_rest_does_not_wait_for_a_frame_to_start() {
         .build();
     webview.show();
     webview.resize(PhysicalSize::new(500, 500));
-    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    // No frame starts by itself, so the page is brought up by hand.
+    servo_test.spin(|| {
+        refresh_driver.start_frame();
+        webview.paint();
+        webview.load_status() != LoadStatus::Complete
+    });
 
     // Bring the page to rest: paint and start frames until no more is asked for.
     let start = Instant::now();
