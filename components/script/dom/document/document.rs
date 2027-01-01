@@ -2663,8 +2663,8 @@ impl Document {
         self.decr_ignore_opens_during_unload_counter();
     }
 
-    /// Calls `tell`, which tells a frame of `left`, so that what the frame does to that page
-    /// through `parent` or `top` reaches it, and not the page that comes after it. The
+    /// Calls `tell`, which tells `left` or a frame of it, so that what is done to that page
+    /// through `window`, `parent` or `top` reaches it, and not the page that comes after it. The
     /// `WindowProxy` of the two is one, and may show the new page by now: it is turned back for
     /// the call, or made that of another origin where this script thread does not have the left
     /// page. Opening and navigating the left page are ignored meanwhile.
@@ -2755,26 +2755,30 @@ impl Document {
             pipeline_id: self.window.pipeline_id(),
         };
         self.hide_frames(cx, left);
-        self.fire_pagehide(cx);
-        // Step 7
-        if !self.fired_unload.get() {
-            let event = Event::new(
-                cx,
-                self.window.upcast(),
-                atom!("unload"),
-                EventBubbles::Bubbles,
-                EventCancelable::Cancelable,
-            );
-            event.set_trusted(true);
-            let event_target = self.window.upcast::<EventTarget>();
-            let has_listeners = event_target.has_listeners_for(&atom!("unload"));
-            self.window.dispatch_event_with_target_override(cx, &event);
-            self.fired_unload.set(true);
-            // Step 9
-            if has_listeners {
-                self.salvageable.set(false);
+        // The page's own handlers reach it through `window` too, and the next page may be shown
+        // by the `WindowProxy` already.
+        Self::while_left(cx, left, |cx| {
+            self.fire_pagehide(cx);
+            // Step 7
+            if !self.fired_unload.get() {
+                let event = Event::new(
+                    cx,
+                    self.window.upcast(),
+                    atom!("unload"),
+                    EventBubbles::Bubbles,
+                    EventCancelable::Cancelable,
+                );
+                event.set_trusted(true);
+                let event_target = self.window.upcast::<EventTarget>();
+                let has_listeners = event_target.has_listeners_for(&atom!("unload"));
+                self.window.dispatch_event_with_target_override(cx, &event);
+                self.fired_unload.set(true);
+                // Step 9
+                if has_listeners {
+                    self.salvageable.set(false);
+                }
             }
-        }
+        });
         // TODO: Step 8, decrease the event loop's termination nesting level by 1.
 
         // Step 18. Run any unloading document cleanup steps for oldDocument that are defined by this specification and other applicable specifications.
