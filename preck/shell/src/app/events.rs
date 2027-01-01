@@ -156,7 +156,10 @@ fn page_ime_of(event: iced::Event, _status: event::Status, _window: window::Id) 
 fn ctrl_of(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     match event {
         iced::Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
-            Some(Message::CtrlHeld(modifiers.control()))
+            Some(Message::ModifiersHeld {
+                ctrl: modifiers.control(),
+                shift: modifiers.shift(),
+            })
         },
         _ => None,
     }

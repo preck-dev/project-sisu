@@ -1,0 +1,542 @@
+// Copyright (c) Preck.Dev
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The page test of the menu of the right mouse button and of a page's file field (issue #2492,
+//! `docs/design/ux/page-menu.md`): pages of a server of its own on the loopback address are
+//! pressed, as the window presses them, and what they ask the window for is answered as the
+//! window answers it. It needs no display. With `PRECK_SHELL_TEST_MULTIPROCESS` set it runs
+//! with the pages in content processes.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[path = "support/processes.rs"]
+mod processes;
+
+use dpi::PhysicalSize;
+use preck_shell::download::{Action, State};
+use preck_shell::download_manager::Manager;
+use preck_shell::engine::{Engine, MenuAsk, PageButton};
+use preck_shell::file_request::FileRequest;
+use preck_shell::window_kind::WindowKind;
+use servo::{Code, ContextMenuAction, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey};
+use url::Url;
+
+/// How often the file of [`save_waits_when_asked`] was asked for.
+static WANTED: AtomicUsize = AtomicUsize::new(0);
+
+fn serve(listener: TcpListener) {
+    for stream in listener.incoming().flatten() {
+        thread::spawn(move || answer(stream));
+    }
+}
+
+fn answer(mut stream: TcpStream) {
+    let mut reader = BufReader::new(stream.try_clone().expect("a second handle"));
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+        return;
+    }
+    let target = request_line.split_whitespace().nth(1).unwrap_or("/");
+    let path = target.split('?').next().unwrap_or("/").to_owned();
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+            break;
+        }
+    }
+    if path == "/wanted" {
+        WANTED.fetch_add(1, Ordering::SeqCst);
+    }
+    if path == "/dot.gif" || path == "/wanted" {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n",
+            GIF.len()
+        );
+        let _ = stream.write_all(GIF);
+        return;
+    }
+    // What the chosen files hold, as the title.
+    let read = "document.querySelector('input').onchange = async e => {\
+                const all = [];\
+                for (const file of e.target.files) {\
+                all.push(file.name + '=' + await file.text()); }\
+                document.title = 'got ' + all.sort().join(','); };";
+    let body = match path.as_str() {
+        "/link" => page("link", "<a href='/child'>go</a>", ""),
+        "/keeps" => page(
+            "keeps",
+            "<a href='/child'>go</a>",
+            "oncontextmenu = e => { e.preventDefault(); document.title = 'asked'; };",
+        ),
+        "/field" => page("field", "<input value='words'>", ""),
+        "/file" => page("file", "<input type=file accept='.txt,image/png'>", read),
+        "/files" => page("files", "<input type=file multiple>", read),
+        "/folder" => page("folder", "<input type=file webkitdirectory>", read),
+        "/itself" => page(
+            "itself",
+            "<input type=file>",
+            "document.querySelector('input').click(); document.title = 'tried';",
+        ),
+        "/child" => page("child", "", ""),
+        "/kinds" => page("kinds", "<input type=file accept='image/*,.pdf'>", ""),
+        "/any" => page("any", "<input type=file accept='*/*'>", ""),
+        // Where the event of a menu from the keyboard says it is, on a scrolled page.
+        "/scrolled" => page(
+            "scrolled",
+            "<div style='height:3000px'></div><input>",
+            "scrollTo(0, 500); oncontextmenu = e => { e.preventDefault(); \
+             document.title = (e.pageY - e.clientY) + ' ' + (e.clientY < innerHeight + 50); };",
+        ),
+        "/picture" => picture_page("/dot.gif"),
+        "/inline" => picture_page(&data_gif()),
+        _ => String::new(),
+    };
+    let _ = write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+}
+
+/// A picture of one pixel.
+const GIF: &[u8] =
+    b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+
+/// The same picture as a `data:` address.
+fn data_gif() -> String {
+    let bytes: String = GIF.iter().map(|byte| format!("%{byte:02X}")).collect();
+    format!("data:image/gif,{bytes}")
+}
+
+/// A page whose title is `picture` and that is filled by one picture.
+fn picture_page(address: &str) -> String {
+    format!(
+        "<!doctype html><title>picture</title>\
+         <img src='{address}' style='position:fixed;inset:0;width:100%;height:100%'>"
+    )
+}
+
+/// A page whose one control fills the whole of it, so that a press anywhere is on it.
+fn page(title: &str, body: &str, script: &str) -> String {
+    format!(
+        "<!doctype html><html><head><meta charset=utf-8><title>{title}</title><style>\
+         a, input {{ position: fixed; inset: 0; width: 100%; height: 100%; display: block }}\
+         input::file-selector-button {{ width: 100%; height: 100% }}\
+         </style></head><body>{body}<script>{script}</script></body></html>"
+    )
+}
+
+fn work(engine: &Engine, time: Duration) {
+    let started = Instant::now();
+    while started.elapsed() < time {
+        engine.spin();
+        engine.take_frame();
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn wait_for<T>(engine: &Engine, what: &str, mut found: impl FnMut(&Engine) -> Option<T>) -> T {
+    let started = Instant::now();
+    loop {
+        work(engine, Duration::from_millis(20));
+        if let Some(found) = found(engine) {
+            return found;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "waiting for {what}; the page's title is {:?}",
+            engine.page().title
+        );
+    }
+}
+
+fn titled(engine: &Engine, expected: &str) {
+    wait_for(engine, expected, |engine| {
+        (engine.page().title.as_deref() == Some(expected)).then_some(())
+    });
+}
+
+fn show(engine: &Engine, url: Url, expected: &str) {
+    engine.load(url);
+    wait_for(engine, expected, |engine| {
+        let page = engine.page();
+        (page.title.as_deref() == Some(expected) && page.loaded).then_some(())
+    });
+    work(engine, Duration::from_secs(1));
+}
+
+/// A press and a release as the window passes them on.
+fn press(engine: &Engine, button: PageButton) {
+    let input = engine.mouse_button(true, button, 100.0, 100.0);
+    engine.give_leave(input, false);
+    engine.mouse_button(false, button, 100.0, 100.0);
+}
+
+fn menu(engine: &Engine) -> MenuAsk {
+    wait_for(engine, "the menu", Engine::menu_ask)
+}
+
+fn no_menu(engine: &Engine) {
+    work(engine, Duration::from_secs(2));
+    assert!(engine.menu_ask().is_none(), "no menu");
+}
+
+fn key(engine: &Engine, key: NamedKey, code: Code, modifiers: Modifiers, state: KeyState) {
+    let input = engine.key(KeyboardEvent::new_without_event(
+        state,
+        Key::Named(key),
+        code,
+        Location::Standard,
+        modifiers,
+        false,
+        false,
+    ));
+    if state == KeyState::Down {
+        engine.give_leave(input, false);
+    }
+}
+
+fn file_request(engine: &Engine) -> FileRequest {
+    wait_for(engine, "the file request", Engine::take_file_request)
+}
+
+/// Lets the engine and the downloads work until the row `id` has ended, and answers its file.
+fn saved(engine: &Engine, manager: &mut Manager, id: u64) -> (String, Vec<u8>) {
+    wait_for(engine, "the saved file", |_| {
+        manager.tick();
+        let row = manager.get(id).expect("the row");
+        assert!(!row.is_failed(), "{:?}", row.state);
+        (row.state == State::Finished).then(|| {
+            (
+                row.name.clone(),
+                std::fs::read(row.path()).expect("the file"),
+            )
+        })
+    })
+}
+
+/// "Save picture" and "Save page", with what the window gives the download list for them: from
+/// an ordinary page, and from a private one into the private list alone.
+fn save_picture_and_page(engine: &Engine, address: &impl Fn(&str) -> Url) {
+    let profile = tempfile::tempdir().expect("a profile");
+    let downloads = tempfile::tempdir().expect("a folder");
+    let mut manager = Manager::new(
+        Some(profile.path()),
+        Some(downloads.path().to_owned()),
+        false,
+        Arc::new(|| {}),
+    );
+
+    show(engine, address("picture"), "picture");
+    press(engine, PageButton::Right);
+    let asked = menu(engine);
+    engine.dismiss_menu(asked.number);
+    let picture = asked.facts.picture.expect("the picture's address");
+    let page = asked.facts.page.expect("the page's address");
+    let id = manager.save(engine, &picture, Some(&page), None, None);
+    assert_eq!(
+        saved(engine, &mut manager, id),
+        ("dot.gif".to_owned(), GIF.to_vec())
+    );
+    let id = manager.save(engine, &page, Some(&page), Some("html"), None);
+    let (name, bytes) = saved(engine, &mut manager, id);
+    assert_eq!(name, "picture.html");
+    assert_eq!(bytes, picture_page("/dot.gif").into_bytes());
+
+    // A `data:` picture: the file has an ending, and the list does not hold the picture.
+    show(engine, address("inline"), "picture");
+    press(engine, PageButton::Right);
+    let asked = menu(engine);
+    engine.dismiss_menu(asked.number);
+    let picture = asked.facts.picture.expect("the picture's address");
+    let id = manager.save(engine, &picture, asked.facts.page.as_ref(), None, None);
+    assert_eq!(
+        saved(engine, &mut manager, id),
+        ("download.gif".to_owned(), GIF.to_vec())
+    );
+    assert_eq!(manager.get(id).expect("the row").url, "data:image/gif");
+    let kept = std::fs::read_to_string(profile.path().join("downloads.json")).expect("the list");
+    assert!(!kept.contains("%47%49%46"), "{kept}");
+
+    let private = engine
+        .another_window(
+            PhysicalSize::new(800, 600),
+            1.0,
+            address("picture"),
+            WindowKind::Private,
+        )
+        .expect("a private window");
+    titled(&private, "picture");
+    work(&private, Duration::from_secs(1));
+    press(&private, PageButton::Right);
+    let asked = menu(&private);
+    private.dismiss_menu(asked.number);
+    let session = private.shown_private_session();
+    assert!(session.is_some(), "a private session");
+    let ordinary = manager.list_of(WindowKind::Ordinary).all().count();
+    let picture = asked.facts.picture.expect("the picture's address");
+    let id = manager.save(&private, &picture, asked.facts.page.as_ref(), None, session);
+    assert_eq!(saved(&private, &mut manager, id).1, GIF);
+    assert_eq!(manager.list_of(WindowKind::Private).all().count(), 1);
+    assert_eq!(
+        manager.list_of(WindowKind::Ordinary).all().count(),
+        ordinary
+    );
+}
+
+/// A new document while the dialog is open: what is chosen there is for nobody, whichever
+/// page of whichever site is on screen by then.
+fn a_new_document_ends_the_file_request(
+    engine: &Engine,
+    address: &impl Fn(&str) -> Url,
+    one: &std::path::Path,
+) {
+    show(engine, address("file"), "file");
+    press(engine, PageButton::Left);
+    let asked = file_request(engine);
+    let mut other_host = address("child");
+    other_host.set_host(Some("localhost")).expect("a host");
+    show(engine, other_host, "child");
+    assert!(
+        !engine.answer_files(asked.number, Some(vec![one.to_owned()])),
+        "the request outlived its page"
+    );
+}
+
+/// With "Ask where to save each file" on, the menu's Save waits in the list, and nothing is
+/// asked of the server before the person's "Save" there (rule DL3).
+fn save_waits_when_asked(engine: &Engine, address: &impl Fn(&str) -> Url) {
+    let downloads = tempfile::tempdir().expect("a folder");
+    let mut manager = Manager::new(
+        None,
+        Some(downloads.path().to_owned()),
+        true,
+        Arc::new(|| {}),
+    );
+    show(engine, address("picture"), "picture");
+    let id = manager.save(engine, &address("wanted"), None, None, None);
+    assert_eq!(manager.get(id).expect("the row").state, State::Waiting);
+    work(engine, Duration::from_secs(2));
+    manager.tick();
+    assert_eq!(WANTED.load(Ordering::SeqCst), 0, "asked before \"Save\"");
+    manager.press(engine, id, Action::Save);
+    assert_eq!(saved(engine, &mut manager, id).1, GIF);
+    assert_eq!(WANTED.load(Ordering::SeqCst), 1);
+}
+
+/// What the file field asks for: the kinds, one dialog for a double press, and none for a page
+/// that is not on screen.
+fn file_requests_and_tabs(
+    engine: &mut Engine,
+    address: &impl Fn(&str) -> Url,
+    one: &std::path::Path,
+) {
+    // The engine's own endings for the kinds.
+    show(engine, address("kinds"), "kinds");
+    press(engine, PageButton::Left);
+    let asked = file_request(engine);
+    for kind in ["png", "jpg", "pdf"] {
+        assert!(
+            asked.kinds.iter().any(|named| named == kind),
+            "{kind}: {:?}",
+            asked.kinds
+        );
+    }
+    engine.answer_files(asked.number, None);
+    show(engine, address("any"), "any");
+    press(engine, PageButton::Left);
+    let asked = file_request(engine);
+    assert!(asked.kinds.is_empty(), "no filter: {:?}", asked.kinds);
+    engine.answer_files(asked.number, None);
+
+    // A second press while the dialog is opening: the choice is still the first one's.
+    show(engine, address("file"), "file");
+    press(engine, PageButton::Left);
+    let asked = file_request(engine);
+    press(engine, PageButton::Left);
+    work(engine, Duration::from_secs(2));
+    assert!(engine.take_file_request().is_none());
+    engine.answer_files(asked.number, Some(vec![one.to_owned()]));
+    titled(engine, "got one.txt=1");
+
+    let other = engine.open_tab(address("child"));
+    // A request that waits when the tab is left is not opened on the way back.
+    show(engine, address("file"), "file");
+    press(engine, PageButton::Left);
+    work(engine, Duration::from_secs(2));
+    engine.select_tab(other);
+    engine.select_tab(0);
+    assert!(engine.take_file_request().is_none(), "it waited");
+    // Nor one that arrives while the tab is behind.
+    work(engine, Duration::from_secs(2));
+    press(engine, PageButton::Left);
+    engine.select_tab(other);
+    work(engine, Duration::from_secs(2));
+    engine.select_tab(0);
+    assert!(engine.take_file_request().is_none(), "it came behind");
+    // A dialog that is open keeps its request. The page is drawn again before it is pressed.
+    work(engine, Duration::from_secs(2));
+    press(engine, PageButton::Left);
+    let asked = file_request(engine);
+    engine.select_tab(other);
+    work(engine, Duration::from_secs(1));
+    engine.select_tab(0);
+    engine.answer_files(asked.number, Some(vec![one.to_owned()]));
+    titled(engine, "got one.txt=1");
+}
+
+#[test]
+fn a_page_has_the_menu_of_the_right_button_and_asks_for_files() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port on the loopback address");
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || serve(listener));
+    let address = |name: &str| Url::parse(&format!("http://127.0.0.1:{port}/{name}")).unwrap();
+
+    let folder = tempfile::tempdir().expect("a folder");
+    let one = folder.path().join("one.txt");
+    let two = folder.path().join("two.txt");
+    std::fs::write(&one, "1").unwrap();
+    std::fs::write(&two, "2").unwrap();
+
+    processes::as_asked();
+    let mut engine = Engine::with_blocker(
+        || {},
+        PhysicalSize::new(800, 600),
+        1.0,
+        address("link"),
+        None,
+        None,
+        false,
+    )
+    .expect("the engine starts");
+
+    // A link: the menu knows its address, and a choice opens it in a tab, behind.
+    show(&engine, address("link"), "link");
+    press(&engine, PageButton::Right);
+    let asked = menu(&engine);
+    assert_eq!(asked.facts.link, Some(address("child")));
+    assert_eq!(asked.facts.page, Some(address("link")));
+    assert_eq!(engine.select_number(), Some(asked.number));
+    engine.menu_act(asked.number, ContextMenuAction::OpenLinkInNewWebView);
+    let tab = wait_for(&engine, "the tab", |engine| engine.take_new_tabs().pop()).1;
+    assert!(!tab.front, "behind");
+    assert!(engine.menu_ask().is_none());
+
+    // A page that has a menu of its own keeps it; with Shift the person's comes all the same.
+    show(&engine, address("keeps"), "keeps");
+    press(&engine, PageButton::Right);
+    titled(&engine, "asked");
+    no_menu(&engine);
+    show(&engine, address("keeps"), "keeps");
+    let shift = |state| {
+        key(
+            &engine,
+            NamedKey::Shift,
+            Code::ShiftLeft,
+            Modifiers::SHIFT,
+            state,
+        );
+    };
+    shift(KeyState::Down);
+    press(&engine, PageButton::Right);
+    let asked = menu(&engine);
+    shift(KeyState::Up);
+    assert_eq!(engine.page().title.as_deref(), Some("keeps"), "not asked");
+    engine.dismiss_menu(asked.number);
+    assert!(engine.menu_ask().is_none());
+
+    // The Menu key in a field, and Shift+F10.
+    show(&engine, address("field"), "field");
+    press(&engine, PageButton::Left);
+    for (named, code, modifiers) in [
+        (NamedKey::ContextMenu, Code::ContextMenu, Modifiers::empty()),
+        (NamedKey::F10, Code::F10, Modifiers::SHIFT),
+    ] {
+        key(&engine, named, code, modifiers, KeyState::Down);
+        key(&engine, named, code, modifiers, KeyState::Up);
+        let asked = menu(&engine);
+        assert!(asked.facts.editable, "{named:?}");
+        engine.dismiss_menu(asked.number);
+    }
+
+    // A script's click opens no dialog.
+    show(&engine, address("itself"), "tried");
+    work(&engine, Duration::from_secs(2));
+    assert!(engine.take_file_request().is_none());
+
+    // The window has its own record of the person's presses, and the page's process has no say
+    // in it: without one there is no dialog and no menu, also right after a press on the page
+    // before.
+    show(&engine, address("field"), "field");
+    press(&engine, PageButton::Left);
+    show(&engine, address("file"), "file");
+    for button in [PageButton::Left, PageButton::Right] {
+        engine.mouse_button(true, button, 100.0, 100.0);
+        engine.mouse_button(false, button, 100.0, 100.0);
+    }
+    work(&engine, Duration::from_secs(2));
+    assert!(engine.take_file_request().is_none(), "no dialog");
+    assert!(engine.menu_ask().is_none(), "no menu");
+
+    // One file: the page gets what was chosen.
+    show(&engine, address("file"), "file");
+    press(&engine, PageButton::Left);
+    let asked = file_request(&engine);
+    assert!(!asked.multiple && !asked.folder);
+    assert_eq!(asked.kinds[..2], ["txt", "png"]);
+    engine.answer_files(asked.number, Some(vec![one.clone()]));
+    titled(&engine, "got one.txt=1");
+
+    // Nothing chosen: the page keeps what it had.
+    press(&engine, PageButton::Left);
+    let asked = file_request(&engine);
+    engine.answer_files(asked.number, None);
+    work(&engine, Duration::from_secs(1));
+    assert_eq!(engine.page().title.as_deref(), Some("got one.txt=1"));
+
+    // Several.
+    show(&engine, address("files"), "files");
+    press(&engine, PageButton::Left);
+    let asked = file_request(&engine);
+    assert!(asked.multiple);
+    engine.answer_files(asked.number, Some(vec![one.clone(), two]));
+    titled(&engine, "got one.txt=1,two.txt=2");
+
+    // A folder.
+    show(&engine, address("folder"), "folder");
+    press(&engine, PageButton::Left);
+    let asked = file_request(&engine);
+    assert!(asked.folder);
+    engine.answer_files(asked.number, Some(vec![folder.path().to_owned()]));
+    // The names alone: `webkitRelativePath` is behind the engine's setting for the entries API,
+    // which is off.
+    titled(&engine, "got one.txt=1,two.txt=2");
+
+    // The Menu key on a scrolled page: the event's place on the page counts the scrolling.
+    show(&engine, address("scrolled"), "scrolled");
+    press(&engine, PageButton::Left);
+    key(
+        &engine,
+        NamedKey::ContextMenu,
+        Code::ContextMenu,
+        Modifiers::empty(),
+        KeyState::Down,
+    );
+    titled(&engine, "500 true");
+
+    file_requests_and_tabs(&mut engine, &address, &one);
+    a_new_document_ends_the_file_request(&engine, &address, &one);
+    save_waits_when_asked(&engine, &address);
+    save_picture_and_page(&engine, &address);
+}
