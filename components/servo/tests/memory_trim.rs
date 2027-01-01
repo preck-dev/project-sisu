@@ -19,7 +19,7 @@ use crate::common::ServoTest;
 #[test]
 fn a_load_and_a_page_that_goes_ask_for_freed_memory_to_be_given_back() {
     let servo_test = ServoTest::new();
-    servo_test.set_deadline(Duration::from_secs(100));
+    servo_test.set_deadline(Duration::from_secs(60));
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .url(Url::parse("data:text/html,<p>A page").unwrap())
         .build();
