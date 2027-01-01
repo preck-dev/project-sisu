@@ -55,7 +55,7 @@ Servo has had an open question on how to do fragmentation since 2018.[1]
 | How | Lay out once, as tall as it gets. Afterwards walk the fragments and choose the heights at which one sheet ends and the next begins | Layout itself knows how much room is left on a sheet and continues a box on the next |
 | Touches | New code beside layout. Ordinary pages run nothing of it | Block, inline, float, table, flex and grid layout, and the caches |
 | Gives | Whole lines and pictures, forced breaks, `break-inside: avoid` | The same, and: columns of different length that each break well, borders closed at the break, room made for repeated table headers, sheets of different width |
-| Size | Steps 6 and 7 | Chrome shipped it in parts: blocks in version 102, flex and grid in 103, tables in 106, printing in 108[2] |
+| Size | Steps 6 and 8 | Chrome shipped it in parts: blocks in version 102, flex and grid in 103, tables in 106, printing in 108[2] |
 
 If columns (`column-count`) are ever built, they need real fragmentation, and printing should then move onto it. The painter, the PDF, the window and the dialog stay as they are.
 
@@ -104,7 +104,7 @@ The test for all of it is one page that records every event, size, scroll positi
 
 **krilla**, because it starts where our layout ends: it has no layout of its own and says that programs with finished layout are whom it is for.[3] pdf-writer, which krilla uses, is the way out if krilla stops. printpdf brings its own HTML layout as an option, which we have.
 
-**What it adds to the lock file,** by its list of dependencies (step 1 shows the exact list): `krilla`, `pdf-writer`, `subsetter`, `write-fonts` and `xmp-writer`; a fifth copy of `skrifa` (0.42; we have 0.37, 0.44, 0.49 and 0.50), which `deny.toml` already lets through; and a second `imagesize`, which needs a line there. krilla's own repository is on `skrifa` 0.50, so its next release should take the fifth copy away. We leave out its feature `simple-text`, which shapes text and brings `rustybuzz`. No C among the new packages by their names; `check_native_code.py` decides that in step 1. krilla asks for Rust 1.92 and our toolchain is 1.99.1; `rust-version` in `Cargo.toml` says 1.89 and has to be raised.
+**What it adds to the lock file,** by its list of dependencies (step 1 shows the exact list): `krilla`, `pdf-writer`, `subsetter`, `write-fonts` and `xmp-writer`; a fifth copy of `skrifa` (0.42; we have 0.37, 0.44, 0.49 and 0.50), with one more copy each of `read-fonts` (0.39) and `font-types` (0.11), all three of which `deny.toml` already lets through; and a second `imagesize`, which needs a line there. krilla's own repository is on `skrifa` 0.50, so its next release should take the fifth copy away. We leave out its feature `simple-text`, which shapes text and brings `rustybuzz`. No C among the new packages by their names; `check_native_code.py` decides that in step 1. krilla asks for Rust 1.92 and our toolchain is 1.99.1; `rust-version` in `Cargo.toml` says 1.89 and has to be raised.
 
 **What a PDF cannot show as the screen does,** and what the first version does:
 
@@ -162,7 +162,7 @@ Each is one pull request. The sizes are estimates from reading: S is under 300 c
 | --- | --- | --- | --- |
 | 1 | **The way through.** `WebView::save_as_pdf`, the question and the answer, the broker's check, krilla in the tree. The PDF has one empty sheet of the right size and the page's title. Done when it works in one process and in several, and a second or unasked answer is refused | M | |
 | 2 | **Text.** A PDF painter as a `PaintTraversalHandler`: glyphs with their fonts and colours, the text behind them, underlines. Done when the text read back from the PDF is the page's, also for right-to-left text, ligatures, a variable font and a web font | M | 1 |
-| 3 | **Boxes.** Background colours, borders, round corners, clips, 2D transforms, opacity, outlines. Done when the PDF, drawn by hayro in the test, looks like the screenshot, within a set difference | M | 2 |
+| 3 | **Boxes.** Background colours, borders, round corners, clips, 2D transforms, opacity, outlines. Done when the PDF, drawn by hayro in the test, looks like the screenshot, within a set difference. So hayro (MIT or Apache 2.0) enters the lock file here, for tests only; step 11 puts it into the browser | M | 2 |
 | 4 | **Pictures.** Images, SVG, background images and gradients. JPEG files go in as they are. Pictures that a hidden page gave back are decoded first ([hidden pictures](hidden-pictures.md)) | M | 3 |
 | 5 | **The print layout** ([section 3](#3-the-print-layout)): `ReflowGoal::Print`, print styles, the paper's width, fitting, and what only print styles load. Done when the page that records everything reads the same afterwards | L | 1 |
 | 6 | **Cutting into sheets,** rules 1, 4 and 5 of [section 2](#2-breaking-into-pages). Done when no line is cut or lost on the pages of the test, among them two columns side by side | M | 2, 5 |
@@ -170,9 +170,9 @@ Each is one pull request. The sizes are estimates from reading: S is under 300 c
 | 8 | **Forced and avoided breaks,** rules 2 and 3. The Stylo preference goes on | S | 6 |
 | 9 | **`@page`** with `size`, `margin` and `:first`. A topic in our Stylo fork, then the pin | M | 6 |
 | 10 | **Trial on Windows** ([section 6](#6-windows-and-linux)): a small program of its own opens the print window from a desktop window, shows a preview and prints to "Microsoft Print to PDF". It answers the questions marked "to try" there and is thrown away | S | |
-| 11 | **Pictures of pages:** the process of the page draws page N at the size asked for, with hayro; the broker checks number and size | M | 6 |
+| 11 | **Pictures of pages:** the process of the page draws page N at the size asked for, with hayro; the broker checks number and size | M | 4, 6 |
 | 12 | **"Print" on Windows:** the two COM objects, the menu's entry, Ctrl+P, the rows in [menu](ux/menu.md) and [commands](ux/commands.md), the switch for backgrounds. **This is the goal of #555 on Windows** | L | 10, 11 |
-| 13 | **"Print" on Linux,** through the portal | S | 7 |
+| 13 | **"Print" on Linux,** through the portal. Whichever of 12 and 13 lands first brings the menu's entry, Ctrl+P and the rows in the two documents, each system showing the entry only once it works there (MN4) | S | 7 |
 | 14 | **On every sheet:** fixed boxes, and table headers, for which the cut leaves room | M | 6 |
 | 15 | **Frames, canvas and video.** A frame may be in another process, so its sheet comes as a picture through the first process | M | 11 |
 | 16 | **`window.print()`,** `beforeprint` and `afterprint`. Only for a page that is shown, one window at a time, and after a press of the person | M | 12 |
