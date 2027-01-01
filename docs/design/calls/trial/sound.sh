@@ -68,7 +68,7 @@ cat /proc/loadavg
 
 echo "== what each library brings (crates, without the trial's own)"
 for library in rtc str0m; do
-    cargo tree -p "sound-${library}" -e normal --prefix none | sed 's/ (\*)$//' | sort -u > "${library}.tree"
+    cargo tree -p "sound-${library}" -e normal --prefix none | sed 's/ (\*)//' | sort -u > "${library}.tree"
     strip -o "${library}.stripped" "${bin}/sound-${library}"
     crates=$(grep -vcE '^(trial-common|sound-|opus-pure|libc )' "${library}.tree") || true
     echo "${library}: ${crates} crates, $(stat -c %s "${library}.stripped") bytes of program"
