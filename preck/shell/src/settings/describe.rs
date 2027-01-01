@@ -788,8 +788,6 @@ fn thing_items(page: &Page, entry: &'static Thing, items: &mut Vec<Item>, depth:
     }
 }
 
-/// The fields of the proxy server (rule EG6), each under its label, and the line that says why
-/// nothing loads while one of the two is missing.
 /// The search engines: a group of which one is chosen, each with its level, what is said of it
 /// and a link to its policy, and under them how a level is decided (issue #2666). The name, the
 /// level and the sentence are one item, so that a screen reader reads them together.
@@ -862,6 +860,8 @@ fn engine_items(
     }
 }
 
+/// The fields of the proxy server (rule EG6), each under its label, and the line that says why
+/// nothing loads while one of the two is missing.
 fn server_fields(page: &Page, items: &mut Vec<Item>, depth: u8) {
     let region = Region::Main;
     for (field, label) in [
@@ -1232,6 +1232,16 @@ pub fn drawn_keyboard(page: &Page, items: &[Item]) -> Option<usize> {
         .position(|item| item.kind != Kind::Categories && has_keyboard(page, item))
 }
 
+/// The engine of the list, or the link to a policy, that has the keyboard. The engines are
+/// much taller than the lines under them, so the page measures this item to bring it into
+/// view (issue #2666).
+pub fn engine_keyboard(items: &[Item], page: &Page) -> Option<usize> {
+    items.iter().position(|item| match item.kind {
+        Kind::Mode { moved, .. } => moved && matches!(item.act, Act::Choose("search.engine", _)),
+        _ => matches!(item.stop, Some(Stop::Policy(_))) && has_keyboard(page, item),
+    })
+}
+
 /// The names of the controls of the page, which the check of the Windows tree reads: the settings
 /// of the build in the category that is shown. Used by the self-check.
 pub fn control_names(items: &[Item]) -> Vec<String> {
@@ -1367,6 +1377,24 @@ mod tests {
         assert_eq!(page.focus, Stop::Policy("brave"));
         page.press(Key::Enter);
         assert_eq!(page.policy, Some(search_engines::engine("brave").policy));
+    }
+
+    /// The item that is brought into view is the engine that the arrow keys are on, not the
+    /// head of the list.
+    #[test]
+    fn the_engine_with_the_keyboard_is_the_one_brought_into_view() {
+        let mut page = engines(usual());
+        let shown = |page: &Page| {
+            let items = describe(page);
+            engine_keyboard(&items, page).map(|at| items[at].name.clone())
+        };
+        assert_eq!(shown(&page), None);
+        page.focus_stop(Stop::Thing("search.engine"));
+        assert_eq!(shown(&page).as_deref(), Some("Qwant"));
+        page.press(Key::Down);
+        assert_eq!(shown(&page).as_deref(), Some("Bing"));
+        page.focus_stop(Stop::Policy("yahoo"));
+        assert_eq!(shown(&page).as_deref(), Some("Privacy policy of Yahoo"));
     }
 
     #[test]

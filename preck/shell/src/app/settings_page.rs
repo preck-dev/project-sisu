@@ -370,6 +370,15 @@ impl App {
         let Some(page) = &self.settings else {
             return Task::none();
         };
+        // An engine is measured where it is: the proportion below counts items, and the
+        // engines are much taller than the lines under them (issue #2666).
+        if let Some(at) = settings_describe::engine_keyboard(&self.settings_items, page) {
+            return self.reveal(
+                Stands::Main,
+                settings_view::item_id(at),
+                settings_view::item_id(at),
+            );
+        }
         // A category or what stands under them is measured where it is, and so is anything in a
         // narrow window, where the whole page scrolls.
         if let Some(at) = settings_describe::drawn_keyboard(page, &self.settings_items) {

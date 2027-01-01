@@ -1241,7 +1241,7 @@ The other specifications proposed names "for #79, which owns how settings are na
 | `permissions.clipboard_read` | `ask`, `block` | `ask` | `ask` | permission prompts, section 16 |
 | `permissions.take_back_after_weeks` | `4`, `8`, `26` | `8` | `8` | permission prompts, section 16 |
 | protected video | `on`, `off` | `on` | `on` | permission prompts, rule PV4, which gives it neither a name nor values: the row keeps a place for it |
-| `search.engine` | an engine of the list of engines; today that list has one entry | `qwant` | `qwant` | the address field, section 10 |
+| `search.engine` | an engine of [the list of engines](search-engines.md) | `qwant` | `qwant` | the address field, section 10 |
 | `search.suggestions` | `off`, `on` | `off` | `off` | the address field, section 10 |
 | `appearance.palette` | `fjord`, `birch`, `aurora`, `kaamos` | `fjord` | `fjord` | [palette.md](palette.md) |
 | `appearance.theme` | `system`, `light`, `dark` | `system` | `system` | this document |
@@ -1686,7 +1686,7 @@ The code was read on `dev` at commit `de43d66508`, on 11 December 2026, and the 
 5. **The file fixes two switches and nothing else, and where it fixes updates to off there is no "Check now"** (EA1, EA5). The second half changes what own requests says of that button. **Taken:** as written, with a line asked of that specification. Where a check is off by default the file can turn it off and not on (EA9), until the lawyer has answered question 1 (changed with own requests, #233: this used to speak of a profile that is older than the checks).
 6. **A person whose profile is older than the checks is shown one tab, once** (section 9). It is one more time the browser speaks first. **Taken:** as written. The case does not arise if the checks ship with the first release.
 7. **Every build carries every version of the two legal texts** (EB4). **Taken:** as written, for #178 to arrange and the lawyer to confirm.
-8. **The list of engines has one entry.** Settings shows a list of one and says nothing about a choice that is not there (EQ1). Which other engines are listed is the address field's open point.
+8. **The list of engines.** Which engines Settings offers, and what it says of each, is in [the page on the search engines](search-engines.md) (issue #2666).
 9. **The button that shows what can leave** (EF11) is this document's own idea. **Taken:** kept. It can be dropped without touching anything else.
 
 **Questions for the lawyer.** They are questions; this document does not answer them.

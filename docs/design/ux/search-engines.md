@@ -100,16 +100,18 @@ Policy: <https://www.ecosia.org/privacy>. Company: Germany.
 2. No: "Your IP address and search terms are automatically shared with our search partners, Microsoft Bing or Google, when you search."
 3. Yes: "We don’t compile your data in order to create a personal profile." and "the advertisements you see are not personalized".
 
+Keeps: the sentence at 1. Of the partners it says: "For more information on how our search partners handle and protect your data, please see their privacy statements".
+
 Results: "Search results and related ads on Ecosia come from our partners Microsoft Bing, Google and EUSP (European Search Perspective)" (<https://support.ecosia.org/article/579-search-results-providers>); EUSP is the index it builds with Qwant.
 
 ## Qwant
 
-By its own privacy policy, it makes no advertising profile without your consent, but it keeps a scrambled form of your IP address and sends part of the address to Microsoft.
+By its own privacy policy, it makes no advertising profile without your consent, but it keeps a scrambled form of your IP address and sends part of the address, and for security sometimes all of it, to Microsoft.
 
 Policy: <https://help.qwant.com/hc/en-us/articles/51727570783761-Privacy-policy>. Company: France.
 
 1. No: without consent it collects a "salted hash of the IP address (with a salt changing at the latest every three months)" with the date and the search fields.
-2. No: it may pass to Microsoft "The first three bytes of your IP address" and "The salted hash generated from your IP address, your User Agent and a salt".
+2. No: it may pass to Microsoft "The first three bytes of your IP address" and "The salted hash generated from your IP address, your User Agent and a salt". It goes on: "for the purposes of security and reliability of our partner’s services (detection of spam, automated activity, fraudulent clicks on advertisements, etc.), Qwant may also collect and transfer to this partner your full IP address."
 3. Yes: "we do not display targeted advertising and do not integrate any cookie."
 
 Keeps: "By Qwant: This data is aggregated and retained by Qwant for 25 months." Results: Microsoft's "when we do not ourselves have the answers to your queries".
