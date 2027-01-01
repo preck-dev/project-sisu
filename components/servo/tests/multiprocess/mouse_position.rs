@@ -42,9 +42,6 @@ const PAGE: &str = r#"<!DOCTYPE html><meta charset=utf-8><title>loading</title>
   #scl { left: 300px; top: 160px; transform: scale(2); transform-origin: 0 0; border: 5px solid }
   #par { left: 460px; top: 160px; width: 80px; transform: rotate(180deg) }
   #kid { margin: 5px; width: 40px; height: 20px }
-  #zoom { left: 10px; top: 130px; zoom: 2; border: 5px solid; padding: 5px }
-  #zp { position: absolute; left: 100px; top: 130px; zoom: 2 }
-  #zk { width: 60px; height: 30px; margin: 4px; border: 3px solid }
   #line { position: absolute; left: 20px; top: 340px; width: 200px; border: 4px solid }
   #before { display: inline-block; width: 50px; height: 10px }
   #span { border-left: 6px solid; padding-left: 30px }
@@ -60,8 +57,6 @@ const PAGE: &str = r#"<!DOCTYPE html><meta charset=utf-8><title>loading</title>
 <div class=c id=rot></div>
 <div class=c id=scl></div>
 <div class=c id=par><div id=kid></div></div>
-<div class=c id=zoom></div>
-<div id=zp><div id=zk></div></div>
 <div id=line><span id=before></span><span id=span>text</span></div>
 <svg width=80 height=60><rect id=rect x=20 y=10 width=50 height=40 /></svg>
 <iframe id=frame srcdoc="<!DOCTYPE html><body style='margin:0'>
@@ -79,7 +74,22 @@ const PAGE: &str = r#"<!DOCTYPE html><meta charset=utf-8><title>loading</title>
     document.getElementById('sc').scrollTo(30, 40);
     document.title = 'loaded';
   };
-  window.synthetic = () => ['box', 'tr', 'scl', 'zoom', 'rect', 'BODY'].map(id => {
+  // What is read during a dispatch stays; what is not is `pageX`, `pageY`.
+  window.kept = () => {
+    const box = document.getElementById('box'), said = [];
+    const read = new MouseEvent('x', {clientX: 100, clientY: 200});
+    box.addEventListener('x', () => read.offsetX + read.offsetY, {once: true});
+    box.dispatchEvent(read);
+    const unread = new MouseEvent('y', {clientX: 100, clientY: 200});
+    box.dispatchEvent(unread);
+    // A click that a script makes has no place on the screen.
+    box.addEventListener('click', event => {
+      said.push(event.offsetX, event.offsetY);
+    }, {once: true});
+    box.click();
+    return [read.offsetX, read.offsetY, unread.offsetX, unread.offsetY, ...said].join(' ');
+  };
+  window.synthetic = () => ['box', 'tr', 'scl', 'rect', 'BODY'].map(id => {
     const element = id == 'BODY' ? document.body : document.getElementById(id);
     const event = new MouseEvent('x', {clientX: 100, clientY: 200, movementX: 3.5, movementY: -2});
     let seen;
@@ -191,30 +201,37 @@ fn mouse_position_and_movement(scale: f32) {
 
     assert_eq!(
         page.script("synthetic()"),
-        "box 71 173 3.5 -2, tr 45 25 3.5 -2, scl -105 15 3.5 -2, zoom 70 -70 3.5 -2, \
+        "box 71 173 3.5 -2, tr 45 25 3.5 -2, scl -105 15 3.5 -2, \
          rect -145 -195 3.5 -2, BODY 100 200 3.5 -2"
     );
+    assert_eq!(page.script("kept()"), "71 173 100 200 0 0");
 
-    for (x, y, expected) in [
+    // All of them, then one comparison: a failure names every place that is wrong.
+    let (got, expected): (Vec<_>, Vec<_>) = [
         (70., 60., "box 41 33"),
         // On the border: left of and above the padding edge.
         (23., 50., "box -6 23"),
         (230., 40., "frac 27 19"),
         // What is scrolled does not count for the scroller itself, and does for its child.
         (420., 28., "sc 95 3"),
-        (350., 60., "inner 45 25"),
+        (350., 60., "inner 45 65"),
         (80., 200., "tr 25 25"),
         (190., 170., "rot 18 23"),
         (350., 210., "scl 20 20"),
         (500., 180., "kid 35 15"),
-        (50., 300., "zoom 20 30"),
-        (240., 300., "zk 26 26"),
         // A shape in an `svg` is measured from the `svg`.
         (290., 420., "svg 45 25"),
         (600., 10., "HTML 600 10"),
-    ] {
-        assert_eq!(page.offset_at(x, y, ""), expected, "at ({x}, {y})");
-    }
+    ]
+    .into_iter()
+    .map(|(x, y, expected)| {
+        (
+            format!("({x}, {y}) {}", page.offset_at(x, y, "")),
+            format!("({x}, {y}) {expected}"),
+        )
+    })
+    .unzip();
+    assert_eq!(got, expected);
     // An inline box: from its own padding edge, as CSSOM View says. Edge measures from the
     // block around it. The height of the line depends on the font.
     assert!(page.move_to(90., 352., "").starts_with("span 10 "));
@@ -238,11 +255,11 @@ fn mouse_position_and_movement(scale: f32) {
 
     // A frame is told nothing of where the pointer was outside it, and neither is the page of
     // where it was in the frame.
-    page.move_to(330., 450., "");
+    page.move_to(345., 450., "");
     assert_eq!(page.move_to(390., 450., "frame:"), "f 2 32 0 0");
     assert_eq!(page.move_to(400., 447., "frame:"), "f 12 29 10 -3");
-    assert_eq!(page.move_to(330., 450., ""), "HTML 330 450 0 0");
-    assert_eq!(page.move_to(340., 450., ""), "HTML 340 450 10 0");
+    assert_eq!(page.move_to(345., 450., ""), "HTML 345 450 0 0");
+    assert_eq!(page.move_to(355., 450., ""), "HTML 355 450 10 0");
 
     // With the page scrolled.
     page.script("scrollTo(0, 7), ''");

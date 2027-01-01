@@ -92,6 +92,17 @@ pub(crate) struct MouseEvent {
     /// <https://w3c.github.io/pointerlock/#extensions-to-the-mouseevent-interface>
     #[no_trace]
     movement: Cell<Vector2D<f64, CSSPixel>>,
+
+    /// The engine made the event with no place on the screen, as for `element.click()` or an
+    /// access key: `offsetX`/`offsetY` are 0 on every target.
+    without_position: Cell<bool>,
+
+    /// What `offsetX` and `offsetY` last said during a dispatch. A script that keeps the
+    /// event reads the same afterwards, as in Edge.
+    #[no_trace]
+    offset_x_read: Cell<Option<i32>>,
+    #[no_trace]
+    offset_y_read: Cell<Option<i32>>,
 }
 
 impl MouseEvent {
@@ -106,6 +117,9 @@ impl MouseEvent {
             buttons: Cell::new(MouseButtons::empty()),
             point_in_target: Cell::new(None),
             movement: Cell::new(Vector2D::zero()),
+            without_position: Cell::new(false),
+            offset_x_read: Cell::new(None),
+            offset_y_read: Cell::new(None),
         }
     }
 
@@ -232,6 +246,9 @@ impl MouseEvent {
         self.upcast::<Event>().set_related_target(related_target);
         self.point_in_target.set(point_in_target);
         self.movement.set(Vector2D::zero());
+        self.without_position.set(false);
+        self.offset_x_read.set(None);
+        self.offset_y_read.set(None);
 
         // From <https://w3c.github.io/uievents/#dom-uievent-which>:
         // > For MouseEvents, this contains a value equal to the value stored in button+1.
@@ -523,6 +540,11 @@ impl MouseEvent {
         self.movement.set(movement);
     }
 
+    /// To be called after the event is initialized, as `set_movement`.
+    pub(crate) fn set_without_position(&self) {
+        self.without_position.set(true);
+    }
+
     /// While the event is dispatched: where it occurred, from the padding edge of its target,
     /// as if no transform applied to the target.
     /// <https://drafts.csswg.org/cssom-view/#dom-mouseevent-offsetx>
@@ -533,6 +555,9 @@ impl MouseEvent {
         let Some(node) = target.downcast::<Node>() else {
             return Point2D::zero();
         };
+        if self.without_position.get() {
+            return Point2D::zero();
+        }
         let client = self.client_point.get();
 
         // What has no box of its own, such as a shape in an `svg`, is measured from the
@@ -677,19 +702,25 @@ impl MouseEventMethods<crate::DomTypeHolder> for MouseEvent {
     /// <https://drafts.csswg.org/cssom-view/#dom-mouseevent-offsetx>
     fn OffsetX(&self, cx: &mut JSContext) -> i32 {
         if self.upcast::<Event>().dispatching() {
-            return self.offset_in_target(cx).x;
+            let offset = self.offset_in_target(cx).x;
+            self.offset_x_read.set(Some(offset));
+            return offset;
         }
         // > 2. Return the value of the event’s pageX attribute.
-        self.PageX(cx)
+        // Not for a value that was read during the dispatch: see `offset_x_read`.
+        self.offset_x_read.get().unwrap_or_else(|| self.PageX(cx))
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-mouseevent-offsety>
     fn OffsetY(&self, cx: &mut JSContext) -> i32 {
         if self.upcast::<Event>().dispatching() {
-            return self.offset_in_target(cx).y;
+            let offset = self.offset_in_target(cx).y;
+            self.offset_y_read.set(Some(offset));
+            return offset;
         }
         // > 2. Return the value of the event’s pageY attribute.
-        self.PageY(cx)
+        // Not for a value that was read during the dispatch: see `offset_y_read`.
+        self.offset_y_read.get().unwrap_or_else(|| self.PageY(cx))
     }
 
     /// <https://w3c.github.io/pointerlock/#extensions-to-the-mouseevent-interface>
