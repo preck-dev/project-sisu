@@ -161,7 +161,9 @@ fn slices_of_blobs_are_right(multiprocess: bool) {
         let input = element(&servo_test, &webview, "input").expect("the input");
         name_file(&servo_test, &webview, input, &file);
     }
-    let read = wait_for_title_within(&servo_test, &webview, "read", BUSY_MACHINE_LIMIT);
+    // The page reads every case: in several processes that can be over 60 seconds on a busy
+    // Windows machine (issue #1795).
+    let read = wait_for_title_within(&servo_test, &webview, "read", BUSY_MACHINE_LIMIT * 3);
     let title = webview.page_title();
     let _ = server.close();
 
