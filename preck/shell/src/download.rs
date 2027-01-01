@@ -260,9 +260,10 @@ pub fn host_of(url: &str) -> String {
 }
 
 /// The address as it is kept in the list (rule DL13): with no user name, no password, no query
-/// and no fragment.
+/// and no fragment. A `data:` address is the file itself, so only its kind is kept.
 pub fn shown_address(url: &str) -> String {
     match url::Url::parse(url) {
+        Ok(parsed) if parsed.scheme() == "data" => format!("data:{}", data_kind(&parsed)),
         Ok(mut parsed) => {
             let _ = parsed.set_username("");
             let _ = parsed.set_password(None);
@@ -272,6 +273,38 @@ pub fn shown_address(url: &str) -> String {
         },
         Err(_) => String::new(),
     }
+}
+
+/// The media type that a `data:` address names, if it reads as one.
+fn data_kind(url: &url::Url) -> String {
+    let kind = url.path().split([';', ',']).next().unwrap_or_default();
+    let fits = kind.len() <= 64 &&
+        kind.contains('/') &&
+        kind.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/+-.".contains(c));
+    if fits {
+        kind.to_ascii_lowercase()
+    } else {
+        String::new()
+    }
+}
+
+/// The ending for the file of a `data:` address, which has no name to take one from.
+pub fn data_ending(url: &url::Url) -> Option<&'static str> {
+    if url.scheme() != "data" {
+        return None;
+    }
+    Some(match data_kind(url).as_str() {
+        "image/avif" => "avif",
+        "image/bmp" => "bmp",
+        "image/gif" => "gif",
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/svg+xml" => "svg",
+        "image/vnd.microsoft.icon" | "image/x-icon" => "ico",
+        "image/webp" => "webp",
+        _ => return None,
+    })
 }
 
 // ---------- the name of the file (rule DL2) ----------
@@ -790,6 +823,25 @@ mod tests {
             "example.org:8443"
         );
         assert_eq!(shown_address("not an address"), "");
+    }
+
+    #[test]
+    fn of_a_data_address_only_the_kind_is_kept() {
+        assert_eq!(
+            shown_address("data:image/PNG;base64,iVBORw0KGgo="),
+            "data:image/png"
+        );
+        assert_eq!(shown_address("data:,secret"), "data:");
+        assert_eq!(shown_address("data:secret%20words,more"), "data:");
+    }
+
+    #[test]
+    fn a_data_address_gives_the_file_its_ending() {
+        let ending = |address: &str| data_ending(&url::Url::parse(address).expect("an address"));
+        assert_eq!(ending("data:image/png;base64,AA=="), Some("png"));
+        assert_eq!(ending("data:image/jpeg,a"), Some("jpg"));
+        assert_eq!(ending("data:text/plain,a"), None);
+        assert_eq!(ending("https://example.org/image/png"), None);
     }
 
     #[test]

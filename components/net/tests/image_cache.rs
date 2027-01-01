@@ -2259,7 +2259,7 @@ fn test_pictures_of_a_hidden_page_are_given_back_and_restored() {
     assert!(!image.pixels.is_held());
     assert_eq!((image.metadata.width, image.metadata.height), (256, 256));
     // A screenshot of a hidden page changes nothing.
-    pictures.cache.restore_pictures_now();
+    assert!(!pictures.cache.restore_pictures_now());
     assert_eq!(pictures.cache.number_of_released_pictures(), 1);
 
     pictures.cache.set_hidden(false);
@@ -2293,9 +2293,22 @@ fn test_pictures_are_whole_at_once_for_a_screenshot() {
     pictures.update();
 
     pictures.cache.set_hidden(false);
-    pictures.cache.restore_pictures_now();
+    assert!(pictures.cache.restore_pictures_now());
     assert_eq!(pictures.cache.number_of_released_pictures(), 0);
     assert_eq!(pictures.update().0, 256);
+    assert!(!pictures.cache.restore_pictures_now());
+}
+
+#[test]
+fn test_a_screenshot_is_told_of_pictures_that_came_back_before_it() {
+    let pictures = Pictures::new();
+    pictures.load("large", "256 1");
+    pictures.hide_for_long();
+    pictures.wait_for_released(1);
+
+    pictures.cache.set_hidden(false);
+    pictures.wait_for_released(0);
+    assert!(pictures.cache.restore_pictures_now());
 }
 
 #[test]

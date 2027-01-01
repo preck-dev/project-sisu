@@ -28,6 +28,8 @@ pub const SCROLL_ID: &str = "select-scroll";
 
 /// The narrowest list, in logical pixels.
 const NARROWEST: f32 = 200.0;
+/// The narrowest menu of the right mouse button: its entries are whole in it.
+const NARROWEST_MENU: f32 = 270.0;
 /// How many entries are measured for the width of the list: a page may give very many, and this
 /// runs on the window's thread.
 const MEASURED: usize = 200;
@@ -91,7 +93,7 @@ pub fn place(list: &List, anchor: Place, wanted: f32, area_width: f32, area_heig
             area_width,
             area_height,
             margin: look::GAP,
-            narrowest: NARROWEST,
+            narrowest: if list.menu { NARROWEST_MENU } else { NARROWEST },
             wanted,
             least_height: 3.0 * look::MENU_ROW + FRAME,
         },
@@ -156,16 +158,21 @@ fn line<'a, M: Clone + 'static>(
             } else {
                 Space::new().into()
             };
-            let face = row![
-                container(mark)
-                    .width(Length::Fixed(look::ICON_TICK))
-                    .center_y(Fill),
-                words(label),
-            ]
-            .spacing(look::MENU_ROW_GAP);
+            // A menu has nothing to mark, so no room for a mark.
+            let face = if list.menu {
+                row![words(label)]
+            } else {
+                row![
+                    container(mark)
+                        .width(Length::Fixed(look::ICON_TICK))
+                        .center_y(Fill),
+                    words(label),
+                ]
+                .spacing(look::MENU_ROW_GAP)
+            };
             let indent = if *grouped { look::MENU_ROW_SIDE } else { 0.0 };
             let lit = list.current == Some(*index);
-            container(
+            let entry = container(
                 button(container(face).style(paint.zoom_row(*enabled)))
                     .width(Fill)
                     .height(look::MENU_ROW)
@@ -177,7 +184,21 @@ fn line<'a, M: Clone + 'static>(
                     .on_press_maybe(enabled.then(|| press(*index)))
                     .style(paint.suggestion_row(lit, lit)),
             )
-            .id(option_id(*index))
+            .id(option_id(*index));
+            if !list.rules.contains(index) {
+                return entry.into();
+            }
+            // The line is drawn over the top of the row, so that all rows stay of one height.
+            iced::widget::stack![
+                entry,
+                container(
+                    container(Space::new())
+                        .width(Fill)
+                        .height(look::EDGE_WIDTH)
+                        .style(paint.rule()),
+                )
+                .padding([0.0, look::MENU_ROW_SIDE]),
+            ]
             .into()
         },
     }

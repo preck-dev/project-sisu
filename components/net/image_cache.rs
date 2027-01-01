@@ -822,6 +822,9 @@ struct ImageCacheStore {
     /// The pictures that painting has a stand-in for, by their keys.
     #[ignore_malloc_size_of = "Counted with the completed loads"]
     released: FxHashMap<WebRenderImageKey, Arc<RasterImage>>,
+
+    /// Whether a picture was put back into painting since a screenshot last asked.
+    restored_since_screenshot: bool,
 }
 
 impl ImageCacheStore {
@@ -1089,6 +1092,7 @@ impl ImageCacheStore {
             .update_image(key, descriptor, SerializableImageData::Raw(data), None);
         // Nothing else asks for a frame on a page that does not change.
         self.paint_api.generate_frame(vec![self.webview_id.into()]);
+        self.restored_since_screenshot = true;
     }
 
     fn remove_rasterized_vector_image(
@@ -1264,6 +1268,7 @@ impl ImageCacheFactory for ImageCacheFactoryImpl {
                 visibility_changes: 0,
                 releasing: false,
                 released: FxHashMap::default(),
+                restored_since_screenshot: false,
                 svg_rasterization_task_store: SvgRasterizationTaskStore::default(),
                 refused_drawings: FxHashSet::default(),
             })),
@@ -1936,12 +1941,13 @@ impl ImageCache for ImageCacheImpl {
         });
     }
 
-    fn restore_pictures_now(&self) {
+    fn restore_pictures_now(&self) -> bool {
         let mut store = self.store.lock();
         let keys: Vec<_> = store.released.keys().copied().collect();
         for key in keys {
             store.restore_picture(key);
         }
+        std::mem::take(&mut store.restored_since_screenshot)
     }
 
     #[cfg(feature = "test-util")]

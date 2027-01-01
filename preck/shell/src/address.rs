@@ -104,6 +104,14 @@ pub fn shown_address(address: &str) -> String {
 /// file's name, or, with no file either, the whole address. No name is longer than
 /// [`MAX_PAGE_NAME`] characters: a `data:` address can be megabytes long.
 pub fn page_name(address: &str) -> String {
+    // A `data:` address has no host and no file to be named by, and it can be megabytes long:
+    // it is not parsed, which would read and copy the whole of it.
+    if address
+        .get(..5)
+        .is_some_and(|start| start.eq_ignore_ascii_case("data:"))
+    {
+        return name_start(address);
+    }
     let Ok(url) = Url::parse(address) else {
         return name_start(address);
     };
@@ -383,6 +391,11 @@ mod tests {
         let data = format!("data:text/html,{long}");
         let start: String = data.chars().take(MAX_PAGE_NAME).collect();
         assert_eq!(page_name(&data), start);
+        // A `data:` address is not parsed at all: one that a parser would find a host in is
+        // named by its start too.
+        for address in ["data://example.org/file", "DATA://example.org/file"] {
+            assert_eq!(page_name(address), address);
+        }
         // What is not an address at all is bounded too.
         assert_eq!(page_name(&long).chars().count(), MAX_PAGE_NAME);
         let part = "a".repeat(3 * MAX_PAGE_NAME);

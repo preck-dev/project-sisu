@@ -9,6 +9,7 @@ use std::mem;
 use std::ops::Deref;
 use std::time::{Duration, Instant};
 
+use app_units::Au;
 use embedder_traits::{
     Cursor, CursorMetadata, EditingAction, EmbedderMsg, ImeEvent, InputEvent, InputEventId,
     InputEventOutcome, InputEventResult, KeyboardEvent as EmbedderKeyboardEvent, LinkLoad,
@@ -1912,6 +1913,83 @@ impl DocumentEventHandler {
         hit_test_result: &HitTestResult,
         input_event: &ConstellationInputEvent,
     ) {
+        // With Shift held the person's menu comes, and the page is not asked (as in other
+        // browsers), so that no page can take it away.
+        let page_may_refuse = !input_event
+            .active_keyboard_modifiers
+            .contains(Modifiers::SHIFT);
+        let result = !page_may_refuse ||
+            self.fire_context_menu_event(
+                cx,
+                target,
+                hit_test_result.point_in_frame.to_i32(),
+                hit_test_result
+                    .point_relative_to_initial_containing_block
+                    .to_i32(),
+                input_event.active_keyboard_modifiers,
+                input_event.pressed_mouse_buttons,
+            );
+
+        // Step 4. If result is true, then show the UA context menu
+        if result {
+            self.window
+                .Document()
+                .embedder_controls()
+                .show_context_menu(
+                    cx,
+                    &hit_test_result.node,
+                    Some(hit_test_result.point_in_frame.map(Au::from_f32_px)),
+                );
+        };
+    }
+
+    /// The context menu as Shift+F10 and the Menu key ask for it: for what has the focus, at
+    /// its lower left corner, or at the corner of the page where nothing has it.
+    fn show_context_menu_from_keyboard(
+        &self,
+        cx: &mut JSContext,
+        target: &EventTarget,
+        modifiers: Modifiers,
+    ) {
+        let document = self.window.Document();
+        let node = target
+            .downcast::<Node>()
+            .unwrap_or_else(|| document.upcast());
+        let body = document.GetBody();
+        let whole_page = node.downcast::<Element>().is_none_or(|element| {
+            body.as_ref()
+                .is_some_and(|body| body.upcast::<Element>() == element) ||
+                document
+                    .GetDocumentElement()
+                    .is_some_and(|root| &*root == element)
+        });
+        let point = if whole_page {
+            Point2D::zero()
+        } else {
+            let area = node.border_box(cx).unwrap_or_default();
+            Point2D::new(area.min_x(), area.max_y())
+        };
+        let client = point.map(|length| length.to_f32_px() as i32);
+        let scrolled = self.window.scroll_offset(cx);
+        let page = client + Vector2D::new(scrolled.x as i32, scrolled.y as i32);
+        if self.fire_context_menu_event(cx, target, client, page, modifiers, MouseButtons::empty())
+        {
+            document
+                .embedder_controls()
+                .show_context_menu(cx, node, Some(point));
+        }
+    }
+
+    /// Fires `contextmenu` at `target`, and answers whether the menu is to be shown.
+    fn fire_context_menu_event(
+        &self,
+        cx: &mut JSContext,
+        target: &EventTarget,
+        client: Point2D<i32, CSSPixel>,
+        page: Point2D<i32, CSSPixel>,
+        modifiers: Modifiers,
+        pressed: MouseButtons,
+    ) -> bool {
         // <https://w3c.github.io/pointerevents/#contextmenu>
         let menu_event = PointerEvent::new(
             cx,
@@ -1921,14 +1999,12 @@ impl DocumentEventHandler {
             EventCancelable::Cancelable, // cancelable
             Some(&self.window),          // view
             0,                           // detail
-            hit_test_result.point_in_frame.to_i32(),
-            hit_test_result.point_in_frame.to_i32(),
-            hit_test_result
-                .point_relative_to_initial_containing_block
-                .to_i32(),
-            input_event.active_keyboard_modifiers,
+            client,
+            client,
+            page,
+            modifiers,
             MouseButton::Secondary,
-            input_event.pressed_mouse_buttons,
+            pressed,
             None,                            // related_target
             None,                            // point_in_target
             PointerId::Mouse as i32,         // pointer_id
@@ -1949,15 +2025,7 @@ impl DocumentEventHandler {
         menu_event.upcast::<Event>().set_composed(true);
 
         // Step 3. Let result = dispatch menuevent at target.
-        let result = menu_event.upcast::<Event>().fire(cx, target);
-
-        // Step 4. If result is true, then show the UA context menu
-        if result {
-            self.window
-                .Document()
-                .embedder_controls()
-                .show_context_menu(cx, hit_test_result);
-        };
+        menu_event.upcast::<Event>().fire(cx, target)
     }
 
     fn handle_touch_event(
@@ -3008,6 +3076,13 @@ impl DocumentEventHandler {
         }
 
         if self.maybe_handle_accesskey(cx, event) {
+            return input_event_result | InputEventResult::Consumed;
+        }
+
+        if event.key == Key::Named(NamedKey::ContextMenu) ||
+            (event.key == Key::Named(NamedKey::F10) && event.modifiers == Modifiers::SHIFT)
+        {
+            self.show_context_menu_from_keyboard(cx, event_target, event.modifiers);
             return input_event_result | InputEventResult::Consumed;
         }
 

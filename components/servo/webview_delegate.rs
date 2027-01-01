@@ -410,6 +410,7 @@ pub struct ContextMenu {
     pub(crate) position: DeviceIntRect,
     pub(crate) items: Vec<ContextMenuItem>,
     pub(crate) element_info: ContextMenuElementInformation,
+    pub(crate) selected_text: Option<String>,
     pub(crate) response_sent: bool,
     pub(crate) constellation_proxy: ConstellationProxy,
 }
@@ -433,6 +434,12 @@ impl ContextMenu {
         &self.element_info
     }
 
+    /// The beginning of the text that was marked where this menu was asked for, if the page lets
+    /// it be copied. It is the page's words.
+    pub fn selected_text(&self) -> Option<&str> {
+        self.selected_text.as_deref()
+    }
+
     /// Resolve the context menu by activating the given context menu action.
     pub fn items(&self) -> &[ContextMenuItem] {
         &self.items
@@ -447,6 +454,21 @@ impl ContextMenu {
                 None,
             ));
         self.response_sent = true;
+    }
+
+    /// As [`Self::select`], for a choice that the user has just made in the embedder's menu. It
+    /// counts as an act of the user on the page that the menu is of: the number that is returned
+    /// is what [`CreateNewWebViewRequest::activation_reaching_asker`] then gives.
+    pub fn select_for_user(mut self, action: ContextMenuAction) -> InputEventId {
+        let input = InputEventId::of_an_action();
+        self.constellation_proxy
+            .send(EmbedderToConstellationMessage::EmbedderControlResponse(
+                self.id,
+                EmbedderControlResponse::ContextMenu(Some(action)),
+                Some(input),
+            ));
+        self.response_sent = true;
+        input
     }
 
     /// Tell Servo that the context menu was dismissed with no selection.

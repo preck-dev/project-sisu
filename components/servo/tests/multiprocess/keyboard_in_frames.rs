@@ -43,6 +43,8 @@ tests![
     test_a_frame_that_is_not_shown_gets_no_keyboard_in_several_processes,
     test_the_page_focuses_an_https_frame_of_its_host_in_one_process,
     test_the_page_focuses_an_https_frame_of_its_host_in_several_processes,
+    test_a_frame_that_its_header_sandboxes_is_of_no_site_in_one_process,
+    test_a_frame_that_its_header_sandboxes_is_of_no_site_in_several_processes,
 ];
 
 /// The page of the tab. `run` moves the focus and then hears from a frame, which it can only once
@@ -102,9 +104,16 @@ fn serve(
     let body = match request.uri().path() {
         "/top" => TOP,
         "/mid" => MID,
-        "/frame" => FRAME,
+        "/frame" | "/sandboxed" => FRAME,
         _ => "",
     };
+    // The document has an opaque origin, which the frame element around it does not say.
+    if request.uri().path() == "/sandboxed" {
+        response.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("sandbox allow-scripts"),
+        );
+    }
     response
         .headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html"));
@@ -347,6 +356,31 @@ fn the_page_focuses_an_https_frame_of_its_host(multiprocess: bool) {
     tab.run("frames.secure.focus()");
     tab.tell("secure", "nothing");
     assert_eq!(tab.press("j"), "secure");
+}
+
+/// Its address is of the page's own site.
+fn a_frame_that_its_header_sandboxes_is_of_no_site(multiprocess: bool) {
+    let tab = Tab::new(multiprocess, "a.localhost");
+    tab.add_frame("sandboxed", "/sandboxed?sandboxed", "sandboxed");
+    tab.take_back();
+
+    tab.tell("sandboxed", "take");
+    assert_eq!(tab.press("q"), "top", "a field of the frame took it");
+    tab.tell("sandboxed", "push");
+    assert_eq!(tab.press("r"), "top", "the frame gave it to another");
+
+    // The page hands it over, as to a frame of another site.
+    tab.run("frames.sandboxed.focus()");
+    tab.tell("sandboxed", "nothing");
+    assert_eq!(tab.press("s"), "sandboxed");
+}
+
+fn test_a_frame_that_its_header_sandboxes_is_of_no_site_in_one_process() {
+    a_frame_that_its_header_sandboxes_is_of_no_site(false);
+}
+
+fn test_a_frame_that_its_header_sandboxes_is_of_no_site_in_several_processes() {
+    a_frame_that_its_header_sandboxes_is_of_no_site(true);
 }
 
 fn test_a_frame_that_is_not_shown_gets_no_keyboard_in_one_process() {

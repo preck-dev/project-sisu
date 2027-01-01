@@ -20,7 +20,11 @@ Each of the two has both:
   than 512 MiB. A computer with 8 GiB gets 256 MiB. Where the memory cannot be read it is
   256 MiB.
 
-Bodies are kept as they are used, that is unpacked, not as they were received.
+A whole answer of status 200 with text in it (`text/*`, JavaScript, JSON, XML) that came with
+`Content-Encoding` or `Transfer-Encoding` gzip, deflate, Brotli or zstd is kept in those bytes,
+if they are fewer, and unpacked each time it is used (issue #2576). The limit of bytes counts
+what is kept. Over six recorded visits of large sites this kept 25 MiB in place of 87 MiB of
+text. All else is kept unpacked, and so is what the disk cache holds or gives back.
 
 Above the limit of bytes, the addresses used longest ago leave first, until the bodies take no
 more than seven eighths of it. A body that is still arriving or that is being read stays, so

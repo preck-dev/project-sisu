@@ -296,7 +296,11 @@ impl Windows {
         for (_, app) in &mut self.open {
             app.wants_window = None;
         }
-        let (app, started) = self.open[at].1.another(kind);
+        let asking = &mut self.open[at].1;
+        let (app, started) = match asking.wants_address.take() {
+            Some(url) => asking.another_at(url, kind),
+            None => asking.another(kind),
+        };
         self.add(app, started)
     }
 

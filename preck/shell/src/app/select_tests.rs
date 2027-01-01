@@ -55,6 +55,7 @@ fn ask(number: u64) -> Option<SelectAsk> {
         }],
         selected: vec![0],
         multiple: false,
+        menu: None,
     })
 }
 
@@ -172,6 +173,70 @@ fn the_entry_that_an_assistive_tool_moved_to_is_the_one_that_enter_takes() {
     let _ = app.set_focus(Focus::Select(Some(1)));
     let list = app.select_data().expect("a list");
     assert_eq!(list.current, Some(1));
+}
+
+/// A window with the menu of a link open, as the engine would have asked for it.
+fn with_menu(facts: crate::page_menu::Facts) -> App {
+    let mut app = window();
+    app.page_size = Some(iced::Size::new(800.0, 600.0));
+    let _ = app.set_focus(Focus::Page);
+    let mut asked = ask(1).expect("a request");
+    asked.groups = Vec::new();
+    asked.selected = Vec::new();
+    asked.menu = Some(facts);
+    let _ = app.follow_select_of(Some(1), Some(asked));
+    app
+}
+
+#[test]
+fn a_links_menu_opens_it_in_a_private_window() {
+    let link = url::Url::parse("https://example.org/a").expect("an address");
+    let mut app = with_menu(crate::page_menu::Facts {
+        link: Some(link.clone()),
+        ..Default::default()
+    });
+    let list = app.select_data().expect("the menu is open");
+    assert!(list.menu);
+    let labels: Vec<&str> = list
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            crate::select::Row::Option { label, .. } => Some(label.as_str()),
+            crate::select::Row::Heading(_) => None,
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Open link in new tab",
+            "Open link in private window",
+            "Copy link address"
+        ]
+    );
+    let _ = app.update(Message::SelectPressed(1));
+    assert!(app.select_data().is_none(), "the menu is gone");
+    assert_eq!(app.wants_window, Some(WindowKind::Private));
+    assert_eq!(app.wants_address, Some(link));
+}
+
+#[test]
+fn tab_leaves_a_menu_and_presses_nothing() {
+    let mut app = with_menu(crate::page_menu::Facts {
+        link: Some(url::Url::parse("https://example.org/a").expect("an address")),
+        ..Default::default()
+    });
+    // On the entry that would open a private window.
+    for key in [Key::Down, Key::Tab] {
+        let _ = app.key(Shortcut {
+            ctrl: false,
+            shift: false,
+            alt: false,
+            key,
+        });
+    }
+    assert!(app.select_data().is_none());
+    assert_eq!(app.wants_window, None);
+    assert_eq!(app.focus, Focus::Page);
 }
 
 #[test]
