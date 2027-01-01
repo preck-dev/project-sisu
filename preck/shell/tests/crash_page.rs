@@ -10,9 +10,10 @@
 //! back in a new process. It needs no display. The content processes are `preck-shell`, so that
 //! its `--content-process` is what is tested.
 //!
-//! The engine starts once in a process, so what is done with it here is one test. The other starts
-//! `preck-shell --multiprocess` and sees that it starts a content process.
+//! The engine starts once in a process, so what is done with it here is one test. The others
+//! start `preck-shell` with and without the options and see whether it starts a content process.
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -29,8 +30,10 @@ mod processes;
 
 use dpi::PhysicalSize;
 use preck_shell::broken::failure::Kind;
+use preck_shell::data_folder;
 use preck_shell::engine::{Engine, run_pages_in_content_processes};
 use preck_shell::notice::{self, Which};
+use preck_shell::settings::window;
 use servo::{Key, KeyState, KeyboardEvent};
 use url::Url;
 
@@ -517,15 +520,49 @@ fn a_tab_whose_content_process_ends_shows_that_it_crashed_and_the_other_goes_on(
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 #[test]
 fn the_option_multiprocess_starts_a_content_process() {
-    check_location_with("--multiprocess");
+    check_location_with(&["--multiprocess"], true);
 }
+
+/// Issue #2584: with no option, pages run in content processes on Windows and nowhere else, and
+/// `--one-process` keeps them in the program's own process, as the switch in Settings does.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[test]
+fn without_an_option_content_processes_are_used_on_windows_only() {
+    check_location_with(&[], cfg!(windows));
+    check_location_with(&["--one-process"], false);
+
+    // The switch turned off, as Settings keeps it for the next start.
+    let account = tempfile::tempdir().expect("a folder for the account");
+    let folder = data_folder::default_folder(|name| account_variable(name, account.path()))
+        .expect("the folder of the account");
+    let mut loaded = window::load(Some(&folder), None, &Default::default());
+    let mut profile = loaded.profile.clone();
+    profile
+        .own
+        .insert("pages.separate_processes".to_owned(), "off".to_owned());
+    loaded.keep(&profile);
+    check_location_in(account.path(), &[], false);
+}
+
+/// The variable that names where the account's data is, set to `account`.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn account_variable(name: &str, account: &Path) -> Option<OsString> {
+    (name == ACCOUNT_VARIABLE).then(|| account.into())
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+const ACCOUNT_VARIABLE: &str = if cfg!(windows) {
+    "LOCALAPPDATA"
+} else {
+    "XDG_DATA_HOME"
+};
 
 /// `preck-shell --sandbox` alone runs its pages in content processes, and on Linux they say that
 /// they are locked down. (The Windows lockdown writes no line.)
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 #[test]
 fn the_option_sandbox_starts_a_locked_down_content_process() {
-    let written = check_location_with("--sandbox");
+    let written = check_location_with(&["--sandbox"], true);
     if cfg!(target_os = "linux") {
         assert!(
             written.contains("preck-lockdown: content process "),
@@ -534,16 +571,27 @@ fn the_option_sandbox_starts_a_locked_down_content_process() {
     }
 }
 
-/// Runs `preck-shell --check-location` with `option` and returns what it wrote to stderr, after
-/// requiring that it started a content process and ended with success.
+/// Runs `preck-shell --check-location` with `options` and returns what it wrote to stderr, after
+/// requiring that it ended with success and that it started a content process if
+/// `content_process` says so, and none if not. The run has an account's folder of its own, with
+/// no settings in it, so that those of whoever runs the test are not read.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-fn check_location_with(option: &str) -> String {
+fn check_location_with(options: &[&str], content_process: bool) -> String {
+    let account = tempfile::tempdir().expect("a folder for the account");
+    check_location_in(account.path(), options, content_process)
+}
+
+/// [`check_location_with`] with `account` as the folder of the account's data.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn check_location_in(account: &Path, options: &[&str], content_process: bool) -> String {
     // A file and not a pipe: nothing has to read it while the browser runs, and a content process
     // that outlives the browser holds nothing up.
-    let log = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("crash_page{option}.stderr"));
+    let log = account.join("stderr");
     let mut shell = Command::new(env!("CARGO_BIN_EXE_preck-shell"))
-        .args(["--check-location", option])
+        .arg("--check-location")
+        .args(options)
         .env("RUST_LOG", "preck::window=info")
+        .env(ACCOUNT_VARIABLE, account)
         .stdout(Stdio::null())
         .stderr(File::create(&log).expect("a file for what preck-shell writes"))
         .spawn()
@@ -573,9 +621,9 @@ fn check_location_with(option: &str) -> String {
         None => "was still running".to_owned(),
     };
     assert!(
-        seen && ended.is_some_and(|status| status.success()),
-        "content process seen: {seen}. After {waited:?} preck-shell {state}. It wrote to \
-         stderr:\n{written}"
+        seen == content_process && ended.is_some_and(|status| status.success()),
+        "with {options:?}, content process seen: {seen}, expected: {content_process}. After \
+         {waited:?} preck-shell {state}. It wrote to stderr:\n{written}"
     );
     written.into_owned()
 }

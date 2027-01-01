@@ -26,6 +26,7 @@ use crate::icons::{Icon, Picture};
 use crate::look::{Colours, Role, Scheme, System, Variant};
 use crate::paint::Paint;
 use crate::repaint::repainted;
+use crate::search_engines::{self, Level};
 use crate::settings::cards::{self, Block};
 use crate::settings::describe::{Act, Item, Kind, Region, has_keyboard};
 use crate::settings::page::{Page, ServerField, Stop};
@@ -144,6 +145,33 @@ fn open_field(page: &Page) -> Option<&'static str> {
             .map(|_| location_words::PLACE_FIELD),
         _ => None,
     }
+}
+
+/// The letter of a search engine in a circle.
+fn letter<'a, M: 'a>(paint: Paint, letter: char) -> Element<'a, M> {
+    container(text(letter.to_string()).size(look::TEXT).font(fonts::BOLD))
+        .center_x(look::LETTER_CIRCLE)
+        .center_y(look::LETTER_CIRCLE)
+        .style(paint.letter_circle())
+        .into()
+}
+
+/// The shape of a privacy level: three bars, of which as many are filled as the level is high.
+/// The word stands beside it, so that neither colour nor shape is the only sign.
+fn level_shape<'a, M: 'a>(paint: Paint, level: Level) -> Element<'a, M> {
+    row((0..3).map(|at| {
+        container(Space::new())
+            .width(look::LEVEL_BAR_WIDTH)
+            .height(look::LEVEL_BAR_HEIGHT)
+            .style(paint.swatch(if at < level.bars() {
+                Role::Text
+            } else {
+                Role::Panel
+            }))
+            .into()
+    }))
+    .spacing(look::LINE_GAP)
+    .into()
 }
 
 /// The small sample of a palette: its background, surface, raised and accent colours, in the
@@ -364,15 +392,30 @@ fn item<'a, M: Clone + 'static>(
             let mut about = column![text(item.name.clone()).size(look::TEXT).font(fonts::BOLD)]
                 .spacing(look::LINE_GAP)
                 .width(Fill);
+            // A search engine: the shape of its level stands before the line that names it.
+            let engine = match &item.act {
+                Act::Choose("search.engine", id) => search_engines::find(id),
+                _ => None,
+            };
             // The first sentences are quiet; the warning after them is not.
             for (at, line) in item.description.iter().enumerate() {
-                about = about.push(if at == 0 {
-                    said(paint, line.clone())
-                } else {
-                    text(line.clone()).size(look::SMALL_TEXT).into()
-                });
+                let drawn: Element<'a, M> = match engine {
+                    Some(engine) if at == 0 => row![
+                        level_shape(paint, engine.level()),
+                        text(line.clone()).size(look::SMALL_TEXT).width(Fill)
+                    ]
+                    .spacing(look::GAP)
+                    .into(),
+                    None if at != 0 => text(line.clone()).size(look::SMALL_TEXT).into(),
+                    _ => said(paint, line.clone()),
+                };
+                about = about.push(drawn);
             }
-            let mut both = row![circle, about].spacing(look::ROW_SIDE);
+            let mut both = row![circle].spacing(look::ROW_SIDE);
+            if let Some(engine) = engine {
+                both = both.push(letter(paint, engine.letter()));
+            }
+            both = both.push(about);
             if let Act::Choose("appearance.palette", id) = &item.act &&
                 let Some(scheme) = Scheme::parse(id)
             {

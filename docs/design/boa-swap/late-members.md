@@ -20,7 +20,9 @@ The unit is the interface's **prototype object**. All its members are made toget
 property. The constructor, the prototype object and the chain between them are made with the realm, as before.
 
 - **Not the whole interface.** Lazy names on the global would need a hook on the global object and on every way
-  that the engine reads it. The members are the large part; the two objects per interface are not.
+  that the engine reads it. The members are the larger part, but the two objects per interface are not small, as
+  was written here first: by a heap profile at position 78 they take about 99 MiB. A trial of making them late is
+  in [`late-interfaces.md`](late-interfaces.md).
 - **Not the single member.** That needs a property value that is not made yet, which every read of a property
   slot, the inline caches' too, would have to look for.
 
@@ -37,6 +39,7 @@ before it looks at an object's storage, so none sees it half made.
 | `Object.getPrototypeOf`, `setPrototypeOf`, `instanceof`, `isExtensible` | Nothing is made: the members do not depend on the prototype. |
 | Changes `Array.prototype.forEach` (and the like) before it first uses `NodeList` | No difference: the functions that an iterable takes from `%Array.prototype%` are taken when the realm is made. |
 | Changes a preference between | No difference: each member's condition is asked when the realm is made. |
+| Changes `length` of `NodeList.prototype` before it first reads the `length` of a list | The list sees the change. The short way for `length` (`js::dom::proxy`) is only for the getter that the members were made with, and gets that getter as they are made: to read it with the realm would make them all (issue 2649). |
 | Reads a member from another realm first | The function objects belong to the realm of the prototype object, which the pending members keep. |
 
 ## What is made with the realm, as before

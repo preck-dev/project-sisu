@@ -33,6 +33,7 @@ use super::tree::Build;
 use crate::address::parse_address;
 use crate::commands::Command;
 use crate::look::Scheme;
+use crate::search_engines;
 use crate::strings::settings as words;
 use crate::tab::saved::SavedTabs;
 use crate::window_kind::WindowKind;
@@ -40,6 +41,7 @@ use crate::window_kind::WindowKind;
 /// The things of the page that this browser carries out today.
 pub const SHOWN: &[&str] = &[
     "startup.open",
+    "new_tab.sites_often",
     "network.proxy",
     "network.proxy_server",
     "network.proxy_bypass",
@@ -61,6 +63,9 @@ pub const SHOWN: &[&str] = &[
     #[cfg(any(windows, target_os = "linux"))]
     "appearance.graphics_card",
     "keys.changed",
+    // Elsewhere content processes are not the default (issue #2584).
+    #[cfg(windows)]
+    "pages.separate_processes",
     "accessibility.motion",
     "accessibility.motion_pages",
     "accessibility.zoom",
@@ -114,17 +119,19 @@ const FIXED_COMMANDS: [Command; 4] = [
     Command::Cancel,
 ];
 
-/// What this copy of the browser is (rule EE10). Qwant is the one search engine and the default
-/// (decision 2 of the UX direction): text in the address field that is not an address is searched
-/// for with it (`crate::address::search_address`).
+/// What this copy of the browser is (rule EE10). The search engines are those of
+/// [`search_engines::ENGINES`], and Qwant is the default (decision 2 of the UX direction).
 pub fn context() -> Context {
     Context {
         build: Build::only(SHOWN),
-        engines: vec![Engine {
-            id: "qwant".to_owned(),
-            name: crate::address::ENGINE_NAME.to_owned(),
-        }],
-        default_engine: Some("qwant".to_owned()),
+        engines: search_engines::ENGINES
+            .iter()
+            .map(|engine| Engine {
+                id: engine.id.to_owned(),
+                name: engine.name.to_owned(),
+            })
+            .collect(),
+        default_engine: Some(search_engines::DEFAULT.to_owned()),
         // The two checks are off until a qualified lawyer has answered (own requests, #233).
         release_checks: (false, false),
         // The window reads the environment, with the engine's own reader (`app/startup.rs`).
@@ -393,6 +400,12 @@ pub fn reduces_motion(profile: &Profile, context: &Context, system: bool) -> boo
     system || profile.in_force(context, "accessibility.motion") == "reduce"
 }
 
+/// Whether pages run in content processes where that is the default (the setting
+/// `pages.separate_processes`). It is read at the start of the program.
+pub fn runs_pages_apart(profile: &Profile, context: &Context) -> bool {
+    profile.in_force(context, "pages.separate_processes") != "off"
+}
+
 /// Whether the card may draw the pages (the setting `appearance.graphics_card`). It is read at
 /// the start of the program.
 pub fn draws_on_card(profile: &Profile, context: &Context) -> bool {
@@ -449,6 +462,11 @@ pub fn counts_blocked(profile: &Profile, context: &Context) -> bool {
 /// `history.keep`, rule HI3 of `docs/design/ux/history.md`).
 pub fn keeps_history(profile: &Profile, context: &Context) -> bool {
     profile.in_force(context, "history.keep") != "off"
+}
+
+/// Whether the new tab page adds the sites visited often (the switch `new_tab.sites_often`).
+pub fn shows_sites_often(profile: &Profile, context: &Context) -> bool {
+    profile.in_force(context, "new_tab.sites_often") != "off"
 }
 
 /// Whether each download waits for the person to choose Save (the switch `downloads.ask`).
@@ -691,6 +709,36 @@ mod tests {
         assert!(draws_on_card(&page.profile, &context));
         page.click(switch);
         assert!(!draws_on_card(&page.profile, &context));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn content_processes_are_on_until_the_person_turns_them_off_in_general() {
+        use crate::settings::page::{OpenAt, Page, Stop};
+        let context = context();
+        let mut page = Page::open(
+            context.clone(),
+            keymap(),
+            Profile::new(&context),
+            Facts::default(),
+            OpenAt::Menu,
+        );
+        let switch = Stop::Thing("pages.separate_processes");
+        assert!(page.stops().contains(&switch), "no switch");
+        assert!(runs_pages_apart(&page.profile, &context));
+        page.click(switch);
+        assert!(!runs_pages_apart(&page.profile, &context));
+    }
+
+    #[test]
+    fn a_profile_can_turn_content_processes_off() {
+        let context = context();
+        let mut profile = Profile::new(&context);
+        assert!(runs_pages_apart(&profile, &context));
+        profile
+            .own
+            .insert("pages.separate_processes".to_owned(), "off".to_owned());
+        assert!(!runs_pages_apart(&profile, &context));
     }
 
     #[test]

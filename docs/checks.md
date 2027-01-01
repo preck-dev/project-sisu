@@ -189,7 +189,7 @@ The Linux part `servoshell on Boa` runs five directories of them and compares wi
 
 ## The window with pages in content processes
 
-Both builds run the window's checks and page tests a second time with `--multiprocess`: [what that covers](checks/window-processes.md).
+Both builds run the window's checks and page tests a second time in the other mode (Linux with `--multiprocess`, Windows with `--one-process`): [what that covers](checks/window-processes.md).
 
 ## What runs on every pull request, and what does not
 

@@ -113,6 +113,13 @@ addEventListener('load', () => {
 });
 </script>"#;
 
+/// A first page of the frame that asks for `/a-asks` when the page around it says so, and for
+/// `/b` when it says so again.
+const ASKS_EACH_TIME_TOLD: &str = r#"<!DOCTYPE html><title>frame</title><script>
+let next = '/a-asks';
+onmessage = () => { location.href = next; next = '/b'; };
+</script>"#;
+
 /// A second page of the frame that asks for one answered with 204 after its own `load`.
 const ASKS_ONCE_LOADED: &str = r#"<!DOCTYPE html><title>asks</title><script>
 addEventListener('load', () => setTimeout(() => location.href = '/nothing', 100));
@@ -189,6 +196,8 @@ const IN_ITS_LOAD: &str = "in-its-load";
 const WHILE_LOADING: &str = "while-loading";
 /// Not a script: the frame's first page is `LOADS_WHILE_ASKING`.
 const WHILE_ASKING: &str = "while-asking";
+/// Not a script: the frame's first page is `ASKS_EACH_TIME_TOLD`.
+const EACH_TIME_TOLD: &str = "each-time-told";
 
 fn server(on_go: &'static str, then: &'static str, wait: u32, image: bool) -> (Server, Url, Asked) {
     server_that_holds(on_go, then, wait, image, Held::default())
@@ -226,10 +235,8 @@ fn server_that_holds(
                 "/frame" if before == 0 && then == WHILE_LOADING_TO_SLOW => {
                     ASKS_WHEN_TOLD.to_owned()
                 },
-                "/a-asks" => {
-                    thread::sleep(Duration::from_millis(1500));
-                    ASKS_ONCE_LOADED.to_owned()
-                },
+                "/frame" if before == 0 && then == EACH_TIME_TOLD => ASKS_EACH_TIME_TOLD.to_owned(),
+                "/a-asks" => ASKS_ONCE_LOADED.to_owned(),
                 "/a-slow" => "<!DOCTYPE html><img src='/slow-image'>".to_owned(),
                 // Says when it has loaded.
                 "/a" => "<!DOCTYPE html><title>a</title><script>\
@@ -372,10 +379,11 @@ fn log_while_loading(servo_test: &ServoTest, webview: &WebView) -> String {
     }
 }
 
-/// For a page of `ASKS_WHEN_TOLD`, in an order that no timer decides (issue #2386): the page
-/// around the frame answers the question about `second` and then stays busy while the frame
-/// asks for `/b`, until `second` is shown, which the request for `shown` tells. Returns when
-/// the busy page has got the question about `/b`.
+/// For a frame that asks for its next page each time it is told to, in an order that no timer
+/// decides (issue #2386): the page around the frame answers the question about `second` and
+/// then stays busy while the frame asks for `/b`, until `second` is shown, which `shown`
+/// tells: a request to the server, or a navigation that the embedder is asked about. Returns
+/// when the busy page has got the question about `/b`.
 fn ask_for_b_while_the_page_around_is_busy(
     servo_test: &ServoTest,
     webview: &WebView,
@@ -401,7 +409,9 @@ fn ask_for_b_while_the_page_around_is_busy(
     let answered = has_the_question.clone();
     webview.evaluate_javascript("true", move |_| *answered.borrow_mut() = true);
     held.let_go(second);
-    wait_until(&|| times(asked, shown) == 1);
+    wait_until(&|| {
+        times(asked, shown) == 1 || navigations.0.borrow().iter().any(|path| path == shown)
+    });
     held.let_go("/while-busy");
     wait_until(&|| *has_the_question.borrow());
 }
@@ -767,20 +777,38 @@ fn test_an_unheard_page_ends_the_hold_of_the_page_before_in_several_processes() 
 /// Issue #1564: the frame asks for a second page and then a third while the page around it is
 /// busy. The second is shown and loads, and asks for one that is answered with 204. The
 /// `<iframe>` gets the second's `load`, once.
+///
+/// No timer decides the order (issue #2645): the frame asks only when the page around it has
+/// loaded, and that page stays busy until the third page has been asked about and the second
+/// has asked for its own.
 fn test_a_page_shown_under_a_newer_question_gives_its_load_event(multiprocess: bool) {
     let servo_test = browser(multiprocess);
-    let then = "{ location.href = '/a-asks'; \
-                setTimeout(() => location.href = '/b', 500); }";
-    // Busy from before the third page is asked for until after the second has asked.
-    let on_go = "setTimeout(() => busy(2500), 300);";
-    let (_server, page, asked) = server(on_go, then, 0, false);
-    let (webview, _navigations) = open(&servo_test, page);
+    let held = Held::new(&["/while-busy", "/a-asks"]);
+    let (_server, page, asked) = server_that_holds("", EACH_TIME_TOLD, 0, false, held.clone());
+    let (webview, navigations) = open(&servo_test, page);
+
+    assert!(comes_true(&servo_test, &webview, "log.includes('window')"));
+    assert_eq!(log(&servo_test, &webview), "first window");
+    evaluate_javascript(
+        &servo_test,
+        webview.clone(),
+        "frame.contentWindow.postMessage('ask', '*'); 'run'",
+    )
+    .unwrap();
+    ask_for_b_while_the_page_around_is_busy(
+        &servo_test,
+        &webview,
+        &navigations,
+        &asked,
+        &held,
+        "/a-asks",
+        "/nothing",
+    );
 
     let late = spin_for_at_most(&servo_test, page_limit(Duration::from_secs(8)), || {
         times(&asked, "/nothing") == 0
     });
     assert!(!late, "{:?}", asked.lock().unwrap());
-    first_page_seen();
     // The 204 has come.
     spin_for_at_most(&servo_test, Duration::from_secs(3), || true);
     assert_eq!(log(&servo_test, &webview), "first window first");

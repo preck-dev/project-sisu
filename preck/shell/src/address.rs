@@ -143,14 +143,6 @@ fn name_start(text: &str) -> String {
     text.chars().take(MAX_PAGE_NAME).collect()
 }
 
-/// The search address of the engine, with the text in its parameter `q` (section 5.3). Nothing
-/// else is added: no code that names this browser or a partner (section 5.5). Qwant is the one
-/// engine there is so far, and the setting `search.engine` has no other value.
-const SEARCH_ADDRESS: &str = "https://www.qwant.com/";
-
-/// The name of that engine, as the Enter line says it.
-pub const ENGINE_NAME: &str = "Qwant";
-
 /// The endings of names that are on the person's own machine or network (rule S8c).
 const LOCAL_ENDINGS: [&str; 5] = ["localhost", "local", "internal", "test", "home.arpa"];
 
@@ -166,13 +158,6 @@ pub enum Typed {
     },
     Search(String),
     Refused(AddressError),
-}
-
-/// The address that a search for `text` loads.
-pub fn search_address(text: &str) -> Url {
-    let mut url = Url::parse(SEARCH_ADDRESS).expect("the engine's address is one");
-    url.query_pairs_mut().append_pair("q", text);
-    url
 }
 
 fn address(url: Url) -> Typed {
@@ -579,18 +564,6 @@ mod tests {
         assert_eq!(loads("пример.рф"), "https://xn--e1afmkfd.xn--p1ai/");
         // A `?`, a `#` and a space in the name of a file stay in the name.
         assert_eq!(loads("/tmp/a b?#.html"), "file:///tmp/a%20b%3F%23.html");
-    }
-
-    #[test]
-    fn a_search_is_the_engines_address_with_the_text_and_nothing_else() {
-        assert_eq!(
-            search_address("rust programming").as_str(),
-            "https://www.qwant.com/?q=rust+programming"
-        );
-        assert_eq!(
-            search_address("a&b=c #d").as_str(),
-            "https://www.qwant.com/?q=a%26b%3Dc+%23d"
-        );
     }
 
     #[test]

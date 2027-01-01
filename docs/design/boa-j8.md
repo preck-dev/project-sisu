@@ -7,11 +7,11 @@
 # What Boa's interpreter can learn from j8's
 
 - **Status:** measured; a proposal. Nothing in the browser changes.
-- **Date:** 1 January 2027
+- **Date:** 2 January 2027
 - **Issue:** [#2653](https://github.com/preck-dev/project-sisu/issues/2653)
 - **Versions:** [j8](https://github.com/0x00-Community/j8) `50de2d9509` (Rust 1.101.0, and nightly of 31 December 2026 for its tail calls), our Boa `e173b4ea8e` (Rust 1.99.1), V8 as `node --jitless` of Node 22.23.3.
 
-REPLAY-SUMMARY
+**In short:** j8 is clearly faster at objects and at decoding a string, and level or behind in the other five loops. Its largest general difference from Boa, no checks at each step, was tried crudely: the replays show fewer instructions and no gain in cycles that could be landed. **It is not taken now.** Three smaller ideas remain (section 4).
 
 ## 1. Seven loops
 
@@ -88,25 +88,38 @@ Times: middle of 10 rounds in turns, in milliseconds. Fewer instructions explain
 
 ### By replay
 
-REPLAY-TABLE
+`servoshell` built with a recorded profile, once as pinned and once with the trial of section 3 (branch `probe/2653-unchecked` of the fork), replayed in turns at positions 57, 89 and 100. A round counts if it began and ended with a load of 6 or less. The change is that of the page's script thread, each counted round:
+
+| Position | Rounds | Instructions | Cycles |
+| ---: | ---: | --- | --- |
+| 57 | 2 | -1.7 %, -1.7 % | -10.0 %, -0.1 % |
+| 89 | 2 | -6.2 %, -5.9 % | +5.8 %, +4.0 % |
+| 100 | 1 | -4.4 % | +6.6 % |
+
+- **Fewer instructions, and no gain that could be landed.** Cycles do not fall beyond the spread at 57, and rose at 89 and at 100.
+- **Not decided whether the build's layout is the cause.** Each side was also built a second time with the code moved (`probe/2653-layout`, `probe/2653-unchecked-layout`), but that pair was not replayed: the machine was too busy to finish rounds. So this is one build a side, not the two that the issue asks for.
+- Five rounds were planned. The series was stopped with these.
 
 ## 4. Proposal
 
-REPLAY-PROPOSAL
+**No checks at each step: not taken now.** It would need a check of every code block before it runs and `unsafe` reads that rest on it, and the replays show nothing that pays for that.
 
-Independent of that, in this order, none of them tried here:
+Three other ideas, none of them tried, in the order in which to take them. The sizes are shares of the instructions of one loop of ours, so they are upper limits for that loop and say nothing yet about a site.
 
-1. **`new` without a lookup by name for `prototype`,** and nothing to do for a class without fields. Up to 6 % of an object-heavy loop.
-2. **Count at the sites how many places went megamorphic** and how often they are reached afterwards. If it is many: keep the four entries and look up only the rest, as j8 does, or start again once.
-3. **A shorter way for a cached read of a global.**
+| Order | Idea | Size | Why here |
+| ---: | --- | --- | --- |
+| 1 | **`new` without a lookup by name for `prototype`,** and nothing to do for a class without fields. | Up to 4.6 % of `objects` (156 and 61 of 4,707 million). | Small, and every `new` of such a class gains. |
+| 2 | **A shorter way for a cached read of a global.** | Up to 4 % of `decode` (about 200 instructions a letter where j8 takes about 50, of 3,823). | Small, and pages read globals all the time. |
+| 3 | **Places that went megamorphic:** first count on the sites how many there are and how often they are reached afterwards. If many: keep the four entries and look up only the rest, as j8 does, or start again once. | Up to about 7 % of `objects` (300,016 uncached writes of about 1,500 instructions each, less what cached ones would cost). | The largest number, but the loop itself makes this case, and how often pages do is not known. |
 
-Taking code from j8 is not proposed: none of the ideas needs it. Its license (BSD-3-Clause) would allow it with the notice. Its compiler library `jellygas` is AGPL-3.0 and was not read, built or copied from.
+Taking code from j8 is not proposed: none of the ideas needs it. Its license (BSD-3-Clause) would allow it with the notice. Its compiler library `jellygas` is AGPL-3.0: its source was not read or copied from, and it was not built.
 
 ## 5. Not checked
 
 - One machine, and loops of our own; j8 was not run on any site's script, and could not run a page.
 - The loops' times were taken on a busy machine without a recorded profile.
+- The replays of the second pair of builds, and rounds 3 to 5 of the first.
 - Memory and the collector were not compared.
 - The sizes of the three further ideas are counts of instructions in one loop, not gains that were shown.
 
-The tables: [`boa-j8/`](boa-j8/).
+The tables: [`boa-j8/`](boa-j8/); the replays are `replays.tsv` (cycles, instructions and milliseconds of the script thread).

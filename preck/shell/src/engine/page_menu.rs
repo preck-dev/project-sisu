@@ -67,20 +67,26 @@ pub struct MenuAsk {
 /// The request of one tab.
 #[derive(Default)]
 pub(super) struct Menus {
-    open: RefCell<Option<(u64, ContextMenu)>>,
+    /// The number of the menu, the request, and the press that it used up.
+    open: RefCell<Option<(u64, ContextMenu, Press)>>,
 }
 
+/// When the person pressed, and the number of that input (`Shared::pressed`).
+type Press = (Instant, u64);
+
 impl Menus {
-    pub(super) fn show(&self, menu: ContextMenu) {
+    pub(super) fn show(&self, menu: ContextMenu, press: Press) {
         let number = ASKED.fetch_add(1, Ordering::Relaxed) + 1;
-        *self.open.borrow_mut() = Some((number, menu));
+        *self.open.borrow_mut() = Some((number, menu, press));
     }
 
-    pub(super) fn hide(&self, control: EmbedderControlId) {
-        let mut open = self.open.borrow_mut();
-        if open.as_ref().is_some_and(|(_, menu)| menu.id() == control) {
-            *open = None;
-        }
+    /// The engine takes `control` away. If that is the open menu, the answer is the press that
+    /// it used up.
+    pub(super) fn hide(&self, control: EmbedderControlId) -> Option<Press> {
+        self.open
+            .borrow_mut()
+            .take_if(|(_, menu, _)| menu.id() == control)
+            .map(|(_, _, press)| press)
     }
 
     pub(super) fn drop_all(&self) {
@@ -88,15 +94,14 @@ impl Menus {
     }
 
     pub(super) fn number(&self) -> Option<u64> {
-        self.open.borrow().as_ref().map(|(number, _)| *number)
+        self.open.borrow().as_ref().map(|(number, ..)| *number)
     }
 
     fn take(&self, asked: u64) -> Option<ContextMenu> {
-        let mut open = self.open.borrow_mut();
-        if !open.as_ref().is_some_and(|(number, _)| *number == asked) {
-            return None;
-        }
-        open.take().map(|(_, menu)| menu)
+        self.open
+            .borrow_mut()
+            .take_if(|(number, ..)| *number == asked)
+            .map(|(_, menu, _)| menu)
     }
 }
 
@@ -140,7 +145,7 @@ impl Engine {
     pub fn menu_ask(&self) -> Option<MenuAsk> {
         let view = self.view();
         let open = view.shared.menu.open.borrow();
-        let (number, menu) = open.as_ref()?;
+        let (number, menu, _) = open.as_ref()?;
         let area = menu.position();
         let mut facts = facts(menu);
         facts.page = view.webview.url();

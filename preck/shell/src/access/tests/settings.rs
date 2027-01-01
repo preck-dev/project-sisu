@@ -27,11 +27,18 @@ fn the_page_of_settings_is_a_document_in_the_page_group_with_its_categories_and_
     let text = uia_lines(&update);
     // What the Windows run compares with what UI Automation reports of the window
     // (`preck/shell/uia-expected-settings-tree.txt`, issue #285).
-    let expected = include_str!("../../../uia-expected-settings-tree.txt")
+    let mut expected = include_str!("../../../uia-expected-settings-tree.txt")
         .lines()
         .filter(|line| !line.trim_start().starts_with('#') && !line.trim().is_empty())
         .map(|line| format!("{line}\n"))
         .collect::<String>();
+    // The file is the window on Windows. The group "Pages" with its switch for content
+    // processes is there only (issue #2584).
+    if !cfg!(windows) {
+        let from = expected.find("      Text \"Pages\"\n").expect("the group");
+        let to = expected.find("      Text \"Network\"\n").expect("the next");
+        expected.replace_range(from..to, "");
+    }
     assert_eq!(
         text, expected,
         "the tree of the page of settings differs from preck/shell/uia-expected-settings-tree.txt; \

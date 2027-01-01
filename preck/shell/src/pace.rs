@@ -120,41 +120,74 @@ impl Redraws {
     }
 }
 
-/// The pictures of pages that were taken, of all windows.
+/// The pictures of pages that were taken, of all windows, and what each window has shown of
+/// them. The program has one, [`PAGES`], and its tests share it. A test that counts pictures or
+/// waits makes its own, since other tests run the engine, which takes pictures of pages.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
-static PAGE_PICTURES: AtomicU64 = AtomicU64::new(0);
+struct Pages {
+    /// How many pictures were taken.
+    taken: u64,
+    /// When the last one was taken.
+    last: Option<Instant>,
+    /// `taken` as it was when each window last showed a picture.
+    shown: Vec<(isize, u64)>,
+}
 
-/// [`PAGE_PICTURES`] as it was when each window last showed a picture.
-#[cfg(feature = "window")]
-static PAGES_SHOWN: Mutex<Vec<(isize, u64)>> = Mutex::new(Vec::new());
+static PAGES: Mutex<Pages> = Mutex::new(Pages::new());
 
-/// When a picture of a page was last taken, of all windows.
+fn pages() -> MutexGuard<'static, Pages> {
+    PAGES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
-static PAGE_TAKEN: Mutex<Option<Instant>> = Mutex::new(None);
+impl Pages {
+    const fn new() -> Self {
+        Pages {
+            taken: 0,
+            last: None,
+            shown: Vec::new(),
+        }
+    }
+
+    /// A picture of a page was taken at `now`.
+    fn take(&mut self, now: Instant) {
+        self.taken += 1;
+        self.last = Some(now);
+    }
+
+    /// Whether a picture of a page was taken since `window` last showed one. With `shown`, the
+    /// window shows it now. One of another window's page counts too, which costs only the
+    /// chance to hand one picture over early.
+    #[cfg(feature = "window")]
+    fn new_page(&mut self, window: isize, shown: bool) -> bool {
+        let at = self.shown.iter().position(|(other, _)| *other == window);
+        let new = at.map_or(0, |at| self.shown[at].1) != self.taken;
+        if shown {
+            match at {
+                Some(at) => self.shown[at].1 = self.taken,
+                None => self.shown.push((window, self.taken)),
+            }
+        }
+        new
+    }
+
+    /// [`window_wait`] for the picture of `window` that is ready at `now`. With no wait, the
+    /// window shows it.
+    #[cfg(feature = "window")]
+    fn picture_wait(&mut self, due: &mut Option<Instant>, window: isize, now: Instant) -> Duration {
+        let new_page = self.new_page(window, false);
+        let wait = window_wait(due, window, now, new_page, self.last);
+        if wait.is_zero() {
+            self.new_page(window, true);
+        }
+        wait
+    }
+}
 
 /// A picture of a page was taken: the window has something new to show.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub(crate) fn page_picture_taken() {
-    PAGE_PICTURES.fetch_add(1, Ordering::SeqCst);
-    *PAGE_TAKEN.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
-}
-
-/// Whether a picture of a page was taken since `window` last showed one. With `shown`, the
-/// window shows it now. One of another window's page counts too, which costs only the chance
-/// to hand one picture over early.
-#[cfg(feature = "window")]
-fn new_page(window: isize, shown: bool) -> bool {
-    let taken = PAGE_PICTURES.load(Ordering::SeqCst);
-    let mut seen = PAGES_SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    let at = seen.iter().position(|(other, _)| *other == window);
-    let new = at.map_or(0, |at| seen[at].1) != taken;
-    if shown {
-        match at {
-            Some(at) => seen[at].1 = taken,
-            None => seen.push((window, taken)),
-        }
-    }
-    new
+    pages().take(Instant::now());
 }
 
 /// Whether a window's picture that is ready now is to be shown, where showing one does not wait
@@ -164,12 +197,11 @@ fn new_page(window: isize, shown: bool) -> bool {
 #[cfg(feature = "window")]
 pub fn take_picture(due: &mut Option<Instant>, window: isize) -> bool {
     let now = Instant::now();
-    let wait = window_wait(due, window, now, new_page(window, false), page_taken());
+    let wait = pages().picture_wait(due, window, now);
     if let Ok(mut last) = DUE.lock() {
         *last = (window, *due);
     }
     if wait.is_zero() {
-        new_page(window, true);
         crate::screen::shown(window);
         return true;
     }
@@ -187,13 +219,10 @@ pub(crate) fn would_leave_out() -> bool {
     let Ok((window, mut due)) = DUE.lock().map(|last| *last) else {
         return false;
     };
-    let new_page = new_page(window, false);
-    !window_wait(&mut due, window, Instant::now(), new_page, page_taken()).is_zero()
-}
-
-#[cfg(feature = "window")]
-fn page_taken() -> Option<Instant> {
-    *PAGE_TAKEN.lock().unwrap_or_else(PoisonError::into_inner)
+    // Without being counted as shown: this only asks.
+    let mut pages = pages();
+    let new_page = pages.new_page(window, false);
+    !window_wait(&mut due, window, Instant::now(), new_page, pages.last).is_zero()
 }
 
 /// How long the picture of `window` that is ready at `now` is held back: nothing if it may be
@@ -680,15 +709,57 @@ mod tests {
     #[cfg(feature = "window")]
     #[test]
     fn a_page_picture_that_was_taken_is_new_until_the_window_shows_it() {
-        // A window that no other test uses, and far more than a picture's time in hand.
-        let window = 901;
+        // Pictures of pages and a clock of its own: no other test and no busy machine has a
+        // say. The window has no screen of its own: 60 pictures a second.
+        let (mut pages, window) = (Pages::new(), 901);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
         let mut due = None;
-        assert!(take_picture(&mut due, window));
-        assert!(take_picture(&mut due, window));
+        assert!(pages.picture_wait(&mut due, window, start).is_zero());
+        assert!(pages.picture_wait(&mut due, window, start).is_zero());
+        pages.take(start);
+        // A third at once: only a new picture of the page may be this early.
+        assert!(pages.picture_wait(&mut due, window, start).is_zero());
+        // It has been shown: the next one waits, also when the page has stopped.
+        assert!(!pages.picture_wait(&mut due, window, ms(26)).is_zero());
+        // While the page moves, one with nothing new waits though the screen is ready for it.
+        pages.take(ms(1000));
+        assert!(pages.picture_wait(&mut due, window, ms(1000)).is_zero());
+        assert!(!pages.picture_wait(&mut due, window, ms(1020)).is_zero());
+        assert!(pages.picture_wait(&mut due, window, ms(1026)).is_zero());
+    }
+
+    #[cfg(feature = "window")]
+    #[test]
+    fn take_picture_uses_the_pictures_of_the_program() {
+        // `take_picture` also sets `DUE`, by which `would_leave_out` answers for the whole
+        // program for a while: the test runs in a program of its own.
+        const RUN: &str = "PRECK_SHELL_PICTURE_RUN";
+        const TEST: &str = "pace::tests::take_picture_uses_the_pictures_of_the_program";
+        if std::env::var_os(RUN).is_none() {
+            let program = std::env::current_exe().expect("this program");
+            let status = std::process::Command::new(program)
+                .args(["--exact", TEST, "--nocapture"])
+                .env(RUN, "1")
+                .status()
+                .expect("started");
+            assert!(status.success(), "the run failed");
+            return;
+        }
+        // A window that no other test uses, and that has shown no picture: after one of a page
+        // was taken, its first is new and due.
+        let window = 903;
         page_picture_taken();
-        assert!(take_picture(&mut due, window));
-        // It has been shown: the next one waits.
-        assert!(!take_picture(&mut due, window));
+        assert!(take_picture(&mut None, window));
+        assert!(pages().shown.iter().any(|(other, _)| *other == window));
+    }
+
+    #[test]
+    fn a_taken_page_picture_is_counted_for_the_program() {
+        // Other tests may take pictures too: the count only grows.
+        let before = pages().taken;
+        page_picture_taken();
+        assert!(pages().taken > before);
     }
 
     /// The pictures that each of `windows` shows in a second in which all of them ask for

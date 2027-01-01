@@ -103,7 +103,9 @@ fn shortened(words: &str) -> String {
 /// The entries of the menu, in order. What the window cannot do for this place is left out; what
 /// it could do but not now (Paste in a field that takes none, Back with nowhere to go) is shown
 /// and cannot be chosen.
-pub fn entries(facts: &Facts) -> Vec<Entry> {
+///
+/// `engine` is the name of the search engine that is chosen.
+pub fn entries(facts: &Facts, engine: &str) -> Vec<Entry> {
     let mut sections: Vec<Vec<(Action, String, bool)>> = Vec::new();
     let entry = |action, label: &str| (action, label.to_owned(), true);
 
@@ -168,7 +170,7 @@ pub fn entries(facts: &Facts) -> Vec<Entry> {
         if let Some(words) = &words {
             section.push((
                 Action::Search,
-                strings::page_menu::search(&shortened(words)),
+                strings::page_menu::search(engine, &shortened(words)),
                 true,
             ));
         }
@@ -222,7 +224,10 @@ mod tests {
     }
 
     fn actions(facts: &Facts) -> Vec<Action> {
-        entries(facts).iter().map(|entry| entry.action).collect()
+        entries(facts, "Qwant")
+            .iter()
+            .map(|entry| entry.action)
+            .collect()
     }
 
     fn plain() -> Facts {
@@ -240,7 +245,7 @@ mod tests {
 
     #[test]
     fn a_page_has_back_forward_reload_and_save() {
-        let menu = entries(&plain());
+        let menu = entries(&plain(), "Qwant");
         assert_eq!(
             actions(&plain()),
             [
@@ -276,10 +281,13 @@ mod tests {
                 Action::CopyPictureAddress,
             ]
         );
-        let lines: Vec<bool> = entries(&facts).iter().map(|e| e.starts_section).collect();
+        let lines: Vec<bool> = entries(&facts, "Qwant")
+            .iter()
+            .map(|e| e.starts_section)
+            .collect();
         assert_eq!(lines, [false, false, false, true, false, false]);
         // A picture that the page's process has no pixels of is shown and cannot be chosen.
-        let copy = |facts: &Facts| entries(facts)[4].enabled;
+        let copy = |facts: &Facts| entries(facts, "Qwant")[4].enabled;
         assert!(!copy(&facts));
         assert!(copy(&Facts {
             can_copy_picture: true,
@@ -322,8 +330,13 @@ mod tests {
         };
         assert_eq!(actions(&facts), [Action::Copy, Action::Search]);
         assert_eq!(
-            entries(&facts)[1].label,
-            strings::page_menu::search("two words that are much …")
+            entries(&facts, "Qwant")[1].label,
+            strings::page_menu::search("Qwant", "two words that are much …")
+        );
+        // Another engine is named by its own name (issue #2666).
+        assert_eq!(
+            entries(&facts, "Mojeek")[1].label,
+            "Search Mojeek for “two words that are much …”"
         );
     }
 
@@ -334,7 +347,7 @@ mod tests {
             can_paste: true,
             ..plain()
         };
-        let menu = entries(&facts);
+        let menu = entries(&facts, "Qwant");
         assert_eq!(
             actions(&facts),
             [Action::Cut, Action::Copy, Action::Paste, Action::SelectAll]

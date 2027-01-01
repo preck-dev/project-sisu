@@ -14,6 +14,7 @@
 - **Changed:** 22 December 2026, with [the design of proxy settings](../proxy.md) (issue #539): the group "Network" under General, marked "(changed with the proxy, #539)" where it stands. The model that printed the tables was not run again, so what is said of its counts and drawings is of the page without this group
 - **Changed:** 30 December 2026, with issue #2390: `cookies.third_party` is refused or allowed, the same in both modes, and has a list of exceptions, `cookies.third_party_sites`, both in the group "Embedded sites". So a mode gives values to two settings of the page, not three. The model's tables and drawings elsewhere in this document were not run again
 - **Changed:** 31 December 2026, with issue [#2511](https://github.com/preck-dev/project-sisu/issues/2511): the list `windows.popup_sites`, "Sites that may open new tabs", in the group "New tabs" of Privacy and protection ([rule NT7 of new tabs](new-tabs.md#when-a-tab-may-be-opened)). The counts of things and lists in this document are those of before it.
+- **Changed:** 1 January 2027, with issue #2584: the switch `pages.separate_processes` in the group "Pages" of General, shown on Windows. The counts of things in this document are those of before it
 - **Changed:** 24 December 2026, with issue #852: the setting `accessibility.motion_pages`, "Ask websites for less motion", marked "(changed with #852)" where it stands. It decides part of EY1: a page can be told of less motion, only when the person turns this on. The model was not run again
 - **Issue:** [#79](https://github.com/Preckster/project-sisu/issues/79)
 - **Builds on:** [the UX direction](../ux-direction.md), section 5.9 and the owner's decisions 1 to 4 and 7 of its section 7; [the specification of the first-run screen](../first-run.md), sections 7, 8 and 15; [the specification of the requests the browser makes on its own](../own-requests.md), sections 9, 10 and 14; and the specifications of [the address field](address-field.md), [the site button](site-button.md) and [permission prompts](permission-prompts.md), each in its section "Settings this specification needs"
@@ -221,6 +222,9 @@ General
     Ask where to save each file  [switch, `downloads.ask`]
   New tab page
     Show how much was blocked  [switch, `new_tab.blocked_count`]
+    Add sites I visit often  [switch, `new_tab.sites_often`]
+  Pages
+    Run pages in processes of their own  [switch, `pages.separate_processes`; Windows only]
   Scrolling
     Scroll with the middle button  [switch, `scrolling.middle_button`]
   Network
@@ -381,6 +385,8 @@ The table that opens each of the sections 5.1 to 5.7 was printed by the model. "
 | `downloads.folder` | Save downloaded files in (folder) | Files you download are saved in this folder. | the system's folder for downloads, for this account | the system's folder for downloads, for this account | Nothing | [the UX direction](../ux-direction.md#59-settings), section 5.9, "downloads folder" |
 | `downloads.ask` | Ask where to save each file (switch) | Each file you download waits in the downloads panel, with its name and folder, until you choose Save. Nothing is fetched while it waits. | `off`: Off | `off`: Off | Nothing | [Downloads](downloads.md), rule DL3 (issue #348) |
 | `new_tab.blocked_count` | Show how much was blocked (switch) | The new tab page shows one line that counts the requests blocked in the last 7 days, counted on this computer and sent nowhere. | `on`: On | `on`: On | Nothing | [the UX direction](../ux-direction.md#55-the-new-tab-page), section 5.5: the line "can be hidden". Shown when the new tab page has that line, which waits for the blocker |
+| `new_tab.sites_often` | Add sites I visit often (switch) | The new tab page shows, after the sites you pinned, the ones you visit often, read from the history on this computer. | `on`: On | `on`: On | Nothing | issue #2662: nothing is fetched for a tile. None with the history off |
+| `pages.separate_processes` | Run pages in processes of their own (switch) | A page that fails then usually does not end the whole browser, and the browser uses more memory. This does not protect you from a harmful page. It takes effect when you next start the browser. | `on`: On | `on`: On | Nothing | [the process split](../process-split/README.md), issue #2584. Shown on Windows |
 | `scrolling.middle_button` | Scroll with the middle button (switch) | A click with the middle mouse button on a page shows a sign, and the page moves the way you move the pointer from it. | `on`: On (Windows); elsewhere `off`: Off | the same | Nothing | issue #1227 |
 | `network.proxy` | Proxy (choice) | Decides whether this browser connects to sites itself or sends everything, names included, through a proxy, which then sees which sites you contact. | `none`: No proxy | `none`: No proxy | `none`: nothing more. `system`, `manual`: every request and name lookup goes to the proxy | [the design of proxy settings](../proxy.md), sections 2 and 5 (changed with the proxy, #539) |
 | `network.proxy_server` | Proxy server (server) | The proxy that everything is sent to when you set one; your user name and password reach it unencrypted. | none | none | To this server: every request. It cannot read pages that use encryption | [the design of proxy settings](../proxy.md), rules XP6 and XP9. Shown with `manual` (changed with the proxy, #539) |
@@ -547,7 +553,7 @@ The drawing shows a person in User-friendly who had turned on, by hand, the aski
 | `search.engine` | Search engine (choice) | What you type in the address field that is not an address is sent to this search engine when you press Enter. | `qwant`: Qwant | `qwant`: Qwant | The text of a search, to the search engine, when you press Enter, with what any site learns from a visit: the internet address, and what the browser tells every site about itself | [the address field](address-field.md#53-the-engine-is-a-setting), sections 5.3 and 5.4, and section 10 |
 | `search.suggestions` | Show suggestions from Qwant as you type (switch) | Each letter you type in the address field is sent to Qwant as you type it, before you press Enter. | `off`: Off | `off`: Off | Off: nothing. On: the text typed so far, to the search engine's suggestion service, each time it changes, with the internet address and the name and version of the browser | [the address field](address-field.md#6-the-switch-for-suggestions-from-the-search-engine), section 6, and section 10. Shown when it is known that the engine's suggestion service may be called (follow-up 12 of the address field) |
 
-**EQ1. The engine is chosen from the list of engines,** each with the one honest line that [section 5.3 of the address field](address-field.md#53-the-engine-is-a-setting) gives it in the file of engines. That line is the file's, and is not a string of this document. Today the list has one entry, Qwant, and the control shows it as a list of one; it does not pretend to a choice.
+**EQ1. The engine is chosen from the list of engines,** each with the one honest line that [section 5.3 of the address field](address-field.md#53-the-engine-is-a-setting) gives it in the file of engines. That line is the file's, and is not a string of this document. The list and its lines are in [search-engines.md](search-engines.md) (issue #2666): the window shows every engine at once, each with a circle, its letter, its level, its sentences and a link to its policy, and under them "How we decide" with the three questions.
 
 **EQ2. The switch for suggestions stands beside the engine,** with the label, the sentence and the two paragraphs behind "What is sent" of [section 6.2 of the address field](address-field.md#62-the-wording), unchanged; the model looks each of them up in that document. The label and the sentence name the engine that is set. With an engine that has no suggestion address the switch cannot be turned on, and says "Example Search does not offer suggestions." Changing the engine turns the switch off and says "Turned off because the search engine changed." Whether Qwant's suggestion service may be called by this browser at all is not yet known ([follow-up 12 of that specification](address-field.md#12-proposed-follow-ups)). Until it is, the switch can be built and tested; its row in the table above names that as the condition under which it is shown (EE10), which is this document's reading.
 
@@ -982,6 +988,7 @@ Rows 7, 12 and 14 are the cases in which the question has no rows: only a settin
 | `downloads.folder` | Put back to its usual value |
 | `downloads.ask` | Put back to its usual value |
 | `new_tab.blocked_count` | Put back to its usual value |
+| `pages.separate_processes` | Put back to its usual value |
 | `scrolling.middle_button` | Put back to its usual value |
 | `network.proxy` | Left alone (changed with the proxy, #539) |
 | `network.proxy_server` | Left alone (changed with the proxy, #539) |
@@ -1236,7 +1243,7 @@ The other specifications proposed names "for #79, which owns how settings are na
 | `permissions.clipboard_read` | `ask`, `block` | `ask` | `ask` | permission prompts, section 16 |
 | `permissions.take_back_after_weeks` | `4`, `8`, `26` | `8` | `8` | permission prompts, section 16 |
 | protected video | `on`, `off` | `on` | `on` | permission prompts, rule PV4, which gives it neither a name nor values: the row keeps a place for it |
-| `search.engine` | an engine of the list of engines; today that list has one entry | `qwant` | `qwant` | the address field, section 10 |
+| `search.engine` | an engine of [the list of engines](search-engines.md) | `qwant` | `qwant` | the address field, section 10 |
 | `search.suggestions` | `off`, `on` | `off` | `off` | the address field, section 10 |
 | `appearance.palette` | `fjord`, `birch`, `aurora`, `kaamos` | `fjord` | `fjord` | [palette.md](palette.md) |
 | `appearance.theme` | `system`, `light`, `dark` | `system` | `system` | this document |
@@ -1681,7 +1688,7 @@ The code was read on `dev` at commit `de43d66508`, on 11 December 2026, and the 
 5. **The file fixes two switches and nothing else, and where it fixes updates to off there is no "Check now"** (EA1, EA5). The second half changes what own requests says of that button. **Taken:** as written, with a line asked of that specification. Where a check is off by default the file can turn it off and not on (EA9), until the lawyer has answered question 1 (changed with own requests, #233: this used to speak of a profile that is older than the checks).
 6. **A person whose profile is older than the checks is shown one tab, once** (section 9). It is one more time the browser speaks first. **Taken:** as written. The case does not arise if the checks ship with the first release.
 7. **Every build carries every version of the two legal texts** (EB4). **Taken:** as written, for #178 to arrange and the lawyer to confirm.
-8. **The list of engines has one entry.** Settings shows a list of one and says nothing about a choice that is not there (EQ1). Which other engines are listed is the address field's open point.
+8. **The list of engines.** Which engines Settings offers, and what it says of each, is in [the page on the search engines](search-engines.md) (issue #2666).
 9. **The button that shows what can leave** (EF11) is this document's own idea. **Taken:** kept. It can be dropped without touching anything else.
 
 **Questions for the lawyer.** They are questions; this document does not answer them.

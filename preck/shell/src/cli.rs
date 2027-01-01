@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 
+use crate::card_list::Asks;
 use crate::check_tabs;
 use crate::data_folder::Nothing;
 use crate::look::{Choice, Scheme};
@@ -154,8 +155,13 @@ Options:
                        without it.
   --lose-card          With --check: take the graphics device away under the window, which must
                        go on with a new one; with --card-for-pages the pages' device too.
-  --multiprocess       Run pages in content processes of their own, apart from the window. Off
-                       without it. The processes are locked down only with --sandbox.
+  --multiprocess       Run pages in content processes of their own, apart from the window. On
+                       without it on Windows, unless Settings turn it off; off elsewhere. The
+                       processes are locked down only with --sandbox, and without that the split
+                       is no protection against a harmful page.
+  --one-process        Run pages in the window's own process, whatever the system and Settings
+                       say. It cannot be combined with --multiprocess or --sandbox. A window that
+                       is open already keeps the way it was started.
   --sandbox            Lock the content processes down, as far as the lockdown is built for this
                        system; it implies --multiprocess. Off without it. The lockdown is for
                        testing and is not a security boundary: docs/shell.md says what it holds
@@ -293,6 +299,8 @@ pub struct Options {
     pub check_private: Option<PrivateCheck>,
     /// Run pages in content processes (`content_process.rs`).
     pub multiprocess: bool,
+    /// `--one-process`: pages run in the window's process, whatever the setting says.
+    pub one_process: bool,
     /// Lock the content processes down; `multiprocess` is then set too.
     pub sandbox: bool,
     /// `--software`: the processor draws the window (`drawing.rs`).
@@ -350,6 +358,7 @@ impl Default for Options {
             check_windows: false,
             check_private: None,
             multiprocess: false,
+            one_process: false,
             sandbox: false,
             software: false,
             card_for_pages: false,
@@ -369,6 +378,37 @@ impl Options {
             self.licences ||
             self.welcome ||
             self.sandbox
+    }
+
+    /// Whether this start runs pages in content processes. What the command line asks for holds;
+    /// without either option they are used where they are the default (`default_on`), unless
+    /// Settings turn them off (`turned_off`, which is read only then).
+    pub fn runs_content_processes(
+        &self,
+        default_on: bool,
+        turned_off: impl FnOnce() -> bool,
+    ) -> bool {
+        self.multiprocess || (default_on && !self.one_process && !turned_off())
+    }
+
+    /// Whether this start locks its content processes down (`--sandbox`). `main` turns the
+    /// lockdown on by this and [`Options::card_asks`] holds the card back by it, so a lockdown
+    /// that becomes a default is decided here, for both.
+    pub fn locks_down_content_processes(&self) -> bool {
+        self.sandbox
+    }
+
+    /// What this start asks of the card (`card_list.rs`). What is known of earlier ends is
+    /// filled in once the profile is held (`card_start.rs`).
+    pub fn card_asks(&self, turned_off: bool) -> Asks {
+        Asks {
+            software: self.software,
+            card_for_pages: self.card_for_pages,
+            turned_off,
+            ended_early: false,
+            ended_often: false,
+            sandbox: self.locks_down_content_processes(),
+        }
     }
 
     /// Whether the run has a time limit (`limit.rs`): a check in the window, or a run that
@@ -503,6 +543,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
                 options.downloads_folder = Some(PathBuf::from(path));
             },
             "--multiprocess" => options.multiprocess = true,
+            "--one-process" => options.one_process = true,
             "--sandbox" => options.sandbox = true,
             "--software" => options.software = true,
             "--card-for-pages" => options.card_for_pages = true,
@@ -566,6 +607,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
     }
     // There is nothing to lock down without content processes.
     options.multiprocess |= options.sandbox;
+    if options.one_process && options.multiprocess {
+        return Err("give --one-process without --multiprocess and --sandbox".to_string());
+    }
     if options.card_for_pages && options.software {
         return Err("give --card-for-pages or --software, not both".to_string());
     }
@@ -777,13 +821,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
         let alone = Options {
             check_location: true,
             multiprocess: options.multiprocess,
+            one_process: options.one_process,
             sandbox: options.sandbox,
             ..Options::default()
         };
         if options != alone {
             return Err(
                 "--check-location starts the engine with no window and runs alone: leave every \
-                 option but --multiprocess, --sandbox and the address out"
+                 option but --multiprocess, --one-process, --sandbox and the address out"
                     .to_string(),
             );
         }
@@ -792,13 +837,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
         let alone = Options {
             check_system_location: true,
             multiprocess: options.multiprocess,
+            one_process: options.one_process,
             sandbox: options.sandbox,
             ..Options::default()
         };
         if options != alone {
             return Err(
                 "--check-system-location starts the engine with no window and runs alone: leave \
-                 every option but --multiprocess, --sandbox and the address out"
+                 every option but --multiprocess, --one-process, --sandbox and the address out"
                     .to_string(),
             );
         }
@@ -813,6 +859,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             colours: options.colours,
             palette: options.palette,
             multiprocess: options.multiprocess,
+            one_process: options.one_process,
             sandbox: options.sandbox,
             software: options.software,
             card_for_pages: options.card_for_pages,
@@ -823,7 +870,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             return Err(
                 "--check-smooth runs alone and keeps nothing: give it at most an address, --size, \
                  --lists, --colours, --palette, --system-title-bar, --software, \
-                 --card-for-pages, --share-picture, --multiprocess and --sandbox"
+                 --card-for-pages, --share-picture, --multiprocess, --one-process and --sandbox"
                     .to_string(),
             );
         }
@@ -870,6 +917,7 @@ fn parse_size(text: &str) -> Result<(u32, u32), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::card_list::{Asked, Driver, Entry, Maker, System, decide, needs_asking};
 
     #[test]
     fn the_system_title_bar_is_kept_only_when_it_is_asked_for() {
@@ -886,7 +934,7 @@ mod tests {
     }
 
     #[test]
-    fn content_processes_are_off_unless_asked_for() {
+    fn content_processes_are_not_asked_for_without_an_option() {
         let asked = |args: &[&str]| match parse_all(args) {
             Ok(Command::Run(options)) => options.multiprocess,
             other => panic!("{other:?}"),
@@ -912,6 +960,74 @@ mod tests {
             (true, true)
         );
         assert_eq!(asked(&["--sandbox", "--check-smooth"]), (true, true));
+    }
+
+    #[test]
+    fn the_default_for_content_processes_gives_way_to_the_setting_and_the_command_line() {
+        let runs = |args: &[&str], default_on, off| match parse_all(args) {
+            Ok(Command::Run(options)) => options.runs_content_processes(default_on, || off),
+            other => panic!("{other:?}"),
+        };
+        assert!(runs(&[], true, false));
+        assert!(!runs(&[], true, true));
+        assert!(!runs(&[], false, false));
+        assert!(!runs(&["--one-process"], true, false));
+        for asked in ["--multiprocess", "--sandbox"] {
+            assert!(runs(&[asked], true, true), "{asked}");
+            assert!(runs(&[asked], false, false), "{asked}");
+            assert!(parse_all(&["--one-process", asked]).is_err(), "{asked}");
+        }
+        for check in [
+            "--check-location",
+            "--check-system-location",
+            "--check-smooth",
+        ] {
+            assert!(!runs(&[check, "--one-process"], true, false), "{check}");
+        }
+    }
+
+    #[test]
+    fn the_list_gives_the_card_in_every_mode_but_the_lockdown() {
+        const LIST: &[Entry] = &[Entry {
+            system: System::Windows,
+            maker: Maker::Intel,
+            lowest: &[1],
+        }];
+        let system = Some(System::Windows);
+        let tried = Asked::Driver(Driver::of_windows(0x8086, [2, 0, 0, 0], "ANGLE (Intel)"));
+        // The arguments, whether content processes are the default, whether they run, and
+        // whether the list gives the card.
+        for (args, default_on, apart, card) in [
+            (&["--one-process"][..], true, false, true),
+            (&[][..], true, true, true),
+            (&["--multiprocess"][..], false, true, true),
+            (&["--sandbox"][..], true, true, false),
+        ] {
+            let Ok(Command::Run(mut options)) = parse_all(args) else {
+                panic!("{args:?}");
+            };
+            // As `main` does before it asks about the card.
+            options.multiprocess = options.runs_content_processes(default_on, || false);
+            assert_eq!(options.multiprocess, apart, "{args:?}");
+            let asks = options.card_asks(false);
+            // The card is held back by what `main` locks down by.
+            assert_eq!(
+                asks.sandbox,
+                options.locks_down_content_processes(),
+                "{args:?}"
+            );
+            let way = decide(LIST, system, asks, &tried);
+            assert_eq!((way.card, way.by_the_list), (card, card), "{args:?}");
+            assert_eq!(
+                needs_asking(LIST, system, asks, false, false),
+                card,
+                "{args:?}"
+            );
+            // The option takes the card in every mode.
+            options.card_for_pages = true;
+            let way = decide(LIST, system, options.card_asks(false), &tried);
+            assert!(way.card && !way.by_the_list, "{args:?}");
+        }
     }
 
     #[test]

@@ -185,16 +185,16 @@ use servo_config::prefs::Preferences;
 use servo_config::{opts, pref};
 use servo_constellation_traits::{
     AuxiliaryWebViewCreationRequest, AuxiliaryWebViewCreationResponse, ConstellationInterest,
-    EmbedderToConstellationMessage, HistoryTraversalSource, IFrameLoadInfo, IFrameLoadInfoWithData,
-    IFrameSizeMsg, IFrameVisiblePart, LoadData, LoadOrigin, LogEntry, MessagePortMsg,
-    NavigationHistoryBehavior, NavigationRequestNumber, PaintMetricEvent, PortMessageTask,
-    PortTransferInfo, RemoteFocusOperation, SWManagerSenders, ScreenshotReadinessResponse,
-    ScriptToConstellationMessage, ScriptToConstellationSender, ScrollStateUpdate,
-    ServiceWorkerAlgorithm, ServiceWorkerManagerFactory, ServiceWorkerManagerMsg, ServiceWorkerMsg,
-    SessionHistoryTraversalRequest, SharedWorkerClientMessage, SharedWorkerConnect,
-    SharedWorkerManagerMessage, SharedWorkerManagerSenders, StructuredSerializedData,
-    TargetSnapshotParams, TraversalDirection, UserContentManagerAction, WindowSizeType,
-    WorkerAnimationFrameTick,
+    EmbedderToConstellationMessage, HistoryEntryKey, HistoryTraversalSource, IFrameLoadInfo,
+    IFrameLoadInfoWithData, IFrameSizeMsg, IFrameVisiblePart, LoadData, LoadOrigin, LogEntry,
+    MessagePortMsg, NavigationHistoryBehavior, NavigationRequestNumber, PaintMetricEvent,
+    PortMessageTask, PortTransferInfo, RemoteFocusOperation, SWManagerSenders,
+    ScreenshotReadinessResponse, ScriptToConstellationMessage, ScriptToConstellationSender,
+    ScrollStateUpdate, ServiceWorkerAlgorithm, ServiceWorkerManagerFactory,
+    ServiceWorkerManagerMsg, ServiceWorkerMsg, SessionHistoryTraversalRequest,
+    SharedWorkerClientMessage, SharedWorkerConnect, SharedWorkerManagerMessage,
+    SharedWorkerManagerSenders, StructuredSerializedData, TargetSnapshotParams, TraversalDirection,
+    UserContentManagerAction, WindowSizeType, WorkerAnimationFrameTick,
 };
 use servo_url::{Host, ImmutableOrigin, OriginSnapshot, ServoUrl};
 use storage_traits::StorageThreads;
@@ -1805,6 +1805,17 @@ where
         })
     }
 
+    /// The tab is new, or shown again: it may be the one in front now.
+    fn note_shown_tab(&mut self, webview_id: WebViewId, has_focus: bool) {
+        let Some(is_private) = self.webviews.get(&webview_id).map(|tab| tab.is_private) else {
+            return;
+        };
+        let front_is_shown = self.shown_front_tab().is_some();
+        self.room_for_scripts
+            .front
+            .show(webview_id, is_private, has_focus, front_is_shown);
+    }
+
     /// Called after every message, so nothing that changes which page is in front can be missed. It costs a few
     /// look-ups.
     fn settle_room_for_scripts(&mut self) {
@@ -2910,12 +2921,14 @@ where
                 new_url,
                 replacement_enabled,
                 url_before,
+                entry_key,
             ) => {
                 self.handle_navigated_to_fragment(
                     source_pipeline_id,
                     new_url,
                     replacement_enabled,
                     url_before,
+                    entry_key,
                 );
             },
             // Handle a forward or back request
@@ -2926,12 +2939,18 @@ where
                 }
             },
             // Handle a push history state request.
-            ScriptToConstellationMessage::PushHistoryState(history_state_id, url, url_before) => {
+            ScriptToConstellationMessage::PushHistoryState(
+                history_state_id,
+                url,
+                url_before,
+                entry_key,
+            ) => {
                 self.handle_push_history_state_msg(
                     source_pipeline_id,
                     history_state_id,
                     url,
                     url_before,
+                    entry_key,
                 );
             },
             ScriptToConstellationMessage::ReplaceHistoryState(history_state_id, url) => {
@@ -5969,7 +5988,9 @@ where
             return warn!("Tried to focus a nonexistent WebView: {webview_id:?}");
         };
         if has_system_focus {
-            self.room_for_scripts.front.focus(webview_id);
+            self.room_for_scripts
+                .front
+                .focus(webview_id, webview.is_private);
         }
         if !webview.set_has_system_focus(has_system_focus) {
             return;
@@ -6434,10 +6455,7 @@ where
             cuts_ties: None,
         });
         self.webviews.insert(webview_id, new_webview);
-        let front_is_shown = self.shown_front_tab().is_some();
-        self.room_for_scripts
-            .front
-            .show(webview_id, false, front_is_shown);
+        self.note_shown_tab(webview_id, false);
 
         self.new_pipeline(
             pipeline_id,
@@ -7792,10 +7810,7 @@ where
         // we want to set the session history entry directly instead of adding
         // a pending operation.
         self.webviews.insert(new_webview_id, new_webview);
-        let front_is_shown = self.shown_front_tab().is_some();
-        self.room_for_scripts
-            .front
-            .show(new_webview_id, false, front_is_shown);
+        self.note_shown_tab(new_webview_id, false);
         self.new_browsing_context(
             new_browsing_context_id,
             new_webview_id,
@@ -8979,24 +8994,27 @@ where
         new_url: ServoUrl,
         history_handling: NavigationHistoryBehavior,
         url_before: ServoUrl,
+        entry_key: Option<HistoryEntryKey>,
     ) {
         if history_handling == NavigationHistoryBehavior::Replace {
             // The new entry has no state, as the document knows.
             return self.replace_current_entry(pipeline_id, None, new_url);
         }
         let ended = self.end_traversal_of_frames(pipeline_id);
-        let (webview_id, old_state_id, old_url) = match self.pipelines.get_mut(&pipeline_id) {
-            Some(pipeline) => {
-                let old_url =
-                    address_before(pipeline.set_url(new_url.clone()), url_before, &new_url);
-                // The new entry has no state, as the document knows.
-                let old_state_id = pipeline.history_state_id.take();
-                (pipeline.webview_id, old_state_id, old_url)
-            },
-            None => {
-                return warn!("{}: Navigated to fragment after closure", pipeline_id);
-            },
-        };
+        let (webview_id, old_state_id, old_key, old_url) =
+            match self.pipelines.get_mut(&pipeline_id) {
+                Some(pipeline) => {
+                    let old_url =
+                        address_before(pipeline.set_url(new_url.clone()), url_before, &new_url);
+                    // The new entry has no state, as the document knows.
+                    let old_state_id = pipeline.history_state_id.take();
+                    let old_key = std::mem::replace(&mut pipeline.history_entry_key, entry_key);
+                    (pipeline.webview_id, old_state_id, old_key, old_url)
+                },
+                None => {
+                    return warn!("{}: Navigated to fragment after closure", pipeline_id);
+                },
+            };
 
         let Some(webview) = self.webviews.get_mut(&webview_id) else {
             return warn!("Ignoring navigation in non-existent WebView ({webview_id:?}).");
@@ -9006,13 +9024,15 @@ where
             pipeline_reloader: NeedsToReload::No(pipeline_id),
             old_history_state_id: old_state_id,
             old_url: old_url.clone(),
+            old_entry_key: old_key,
             new_history_state_id: None,
             new_url,
+            new_entry_key: entry_key,
         };
 
         let (_, ahead) = webview.add_history_entry(diff);
         if ahead {
-            self.put_back_when_shown_again(pipeline_id, old_state_id, old_url);
+            self.put_back_when_shown_again(pipeline_id, old_state_id, old_key, old_url);
         }
         // A new entry may have cut the ones ahead.
         self.prune_kept_history_states(webview_id);
@@ -9175,8 +9195,10 @@ where
         moved_on: Option<PipelineId>,
     ) -> FxHashSet<PipelineId> {
         let mut browsing_context_changes = FxHashMap::<BrowsingContextId, NeedsToReload>::default();
-        let mut pipeline_changes =
-            FxHashMap::<PipelineId, (Option<HistoryStateId>, ServoUrl)>::default();
+        let mut pipeline_changes = FxHashMap::<
+            PipelineId,
+            (Option<HistoryStateId>, Option<HistoryEntryKey>, ServoUrl),
+        >::default();
         let direction = if delta > 0 {
             TraversalDirection::Forward(delta.unsigned_abs())
         } else {
@@ -9210,18 +9232,20 @@ where
                                 ref pipeline_reloader,
                                 new_history_state_id,
                                 ref new_url,
+                                new_entry_key,
                                 ..
                             } |
                             SessionHistoryDiff::Hash {
                                 ref pipeline_reloader,
                                 new_history_state_id,
                                 ref new_url,
+                                new_entry_key,
                                 ..
                             } => {
                                 if let NeedsToReload::No(pipeline_id) = *pipeline_reloader {
                                     pipeline_changes.insert(
                                         pipeline_id,
-                                        (new_history_state_id, new_url.clone()),
+                                        (new_history_state_id, new_entry_key, new_url.clone()),
                                     );
                                 }
                             },
@@ -9250,18 +9274,20 @@ where
                                 ref pipeline_reloader,
                                 old_history_state_id,
                                 ref old_url,
+                                old_entry_key,
                                 ..
                             } |
                             SessionHistoryDiff::Hash {
                                 ref pipeline_reloader,
                                 old_history_state_id,
                                 ref old_url,
+                                old_entry_key,
                                 ..
                             } => {
                                 if let NeedsToReload::No(pipeline_id) = *pipeline_reloader {
                                     pipeline_changes.insert(
                                         pipeline_id,
-                                        (old_history_state_id, old_url.clone()),
+                                        (old_history_state_id, old_entry_key, old_url.clone()),
                                     );
                                 }
                             },
@@ -9353,11 +9379,11 @@ where
             })
             .collect();
 
-        for (pipeline_id, (history_state_id, url)) in pipeline_changes.drain() {
+        for (pipeline_id, (history_state_id, entry_key, url)) in pipeline_changes.drain() {
             if moved_on != Some(pipeline_id) {
-                self.update_pipeline_history_state(pipeline_id, history_state_id, url);
+                self.update_pipeline_history_state(pipeline_id, history_state_id, entry_key, url);
             } else if let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) {
-                pipeline.move_to_entry(history_state_id, url);
+                pipeline.move_to_entry(history_state_id, entry_key, url);
             }
         }
         if shows_the_tab_again {
@@ -9412,6 +9438,12 @@ where
         }
         self.notify_history_changed(webview_id);
         self.set_frame_tree_for_webview(webview_id);
+        // The load of a frame says nothing of the tab, so nothing else ends the navigation
+        // that WebDriver waits for (issue #2673). The tab's page replaces it with a load of
+        // its own, which does.
+        if browsing_context_id != BrowsingContextId::from(webview_id) {
+            self.finish_webview_traversal_if_idle(webview_id);
+        }
         pipelines_to_close
     }
 
@@ -9895,10 +9927,11 @@ where
         &mut self,
         pipeline_id: PipelineId,
         history_state_id: Option<HistoryStateId>,
+        entry_key: Option<HistoryEntryKey>,
         url: ServoUrl,
     ) {
         if let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) &&
-            !pipeline.move_to_entry(history_state_id, url.clone())
+            !pipeline.move_to_entry(history_state_id, entry_key, url.clone())
         {
             return;
         }
@@ -9914,8 +9947,13 @@ where
                 id,
             )
         });
-        let msg =
-            ScriptThreadMessage::UpdateHistoryState(pipeline_id, history_state_id, url, state);
+        let msg = ScriptThreadMessage::UpdateHistoryState(
+            pipeline_id,
+            history_state_id,
+            entry_key,
+            url,
+            state,
+        );
         self.send_message_to_pipeline(pipeline_id, msg, "History state updated after closure");
     }
 
@@ -10044,6 +10082,7 @@ where
         history_state_id: HistoryStateId,
         url: ServoUrl,
         url_before: ServoUrl,
+        entry_key: HistoryEntryKey,
     ) {
         if self.page_is_gone(pipeline_id) {
             self.delete_state_of_a_gone_page(history_state_id);
@@ -10056,20 +10095,22 @@ where
         // After it: ending a traversal can close pages, and so prune what is kept of states
         // that no entry names.
         self.note_history_state(pipeline_id, history_state_id);
-        let (webview_id, old_state_id, old_url) = match self.pipelines.get_mut(&pipeline_id) {
-            Some(pipeline) => {
-                let old_history_state_id = pipeline.history_state_id;
-                let old_url = address_before(pipeline.set_url(url.clone()), url_before, &url);
-                pipeline.history_state_id = Some(history_state_id);
-                (pipeline.webview_id, old_history_state_id, old_url)
-            },
-            None => {
-                return warn!(
-                    "{}: Push history state {} for closed pipeline",
-                    pipeline_id, history_state_id,
-                );
-            },
-        };
+        let (webview_id, old_state_id, old_key, old_url) =
+            match self.pipelines.get_mut(&pipeline_id) {
+                Some(pipeline) => {
+                    let old_history_state_id = pipeline.history_state_id;
+                    let old_url = address_before(pipeline.set_url(url.clone()), url_before, &url);
+                    pipeline.history_state_id = Some(history_state_id);
+                    let old_key = pipeline.history_entry_key.replace(entry_key);
+                    (pipeline.webview_id, old_history_state_id, old_key, old_url)
+                },
+                None => {
+                    return warn!(
+                        "{}: Push history state {} for closed pipeline",
+                        pipeline_id, history_state_id,
+                    );
+                },
+            };
 
         let Some(webview) = self.webviews.get_mut(&webview_id) else {
             return warn!("Ignoring history change in non-existent WebView ({webview_id:?}).");
@@ -10079,12 +10120,14 @@ where
             pipeline_reloader: NeedsToReload::No(pipeline_id),
             new_history_state_id: Some(history_state_id),
             new_url: url,
+            new_entry_key: Some(entry_key),
             old_history_state_id: old_state_id,
             old_url: old_url.clone(),
+            old_entry_key: old_key,
         };
         let (_, ahead) = webview.add_history_entry(diff);
         if ahead {
-            self.put_back_when_shown_again(pipeline_id, old_state_id, old_url);
+            self.put_back_when_shown_again(pipeline_id, old_state_id, old_key, old_url);
         }
         // A new entry may have cut the ones ahead.
         self.prune_kept_history_states(webview_id);
@@ -10102,12 +10145,14 @@ where
         &mut self,
         pipeline_id: PipelineId,
         history_state_id: Option<HistoryStateId>,
+        entry_key: Option<HistoryEntryKey>,
         url: ServoUrl,
     ) {
         let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) else {
             return;
         };
         pipeline.history_state_id = history_state_id;
+        pipeline.history_entry_key = entry_key;
         pipeline.set_url(url);
         if let Some(webview) = self.webviews.get_mut(&pipeline.webview_id) {
             webview.not_put_back.insert(pipeline_id);
@@ -10126,8 +10171,12 @@ where
                 .get_mut(&webview_id)
                 .is_some_and(|webview| webview.not_put_back.remove(&pipeline_id));
             if waits && let Some(pipeline) = self.pipelines.get(&pipeline_id) {
-                let (history_state_id, url) = (pipeline.history_state_id, pipeline.url().clone());
-                self.update_pipeline_history_state(pipeline_id, history_state_id, url);
+                let (history_state_id, entry_key, url) = (
+                    pipeline.history_state_id,
+                    pipeline.history_entry_key,
+                    pipeline.url().clone(),
+                );
+                self.update_pipeline_history_state(pipeline_id, history_state_id, entry_key, url);
             }
         }
     }
@@ -11147,10 +11196,7 @@ where
         }
         if !hidden {
             let has_focus = webview.has_system_focus();
-            let front_is_shown = self.shown_front_tab().is_some();
-            self.room_for_scripts
-                .front
-                .show(webview_id, has_focus, front_is_shown);
+            self.note_shown_tab(webview_id, has_focus);
         }
 
         let mut pipeline_ids = Vec::new();
@@ -11421,6 +11467,9 @@ where
                         replace_reloader.clone(),
                         NeedsToReload::No(change.new_pipeline_id),
                     );
+                    webview
+                        .session_history
+                        .name_entries_of_new_document(change.new_pipeline_id);
 
                     // A reload: the entries name the states of the documents before this
                     // one, which has stored none of them.

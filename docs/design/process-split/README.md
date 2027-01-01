@@ -19,8 +19,9 @@ lockdown can do what the user can.
 - **In a trial on Windows nothing failed under the split, with or without the lockdown, that works in one process**
   (section 3). Ten small tabs of ten sites take 1.8 times the memory of one process, counted as the decided limit counts
   it (shared memory once); the limit is twice.
-- **Before the split is the default:** measure what an honest page can leave waiting in the first process, have a way to
-  turn the split off, and have checks that are reliable in both modes; on Linux also #1882 and #2040 (sections 2 and 6).
+- **The split is the default on Windows (#2584).** What had to come first is done there: what an honest page can leave
+  waiting in the first process was measured (#719), Settings and `--one-process` turn the split off, and the checks run
+  in both modes. On Linux it is not the default yet: #1882 and #2040 are open (sections 2 and 6).
 - **The lockdown follows as a second default**, when a content process that was taken over is kept from the person's
   files, other sites' data and the first process (section 2). It is then called a test measure, not a boundary.
 - **WebAssembly does not come with the split alone.** A release on Boa offers it only with content processes *and*
@@ -39,7 +40,7 @@ lockdown can do what the user can.
 | Measurements in three modes | Made on Linux and Windows. Left out then: our own window (Windows: section 3 below), sound and video |
 | Why a tab keeps the process of its first `about:blank` | Found |
 | How much more memory is acceptable | Decided: at most twice one process with ten tabs of ten sites, at most 100 ms more to the first page; sites never share a process |
-| The split becomes the default first | **Open** |
+| The split becomes the default first | Done on Windows (#2584); **open** on Linux (#1882, #2040) |
 | No user namespace and no Landlock: a page says why | Done (#1171) |
 | A tab does not keep the process of every site it has left | Done (#1170) |
 
@@ -59,13 +60,13 @@ closed, and so are #935 to #939, #941, #943, #1601 and #1656. #944 and #945 are 
 | The window's option, frames and redirects of other sites, shared workers, the descriptor budget, `document.open()` | Done | Done | — |
 | Large answers, many IndexedDB requests, Back in a window a page opened, painting's share, WebGL translation (#1617, #1628, #1618, #1647, #1579) | Done | Done | — |
 | A failed channel no longer ends the first process or a gate (#1804, #2399, #2444) | Done | Done | — |
-| What an honest page can leave waiting in the first process stays small (#719). One point is open: a long-lived process may use up its share of shared memory through messages that nobody read | A bound is built; a fast sender and a heavy real page are still to be measured | Same questions not looked at | split |
-| A way to turn the split off again, and the checks run with the split as the default | Missing | Missing | split |
+| What an honest page can leave waiting in the first process stays small (#719) | Done: measured, it stays far below 1 GiB, and in a long session of 30 minutes no shared memory stayed unread. No limit was needed | The long sessions of 30 and 45 minutes had nothing refused for shared memory; unread messages are not counted there | split |
+| A way to turn the split off again, and the checks run with the split as the default | Done (#2584): the switch in Settings and `--one-process`; the checks run in both modes | Open: one process is still the default | split |
 | A script of another site served with a general type is emptied (#949; F18) | Open; 1 of 1,001 scripts counted | Same | neither |
 | About once in 5,000 runs a window is gone while videos are taken back (#1882). `no such window` was also reported twice on 29 December on pages without video; whether the cause is the same is not known | Not seen: no `no such window` in the logs of 700 failed Windows jobs, 2 December to 1 January (the checks and the one-off jobs; not runs that ended green, nor throwaway workflows) | Open: which process ends and why | split, on Linux |
 | Once in 3,000 runs a `blob:` video is refused (#2040) | Releases play no video; not looked for | Open | split, on Linux |
 | Web fonts in a worker and in two tabs, and no panic without descriptors (#1197) | Done (tests, and pull request #713); the issue's last box asks only that this comes before the default | Done | — |
-| The checks pass with several processes: some engine tests fail on a busy Windows machine, or now and then when repeated (#1795, #1084) | Open; whether the tests or the engine are at fault is not settled | Open (#1084) | split (piece 2) |
+| The checks pass with several processes: some engine tests fail on a busy Windows machine, or now and then when repeated (#1795, #1084) | Done: the tests' own limits and order were at fault, not the engine. Each test of #1795's list passed 20 of 20 rounds under load; one test outside the list still fails now and then (#2645) | #1084 done (200 of 200 rounds) | split (piece 2) |
 | Audio and video under the lockdown (#460; F23) | Releases play none in any mode. A build that plays would lose it under `--sandbox`: there is no media process for Windows | A media process exists behind a preference; releases have no media library; on Ubuntu it needs a profile (#610) | lockdown, once there is media |
 | The content security policy tests of `WebAssembly` do not run on Windows or with content processes (#2128); [download.md](../boa-swap/download.md) has them as later work | Open | Open with content processes | `WebAssembly` on (piece 8) |
 | The trace of a crash under the lockdown has no names (#2005) | Open; hinders us, not a page | Same | lockdown |
@@ -124,6 +125,18 @@ the code:
 #1783 itself says "before the split"; what it bounds is kept in one process too, so this page does not hold the split
 for it. [#700](https://github.com/preck-dev/project-sisu/issues/700) names #945 before the lockdown default; this page
 does not ask its last box, "a boundary", of the default.
+
+### The graphics card beside the split (issue #2646)
+
+Without the lockdown, the window on content processes takes the card by the list of tried drivers, as it does in one
+process ([the engine on the card](../../shell.md#the-engine-on-the-card)). The card's driver runs in the first process in
+both modes, and what a page draws reaches it in both. A content process that was taken over can, without the lockdown,
+do what the user can. So one process with the card is no safer than content processes with the card.
+
+**Open for the lockdown.** With `--sandbox` the card is not taken by itself: the driver runs in the first process, which
+is not locked down and holds the profile, and drawing commands from a locked-down content process would reach it.
+What is still missing is a process of its own for drawing, locked down and without the profile. Whether the lockdown
+takes the card before that is to be decided with the lockdown. `--card-for-pages` takes the card in every mode.
 
 ## 3. The trial on Windows
 
@@ -200,6 +213,41 @@ Two answers differed from SpiderMonkey's:
   #2507, which made the lists open.
 
 The other answers were the same. The ten small tabs, one round: 148, 199 and 195 MiB of private memory.
+
+### Repeated for the switch, 1 January 2027
+
+The same machine, a release build of the switch's branch (pull request #2623, SpiderMonkey, no recorded profile). The
+split is the default there and one process is `--one-process`. The lockdown was not tried. Another user of the
+processor was seen before the first run (63 % load); after the small pages it was 2 %.
+
+**Time to the first page**, from the start until the window has the page's title (looked at every 10 ms), ten runs
+each by turns: median 1,007 ms in one process (721 to 1,196, and 5,178 for the first run of all) and 908 ms with the
+split (651 to 1,218). The split was not slower by the median, so the limit of 100 ms more held in this run. Single
+runs of one mode differ by more than that limit.
+
+**Memory**, MiB in RAM of all processes, a shared page divided among the processes that share it; two rounds of small
+pages of different sites, one round of the ten websites. Windows counts at most seven sharers of a page, so with more
+than seven processes the split's sums and ratios here are upper ends:
+
+| | One process | Split | Split against one |
+| --- | ---: | ---: | ---: |
+| Small pages, 1 tab | 98, 101 | 107, 111 | 1.1 |
+| 5 tabs | 123, 126 | 172, 171 | 1.4 |
+| 10 tabs | 140, 140 | 231, 243 | 1.5 to 1.7 |
+| 20 tabs | 172, 169 | 351, 370 | 1.6 to 2.2 |
+| The ten websites, 1 tab | 266 | 289 | 1.1 |
+| 5 tabs | 931 | 1,059 | 1.1 |
+| 10 tabs | 1,303 | 1,461 | 1.1 |
+
+The lower ends take the shared part of the split's sum times seven divided by the number of processes. Ten tabs are
+inside the decided limit of twice one process. With twenty small tabs the figures do not show whether the split takes
+more or less than twice; the limit was decided for ten. With the split there was one process for the window and one for each small tab,
+and 16 processes with the ten websites.
+
+**Ten websites**, the same positions, opened as ten tabs, each looked at after 20 seconds: the titles were the same in
+both modes, the pictures (compared at a small size) show the same pages, no panic was written and the window answered
+at the end. `microsoftonline.com` showed "This page could not be loaded" in both modes. Switching, closing and
+reopening tabs was not repeated.
 
 ### Not covered
 

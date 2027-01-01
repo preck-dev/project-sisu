@@ -38,6 +38,9 @@ use boa_engine::{
     Context, JsArgs, JsNativeError, JsResult, JsString, JsValue, NativeFunction, Source, js_string,
 };
 use js::context::JSContext;
+use js::dom::interface::{
+    Attributes, Function, InterfaceSpec, Member, PrototypeBase, create_interface,
+};
 use js::dom::proxy::{self, ProxyOperations};
 use js::dom::{
     Dom, DomObject, DomRoot, DomStruct, PrototypeInitializer, Reflector, install_world,
@@ -575,6 +578,81 @@ fn length_is_what_script_made_it() {
          var calls = getterCalls(); seen.push(list.length, getterCalls() - calls); \
          String(seen) === '4,5,,1,0'",
     ]);
+}
+
+/// The members of `List` in [`with_a_late_list`].
+const LATE_MEMBERS: &[Member] = &[
+    Member {
+        name: "item",
+        length: 1,
+        function: Function::Method(item),
+        attributes: Attributes::OPERATION,
+        condition: None,
+    },
+    Member {
+        name: "length",
+        length: 0,
+        function: Function::Accessor {
+            getter: length_getter,
+            setter: None,
+        },
+        attributes: Attributes::OPERATION,
+        condition: None,
+    },
+];
+
+/// Evaluates `code` in a page whose `List` is made as the generated bindings make an interface, so that its members
+/// are made at their first use. None is made before the script runs, which must give `true`.
+#[track_caller]
+fn with_a_late_list(code: &'static str) {
+    in_a_page(move |worlds, cx| {
+        let target = NonNull::new(worlds.globals[0].get()).expect("a global");
+        let mut realm = AutoRealm::new(cx, target);
+        let global = js::interop::context(&mut realm).global_object();
+        let spec = InterfaceSpec {
+            name: "List",
+            prototype_id: LIST_ID,
+            constructor_id: None,
+            parent_prototype: None,
+            base: PrototypeBase::Object,
+            parent_interface: None,
+            members: LATE_MEMBERS,
+            static_members: &[],
+            constants: &[],
+            has_interface_object: true,
+            length: 0,
+            constructor: None,
+            factory_functions: &[],
+        };
+        create_interface(&mut realm, &global, &spec);
+        proxy::create_proxy_handler(&mut *realm, LIST_ID, &LIST_OPS);
+        assert!(!testing::member_is_made(&mut *realm, LIST_ID, "length"));
+        drop(realm);
+        assert!(worlds.check(cx, 0, code), "false: {code}");
+    });
+}
+
+#[test]
+fn length_is_read_from_the_operation_when_the_members_are_made_at_first_use() {
+    // The first read makes the members and is short already.
+    with_a_late_list(
+        "const list = makeList('a', 'b'); const calls = getterCalls(); \
+         list.length === 2 && list.length === 2 && getterCalls() === calls",
+    );
+    // The members are made by something else.
+    with_a_late_list(
+        "const list = makeList('a', 'b'); const calls = getterCalls(); \
+         list.item(1) === 'b' && list.length === 2 && getterCalls() === calls",
+    );
+}
+
+#[test]
+fn length_is_what_script_made_it_before_it_was_read() {
+    // The getter that counts is the one that the members were made with, not the one that the first read finds.
+    with_a_late_list(
+        "Object.defineProperty(List.prototype, 'length', { get() { return 5; } }); makeList('a').length === 5",
+    );
+    with_a_late_list("delete List.prototype.length; makeList('a').length === undefined");
 }
 
 #[test]

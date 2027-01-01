@@ -116,6 +116,9 @@ pub(crate) struct PipelineDetails {
     /// list said, and both before the first one.
     pub blocks_everywhere: ScriptBlocks,
 
+    /// Whether the last display list said that a layout of the page was outstanding.
+    pub layout_outstanding: bool,
+
     /// The paint metric status of the first paint.
     pub first_paint_metric: PaintMetricState,
 
@@ -173,6 +176,7 @@ impl PipelineDetails {
             children: Default::default(),
             iframes: Default::default(),
             blocks_everywhere: ScriptBlocks::ALL,
+            layout_outstanding: false,
             viewport_scale: None,
             animations_running: false,
             animation_callbacks_running: false,
