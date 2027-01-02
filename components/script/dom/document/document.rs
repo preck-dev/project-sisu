@@ -556,10 +556,10 @@ pub(crate) struct Document {
     /// <https://html.spec.whatwg.org/multipage/#set-of-scripts-that-will-execute-as-soon-as-possible>
     asap_scripts_set: DomRefCell<Vec<PendingScript>>,
     pending_script_execution_task: Cell<bool>,
-    /// <https://html.spec.whatwg.org/multipage/#animation-frame-callback-identifier>
-    /// Current identifier of animation frame callback
     /// <https://w3c.github.io/requestidlecallback/>
     idle_callbacks: IdleCallbacks,
+    /// <https://html.spec.whatwg.org/multipage/#animation-frame-callback-identifier>
+    /// Current identifier of animation frame callback
     animation_frame_ident: Cell<u32>,
     /// <https://html.spec.whatwg.org/multipage/#list-of-animation-frame-callbacks>
     /// List of animation frame callbacks

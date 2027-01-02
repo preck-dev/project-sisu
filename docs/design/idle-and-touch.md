@@ -20,7 +20,8 @@ By <https://w3c.github.io/requestidlecallback/>. The choices that the standard l
   asks for ends the period sooner, and `timeRemaining()` says so.
 - **Scrolling:** no callback starts until 200 ms after the last sign of it (a wheel or touch
   event, a key that scrolls, or a scroll reported by the compositor). A callback that already
-  runs is not stopped; the compositor goes on scrolling beside it.
+  runs is not stopped; the compositor goes on scrolling beside it. A callback whose `timeout`
+  ends runs also during scrolling, as the standard asks.
 - **A page that is not shown** gets one idle period in 10 s. A `timeout` is kept as given.
 - **A page that is left** gets none, and its timeouts stand still until it is shown again.
 

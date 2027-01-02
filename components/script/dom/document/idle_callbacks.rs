@@ -40,6 +40,8 @@ pub(crate) struct IdleCallbacks {
     /// <https://w3c.github.io/requestidlecallback/#dfn-list-of-runnable-idle-callbacks>
     runnable: DomRefCell<VecDeque<IdleCallback>>,
     last_period: Cell<Option<Instant>>,
+    /// Whether the idle period that began last is one of this page's. A hidden page has few.
+    has_period: Cell<bool>,
 }
 
 impl IdleCallbacks {
@@ -85,13 +87,15 @@ impl IdleCallbacks {
     }
 
     pub(crate) fn any_runnable(&self) -> bool {
-        !self.runnable.borrow().is_empty()
+        self.has_period.get() && !self.runnable.borrow().is_empty()
     }
 
     /// Begins an idle period: what has been requested until now may run in it. Returns when to
     /// look again, if the page is hidden and has had a period too recently.
     pub(crate) fn start_period(&self, now: Instant, hidden: bool) -> Option<Instant> {
-        if self.requested.borrow().is_empty() {
+        self.has_period.set(false);
+        // Also for what an earlier period left over.
+        if !self.any_waiting() {
             return None;
         }
         if let Some(allowed) = next_period_allowed(hidden, self.last_period.get()) &&
@@ -100,6 +104,7 @@ impl IdleCallbacks {
             return Some(allowed);
         }
         self.last_period.set(Some(now));
+        self.has_period.set(true);
         self.runnable
             .borrow_mut()
             .append(&mut self.requested.borrow_mut());

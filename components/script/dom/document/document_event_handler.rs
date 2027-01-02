@@ -3137,6 +3137,7 @@ impl DocumentEventHandler {
         if !self.window.Document().is_fully_active() {
             return;
         }
+        ScriptThread::note_scroll();
 
         let scroll_axis = match scroll {
             KeyboardScroll::Left | KeyboardScroll::Right => ScrollingBoxAxis::X,
