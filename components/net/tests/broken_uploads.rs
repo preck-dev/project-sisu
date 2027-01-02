@@ -700,6 +700,7 @@ fn writes_pieces(asked: IpcReceiver<BodyChunkRequest>, pieces: usize) {
                     }
                 },
                 BodyChunkRequest::Extract(_) => return,
+                BodyChunkRequest::End => sender = None,
             }
         }
     });
