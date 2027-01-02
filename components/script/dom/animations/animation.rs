@@ -122,6 +122,8 @@ pub(crate) struct Animation {
     replace_state: Cell<AnimationReplaceState>,
     /// The place of the animation in the composite order: the order of creation.
     sequence: u64,
+    /// The composite order of a CSS object while `finish()` changes its times.
+    order_before_finish: DomRefCell<Option<CompositeOrder>>,
     /// The element that holds the animation while the document does not.
     parked_on: MutNullableDom<Element>,
     finished_promise: DomRefCell<Option<TracedPromise>>,
@@ -145,6 +147,7 @@ impl Animation {
             finish_notified: Default::default(),
             replace_state: Cell::new(AnimationReplaceState::Active),
             sequence: NEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed),
+            order_before_finish: Default::default(),
             parked_on: Default::default(),
             finished_promise: Default::default(),
             ready_promise: Default::default(),
@@ -491,6 +494,9 @@ impl Animation {
 
     /// The place of the animation in the composite order, among those of its owning element.
     fn composite_order(&self) -> CompositeOrder {
+        if let Some(order) = self.order_before_finish.borrow().as_ref() {
+            return order.clone();
+        }
         let script = CompositeOrder::Script {
             sequence: self.sequence,
         };
@@ -963,11 +969,14 @@ impl AnimationMethods<crate::DomTypeHolder> for Animation {
         if self.css.is_some() {
             self.change_css(cx, CssChange::Cancel);
             // The events of a cancel are queued at once, not with the next rendering update.
-            let document = self.document();
-            if !document.window_detached() {
+            // Without a reflow: the style that still asks for it would start it again before
+            // the script that cancels it can change that style.
+            if let Some(source) = self.css.as_ref() {
+                let document = self.document();
+                let key = AnimationSetKey::new(source.node.to_opaque(), source.pseudo_element);
                 document
-                    .window()
-                    .reflow_for_non_flushing_update_the_rendering_queries(cx);
+                    .animation_manager()
+                    .queue_canceled_events(document.window(), &key);
                 document.script_animations().tell_canceled(cx);
             }
             return;
@@ -986,8 +995,12 @@ impl AnimationMethods<crate::DomTypeHolder> for Animation {
     /// <https://drafts.csswg.org/web-animations-1/#finishing-an-animation-section>
     fn Finish(&self, cx: &mut JSContext) -> ErrorResult {
         if self.css.is_some() {
+            // The change moves the start time of a transition, and with it the generation.
+            let order = self.composite_order();
+            *self.order_before_finish.borrow_mut() = Some(order);
             self.change_css(cx, CssChange::Finish);
             self.update_finished_state(cx, true, true);
+            self.order_before_finish.borrow_mut().take();
             return Ok(());
         }
         let rate = self.playback_rate.get();

@@ -24,6 +24,8 @@ tests![
     test_animation_events_of_one_time_come_in_tree_order,
     test_animation_events_of_one_time_come_by_kind,
     test_animation_cancel_events_come_in_composite_order,
+    test_animation_cancel_does_not_start_the_transition_again,
+    test_animation_finish_keeps_the_composite_order_of_transitions,
     test_an_animation_event_caused_by_a_listener_waits_for_the_next_frame,
 ];
 
@@ -255,6 +257,56 @@ fn test_animation_cancel_events_come_in_composite_order() {
         "cancel transition;cancel animation;cancel script;\
          transitioncancel x margin-left;animationcancel x k"
     );
+}
+
+fn test_animation_cancel_does_not_start_the_transition_again() {
+    let page = Page::new();
+    page.run(
+        "const x = element('x');\
+        x.style.cssText = 'margin-left: 0px; transition: margin-left 100s';\
+        x.offsetWidth;\
+        x.style.marginLeft = '10px';",
+    );
+    page.log(2);
+    page.run(
+        "const x = document.getElementById('x');\
+        x.getAnimations()[0].cancel();\
+        x.style.transition = 'none';\
+        requestAnimationFrame(() => requestAnimationFrame(() => window.seen = true));",
+    );
+    page.servo_test.spin_for(
+        || "two frames after the cancel".to_owned(),
+        || page.run("return window.seen === true") != "true",
+    );
+    assert_eq!(
+        page.run("return log.join(';')"),
+        "transitionrun x margin-left;transitionstart x margin-left;\
+         transitioncancel x margin-left"
+    );
+}
+
+/// Two transitions of one change of style have one generation, so they come by property name,
+/// also when a script finishes them.
+fn test_animation_finish_keeps_the_composite_order_of_transitions() {
+    let page = Page::new();
+    page.run(
+        "const x = element('x');\
+        x.style.cssText = 'margin-left: 0px; color: black;\
+            transition: color 100s, margin-left 200s';\
+        x.offsetWidth;\
+        x.style.color = 'red';\
+        x.style.marginLeft = '10px';\
+        window.finished = [];\
+        for (const animation of x.getAnimations().reverse()) {\
+            animation.onfinish = () => finished.push(animation.transitionProperty);\
+            animation.finish();\
+        }",
+    );
+    page.servo_test.spin_for(
+        || "two finish events".to_owned(),
+        || page.run("return finished.length === 2") != "true",
+    );
+    assert_eq!(page.run("return finished.join(';')"), "color;margin-left");
 }
 
 /// As `Queues a cancel event in transitionstart event callback` of the same file.
