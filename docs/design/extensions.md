@@ -166,6 +166,8 @@ Sizes as in [milestone-6.md](boa-swap/milestone-6.md): S, M, L.
 | A3 | **Done** (`KeptValue`). One type for kept script values, which remembers its world and gives another one a clone or `null`. Used for `CustomEvent`, `MessageEvent` and `ErrorEvent` first (row 2) | M |
 | A4 | **The check:** in a debug build the glue stops when a wrapper or a function of one world is handed to another; and a step of Style that refuses a new bare `Heap<JSVal>` field in a DOM struct, with a list of the old ones that only shrinks | S |
 
+**A4 is done** (`preck/js/src/boa/dom/handed.rs`, `etc/ci/check_kept_values.py`). The check stands at the three places where a value goes from the host to script: what a native function returns, what it throws, and `this` and the arguments of a callback. Until B3 mends row 7 every listener in an isolated world is given the page's event, so a test that needs one says `leave_listeners_unchecked`; B3 takes that away. What the host stores and gives out later inside an array (an observable array) is not asked.
+
 A4 sees wrappers, which carry their world, and functions, which carry their realm (`GetFunctionRealm`). The functions matter for row 9: its fields are callbacks and not `Heap<JSVal>`, so neither A3 nor the step of Style sees them. A plain object carries no world on Boa; `realm_of` (`preck/js/src/boa/object.rs`) infers one from its prototypes, which script can change, so that may help the debug check but is no wall. A3 is the answer for those that a field keeps, B2 for those that a promise brings.
 
 ### Phase 4: the wall is closed, then the first extension
