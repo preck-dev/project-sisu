@@ -182,7 +182,11 @@ impl resvg::usvg::FontResolver for SvgFontResolver {
             };
 
             let font_key = self.key_for(data_and_index);
-            self.font_cache.lock().1.insert(font.clone(), font_key);
+            // Another thread may have emptied the cache for newer web fonts during the search.
+            let (cached_generation, cache) = &mut *self.font_cache.lock();
+            if *cached_generation == generation {
+                cache.insert(font.clone(), font_key);
+            }
             return Some(font_key);
         }
 

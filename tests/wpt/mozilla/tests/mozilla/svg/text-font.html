@@ -17,6 +17,9 @@
   @font-face { font-family: ByStyle; font-style: normal; src: url(/fonts/Lato-Medium.ttf); }
   @font-face { font-family: ByStyle; font-style: italic; src: url(/fonts/Ahem.ttf); }
   @font-face { font-family: AtOnce; src: url(/fonts/Ahem.ttf); }
+  @font-face { font-family: ByWidth; font-stretch: normal; src: url(/fonts/Lato-Medium.ttf); }
+  @font-face { font-family: ByWidth; font-stretch: condensed; src: url(/fonts/Ahem.ttf); }
+  @font-face { font-family: Caps; src: url(/css/css-fonts/support/fonts/Exo-DemiBold.otf); }
   body { margin: 0 }
   svg { display: block; width: 200px; height: 30px; fill: green }
   .sheet { font-family: AtOnce; font-size: 20px; letter-spacing: 0px }
@@ -43,6 +46,9 @@
 </div>
 <!-- A font that the page adds after the text was drawn. -->
 <svg><text x="10" y="20" style="font: 20px Late, ByWeight">XX</text></svg>
+<!-- The shorthand in a `style` attribute also sets the stretch and small capitals. -->
+<svg><text x="10" y="20" style="font: condensed 20px ByWidth">XX</text></svg>
+<svg><text x="10" y="20" style="font: small-caps 20px Caps">abc</text></svg>
 
 <script>
   const frames = () => new Promise(resolve =>

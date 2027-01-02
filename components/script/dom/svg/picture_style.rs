@@ -270,6 +270,16 @@ impl ElementStyle {
 
         let mut attributes = Vec::new();
         let mut inline_style = String::new();
+        // `font` is dropped from the `style` attribute, and the picture's parser reads these two
+        // from it as well.
+        if inline_properties.contains(&"font") {
+            let font = style.get_font();
+            inline_style.push_str(&format!(
+                "font-variant:{};font-stretch:{};",
+                font.font_variant_caps.to_css_string(),
+                font_stretch_to_svg(font.font_width.0.to_float()),
+            ));
+        }
         for (name, value, needed) in values(style, parent_style, place) {
             if inline_properties.contains(&name) {
                 inline_style.push_str(&format!("{name}:{};", value()));
@@ -505,6 +515,22 @@ fn values<'a>(
     ]
 }
 
+/// The keyword for the `font-stretch` that is closest to this percentage. The parser of the picture
+/// knows no percentages.
+fn font_stretch_to_svg(percentage: f32) -> &'static str {
+    match percentage {
+        ..56.25 => "ultra-condensed",
+        ..68.75 => "extra-condensed",
+        ..81.25 => "condensed",
+        ..93.75 => "semi-condensed",
+        ..106.25 => "normal",
+        ..118.75 => "semi-expanded",
+        ..137.5 => "expanded",
+        ..175.0 => "extra-expanded",
+        _ => "ultra-expanded",
+    }
+}
+
 /// The used `letter-spacing` in CSS pixels. A percentage is of the font size.
 fn letter_spacing_in_px(style: &ComputedValues) -> f32 {
     let font_size = style.get_font().font_size.computed_size().into();
@@ -619,7 +645,8 @@ fn stroke_width_to_svg(width: &SVGWidth) -> String {
 
 /// Split the text of a `style` attribute into the declarations that stay as they are, and the names
 /// of the [`PROPERTIES`] that it also declares. Custom properties are left out: the picture has no
-/// use for them, and its parser would not read what comes after one.
+/// use for them, and its parser would not read what comes after one. A `font` shorthand is dropped
+/// too, and `font` is among the names then, with the longhands of [`OF_FONT_SHORTHAND`].
 fn split_inline_style(style: &str) -> (String, Vec<&'static str>) {
     let mut others = String::new();
     let mut names = Vec::new();
@@ -652,7 +679,7 @@ fn split_inline_style(style: &str) -> (String, Vec<&'static str>) {
         };
         match property {
             None if is_custom => {},
-            None if is_font => OF_FONT_SHORTHAND.into_iter().for_each(add),
+            None if is_font => OF_FONT_SHORTHAND.into_iter().chain(["font"]).for_each(add),
             Some(property) => add(property),
             None => {
                 others.push_str(declaration.trim());

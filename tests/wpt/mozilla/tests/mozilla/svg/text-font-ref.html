@@ -7,6 +7,7 @@
 <meta charset="utf-8">
 <title>The text of an inline SVG is drawn with the font of the page's style: reference</title>
 <style>
+  @font-face { font-family: Caps; src: url(/css/css-fonts/support/fonts/Exo-DemiBold.otf); }
   body { margin: 0 }
   svg { display: block; width: 200px; height: 30px; fill: green }
 </style>
@@ -23,3 +24,5 @@
   <svg><rect x="10" y="4" width="40" height="20"/></svg>
 </div>
 <svg><rect x="10" y="4" width="40" height="20"/></svg>
+<svg><rect x="10" y="4" width="40" height="20"/></svg>
+<svg><text x="10" y="20" font-family="Caps" font-size="20" font-variant="small-caps">abc</text></svg>
