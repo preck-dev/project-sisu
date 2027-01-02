@@ -98,8 +98,9 @@ fn show_first_run() -> std::io::Result<(std::process::ExitStatus, Vec<String>)> 
 
 /// Takes the folder that this run keeps things in (rules DF1 to DF9), and tells `options` which
 /// it is, or why there is none. `None`: another window has the folder and took the address, and
-/// this program has nothing left to do.
-fn take_folder(options: &mut Options) -> Option<Option<Held>> {
+/// this program has nothing left to do. That window is then also given `kept`, the addresses
+/// that later starts brought to the first-run screen.
+fn take_folder(options: &mut Options, kept: &[String]) -> Option<Option<Held>> {
     let opened = match folder_of(options) {
         Ok(folder) => {
             let own = options.stays_here();
@@ -121,7 +122,14 @@ fn take_folder(options: &mut Options) -> Option<Option<Held>> {
             options.takes_second_starts = true;
             Some(Some(held))
         },
-        Opened::HandedOver => None,
+        Opened::HandedOver => {
+            if let Ok(folder) = folder_of(options) {
+                for address in kept {
+                    data_folder::open(&folder, Some(address), data_folder::HAND_OVER_WAIT);
+                }
+            }
+            None
+        },
         Opened::Nothing(why) => {
             options.profile = None;
             if let Some(said) = why.said() {
@@ -278,7 +286,7 @@ fn run() -> ExitCode {
     // and the engine are gone (`data_folder.rs`); then the mark and the way (`card_start.rs`).
     let take = || {
         if opens_window {
-            take_folder(&mut options)
+            take_folder(&mut options, &kept)
         } else {
             Some(None)
         }
