@@ -1,27 +1,27 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::{Duration, Instant};
 
 use log::{info, warn};
 use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
+use rusqlite::backup::{Backup, StepResult};
 use rusqlite::types::{Type, Value};
-use rusqlite::{
-    Connection, Error, OptionalExtension, Transaction, TransactionBehavior, params,
-    params_from_iter,
-};
+use rusqlite::{Connection, Error, OptionalExtension, params, params_from_iter};
 use servo_base::threadpool::ThreadPool;
 use storage_traits::indexeddb::{
     AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, AsyncSchemaOperation,
     BackendError, CreateObjectResult, IndexKeys, IndexedDBIndex, IndexedDBKeyRange,
-    IndexedDBKeyType, IndexedDBRecord, IndexedDBTxnMode, IterationLimit, KeyPath, PutItemResult,
+    IndexedDBKeyType, IndexedDBObjectStore, IndexedDBRecord, IndexedDBTxnMode, IterationLimit,
+    KeyPath, PutItemResult,
 };
-use vedro::{DATABASE_FILE, database_in, keep_in_memory};
+use vedro::{DATABASE_FILE, database_in, is_held_in_memory, keep_in_memory};
 
-use crate::indexeddb::IndexedDBDescription;
 use crate::indexeddb::engines::{KvsEngine, KvsTransaction};
+use crate::indexeddb::{IndexedDBDescription, backend_error_from_sqlite_error};
 use crate::quota::{Quota, live_size};
 use crate::shared::{DB_INIT_PRAGMAS, DB_PRAGMAS, is_sqlite_disk_full_error};
 
@@ -75,6 +75,142 @@ fn read_key_path(stored: &[u8]) -> Result<KeyPath, Error> {
     postcard::from_bytes(stored).map_err(|_| unreadable("key path"))
 }
 
+/// The transaction of the database's file that the requests of one readwrite or upgrade
+/// transaction run in, batch after batch. What is written in it is part of the database only once
+/// it is committed: rolling it back, or ending the process, leaves the database as it was.
+///
+/// A database held in memory lets nobody read it while a transaction writes in it, so there the
+/// requests run in a copy of it, and the commit puts the copy in its place.
+#[derive(Clone, Default)]
+pub struct Writer(Arc<SharedWriter>);
+
+#[derive(Default)]
+struct SharedWriter {
+    /// Held by a batch of requests while it runs, and by the commit.
+    state: Mutex<WriterState>,
+    /// Somebody wants all of it taken back, and to be told with this.
+    once_free: Mutex<Option<Box<dyn FnOnce() + Send + 'static>>>,
+}
+
+#[derive(Default)]
+enum WriterState {
+    /// Nothing has run yet.
+    #[default]
+    NotBegun,
+    Open(Connection),
+    /// Committed or rolled back: nothing more is written through it.
+    Ended,
+}
+
+impl Writer {
+    /// Keeps a commit or a roll-back from going on while `run` runs.
+    #[cfg(test)]
+    pub fn while_held(&self, run: impl FnOnce()) {
+        let state = self.lock();
+        run();
+        drop(state);
+        // As a batch of requests does when it has ended.
+        self.end_if_asked();
+    }
+
+    fn lock(&self) -> MutexGuard<'_, WriterState> {
+        self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes all that was written back, if somebody asked for that and no batch of requests
+    /// runs, without waiting for one that does: it calls this itself when it has ended. A batch
+    /// that has not started yet writes nothing afterwards.
+    fn end_if_asked(&self) {
+        // Held while the writer is looked at: a request made beside this one is filed once the
+        // writer is free again, so that whoever comes for it finds the writer free.
+        let mut once_free = self
+            .0
+            .once_free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut state = match self.0.state.try_lock() {
+            Ok(state) => state,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        let Some(then) = once_free.take() else {
+            return;
+        };
+        // SQLite rolls back a connection that is closed in a transaction.
+        *state = WriterState::Ended;
+        drop(state);
+        drop(once_free);
+        then();
+    }
+}
+
+impl WriterState {
+    /// The connection to write through, which is opened at the first use. `None` once ended.
+    fn begin(&mut self, path: &Path) -> Result<Option<&Connection>, Error> {
+        if matches!(self, WriterState::NotBegun) {
+            let mut connection = open_database(path)?;
+            if is_held_in_memory(path) {
+                let mut copy = Connection::open_in_memory()?;
+                copy.execute_batch("PRAGMA encoding = 'UTF-16'; PRAGMA temp_store = MEMORY;")?;
+                copy_database(&connection, &mut copy)?;
+                connection = copy;
+            }
+            connection.execute_batch("PRAGMA synchronous = NORMAL; BEGIN IMMEDIATE;")?;
+            *self = WriterState::Open(connection);
+        }
+        match self {
+            WriterState::Open(connection) => Ok(Some(connection)),
+            _ => Ok(None),
+        }
+    }
+}
+
+fn open_database(path: &Path) -> Result<Connection, Error> {
+    let connection = Connection::open(path)?;
+    keep_in_memory(&connection, path)?;
+    Ok(connection)
+}
+
+/// Puts what the database of `from` holds in the place of what the one of `to` holds. A database
+/// in memory takes nothing while another connection reads it, so this waits for the readers.
+fn copy_database(from: &Connection, to: &mut Connection) -> Result<(), Error> {
+    let backup = Backup::new(from, to)?;
+    let started = Instant::now();
+    loop {
+        match backup.step(-1)? {
+            StepResult::Done => return Ok(()),
+            _ if started.elapsed() < Duration::from_secs(5) => {
+                std::thread::sleep(Duration::from_millis(1));
+            },
+            _ => {
+                return Err(Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    None,
+                ));
+            },
+        }
+    }
+}
+
+/// The error for a commit of a transaction that SQLite or an abort has already rolled back.
+fn rolled_back() -> Error {
+    Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ABORT),
+        Some("the transaction was rolled back".to_owned()),
+    )
+}
+
+fn write_version(connection: &Connection, version: u64) -> Result<(), Error> {
+    let rows_affected = connection.execute(
+        "UPDATE database SET version = ?",
+        params![i64::from_ne_bytes(version.to_ne_bytes())],
+    )?;
+    if rows_affected == 0 {
+        return Err(Error::QueryReturnedNoRows);
+    }
+    Ok(())
+}
+
 /// The quota that a database counts in, and the directory that it is known by there.
 type Counted = Option<(Arc<Quota>, PathBuf)>;
 
@@ -122,20 +258,26 @@ fn within_quota<T, E: WriteFailure>(
     let Some((quota, directory)) = counted else {
         return write().map_err(E::into_backend);
     };
-    // Immediate: what `write` reads cannot be changed by another connection before it writes.
-    // Dropping the transaction takes it back, unless SQLite already has, as it does on a full
-    // disk; the error of `write` is the answer in both cases.
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)
+    // A savepoint: a part of the writer's transaction, which is the only place where pages
+    // write. SQLite may have rolled all of it back, as it does on a full disk; the error of
+    // `write` is the answer then too.
+    connection
+        .execute_batch("SAVEPOINT quota;")
         .map_err(write_error)?;
-    let value = write().map_err(E::into_backend)?;
-    if !quota.grow(directory, live_size(&transaction).map_err(write_error)?) {
-        return Err(BackendError::QuotaExceeded);
-    }
-    if let Err(error) = transaction.commit() {
+    let result = write().map_err(E::into_backend).and_then(|value| {
+        if !quota.grow(directory, live_size(connection).map_err(write_error)?) {
+            return Err(BackendError::QuotaExceeded);
+        }
+        connection
+            .execute_batch("RELEASE quota;")
+            .map_err(write_error)?;
+        Ok(value)
+    });
+    if result.is_err() {
+        let _ = connection.execute_batch("ROLLBACK TO quota; RELEASE quota;");
         record(connection, counted);
-        return Err(write_error(error));
     }
-    Ok(value)
+    result
 }
 
 /// A write-ahead log that is longer than this is cut. A shorter one stays, so that a small write
@@ -659,6 +801,7 @@ impl SqliteEngine {
 impl KvsEngine for SqliteEngine {
     type Error = Error;
 
+    #[cfg(test)]
     fn create_store(
         &self,
         store_name: &str,
@@ -667,37 +810,16 @@ impl KvsEngine for SqliteEngine {
     ) -> Result<CreateObjectResult, Self::Error> {
         Self::create_store(&self.connection, store_name, key_path, auto_increment)
     }
-    fn create_index(
-        &self,
-        store_name: &str,
-        index_name: String,
-        key_path: KeyPath,
-        unique: bool,
-        multi_entry: bool,
-    ) -> Result<CreateObjectResult, Self::Error> {
-        Self::create_index(
-            &self.connection,
-            store_name,
-            index_name,
-            key_path,
-            unique,
-            multi_entry,
-        )
-    }
-
+    #[cfg(test)]
     fn delete_store(&self, store_name: &str) -> Result<(), Self::Error> {
         let result = Self::delete_store(&self.connection, store_name);
         shrink(&self.connection, &self.db_path);
         result
     }
 
-    fn rename_store(&self, store_name: &str, new_name: &str) -> Result<(), Self::Error> {
-        Self::rename_store(&self.connection, store_name, new_name)
-    }
-
     fn wait_until_idle(&self) {
         while Arc::strong_count(&self.batches) > 1 {
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
@@ -709,6 +831,7 @@ impl KvsEngine for SqliteEngine {
     fn process_transaction(
         &self,
         transaction: KvsTransaction,
+        writer: Option<Writer>,
         on_complete: Box<dyn FnOnce() + Send + 'static>,
     ) {
         let spawning_pool = if transaction.mode == IndexedDBTxnMode::Readonly {
@@ -721,16 +844,28 @@ impl KvsEngine for SqliteEngine {
         let batch = self.batches.clone();
         let writes = transaction.mode != IndexedDBTxnMode::Readonly;
         spawning_pool.spawn(move || {
-            let connection = match Connection::open(&path).and_then(|connection| {
-                keep_in_memory(&connection, &path)?;
-                Ok(connection)
-            }) {
-                Ok(connection) => connection,
-                Err(error) => {
+            let mut own_connection = None;
+            let mut writing = writer.as_ref().map(Writer::lock);
+            let opened = match &mut writing {
+                Some(writing) => writing.begin(&path),
+                None => Connection::open(&path).and_then(|connection| {
+                    keep_in_memory(&connection, &path)?;
+                    Ok(Some(&*own_connection.insert(connection)))
+                }),
+            };
+            let connection = match opened {
+                Ok(Some(connection)) => connection,
+                failed => {
+                    let error = match failed {
+                        Err(error) => BackendError::DbErr(format!("{error:?}")),
+                        Ok(_) => BackendError::Abort,
+                    };
                     for request in transaction.requests {
-                        request
-                            .operation
-                            .notify_error(BackendError::DbErr(format!("{error:?}")));
+                        request.operation.notify_error(error.clone());
+                    }
+                    drop(writing);
+                    if let Some(writer) = writer {
+                        writer.end_if_asked();
                     }
                     drop(batch);
                     on_complete();
@@ -738,13 +873,20 @@ impl KvsEngine for SqliteEngine {
                 },
             };
             for request in transaction.requests {
+                // Some errors, a full disk among them, make SQLite roll the transaction back.
+                // What came after would be written outside of it.
+                if writer.is_some() && connection.is_autocommit() {
+                    request.operation.notify_error(BackendError::Abort);
+                    continue;
+                }
+
                 if let AsyncOperation::Schema(AsyncSchemaOperation::CreateObjectStore {
                     callback,
                     key_path,
                     auto_increment
                 }) = &request.operation {
-                    if let Err(error) = within_quota(&connection, &counted, || {
-                        Self::create_store(&connection, &request.store_name, key_path.clone(), *auto_increment)
+                    if let Err(error) = within_quota(connection, &counted, || {
+                        Self::create_store(connection, &request.store_name, key_path.clone(), *auto_increment)
                     }) {
                         let _ = callback.send(error);
                     }
@@ -793,7 +935,7 @@ impl KvsEngine for SqliteEngine {
                     }) => {
                         // A script gets no key path for a store with a damaged index, and so
                         // does not refuse what the key path would.
-                        if let Err(error) = Self::check_index_key_paths(&connection, object_store.id)
+                        if let Err(error) = Self::check_index_key_paths(connection, object_store.id)
                         {
                             let _ = callback.send(Err(BackendError::DbErr(format!("{error:?}"))));
                             continue;
@@ -827,9 +969,9 @@ impl KvsEngine for SqliteEngine {
                                 )
                             },
                         };
-                        let _ = callback.send(within_quota(&connection, &counted, || {
+                        let _ = callback.send(within_quota(connection, &counted, || {
                             Self::put_item(
-                                &connection,
+                                connection,
                                 object_store,
                                 key,
                                 value,
@@ -844,20 +986,20 @@ impl KvsEngine for SqliteEngine {
                         index_name,
                         records,
                     }) => {
-                        let _ = callback.send(within_quota(&connection, &counted, || {
-                            index::fill(&connection, object_store.id, index_name, records)
+                        let _ = callback.send(within_quota(connection, &counted, || {
+                            index::fill(connection, object_store.id, index_name, records)
                         }));
                     },
                     AsyncOperation::ReadOnlyIndex {
                         index_name,
                         operation,
-                    } => index::read(&connection, object_store.id, &index_name, operation),
+                    } => index::read(connection, object_store.id, &index_name, operation),
                     AsyncOperation::ReadOnly(AsyncReadOnlyOperation::GetItem {
                         callback,
                         key_range,
                     }) => {
                         let _ = callback.send(
-                            Self::get_item(&connection, object_store, key_range)
+                            Self::get_item(connection, object_store, key_range)
                                 .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
                     },
@@ -867,7 +1009,7 @@ impl KvsEngine for SqliteEngine {
                         count,
                     }) => {
                         let _ = callback.send(
-                            Self::get_all_keys(&connection, object_store, key_range, count)
+                            Self::get_all_keys(connection, object_store, key_range, count)
                                 .and_then(|keys| keys.iter().map(|k| read_key(k)).collect())
                                 .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
@@ -878,7 +1020,7 @@ impl KvsEngine for SqliteEngine {
                         count,
                     }) => {
                         let _ = callback.send(
-                            Self::get_all_items(&connection, object_store, key_range, count)
+                            Self::get_all_items(connection, object_store, key_range, count)
                                 .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
                     },
@@ -886,10 +1028,10 @@ impl KvsEngine for SqliteEngine {
                         callback,
                         key_range,
                     }) => {
-                        let result = Self::delete_item(&connection, object_store, key_range)
+                        let result = Self::delete_item(connection, object_store, key_range)
                             .map_err(|e| BackendError::DbErr(format!("{:?}", e)));
                         // Before the answer: a page that has it may ask for the estimate.
-                        record(&connection, &counted);
+                        record(connection, &counted);
                         let _ = callback.send(result);
                     },
                     AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Count {
@@ -897,7 +1039,7 @@ impl KvsEngine for SqliteEngine {
                         key_range,
                     }) => {
                         let _ = callback.send(
-                            Self::count(&connection, object_store, key_range)
+                            Self::count(connection, object_store, key_range)
                                 .map(|r| r as u64)
                                 .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
@@ -908,7 +1050,7 @@ impl KvsEngine for SqliteEngine {
                         limit,
                     }) => {
                         let _ = callback.send(
-                            Self::get_all_records(&connection, object_store, key_range, limit)
+                            Self::get_all_records(connection, object_store, key_range, limit)
                                 .and_then(|records| {
                                     records
                                         .into_iter()
@@ -926,9 +1068,9 @@ impl KvsEngine for SqliteEngine {
                         );
                     },
                     AsyncOperation::ReadWrite(AsyncReadWriteOperation::Clear(sender)) => {
-                        let result = Self::clear(&connection, object_store)
+                        let result = Self::clear(connection, object_store)
                             .map_err(|e| BackendError::DbErr(format!("{:?}", e)));
-                        record(&connection, &counted);
+                        record(connection, &counted);
                         let _ = sender.send(result);
                     },
                     AsyncOperation::ReadOnly(AsyncReadOnlyOperation::GetKey {
@@ -936,7 +1078,7 @@ impl KvsEngine for SqliteEngine {
                         key_range,
                     }) => {
                         let _ = callback.send(
-                            Self::get_key(&connection, object_store, key_range)
+                            Self::get_key(connection, object_store, key_range)
                                 .and_then(|key| key.map(|k| read_key(&k)).transpose())
                                 .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
@@ -948,9 +1090,9 @@ impl KvsEngine for SqliteEngine {
                         unique,
                         multi_entry
                     }) => {
-                        if let Err(error) = within_quota(&connection, &counted, || {
+                        if let Err(error) = within_quota(connection, &counted, || {
                             Self::create_index(
-                                &connection,
+                                connection,
                                 &request.store_name,
                                 index_name,
                                 key_path,
@@ -965,23 +1107,23 @@ impl KvsEngine for SqliteEngine {
                         unreachable!("Should be handled above");
                     },
                     AsyncOperation::Schema(AsyncSchemaOperation::DeleteIndex { index_name, callback }) => {
-                        if let Err(error) = Self::delete_index(&connection, &request.store_name, index_name) {
+                        if let Err(error) = Self::delete_index(connection, &request.store_name, index_name) {
                             let _ = callback.send(BackendError::DbErr(format!("{error:?}")));
                         }
                     },
                     AsyncOperation::Schema(AsyncSchemaOperation::RenameObjectStore { callback, new_name }) => {
-                        if let Err(error) = Self::rename_store(&connection, &request.store_name, &new_name) {
+                        if let Err(error) = Self::rename_store(connection, &request.store_name, &new_name) {
                             let _ = callback.send(BackendError::DbErr(format!("{error:?}")));
                         }
                     },
                     AsyncOperation::Schema(AsyncSchemaOperation::DeleteObjectStore { callback }) => {
-                        if let Err(error) = Self::delete_store(&connection, &request.store_name) {
+                        if let Err(error) = Self::delete_store(connection, &request.store_name) {
                             let _ = callback.send(BackendError::DbErr(format!("{error:?}")));
                         }
                     },
                     AsyncOperation::Schema(AsyncSchemaOperation::RenameIndex { index_name, new_name, callback }) =>  {
                         if let Err(error) = Self::rename_index(
-                            &connection,
+                            connection,
                             &request.store_name,
                             &index_name,
                             &new_name
@@ -992,13 +1134,21 @@ impl KvsEngine for SqliteEngine {
                 }
             }
             // After what deletes, overwrites or was taken back, and after reads too: they may
-            // have kept the log from being cut before.
-            shrink(&connection, &path);
-            if writes {
-                record(&connection, &counted);
+            // have kept the log from being cut before. A writer's database is made smaller once
+            // its transaction has ended.
+            if writer.is_none() {
+                shrink(connection, &path);
             }
-            // Closed before the batch counts as done: the files may be deleted next.
-            drop(connection);
+            if writes {
+                record(connection, &counted);
+            }
+            // Let go before the batch is reported, and closed before it counts as done: the
+            // files may be deleted next.
+            drop(writing);
+            if let Some(writer) = writer {
+                writer.end_if_asked();
+            }
+            drop(own_connection);
             drop(batch);
             on_complete();
         });
@@ -1009,32 +1159,6 @@ impl KvsEngine for SqliteEngine {
         Ok(object_store
             .map(|object_store| object_store.auto_increment)
             .filter(|current_number| *current_number != 0))
-    }
-
-    fn set_key_generator_current_number(
-        &self,
-        store_name: &str,
-        current_number: i64,
-    ) -> Result<(), Self::Error> {
-        // Ensure missing store is reported as QueryReturnedNoRows even when an
-        // UPDATE might affect zero rows due to no-op assignment.
-        let store_exists: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM object_store WHERE name = ?)",
-            params![store_name],
-            |row| row.get(0),
-        )?;
-        if !store_exists {
-            return Err(Error::QueryReturnedNoRows);
-        }
-
-        let rows_affected = self.connection.execute(
-            "UPDATE object_store SET auto_increment = ? WHERE name = ?",
-            params![current_number, store_name],
-        )?;
-        if rows_affected > 1 {
-            return Err(Error::QueryReturnedMoreThanOneRow);
-        }
-        Ok(())
     }
 
     fn key_path(&self, store_name: &str) -> Result<Option<KeyPath>, Self::Error> {
@@ -1084,8 +1208,43 @@ impl KvsEngine for SqliteEngine {
         Ok(indexes)
     }
 
-    fn delete_index(&self, store_name: &str, index_name: String) -> Result<(), Self::Error> {
-        Self::delete_index(&self.connection, store_name, index_name)
+    fn all_object_stores(&self) -> Result<Vec<IndexedDBObjectStore>, Self::Error> {
+        let mut indexes: HashMap<i32, Vec<IndexedDBIndex>> = HashMap::new();
+        let mut stmt = self
+            .connection
+            .prepare("SELECT * FROM object_store_index")?;
+        for row in stmt.query_map([], |row| {
+            let model = object_store_index_model::Model::try_from(row)?;
+            Ok((
+                model.object_store_id,
+                IndexedDBIndex {
+                    name: model.name,
+                    key_path: read_key_path(&model.key_path)?,
+                    unique: model.unique_index,
+                    multi_entry: model.multi_entry_index,
+                },
+            ))
+        })? {
+            let (store, index) = row?;
+            indexes.entry(store).or_default().push(index);
+        }
+
+        let mut stmt = self.connection.prepare("SELECT * FROM object_store")?;
+        stmt.query_map([], |row| {
+            let model = object_store_model::Model::try_from(row)?;
+            let number = Some(model.auto_increment).filter(|number| *number != 0);
+            Ok(IndexedDBObjectStore {
+                key_path: model
+                    .key_path
+                    .map(|key_path| read_key_path(&key_path))
+                    .transpose()?,
+                has_key_generator: number.is_some(),
+                key_generator_current_number: number,
+                indexes: indexes.remove(&model.id).unwrap_or_default(),
+                name: model.name,
+            })
+        })?
+        .collect()
     }
 
     fn version(&self) -> Result<u64, Self::Error> {
@@ -1095,16 +1254,83 @@ impl KvsEngine for SqliteEngine {
         Ok(u64::from_ne_bytes(version.to_ne_bytes()))
     }
 
+    #[cfg(test)]
     fn set_version(&self, version: u64) -> Result<(), Self::Error> {
-        let rows_affected = self.connection.execute(
-            "UPDATE database SET version = ?",
-            params![i64::from_ne_bytes(version.to_ne_bytes())],
-        )?;
-        if rows_affected == 0 {
-            return Err(Error::QueryReturnedNoRows);
-        }
-        Ok(())
+        write_version(&self.connection, version)
     }
+
+    fn commit(
+        &self,
+        writer: Writer,
+        version: Option<u64>,
+        done: Box<dyn FnOnce(Result<(), BackendError>) + Send + 'static>,
+    ) {
+        let path = self.db_path.clone();
+        let counted = self.counted.clone();
+        let batch = self.batches.clone();
+        self.write_pool.spawn(move || {
+            let result =
+                commit_writer(&path, writer, version).map_err(backend_error_from_sqlite_error);
+            tidy(&path, &counted);
+            drop(batch);
+            done(result);
+        });
+    }
+
+    fn roll_back(&self, writer: Writer, done: Box<dyn FnOnce() + Send + 'static>) {
+        let path = self.db_path.clone();
+        let counted = self.counted.clone();
+        let batch = self.batches.clone();
+        *writer
+            .0
+            .once_free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move || {
+            tidy(&path, &counted);
+            drop(batch);
+            done();
+        }));
+        self.write_pool.spawn(move || writer.end_if_asked());
+    }
+
+    fn is_held_in_memory(&self) -> bool {
+        is_held_in_memory(&self.db_path)
+    }
+}
+
+/// Makes the database of `path` smaller and takes note of its size, after a writer has ended.
+fn tidy(path: &Path, counted: &Counted) {
+    match open_database(path) {
+        Ok(connection) => {
+            shrink(&connection, path);
+            record(&connection, counted);
+        },
+        Err(error) => warn!("A database was not looked at after a write: {error}"),
+    }
+}
+
+fn commit_writer(path: &Path, writer: Writer, version: Option<u64>) -> Result<(), Error> {
+    // Whatever comes of this, the transaction is over: a connection that is dropped
+    // without having committed rolls back.
+    let mut writing = std::mem::replace(&mut *writer.lock(), WriterState::Ended);
+    match &writing {
+        WriterState::NotBegun if version.is_none() => return Ok(()),
+        WriterState::Open(connection) if connection.is_autocommit() => {
+            return Err(rolled_back());
+        },
+        _ => {},
+    }
+    let Some(connection) = writing.begin(path)? else {
+        return Err(rolled_back());
+    };
+    if let Some(version) = version {
+        write_version(connection, version)?;
+    }
+    connection.execute_batch("COMMIT;")?;
+    if is_held_in_memory(path) {
+        copy_database(connection, &mut open_database(path)?)?;
+    }
+    Ok(())
 }
 
 fn get_db_status(connection: &Connection, op: i32) -> Result<i32, i32> {
@@ -1153,8 +1379,8 @@ mod tests {
     };
     use storage_traits::indexeddb::{
         AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, BackendError,
-        CreateObjectResult, IndexedDBKeyRange, IndexedDBKeyType, IndexedDBTxnMode, IterationLimit,
-        KeyPath, PutItemResult,
+        CreateObjectResult, IndexedDBKeyRange, IndexedDBKeyType, IndexedDBObjectStore,
+        IndexedDBTxnMode, IterationLimit, KeyPath, PutItemResult,
     };
     use url::Host;
 
@@ -1272,6 +1498,55 @@ mod tests {
             .recv()
             .unwrap()
             .expect("Failed to delete database");
+    }
+
+    #[test]
+    fn test_all_object_stores_reads_what_the_reads_of_one_store_do() {
+        let (_data_directory, path, created, _proxy_map, _handle) =
+            create_db("test_db".to_string());
+        let db = SqliteEngine::new(
+            path,
+            created,
+            &IndexedDBDescription {
+                name: "test_db".to_string(),
+                origin: test_origin(),
+            },
+            get_pool(),
+        )
+        .unwrap();
+        db.create_store("plain", None, false).unwrap();
+        db.create_store("keyed", Some(KeyPath::String("id".to_string())), true)
+            .unwrap();
+        for (name, unique, multi_entry) in [("by name", true, false), ("by tag", false, true)] {
+            SqliteEngine::create_index(
+                &db.connection,
+                "keyed",
+                name.to_string(),
+                KeyPath::String(name.to_string()),
+                unique,
+                multi_entry,
+            )
+            .unwrap();
+        }
+
+        let mut all = db.all_object_stores().unwrap();
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        let one_by_one: Vec<IndexedDBObjectStore> = ["keyed", "plain"]
+            .into_iter()
+            .map(|name| {
+                let number = db.key_generator_current_number(name).unwrap();
+                IndexedDBObjectStore {
+                    name: name.to_string(),
+                    key_path: db.key_path(name).unwrap(),
+                    has_key_generator: number.is_some(),
+                    key_generator_current_number: number,
+                    indexes: db.indexes(name).unwrap(),
+                }
+            })
+            .collect();
+
+        assert_eq!(all[0].indexes.len(), 2);
+        assert_eq!(format!("{all:?}"), format!("{one_by_one:?}"));
     }
 
     #[test]
@@ -1606,6 +1881,7 @@ mod tests {
                     },
                 ]),
             },
+            None,
             Box::new(move || {
                 let _ = done_tx.send(());
             }),
@@ -1925,6 +2201,7 @@ mod tests {
                         operation,
                     }]),
                 },
+                None,
                 Box::new(move || done.send(()).unwrap()),
             );
             is_done.recv().unwrap();
@@ -1982,7 +2259,8 @@ mod tests {
         };
         let mut db = SqliteEngine::new(path.clone(), created, &info, get_pool()).unwrap();
         db.create_store("store", None, false).unwrap();
-        db.create_index(
+        SqliteEngine::create_index(
+            &db.connection,
             "store",
             "index".to_owned(),
             KeyPath::String("key".to_owned()),
@@ -2031,6 +2309,7 @@ mod tests {
                         }),
                     }]),
                 },
+                None,
                 Box::new(move || done.send(()).unwrap()),
             );
             is_done.recv().unwrap();
@@ -2077,9 +2356,16 @@ mod tests {
             directory.path().to_owned(),
         ));
         let insert = "INSERT INTO t VALUES (zeroblob(100000))";
+        let rows = || {
+            connection
+                .query_row("SELECT COUNT(*) FROM t", [], |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
 
+        // As the writer of a transaction does: nobody else can write between what is read here
+        // and what is written.
+        connection.execute_batch("BEGIN IMMEDIATE;").unwrap();
         let result = within_quota(&connection, &counted, || {
-            // Nobody else can write between what is read here and what is written.
             assert!(other.execute("INSERT INTO t VALUES (1)", []).is_err());
             connection.execute(insert, [])
         });
@@ -2087,9 +2373,12 @@ mod tests {
             matches!(result, Err(BackendError::QuotaExceeded)),
             "{result:?}"
         );
-        assert!(connection.is_autocommit());
+        assert_eq!(rows(), 0);
 
         // SQLite may have taken the transaction back already.
+        if connection.is_autocommit() {
+            connection.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        }
         let result = within_quota(&connection, &counted, || -> Result<(), Error> {
             connection.execute_batch("ROLLBACK")?;
             Err(Error::SqliteFailure(
