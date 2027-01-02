@@ -46,6 +46,7 @@ use std::cell::OnceCell;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
+use boa_engine::builtins::error::StackTrace;
 use boa_engine::context::intrinsics::Intrinsics;
 use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::realm::Realm;
@@ -78,6 +79,9 @@ pub(super) struct WrapperData {
     realm: RealmSlot,
     #[unsafe_ignore_trace]
     world: u32,
+    /// The `[[Stack]]` of an object that is an error (`DOMException`): `None` for every other object, and for
+    /// the copy of an error that had none. In a box, so that a wrapper pays one word for it.
+    error_stack: Option<Box<StackTrace>>,
     /// Counts the wrapper while it is alive.
     _counted: CountedWrapper,
 }
@@ -156,6 +160,7 @@ impl WrapperData {
             base,
             realm: RealmSlot::new(realm),
             world,
+            error_stack: None,
             _counted: CountedWrapper::new(),
         }
     }
@@ -235,17 +240,17 @@ fn wrapper_in<T: DomObject>(
     // (`DomObject`), both aligned to 8, and the allocation is traced as what it was made as.
     let base_handle = unsafe { Dom::cast_unchecked::<ReflectorBase>(handle) };
     let realm = ctx.realm().clone();
+    let mut data = WrapperData::new(base_handle, realm, number);
+    if is_error_interface(base.proto_id()) {
+        // The calls of now: a `DOMException` is wrapped by what makes it.
+        data.error_stack = Some(Box::new(StackTrace::capture(ctx)));
+    }
     // On a shared shape (the one of an ordinary object with this prototype), not on a shape of its own: a
     // wrapper that has own properties, the unforgeable members of its interface or what script puts on it, then
     // pays for their slots, and the key table of the shape is shared by every wrapper that has the same ones.
     // `from_proto_and_data` makes a shape for each object, with a table that costs about 320 bytes once the
     // first property is defined (`docs/design/boa-swap/unforgeable-members.md`).
-    let object = ObjectInitializer::with_native_data_and_proto(
-        WrapperData::new(base_handle, realm, number),
-        prototype,
-        ctx,
-    )
-    .build();
+    let object = ObjectInitializer::with_native_data_and_proto(data, prototype, ctx).build();
     // The object's own address is the pointer; its data records the world's realm (`object.rs`). An interface
     // with indexed or named properties has another object in front of the wrapper (issue 20): script sees that one,
     // which is the pointer, and the wrapper is its target, which holds the DOM object, the unforgeable members and
@@ -669,6 +674,7 @@ pub(crate) fn global_object(intrinsics: &Intrinsics, pending: PendingGlobal) -> 
             base: pending.base,
             realm: RealmSlot::empty(),
             world: pending.world,
+            error_stack: None,
             _counted: CountedWrapper::new(),
         },
     )
@@ -694,7 +700,29 @@ pub(super) fn note_error_interface(prototype_id: u16) {
 pub(crate) fn is_error_wrapper(object: &JsObject) -> bool {
     object
         .downcast_ref::<WrapperData>()
-        .is_some_and(|data| ERROR_INTERFACES.with_borrow(|ids| ids.contains(&data.base.proto_id())))
+        .is_some_and(|data| is_error_interface(data.base.proto_id()))
+}
+
+fn is_error_interface(prototype_id: u16) -> bool {
+    ERROR_INTERFACES.with_borrow(|ids| ids.contains(&prototype_id))
+}
+
+/// `None` if `object` is not the wrapper of an error ([`is_error_wrapper`]), and else its stack.
+pub(crate) fn error_stack(object: &JsObject) -> Option<Option<StackTrace>> {
+    let data = object.downcast_ref::<WrapperData>()?;
+    is_error_interface(data.base.proto_id()).then(|| data.error_stack.as_deref().cloned())
+}
+
+/// Gives the wrapper of an error another stack. `false` if `object` is no such wrapper.
+pub(crate) fn set_error_stack(object: &JsObject, stack: Option<StackTrace>) -> bool {
+    if !is_error_wrapper(object) {
+        return false;
+    }
+    let Some(mut data) = object.downcast_mut::<WrapperData>() else {
+        return false;
+    };
+    data.error_stack = stack.map(Box::new);
+    true
 }
 
 thread_local! {

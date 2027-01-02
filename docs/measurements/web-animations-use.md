@@ -39,3 +39,25 @@ A page made 5000 animations that fill on one element, 50 in each of 100 frames, 
 - **What keeping them costs:** about 18 MB for 5000, so about 3.6 kB each. This is what a page collected before replaced animations were removed (#663).
 - **The size of the process does not go down** where they are replaced. The figure does not say whether the removed animations were freed and the memory was kept for later use, or not freed yet.
 - **That they can be freed** is checked by the page test `preck/shell/tests/animating_page.rs`: of 1000 such animations, all but a few must be collected.
+
+## The order of the events, and the web platform tests (#1230)
+
+- **Date:** 2 January 2027
+
+The events of `Animation` objects and those of CSS animations and transitions are now in one queue, sorted by scheduled event time and then composite order (`components/script/dom/animations/eventorder.rs`). At equal times the events of the objects come first: the specification does not say it, and `update-and-send-events.html` expects it.
+
+`tests/wpt/meta/web-animations` holds the expectations of the whole directory. They were written with SpiderMonkey; a second run of the 213 tests was as expected. A run on Boa differed in two files on 1 January: `interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html` (a subtest that fails on SpiderMonkey passes) and `timing-model/timelines/sibling-iframe-timeline.html`. The directory is not in the list of `etc/ci/boa_wpt.py`.
+
+### What still fails in `update-and-send-events.html`
+
+All five failed before this change too, for reasons that are not the order of the queue. **Left for later:**
+
+| Subtest | Cause | Use on the sites |
+| --- | --- | --- |
+| Queues a cancel event in `transitionstart` event callback | After `cancel()` of a CSS transition whose `transition` property stays, the next restyle starts it again, with a new `transitionrun` and `transitionstart` | 15 and 26 cancel or finish transitions; not looked up which of the two |
+| Sorts events for the same transition | By reading: it begins inside the event that fails the subtest before it, so it does not get its own events in time. Alone, the same steps send `cancel` before `transitioncancel` | As above |
+| Sorts finish events by composite order | A script cannot set `currentTime` of a CSS animation or transition | Not looked up |
+| Sorts cancel events by composite order | `ready` of a CSS animation or transition resolves at once, not in the next rendering update | Not looked up |
+| All timelines are updated before running microtasks | A `finished` callback of one animation runs before the other animation, on a timeline of its own, has finished, and cancels it | Not looked up |
+
+The effects on pseudo-elements wait for a count of pages that use them (#2704); the table above says what the 35 sites showed.

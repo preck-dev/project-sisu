@@ -41,7 +41,7 @@ PAGES = [
     ("prototypes.html", "W1011", 18, []),
     ("circles.html", "W2030", 50, []),
     ("caches.html", "W1040", 7, []),
-    ("late-interfaces.html", "W2679", 48, []),
+    ("late-interfaces.html", "W2679", 56, []),
     ("open.html", "W1243", 16, []),
     ("settings.html", "W854", 27, ["--pref", "dom_testbinding_enabled=true"]),
     ("incumbent.html", "W1449", 3, ["--pref", "dom_testbinding_enabled=true"]),

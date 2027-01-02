@@ -46,7 +46,7 @@ use servo_url::{ImmutableOrigin, ServoUrl};
 use uuid::Uuid;
 
 use crate::response::RedirectTaint;
-use crate::third_party::BlobPartition;
+use crate::third_party::Partition;
 pub use crate::turns::{MOST_FETCHES_AHEAD, MOST_FETCHES_AT_ONCE};
 use crate::turns::{Turns, goes_ahead};
 
@@ -733,7 +733,7 @@ impl ResourceThreads {
         rel_pos: RelativePos,
         type_string: String,
         origin: ImmutableOrigin,
-        partition: BlobPartition,
+        partition: Partition,
         time_profiler: ProfilerChan,
     ) -> Option<Uuid> {
         let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
@@ -758,7 +758,7 @@ impl ResourceThreads {
         &self,
         id: Uuid,
         origin: ImmutableOrigin,
-        partition: BlobPartition,
+        partition: Partition,
         time_profiler: ProfilerChan,
     ) -> bool {
         let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
@@ -775,7 +775,7 @@ impl ResourceThreads {
         &self,
         id: Uuid,
         origin: ImmutableOrigin,
-        partition: BlobPartition,
+        partition: Partition,
         time_profiler: ProfilerChan,
     ) {
         let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
@@ -1943,6 +1943,15 @@ impl fmt::Debug for NetworkError {
     }
 }
 
+/// Puts the reason of a failed load into an error page, as text and never as markup.
+pub fn fill_reason(page: &str, reason: &str) -> String {
+    let reason = reason
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    page.replace("${reason}", &reason)
+}
+
 impl NetworkError {
     pub fn is_permanent_failure(&self) -> bool {
         matches!(
@@ -1965,7 +1974,28 @@ impl NetworkError {
     }
 
     pub fn from_hyper_error(error: &HyperError, certificate: Option<CertificateDer>) -> Self {
-        let error_string = error.to_string();
+        let mut error_string = error.to_string();
+        // hyper's own words for a request that failed on its way say nothing of the reason.
+        // Those of a failed connect are left as they are: they are told apart by them.
+        if !error.is_connect() {
+            let causes =
+                std::iter::successors(std::error::Error::source(error), |cause| cause.source());
+            let reason = causes
+                .last()
+                .and_then(|cause| match cause.downcast_ref::<h2::Error>() {
+                    // h2's `Display` adds what the server sent with a GOAWAY, and no text
+                    // of a server belongs in ours: only the words of the code, or of our
+                    // transport.
+                    Some(cause) => cause
+                        .reason()
+                        .map(|reason| reason.to_string())
+                        .or_else(|| cause.get_io().map(ToString::to_string)),
+                    None => Some(cause.to_string()),
+                });
+            if let Some(reason) = reason {
+                error_string = format!("{error_string}: {reason}");
+            }
+        }
         match certificate {
             Some(certificate) => NetworkError::SslValidation(error_string, certificate.to_vec()),
             _ => NetworkError::HttpError(error_string),

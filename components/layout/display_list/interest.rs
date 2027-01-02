@@ -13,6 +13,10 @@
 //! the list of the new place sent before the scroll. What only `Paint` moves far, in the middle of
 //! a burst, shows the background until that list.
 //!
+//! While the person scrolls, twice as much is listed. Script that is busy builds no list, and
+//! what has piled up by then is worked off before the next one, so the page can be scrolled on
+//! for much longer than the script was busy.
+//!
 //! Only boxes that scroll with the page itself can be left out: nothing under a transform or a
 //! sticky or fixed box. Boxes inside a scroll frame or a filtered box are not judged one by one;
 //! the frame or the filtered box is left out only as a whole. (`overflow: hidden` with nothing
@@ -50,16 +54,27 @@ use crate::geom::{PhysicalPoint, PhysicalRect};
 /// How many viewports before and after the visible one are listed.
 const VIEWPORTS_AROUND: i32 = 4;
 
+/// The same while the person scrolls the page.
+const VIEWPORTS_AROUND_SCROLLED: i32 = 8;
+
+/// How many viewports to list around the visible one. `since_scrolled` is `None` if the
+/// drawing side has not scrolled the page.
+fn viewports_around(since_scrolled: Option<Duration>) -> i32 {
+    if since_scrolled.is_some_and(|since| since < QUICKLY) {
+        VIEWPORTS_AROUND_SCROLLED
+    } else {
+        VIEWPORTS_AROUND
+    }
+}
+
 /// The area that is listed when the page shows `viewport`, both in the coordinates of the
 /// document. `None` if it holds all that can be scrolled to, so that nothing is to be left out.
 pub(crate) fn area_around(
     viewport: PhysicalRect<Au>,
     content: PhysicalRect<Au>,
+    around: i32,
 ) -> Option<PhysicalRect<Au>> {
-    let area = viewport.inflate(
-        viewport.size.width * VIEWPORTS_AROUND,
-        viewport.size.height * VIEWPORTS_AROUND,
-    );
+    let area = viewport.inflate(viewport.size.width * around, viewport.size.height * around);
     (!area.contains_rect(&content)).then_some(area)
 }
 
@@ -108,7 +123,7 @@ pub(crate) fn view_of_page(
 }
 
 /// Whether a list cut to `area` still serves a page that shows `viewport`: nothing that is near
-/// it, by half of what is listed around a viewport, lies outside.
+/// it, by half of what is listed around a viewport at the least, lies outside.
 pub(crate) fn holds(
     area: PhysicalRect<Au>,
     viewport: PhysicalRect<Au>,
@@ -126,6 +141,8 @@ pub(crate) fn holds(
 #[derive(Default)]
 pub(crate) struct LastList {
     built: Cell<Option<Instant>>,
+    /// When the drawing side last said that it had scrolled the page.
+    scrolled: Cell<Option<Instant>>,
     left_out: Cell<u32>,
     /// The area that it was cut to, if anything was left out.
     area: Cell<Option<PhysicalRect<Au>>>,
@@ -135,6 +152,16 @@ impl LastList {
     pub(crate) fn cuts_next(&self, gliding: bool) -> bool {
         let since = self.built.get().map(|built| built.elapsed());
         cuts(&pref!(layout_display_list_interest_area), since, gliding)
+    }
+
+    /// The drawing side has scrolled the page itself, as it does when the person scrolls.
+    pub(crate) fn scrolled_by_renderer(&self) {
+        self.scrolled.set(Some(Instant::now()));
+    }
+
+    /// How many viewports the next list holds around the visible one, if it is cut.
+    pub(crate) fn viewports_around_next(&self) -> i32 {
+        viewports_around(self.scrolled.get().map(|scrolled| scrolled.elapsed()))
     }
 
     pub(crate) fn record(&self, left_out: Option<&LeftOut>) {
@@ -439,14 +466,26 @@ mod tests {
 
     #[test]
     fn a_short_page_is_listed_whole() {
-        assert_eq!(area_around(rect(0, 600), rect(0, 3000)), None);
+        assert_eq!(area_around(rect(0, 600), rect(0, 3000), 4), None);
     }
 
     #[test]
     fn a_long_page_is_listed_around_the_viewport() {
-        let area = area_around(rect(6000, 600), rect(0, 96000)).expect("Cut");
+        let area = area_around(rect(6000, 600), rect(0, 96000), 4).expect("Cut");
         assert_eq!(area.min_y(), Au::from_px(6000 - 4 * 600));
         assert_eq!(area.max_y(), Au::from_px(6600 + 4 * 600));
+    }
+
+    #[test]
+    fn more_is_listed_while_the_person_scrolls() {
+        let ms = |ms| Some(Duration::from_millis(ms));
+        assert_eq!(viewports_around(None), 4, "Never scrolled");
+        assert_eq!(viewports_around(ms(0)), 8);
+        assert_eq!(viewports_around(ms(249)), 8);
+        assert_eq!(viewports_around(ms(250)), 4, "Scrolled a while ago");
+        let area = area_around(rect(6000, 600), rect(0, 96000), 8).expect("Cut");
+        assert_eq!(area.min_y(), Au::from_px(6000 - 8 * 600));
+        assert_eq!(area.max_y(), Au::from_px(6600 + 8 * 600));
     }
 
     #[test]
@@ -464,14 +503,14 @@ mod tests {
     #[test]
     fn a_new_list_is_needed_near_the_edge_of_the_listed_area() {
         let content = rect(0, 96000);
-        let area = area_around(rect(6000, 600), content).expect("Cut");
+        let area = area_around(rect(6000, 600), content, 4).expect("Cut");
         // Listed from 3600 to 9000; half of the margin is 1200.
         assert!(holds(area, rect(4800, 600), content));
         assert!(!holds(area, rect(4799, 600), content));
         assert!(holds(area, rect(7200, 600), content));
         assert!(!holds(area, rect(7201, 600), content));
         // Where the page ends there is nothing to miss.
-        let area = area_around(rect(0, 600), content).expect("Cut");
+        let area = area_around(rect(0, 600), content, 4).expect("Cut");
         assert!(holds(area, rect(0, 600), content));
     }
 }

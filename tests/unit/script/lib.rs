@@ -29,6 +29,8 @@ mod htmlareaelement;
 ))]
 mod isolated_worlds;
 #[cfg(test)]
+mod idle_period;
+#[cfg(test)]
 mod media_players;
 #[cfg(test)]
 mod origin;

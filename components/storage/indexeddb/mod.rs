@@ -893,6 +893,40 @@ fn backend_error_from_sqlite_error(err: RusqliteError) -> BackendError {
     }
 }
 
+/// Delete a database that is not open, and give the version that it had: 0 if there was none.
+/// A database that cannot be read is deleted too, as one of version 0.
+fn delete_stored_database(
+    proxy_map: &StorageProxyMap,
+    key: &IndexedDBDescription,
+    pool: Arc<ThreadPool>,
+) -> Result<u64, String> {
+    // Client storage says where a database is, and whether it made it just now.
+    let (path, created) = proxy_map
+        .handle
+        .create_database(proxy_map.bottle_id, key.name.clone())
+        .recv()
+        .map_err(|error| format!("Failed to communicate with client storage: {error:?}"))?
+        .map_err(|error| format!("Client storage error: {error:?}"))?;
+    let version = if created {
+        0
+    } else {
+        // The engine is gone at the end of the statement, before its directory is deleted.
+        SqliteEngine::new(path, false, key, pool)
+            .and_then(|engine| engine.version())
+            .unwrap_or_else(|error| {
+                warn!("Deleting a database that cannot be read: {error}");
+                0
+            })
+    };
+    proxy_map
+        .handle
+        .delete_database(proxy_map.bottle_id, key.name.clone())
+        .recv()
+        .map_err(|error| format!("Failed to communicate with client storage: {error:?}"))?
+        .map_err(|error| format!("Client storage error: {error:?}"))?;
+    Ok(version)
+}
+
 /// <https://w3c.github.io/IndexedDB/#request-open-request>
 /// Used here to implement the
 /// <https://w3c.github.io/IndexedDB/#connection-queue>
@@ -1976,7 +2010,8 @@ impl IndexedDBManager {
                 *version = if created_db_path {
                     Some(requested_version.unwrap_or(1))
                 } else {
-                    Some(requested_version.unwrap_or(db_version))
+                    // A database that was emptied as unreadable has version 0 again.
+                    Some(requested_version.unwrap_or(db_version.max(1)))
                 };
 
                 e.insert(db);
@@ -2228,7 +2263,17 @@ impl IndexedDBManager {
             }
             version
         } else {
-            0
+            // Nothing has opened it since the browser started: it may be stored all the same.
+            match delete_stored_database(proxy_map, &key, self.thread_pool.clone()) {
+                Ok(version) => version,
+                Err(error) => {
+                    *processed = true;
+                    if sender.send(Err(BackendError::DbErr(error))).is_err() {
+                        debug!("Script went away during pending database delete.");
+                    }
+                    return;
+                },
+            }
         };
 
         // step 12: Return version.

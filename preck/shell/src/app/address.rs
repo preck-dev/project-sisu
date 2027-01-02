@@ -206,7 +206,8 @@ impl App {
             typed,
             history::now(),
         );
-        rows.truncate(suggest_view::rows_that_fit(self.window_height));
+        rows.truncate(self.suggestion_rows());
+        self.suggestions_below = self.in_search(self.focus);
         let engine = self.search_engine();
         self.suggestions = Suggestions::new(typed, rows).map(|panel| panel.searching_with(engine));
         if self.suggestions.is_none() {
@@ -223,7 +224,7 @@ impl App {
     /// The press that began in the panel is over. If it took the keyboard from the field and no
     /// line acted, the panel closes now.
     pub(super) fn let_go_of_panel(&mut self) {
-        if std::mem::take(&mut self.suggestions_held) && self.focus != Focus::Address {
+        if std::mem::take(&mut self.suggestions_held) && !self.typing_address(self.focus) {
             self.close_panel_of_field();
         }
     }

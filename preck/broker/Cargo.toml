@@ -81,6 +81,9 @@ cookie = { workspace = true }
 script_traits = { workspace = true }
 # The inventory (tests/inventory.rs) matches the messages of channels that no rule reads.
 devtools_traits = { workspace = true }
+# The window's side of the page of a request (tests/first_process_says.rs): its switch and its
+# third-party test, without the engine (the crate's default).
+preck-blocker = { workspace = true }
 servo-bluetooth-traits = { workspace = true }
 webgpu_traits = { workspace = true }
 # With webrender, for the tests that draw what the gate lets through.

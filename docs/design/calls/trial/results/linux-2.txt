@@ -1,0 +1,52 @@
+== opus.md
+148 frames of 20 ms, 20 times, 32000 bits a second, one channel, 48 kHz
+| Encoder | Complexity | Encoding 20 ms, mean | The slowest 1 % | Bits a second | Closeness | Decoding 20 ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| libopus (C) | 5 | 145 µs | 173 µs | 30402 | 3.52 dB at 300 samples | 31 µs |
+| opus-pure | 5 | 154 µs | 193 µs | 30298 | 3.56 dB at 300 samples | 30 µs |
+| rusty-opus | 5 | 136 µs | 163 µs | 33888 | 3.61 dB at 340 samples | 29 µs |
+| opus-rs | 5 | 181 µs | 208 µs | 30560 | 3.54 dB at 300 samples | 28 µs |
+| ropus | 5 | 199 µs | 230 µs | 30530 | 3.54 dB at 300 samples | 28 µs |
+| libopus (C) | 10 | 217 µs | 246 µs | 30426 | 3.56 dB at 300 samples | 29 µs |
+| opus-pure | 10 | 228 µs | 261 µs | 30372 | 3.58 dB at 300 samples | 28 µs |
+| rusty-opus | 10 | 199 µs | 232 µs | 33788 | 3.59 dB at 340 samples | 29 µs |
+| opus-rs | 10 | 320 µs | 357 µs | 30624 | 3.57 dB at 300 samples | 28 µs |
+| ropus | 10 | 344 µs | 433 µs | 30594 | 3.58 dB at 300 samples | 29 µs |
+== video.md
+240 pictures of 1280 x 720, 30 a second, 1500000 bits a second wanted
+| Encoder | Processor | For one picture | Delay: half of them | Size | Pictures | Time | Brightness (H.264 only) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| vp8-encoder | 49 % of a core | 16.3 ms | 16.1 ms, 95 %: 17.7 ms, longest 45.3 ms | 1.50 Mbit/s | 240 of 240 (0 only at the end) | 8.0 s for 8 s |
+| rusty_h264 | 45 % of a core | 14.9 ms | 14.8 ms, 95 %: 15.7 ms, longest 21.1 ms | 1.51 Mbit/s | 240 of 240 (0 only at the end) | 8.0 s for 8 s | 38.70 dB |
+| rav1e, 1 threads | 1070 % of a core | 356.6 ms | 1733.3 ms, 95 %: 2060.2 ms, longest 3046.1 ms | 1.46 Mbit/s | 240 of 240 (4 only at the end) | 85.7 s for 8 s |
+| rusty_av1e, 1 threads | 1019 % of a core | 339.6 ms | 1655.0 ms, 95 %: 1969.2 ms, longest 2973.4 ms | 1.46 Mbit/s | 240 of 240 (4 only at the end) | 81.6 s for 8 s |
+| rav1e, 4 threads | 1660 % of a core | 553.3 ms | 925.4 ms, 95 %: 1065.6 ms, longest 1589.3 ms | 1.46 Mbit/s | 240 of 240 (4 only at the end) | 44.9 s for 8 s |
+| rusty_av1e, 4 threads | 1586 % of a core | 528.7 ms | 882.7 ms, 95 %: 1011.9 ms, longest 1537.0 ms | 1.46 Mbit/s | 240 of 240 (4 only at the end) | 42.9 s for 8 s |
+== video-asm.md
+240 pictures of 1280 x 720, 30 a second, 1500000 bits a second wanted
+| Encoder | Processor | For one picture | Delay: half of them | Size | Pictures | Time | Brightness (H.264 only) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| rav1e, 1 threads | 233 % of a core | 77.8 ms | 381.8 ms, 95 %: 452.6 ms, longest 641.8 ms | 1.46 Mbit/s | 240 of 240 (4 only at the end) | 18.8 s for 8 s |
+| rusty_av1e, 1 threads | 208 % of a core | 69.4 ms | 340.3 ms, 95 %: 401.1 ms, longest 554.3 ms | 1.46 Mbit/s | 240 of 240 (4 only at the end) | 16.8 s for 8 s |
+| rav1e, 4 threads | 366 % of a core | 121.9 ms | 206.2 ms, 95 %: 233.6 ms, longest 324.7 ms | 1.46 Mbit/s | 240 of 240 (4 only at the end) | 10.2 s for 8 s |
+| rusty_av1e, 4 threads | 321 % of a core | 107.0 ms | 187.2 ms, 95 %: 208.9 ms, longest 290.1 ms | 1.46 Mbit/s | 240 of 240 (4 only at the end) | 9.2 s for 8 s |
+== reference.txt
+libvpx-1-thread.ivf: utime=2.698s stime=0.078s rtime=2.717s for 8 s
+libaom-1-thread.ivf: utime=5.753s stime=0.135s rtime=6.078s for 8 s
+svt-av1.ivf: utime=5.819s stime=0.350s rtime=2.254s for 8 s
+x264-1-thread.h264: utime=1.679s stime=0.073s rtime=1.686s for 8 s
+== likeness.txt
+streams/libaom-1-thread.ivf: 1454648 bytes, PSNR y:40.953946
+streams/libvpx-1-thread.ivf: 1510382 bytes, PSNR y:40.166154
+streams/rav1e--1-threads.av1.ivf: 1460636 bytes, PSNR y:39.461460
+streams/rav1e--4-threads.av1.ivf: 1461635 bytes, PSNR y:39.432764
+streams/rusty-av1e--1-threads.av1.ivf: 1460636 bytes, PSNR y:39.461460
+streams/rusty-av1e--4-threads.av1.ivf: 1461635 bytes, PSNR y:39.432764
+streams/rusty-h264.h264: 1505291 bytes, PSNR y:38.701411
+streams/svt-av1.ivf: 1478645 bytes, PSNR y:40.753871
+streams/vp8-encoder.vp8.ivf: 1501969 bytes, PSNR y:38.625553
+streams/x264-1-thread.h264: 1432980 bytes, PSNR y:38.357896
+asm/rav1e--1-threads.av1.ivf: 1460636 bytes, PSNR y:39.461460
+asm/rav1e--4-threads.av1.ivf: 1461635 bytes, PSNR y:39.432764
+asm/rusty-av1e--1-threads.av1.ivf: 1460636 bytes, PSNR y:39.461460
+asm/rusty-av1e--4-threads.av1.ivf: 1461635 bytes, PSNR y:39.432764

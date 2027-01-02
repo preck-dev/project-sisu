@@ -2169,7 +2169,7 @@ fn check_12_a_cookie_bearing_cross_site_answer_that_is_opaque_reaches_the_proces
     network
         .send(FetchResponseMsg::ProcessResponseChunk(
             id,
-            vec![0u8; 1100].into(),
+            vec![0u8; 1500].into(),
         ))
         .expect("the body");
     let all: Vec<FetchResponseMsg> = received.try_iter().collect();

@@ -122,8 +122,8 @@ A person sets each of these off. They are listed because they go to the makers o
 | "Check now" | The host | The button in Settings, under About. It is request O1 and what follows it, with not a byte changed ([UW6](#71-the-rules)) | Here |
 | A crash report | The makers | A yes to the question after a crash, each time | #177, and [section 5.12 of the UX direction](ux-direction.md#512-updates-and-attention) |
 | A report that a site does not work | The makers, or wherever #77 decides | The second step of "Site not working?" in the site button's panel | [Section 5.6 of the UX direction](ux-direction.md#56-how-protection-is-shown) and #77 |
-| A search | Qwant | Enter in the address field | [The address field](ux/address-field.md#55-what-a-search-sends), section 5.5 |
-| Suggestions while typing | Qwant | Each change of the text, once the person has turned suggestions on | [The address field](ux/address-field.md#6-the-switch-for-suggestions-from-the-search-engine), section 6 |
+| A search | Brave Search, or the engine chosen | Enter in the address field | [The address field](ux/address-field.md#55-what-a-search-sends), section 5.5 |
+| Suggestions while typing | The engine chosen | Each change of the text, once the person has turned suggestions on | [The address field](ux/address-field.md#6-the-switch-for-suggestions-from-the-search-engine), section 6 |
 
 ### 3.4 What the programs in the repository do today
 

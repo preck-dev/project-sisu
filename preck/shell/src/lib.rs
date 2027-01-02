@@ -177,6 +177,8 @@ pub mod private_parts;
 pub mod report_page;
 pub mod resting;
 pub mod scroll;
+#[cfg(feature = "window")]
+pub mod search_engine_row;
 pub mod search_engines;
 pub mod select;
 #[cfg(feature = "window")]
@@ -226,6 +228,8 @@ pub mod check_box;
 pub mod check_location;
 #[cfg(feature = "window")]
 pub mod check_system_location;
+#[cfg(all(windows, feature = "window"))]
+mod colour_dialog;
 #[cfg(feature = "window")]
 pub mod content_process;
 #[cfg(feature = "window")]

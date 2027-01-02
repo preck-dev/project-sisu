@@ -87,7 +87,7 @@
 
 ## 4. What it does not hide
 
-The first page of a private window (its new tab page) shows this, with the cursor in the address field and the pinned sites under it. It is the only new tab page that does.
+The first page of a private window (its new tab page) shows this on a plain dark ground, with the cursor in the address field. It shows no sites, no closed pages, no count, no search field and no "Customise this page". It is the only new tab page with these words.
 
 > **Private window**
 >

@@ -121,8 +121,10 @@ impl App {
                 tree: facts.as_ref(),
             });
         }
+        // The address that an open panel is about: until the tab's first page is there, it is the
+        // one that was asked for, not yet one that the engine reports.
+        let address_before = self.page_address();
         let tab = self.tabs.active_mut();
-        let url_before = tab.page.url.clone();
         let loads_before = tab.page.loads;
         tab.adopt(page);
         // A page that finished loading is a visit (rule HI1).
@@ -139,12 +141,7 @@ impl App {
         }
         // A page of another site replaces the one the panel was about: the panel closes and says
         // so (rule SP3).
-        let url_now = self.tabs.active().page.url.clone();
-        if self.site.is_open() &&
-            url_before != url_now &&
-            site_key(url_before.as_deref().unwrap_or_default()) !=
-                site_key(url_now.as_deref().unwrap_or_default())
-        {
+        if self.site.is_open() && site_key(&address_before) != site_key(&self.page_address()) {
             self.site.close_panel();
             self.panel_closed_by_page = true;
         }

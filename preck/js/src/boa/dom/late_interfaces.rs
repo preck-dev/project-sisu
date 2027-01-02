@@ -111,6 +111,9 @@ pub fn defer_interfaces(
 }
 
 /// The name `name` of the global of the current realm is being defined, so it is not waiting any more.
+///
+/// A short cut: without it the definition itself asks for the name, which ends the waiting too, by one more look
+/// at what was made.
 pub(super) fn is_defined(cx: &mut JSContext, name: &str) {
     let host = cx.boa_context().realm().host_defined();
     let waiting = host
