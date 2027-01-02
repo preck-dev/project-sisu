@@ -23,7 +23,7 @@ use servo_media_player::{
 use servo_media_streams::registry::MediaStreamId;
 use servo_media_traits::MediaInstance;
 use symphonia::core::codecs::CodecParameters;
-use symphonia::core::errors::Error;
+use symphonia::core::errors::{Error, SeekErrorKind};
 use symphonia::core::formats::Track;
 
 use crate::reader::Reader;
@@ -296,12 +296,15 @@ fn sound_of(track: &Track) -> Option<(u32, Option<f64>)> {
     ))
 }
 
+/// Reads the resource from its start.
+fn open(shared: &Arc<Shared>) -> symphonia::core::errors::Result<Reader> {
+    let source = ByteSource::new(shared.bytes.clone(), shared.clone()).skip_id3v2()?;
+    Reader::open(Box::new(source))
+}
+
 #[cfg_attr(not(test), allow(unused_variables))]
 fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
-    let source = ByteSource::new(shared.bytes.clone(), shared.clone())
-        .skip_id3v2()
-        .map_err(|error| error.to_string())?;
-    let mut reader = Reader::open(Box::new(source)).map_err(|error| error.to_string())?;
+    let mut reader = open(shared).map_err(|error| error.to_string())?;
     let (id, length) = reader
         .tracks()
         .iter()
@@ -355,12 +358,36 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
         };
         if let Some(to) = seek {
             decoder.reset();
+            // Not every reader says that it cannot go back: some go on from where they are.
+            let behind = !shared.bytes.can_seek() && next_time.is_none_or(|time| to < time);
             next_time = None;
             target = Some(to);
-            match reader.seek(id, to) {
+            let sought = if behind || reader.seeks_only_when_new() {
+                Err(Error::SeekError(SeekErrorKind::ForwardOnly))
+            } else {
+                reader.seek(id, to)
+            };
+            let sought = match sought {
+                // Opened again, the reader is at the start, and knows the resource as it is
+                // now: an Ogg reader that was opened before all of it was there cannot seek.
+                Err(Error::DecodeError(_) | Error::SeekError(SeekErrorKind::ForwardOnly)) => {
+                    open(shared).and_then(|opened| {
+                        reader = opened;
+                        reader.seek(id, to)
+                    })
+                },
+                sought => sought,
+            };
+            match sought {
                 Ok(()) => {},
-                // Past the end: there is nothing to play from there.
-                Err(Error::SeekError(_)) => {
+                Err(_) if shared.lock().seek.is_some() => continue,
+                // Past the end, past where the file breaks off, or in the next link of a
+                // chain: there is nothing to play from there.
+                Err(error)
+                    if matches!(error, Error::SeekError(_) | Error::ResetRequired) ||
+                        matches!(&error, Error::IoError(io)
+                            if io.kind() == std::io::ErrorKind::UnexpectedEof) =>
+                {
                     target = None;
                     shared.send(PlayerEvent::SeekDone(to));
                     // Not in the call below: the lock would still be held inside it.
@@ -368,7 +395,6 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
                     finish(shared, end);
                     continue;
                 },
-                Err(_) if shared.lock().seek.is_some() => continue,
                 Err(error) => return Err(error.to_string()),
             }
         }
