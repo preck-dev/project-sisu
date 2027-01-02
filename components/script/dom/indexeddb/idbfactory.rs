@@ -12,8 +12,7 @@ use script_bindings::cell::DomRefCell;
 use script_bindings::inheritance::Castable;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
 use servo_base::generic_channel::GenericSend;
-use servo_url::origin::ImmutableOrigin;
-use storage_traits::client_storage::{StorageIdentifier, StorageProxyMap, StorageType};
+use storage_traits::client_storage::{StorageIdentifier, StorageKey, StorageProxyMap, StorageType};
 use storage_traits::indexeddb::{
     BackendResult, ConnectionMsg, DatabaseInfo, IndexedDBThreadMsg, SyncOperation,
 };
@@ -452,7 +451,7 @@ impl IDBFactory {
     /// <https://w3c.github.io/IndexedDB/#open-a-database-connection>
     fn open_database(
         &self,
-        storage_key: ImmutableOrigin,
+        storage_key: StorageKey,
         name: DOMString,
         version: Option<u64>,
         request: &IDBOpenDBRequest,
@@ -493,12 +492,11 @@ impl IDBFactory {
     }
 
     pub(crate) fn abort_pending_upgrades_and_close_databases(&self) {
-        let global = self.global();
-        // An embedded document has opened nothing, and is given no bottle to say so for.
-        if global.is_embedded() {
+        let connections = self.connections.borrow();
+        if connections.is_empty() {
             return;
         }
-        let connections = self.connections.borrow();
+        let global = self.global();
         let pending_upgrades = connections
             .iter()
             .map(|(key, val)| {
@@ -506,18 +504,12 @@ impl IDBFactory {
                 (key.0.clone(), ids)
             })
             .collect();
-        let origin = global.origin().immutable().clone();
-        let Ok(proxy_map) = self.obtain_a_local_storage_bottle_map(&global, origin.clone()) else {
-            debug_assert!(false, "Failed to obtain a proxy map.");
-            return;
-        };
         if global
             .storage_threads()
             .send(IndexedDBThreadMsg::Sync(
                 SyncOperation::AbortPendingUpgrades {
                     pending_upgrades,
-                    origin,
-                    proxy_map,
+                    origin: global.origin().immutable().clone(),
                 },
             ))
             .is_err()
@@ -539,15 +531,15 @@ impl IDBFactory {
     fn obtain_a_local_storage_bottle_map(
         &self,
         global: &GlobalScope,
-        origin: ImmutableOrigin,
+        storage_key: StorageKey,
     ) -> Result<StorageProxyMap, Error> {
         let handle = global.storage_threads().client_storage_handle();
         let message = handle
             .obtain_a_storage_bottle_map(
                 StorageType::Local,
                 global.webview_id(),
+                storage_key,
                 StorageIdentifier::IndexedDB,
-                origin,
             )
             .recv();
         let Ok(response) = message else {
@@ -586,8 +578,7 @@ impl IDBFactoryMethods<crate::DomTypeHolder> for IDBFactory {
 
         // Note: switching to obtaining a storage bottle map,
         // as per https://github.com/w3c/IndexedDB/pull/334/
-        let proxy_map =
-            self.obtain_a_local_storage_bottle_map(&global, global.origin().immutable().clone())?;
+        let proxy_map = self.obtain_a_local_storage_bottle_map(&global, storage_key.clone())?;
 
         // Step 4: Let request be a new open request.
         let request = IDBOpenDBRequest::new(cx, &self.global());
@@ -621,8 +612,7 @@ impl IDBFactoryMethods<crate::DomTypeHolder> for IDBFactory {
 
         // Note: switching to obtaining a storage bottle map,
         // as per https://github.com/w3c/IndexedDB/pull/334/
-        let proxy_map =
-            self.obtain_a_local_storage_bottle_map(&global, global.origin().immutable().clone())?;
+        let proxy_map = self.obtain_a_local_storage_bottle_map(&global, storage_key.clone())?;
 
         // Step 3: Let request be a new open request
         let request = IDBOpenDBRequest::new(cx, &self.global());

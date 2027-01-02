@@ -421,6 +421,7 @@ pub enum VerifierChoice {
 
 /// Rule XP14 of `docs/design/proxy.md`. `system_may_fetch` says whether the system's own check
 /// can use the network, `built_in_only` whether only the built-in roots are wanted.
+#[expect(clippy::fn_params_excessive_bools)]
 pub fn choose_verifier(
     direct: bool,
     system_may_fetch: bool,

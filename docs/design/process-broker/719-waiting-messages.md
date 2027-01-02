@@ -45,7 +45,7 @@ Over the bound, each kind of message that a process may send is one of three:
 |---|---|
 | **Gives back**, goes on | `RemoveFonts` that names something the process added; the deletions in an `UpdateImages` (the rest of that message is dropped) |
 | **Awaited**, goes on while fewer than 69,632 messages wait in all (the bound in number and 4,096 more) | `GenerateImageKeysForPipeline` (the image cache waits for the batch and asks for no other), `DelayNewFrameForCanvas` (the document is not rendered until painting answers; its keys are taken out, so painting waits for no picture), `GenerateFrame` (which brings that answer), `StopScrollGlide` (the page takes no offset of the node until the answer), `PipelineExited` |
-| **May be dropped** | `SendDisplayList`, `UpdateEpoch`, `UpdateProperties`, `SendInitialTransaction`, `ScrollNodeByDelta`, `ScrollNodeByKey`, `SmoothScrollNode`, `ScrollViewportByKey`, `Viewport`, `GenerateImageKey` (the closed reply is the answer), images that are added or changed, `AddFont`, `AddFontInstance` |
+| **May be dropped** | `SendDisplayList`, `UpdateEpoch`, `UpdateProperties`, `SendInitialTransaction`, `ScrollNodeToOffset`, `ScrollNodeByKey`, `SmoothScrollNode`, `ScrollViewportByKey`, `Viewport`, `GenerateImageKey` (the closed reply is the answer), images that are added or changed, `AddFont`, `AddFontInstance` |
 
 A message that is dropped goes with what it holds, as one does for which the process has no
 descriptor left (#744): its picture or font is lost, and that is no refusal that counts. After a

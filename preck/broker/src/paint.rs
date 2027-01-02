@@ -329,7 +329,7 @@ fn image_update(update: &ImageUpdate) -> Result<(), Refused> {
 /// No wildcard arm, as in [`check`].
 fn shown(record: &ProcessRecord, message: &PaintMessage) -> Option<Shown> {
     match message {
-        PaintMessage::ScrollNodeByDelta(view, named, ..) => {
+        PaintMessage::ScrollNodeToOffset(view, named, ..) => {
             Some(record.shown_numbered_page(named.0, named.1, *view))
         },
         PaintMessage::ScrollNodeByKey(view, named, ..) |
@@ -427,9 +427,9 @@ fn check_what_it_names(record: &ProcessRecord, message: &PaintMessage) -> Result
         PaintMessage::SendInitialTransaction(view, named) => {
             numbered_pipeline(record, "SendInitialTransaction", *view, named.0, named.1)
         },
-        PaintMessage::ScrollNodeByDelta(view, named, _, node) => {
-            numbered_pipeline(record, "ScrollNodeByDelta", *view, named.0, named.1)?;
-            node_of("ScrollNodeByDelta", *named, *node)
+        PaintMessage::ScrollNodeToOffset(view, named, _, node) => {
+            numbered_pipeline(record, "ScrollNodeToOffset", *view, named.0, named.1)?;
+            node_of("ScrollNodeToOffset", *named, *node)
         },
         PaintMessage::ScrollNodeByKey(view, named, node, ..) => {
             pipeline(record, "ScrollNodeByKey", *view, *named)?;

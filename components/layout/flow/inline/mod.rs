@@ -1261,6 +1261,7 @@ impl InlineFormattingContextLayout<'_> {
     /// Finish layout of all inline boxes for the current line. This will gather all
     /// [`LineItem`]s and turn them into [`Fragment`]s, then reset the
     /// [`InlineFormattingContextLayout`] preparing it for laying out a new line.
+    #[expect(clippy::fn_params_excessive_bools)]
     fn finish_current_line_and_reset(
         &mut self,
         last_line_or_forced_line_break: bool,
@@ -1611,7 +1612,9 @@ impl InlineFormattingContextLayout<'_> {
         });
         TextRunLineItem {
             text_fragment_run_data: run_data,
-            info,
+            font: info.font_info.font.clone(),
+            bidi_level: info.font_info.bidi_level,
+            orientation: info.orientation,
             base_fragment_info: BaseFragmentInfo::anonymous(),
             shaped_text_slice: Some(ellipsis),
             character_range_in_dom_node: Utf32CodeUnits(0)..Utf32CodeUnits(0),
@@ -2039,7 +2042,9 @@ impl InlineFormattingContextLayout<'_> {
         &mut self,
         slice: Arc<ShapedTextSlice>,
         text_run: &TextRun,
-        info: &FontAndScriptInfo,
+        font: FontRef,
+        bidi_level: Level,
+        orientation: TypesetOrientation,
         character_range: Range<Utf32CodeUnits>,
     ) {
         let mut block_contribution = LineBlockSizes::zero();
@@ -2057,7 +2062,7 @@ impl InlineFormattingContextLayout<'_> {
         // font from the font list or a fallback and should incorporate its block size into the block
         // size of the container.
         let typographic_mode = current_inline_container_state.style.typographic_mode();
-        let font_metrics = info.font_info.font.metrics(typographic_mode);
+        let font_metrics = font.metrics(typographic_mode);
         if current_inline_container_state
             .font_metrics
             .block_metrics_meaningfully_differ(font_metrics)
@@ -2098,10 +2103,12 @@ impl InlineFormattingContextLayout<'_> {
         self.push_line_item_to_unbreakable_segment(LineItem::TextRun(
             current_inline_box_identifier,
             TextRunLineItem {
-                shaped_text_slice: Some(slice),
                 text_fragment_run_data: text_run.run_data.clone(),
+                font,
+                bidi_level,
+                orientation,
+                shaped_text_slice: Some(slice),
                 base_fragment_info: text_run.base_fragment_info,
-                info: info.clone(),
                 character_range_in_dom_node: character_range,
                 is_empty_for_text_cursor: false,
             },
@@ -2138,7 +2145,9 @@ impl InlineFormattingContextLayout<'_> {
                 shaped_text_slice: None,
                 text_fragment_run_data: caret_placeholder.run_data,
                 base_fragment_info: caret_placeholder.base_fragment_info,
-                info: FontAndScriptInfo::simple_for_font(font),
+                font,
+                bidi_level: Level::ltr(),
+                orientation: TypesetOrientation::Horizontal,
                 character_range_in_dom_node: caret_placeholder.character_index..
                     caret_placeholder.character_index + Utf32CodeUnits(1),
                 is_empty_for_text_cursor: true,
@@ -2208,6 +2217,7 @@ impl InlineFormattingContextLayout<'_> {
         self.propagate_current_nesting_level_white_space_style();
     }
 
+    #[expect(clippy::fn_params_excessive_bools)]
     fn process_line_break(&mut self, forced_line_break: bool, for_block_level: bool) {
         self.current_line_segment.trim_leading_whitespace();
         self.finish_current_line_and_reset(forced_line_break, for_block_level);
@@ -2400,6 +2410,7 @@ bitflags! {
 
 impl InlineFormattingContext {
     #[servo_tracing::instrument(name = "InlineFormattingContext::new_with_builder", skip_all)]
+    #[expect(clippy::fn_params_excessive_bools)]
     fn new_with_builder(
         mut builder: InlineFormattingContextBuilder,
         layout_context: &LayoutContext,

@@ -119,6 +119,7 @@ pub fn set(preferences: Preferences) {
         preferences.layout_css_writing_mode_enabled
     );
     stylo_static_prefs::set_pref!("layout.css.baseline-metric.modern.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.display-grid-lanes.enabled", true);
 
     *PREFERENCES.write().unwrap() = preferences;
 
@@ -581,6 +582,8 @@ pub struct Preferences {
     pub session_history_max_kept_pages: i64,
     /// The background color of shell's viewport. This will be used by OpenGL's `glClearColor`.
     pub shell_background_color_rgba: [f64; 4],
+    /// <https://storage.spec.whatwg.org/#obtain-a-storage-key>
+    pub storage_enabled: bool,
     pub webgl_testing_context_creation_error: bool,
     /// Maximum number of workers for the main thread pool
     pub thread_pool_workers_max: u64,
@@ -818,6 +821,7 @@ impl Preferences {
             session_history_max_length: 20,
             session_history_max_kept_pages: 8,
             shell_background_color_rgba: [1.0, 1.0, 1.0, 1.0],
+            storage_enabled: true,
             log_filter: String::new(),
             thread_pool_workers_max: 4,
             thread_pool_async_runtime_workers_max: 6,

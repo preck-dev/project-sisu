@@ -58,7 +58,6 @@ tests/wpt/meta/webrtc/RTCConfiguration-iceServers.html.ini | Servo's expectation
 tests/wpt/meta/webrtc/RTCConfiguration-validation.html.ini | Servo's expectations, which Servo has deleted since; kept because our GStreamer builds refuse WebRTC (issue #569)
 tests/wpt/meta/css/css-overflow/text-overflow-ellipsis-editable-div-with-caret.html.ini | expectations of a test of the web platform tests, in the form that `./mach update-wpt` writes, as the other files under tests/wpt/meta
 tests/wpt/meta/FileAPI/BlobURL/cross-partition-self-fetch.https.html.ini | expectations of a test of the web platform tests, in the form that `./mach update-wpt` writes, as the other files under tests/wpt/meta
-tests/wpt/tests/html/canvas/*/2d.clearRect.transform.partial.* | web platform tests of Servo's commit 0528e6efb6, taken early (issue #1781), unchanged; the next merge of Servo brings them, and this line goes then
 components/fonts/tests/support/*/OFL.txt | licence text of the font project, unchanged
 preck/headless/tests/pages/variable-font-OFL.txt | licence text of the font project, unchanged
 docs/third-party-licences/windows-build/*-* | licence texts of the libraries that travel with the Windows download, taken from those projects; only index.txt is ours and has the header

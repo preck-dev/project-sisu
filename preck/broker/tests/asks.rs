@@ -266,10 +266,13 @@ fn first_process(
         thread::spawn(move || {
             while let Ok(message) = idb_port.recv() {
                 match message {
-                    IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(callback, origin)) => {
+                    IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(
+                        callback,
+                        storage_key,
+                    )) => {
                         push(
                             &reached,
-                            format!("indexed-db: GetDatabases {}", origin.ascii_serialization()),
+                            format!("indexed-db: GetDatabases {}", storage_key.serialize()),
                         );
                         let _ = callback.send(Ok(Vec::new()));
                     },
@@ -288,12 +291,16 @@ fn first_process(
         thread::spawn(move || {
             while let Ok(message) = client_storage_port.recv() {
                 match message {
-                    ClientStorageThreadMessage::ObtainBottleMap { origin, sender, .. } => {
+                    ClientStorageThreadMessage::ObtainBottleMap {
+                        storage_key,
+                        sender,
+                        ..
+                    } => {
                         push(
                             &reached,
                             format!(
                                 "client-storage: ObtainBottleMap {}",
-                                origin.ascii_serialization()
+                                storage_key.serialize()
                             ),
                         );
                         let _ = sender.send(Ok(StorageProxyMap {
@@ -323,13 +330,17 @@ fn first_process(
         thread::spawn(move || {
             while let Ok(message) = cache_port.recv() {
                 match message {
-                    CacheStorageThreadMessage::CacheNames { origin, callback } => {
+                    CacheStorageThreadMessage::CacheNames {
+                        storage_key,
+                        callback,
+                    } => {
                         push(
                             &reached,
-                            format!("cache-storage: CacheNames {}", origin.ascii_serialization()),
+                            format!("cache-storage: CacheNames {}", storage_key.serialize()),
                         );
-                        let _ = callback
-                            .send(CacheStorageThreadResponse::CacheNames(vec!["c".to_owned()]));
+                        let _ = callback.send(CacheStorageThreadResponse::CacheNames(vec![
+                            "c".encode_utf16().collect(),
+                        ]));
                     },
                     other => push(&reached, format!("cache-storage: {other:?}")),
                 }

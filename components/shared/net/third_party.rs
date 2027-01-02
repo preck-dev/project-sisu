@@ -250,6 +250,7 @@ pub fn note_page(page: PipelineId, above: Above, private: bool) {
 
 /// [`note_page`] in a content process, which does not have the list of excepted sites:
 /// `excepted` is the first process's answer for this page ([`excepts`]).
+#[expect(clippy::fn_params_excessive_bools)]
 pub fn note_told_page(page: PipelineId, above: Above, private: bool, excepted: bool) {
     fn put(set: &mut FxHashSet<PipelineId>, page: PipelineId, is_in: bool) {
         if is_in {

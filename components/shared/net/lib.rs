@@ -424,6 +424,7 @@ pub struct ChannelFetchTaskTarget {
 
 impl ChannelFetchTaskTarget {
     /// <https://fetch.spec.whatwg.org/#concept-fetch>
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn new(
         sender: GenericCallback<FetchResponseMsg>,
         expect_backpressure: bool,
@@ -452,7 +453,7 @@ impl FetchTaskTarget for ChannelFetchTaskTarget {
         let metadata = response.metadata().and_then(|mut metadata| {
             // A new document has the times of its request while it is being parsed.
             if request.mode == RequestMode::Navigate {
-                let timing = Some(response.get_resource_timing().inner().clone());
+                let timing = Some(response.get_resource_timing().inner().for_the_asker(true));
                 match &mut metadata {
                     FetchMetadata::Unfiltered(metadata) => metadata.timing = timing,
                     FetchMetadata::Filtered { unsafe_, .. } => unsafe_.timing = timing,
@@ -464,14 +465,7 @@ impl FetchTaskTarget for ChannelFetchTaskTarget {
             // Step 6: Let internalResponse be response, if response is a network error; otherwise
             // response’s internal response.
             let internal = response.actual_response();
-            let mut cached = CacheResponseMetadata {
-                url_list: internal.url_list.clone(),
-                cors_exposed_header_name_list: internal.cors_exposed_header_name_list.clone(),
-                range_requested: internal.range_requested,
-                request_includes_credentials: internal.request_includes_credentials,
-                cache_state: internal.cache_state,
-                opaque_body: None,
-            };
+            let mut cached = CacheResponseMetadata::from_internal_response(internal, None);
             let internal_metadata = match &mut metadata {
                 FetchMetadata::Unfiltered(metadata) => metadata,
                 FetchMetadata::Filtered { filtered, unsafe_ } => {
@@ -512,7 +506,10 @@ impl FetchTaskTarget for ChannelFetchTaskTarget {
         let result = response
             .get_network_error()
             .map_or_else(|| Ok(()), |network_error| Err(network_error.clone()));
-        let timing = response.get_resource_timing().inner().clone();
+        let timing = response
+            .get_resource_timing()
+            .inner()
+            .for_the_asker(request.mode == RequestMode::Navigate);
 
         if let Some(completion) = self.opaque_body.take() {
             let body = if response.aborted.load(std::sync::atomic::Ordering::Acquire) {
@@ -1691,6 +1688,24 @@ pub struct CacheResponseMetadata {
     pub request_includes_credentials: bool,
     pub cache_state: response::CacheState,
     pub opaque_body: Option<OpaqueResponseBody>,
+}
+
+impl CacheResponseMetadata {
+    /// <https://fetch.spec.whatwg.org/#responses>
+    pub fn from_internal_response(
+        internal: &Response,
+        opaque_body: Option<OpaqueResponseBody>,
+    ) -> Self {
+        Self {
+            url_list: internal.url_list.clone(),
+            cors_exposed_header_name_list: internal.cors_exposed_header_name_list.clone(),
+            range_requested: internal.range_requested,
+            request_includes_credentials: internal.request_includes_credentials,
+            // A response has an associated cache state (the empty string, "local", or "validated").
+            cache_state: internal.cache_state,
+            opaque_body,
+        }
+    }
 }
 
 /// Metadata about a loaded resource, such as is obtained from HTTP headers.

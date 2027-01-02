@@ -33,7 +33,6 @@ use servo_base::generic_channel::{
     GenericCallback, GenericReceiver, GenericSender, RoutedReceiver,
 };
 use servo_base::id::{BrowsingContextId, WebViewId};
-use servo_url::ImmutableOrigin;
 use storage_traits::client_storage::connection::{
     ClientStorageProtocol, Request, RequestId, Response, ToClient,
 };
@@ -155,13 +154,6 @@ fn storage_shed<E>(
     }
 }
 
-/// The origin used by the registry engine for "obtain a local storage shelf".
-fn local_storage_origin(origin: &ImmutableOrigin) -> Result<String, String> {
-    StorageKey::new(origin.clone())
-        .map(|storage_key| storage_key.serialize())
-        .ok_or_else(|| "Storage is unavailable for opaque origins".to_owned())
-}
-
 impl<E> ClientStorageThread<E>
 where
     E: RegistryEngine,
@@ -229,17 +221,17 @@ where
             match message {
                 ClientStorageThreadMessage::ObtainBottleMap {
                     storage_type,
-                    storage_identifier,
                     webview,
-                    origin,
+                    storage_key,
+                    storage_identifier,
                     sender,
                 } => {
                     let result = storage_shed(storage_type, webview)
                         .and_then(|shed| {
                             self.engine.obtain_a_storage_bottle_map(
                                 shed,
+                                &storage_key.serialize(),
                                 storage_identifier,
-                                &origin.ascii_serialization(),
                             )
                         })
                         // <https://storage.spec.whatwg.org/#obtain-a-storage-bottle-map>
@@ -268,25 +260,6 @@ where
                 } => {
                     let result = self.engine.delete_database(bottle_id, name);
                     let _ = sender.send(result.map_err(|e| format!("{:?}", e)));
-                },
-                ClientStorageThreadMessage::Persisted { origin, sender } => {
-                    let result = local_storage_origin(&origin)
-                        .and_then(|origin| self.engine.persisted(&origin));
-                    let _ = sender.send(result);
-                },
-                ClientStorageThreadMessage::Persist {
-                    origin,
-                    permission_granted,
-                    sender,
-                } => {
-                    let result = local_storage_origin(&origin)
-                        .and_then(|origin| self.engine.persist(&origin, permission_granted));
-                    let _ = sender.send(result);
-                },
-                ClientStorageThreadMessage::Estimate { origin, sender } => {
-                    let result = local_storage_origin(&origin)
-                        .and_then(|origin| self.engine.estimate(&origin));
-                    let _ = sender.send(result);
                 },
                 ClientStorageThreadMessage::NewConnection {
                     storage_key,

@@ -10,8 +10,7 @@ use js::rust::HandleValue;
 use profile_traits::generic_callback::GenericCallback;
 use script_bindings::reflector::reflect_dom_object;
 use servo_base::generic_channel::GenericSend;
-use servo_url::origin::ImmutableOrigin;
-use storage_traits::client_storage::StorageProxyMap;
+use storage_traits::client_storage::{StorageKey, StorageProxyMap};
 use storage_traits::indexeddb::{BackendResult, IndexedDBThreadMsg, SyncOperation};
 use stylo_atoms::Atom;
 use uuid::Uuid;
@@ -233,7 +232,7 @@ impl IDBOpenDBRequest {
 
     pub(crate) fn delete_database(
         &self,
-        storage_key: ImmutableOrigin,
+        storage_key: StorageKey,
         name: String,
         proxy_map: StorageProxyMap,
     ) -> Result<(), ()> {
@@ -255,7 +254,7 @@ impl IDBOpenDBRequest {
         .expect("Could not create delete database callback");
 
         let delete_operation =
-            SyncOperation::DeleteDatabase(callback, storage_key, name, proxy_map, self.get_id());
+            SyncOperation::DeleteDatabase(callback, storage_key, name, self.get_id(), proxy_map);
 
         if global
             .storage_threads()

@@ -291,6 +291,7 @@ pub enum Verdict {
 ///
 /// This is the algorithm of <https://github.com/annevk/orb>, with the differences that the
 /// module's header lists.
+#[expect(clippy::fn_params_excessive_bools)]
 pub fn judge(metadata: &Metadata, bytes: &[u8], complete: bool, known_media: bool) -> Verdict {
     let mime = mime_of(metadata);
     let nosniff = nosniff(metadata.headers.as_ref().map(|headers| &headers.0));

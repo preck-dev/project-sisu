@@ -48,6 +48,7 @@ use servo_canvas_traits::canvas::{CanvasId, CanvasMsg};
 use servo_canvas_traits::webgl::WebGLChan;
 use servo_url::{ImmutableOrigin, MutableOrigin, OriginSnapshot, ServoUrl};
 use storage_traits::StorageThreads;
+use storage_traits::client_storage::StorageKey;
 use storage_traits::client_storage::connection::ToClient;
 use storage_traits::webstorage_thread::WebStorageType;
 use strum::IntoStaticStr;
@@ -546,7 +547,7 @@ pub struct ServiceWorkerRegistrationInfo {
     /// <https://w3c.github.io/ServiceWorker/#dfn-active-worker>
     pub active_worker: Option<ServiceWorkerId>,
     /// <https://w3c.github.io/ServiceWorker/#service-worker-registration-storage-key>
-    pub storage_key: ImmutableOrigin,
+    pub storage_key: StorageKey,
     /// <https://w3c.github.io/ServiceWorker/#dfn-scope-url>
     pub scope_url: ServoUrl,
     /// <https://w3c.github.io/ServiceWorker/#dfn-job-script-url>
@@ -562,7 +563,7 @@ pub enum ServiceWorkerAlgorithm {
     Unregister(Job),
     /// <https://w3c.github.io/ServiceWorker/#match-service-worker-registration>
     MatchServiceWorkerRegistration {
-        storage_key: ImmutableOrigin,
+        storage_key: StorageKey,
         client_url: ServoUrl,
         result_handler: GenericCallback<ServiceWorkerAlgorithmResult>,
     },
@@ -595,6 +596,8 @@ pub enum ServiceWorkerAlgorithmResult {
 pub struct Job {
     /// <https://w3c.github.io/ServiceWorker/#dfn-job-type>
     pub job_type: JobType,
+    /// <https://w3c.github.io/ServiceWorker/#job-storage-key>
+    pub storage_key: StorageKey,
     /// <https://w3c.github.io/ServiceWorker/#dfn-job-scope-url>
     pub scope_url: ServoUrl,
     /// <https://w3c.github.io/ServiceWorker/#dfn-job-script-url>
@@ -605,29 +608,27 @@ pub struct Job {
     pub referrer: ServoUrl,
     /// Various data needed to process job.
     pub scope_things: Option<ScopeThings>,
-    /// <https://w3c.github.io/ServiceWorker/#job-storage-key>
-    pub storage_key: ImmutableOrigin,
 }
 
 impl Job {
     /// <https://w3c.github.io/ServiceWorker/#create-job-algorithm>
     pub fn create_job(
         job_type: JobType,
+        storage_key: StorageKey,
         scope_url: ServoUrl,
         script_url: ServoUrl,
         client: GenericCallback<ServiceWorkerAlgorithmResult>,
         referrer: ServoUrl,
         scope_things: Option<ScopeThings>,
-        storage_key: ImmutableOrigin,
     ) -> Job {
         Job {
             job_type,
+            storage_key,
             scope_url,
             script_url,
             client,
             referrer,
             scope_things,
-            storage_key,
         }
     }
 }
@@ -1217,7 +1218,7 @@ pub fn determine_the_origin(
     // Step 4. If url matches about:blank and sourceOrigin is non-null, then return sourceOrigin.
     // Note: an about:srcdoc with no sourceOrigin is the error page of a navigation that did not
     // come from a `srcdoc` attribute, and gets the opaque origin of step 5.
-    if (url.as_str() == "about:srcdoc" || url.matches_about_blank()) &&
+    if (url.is_about_srcdoc() || url.matches_about_blank()) &&
         let Some(source_origin) = source_origin
     {
         return source_origin;
