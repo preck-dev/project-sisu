@@ -32,7 +32,7 @@ use servo_config::opts::{self, Opts};
 use servo_constellation_traits::ScriptToConstellationMessage;
 use servo_url::{ImmutableOrigin, ServoUrl};
 use storage_traits::cache_storage::CacheStorageThreadMessage;
-use storage_traits::client_storage::{StorageIdentifier, StorageType};
+use storage_traits::client_storage::{StorageIdentifier, StorageKey, StorageType};
 use storage_traits::indexeddb::{IndexedDBThreadMsg, SyncOperation};
 use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 
@@ -62,6 +62,10 @@ where
 
 fn origin_of(url: &ServoUrl) -> ImmutableOrigin {
     url.origin()
+}
+
+fn key_of(url: &ServoUrl) -> StorageKey {
+    StorageKey::new(url.origin()).expect("a storage key")
 }
 
 fn main() {
@@ -496,7 +500,7 @@ fn first_part(asks: &Asks) -> Vec<String> {
         let receiver = receiver.into_inner();
         let sent = GenericSend::<IndexedDBThreadMsg>::send(
             web_storage,
-            IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(callback, origin_of(&url))),
+            IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(callback, key_of(&url))),
         );
         sent.expect("the gate is there");
         // The callback went with the message: this process keeps no copy, so that a message that
@@ -512,8 +516,8 @@ fn first_part(asks: &Asks) -> Vec<String> {
         .obtain_a_storage_bottle_map(
             StorageType::Local,
             None,
+            key_of(&own()),
             StorageIdentifier::IndexedDB,
-            own().origin(),
         );
     let map = bottle.try_recv_timeout(PATIENCE);
     say(
@@ -539,8 +543,8 @@ fn first_part(asks: &Asks) -> Vec<String> {
             wait(&map.handle.obtain_a_storage_bottle_map(
                 StorageType::Local,
                 None,
+                key_of(&other()),
                 StorageIdentifier::IndexedDB,
-                other().origin(),
             )),
         );
     }
@@ -559,7 +563,7 @@ fn first_part(asks: &Asks) -> Vec<String> {
         GenericSend::<CacheStorageThreadMessage>::send(
             web_storage,
             CacheStorageThreadMessage::CacheNames {
-                origin: origin_of(&url),
+                storage_key: key_of(&url),
                 callback,
             },
         )

@@ -66,7 +66,7 @@ Ordinary and private pages have separate stores throughout (`HttpState`, `Storag
 | `sessionStorage` | the same, `session_data` | tab, origin | no |
 | IndexedDB | `components/storage/indexeddb/mod.rs`, `IndexedDBDescription` | origin, name | the window does not turn it on |
 | What says where a database lies, and the quota | `components/storage/client_storage/mod.rs`; `StorageKey` in `components/shared/storage/client_storage/mod.rs`, "currently just a tuple origin"; the column `shelves.origin` in `components/vedro/vedro/registry.rs` | origin | the registry's file is there; no site has a database in it |
-| Cache API | `components/storage/cache_storage.rs`, `caches_by_origin` | origin | in memory only, and not turned on |
+| Cache API | `components/storage/cache_storage.rs`, `caches_by_storage_key` | `StorageKey`, which is the origin today | in memory only, and not turned on |
 | BroadcastChannel | `components/constellation/broadcastchannel.rs`, `ChannelsKey` | origin; for embedded documents also the tab's page | no |
 | `storage` events | `constellation.rs`, `handle_broadcast_storage_event` | origin; none to or from embedded documents | no |
 | Shared workers | `constellation.rs`, `shared_worker_managers`, `shared_worker_channels` | **origin**. Inside the manager `WorkerKey` has the top-level site, as the page's process gives it (`components/script/sharedworker_manager.rs`) | no |

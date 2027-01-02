@@ -2019,6 +2019,22 @@ jobs:
           cargo test --locked -p preck-wasm-requests --features service
           if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-wasm-requests failed' }
 
+      # The AV1 decoder is built only with its feature (docs/design/media-rust.md, "The gate"),
+      # and building `rav1d` takes NASM.
+      - name: Unit tests of the AV1 decoder (cargo test)
+        if: ${{ !cancelled() && github.job == 'unit' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 15
+        run: |
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install --no-progress -y nasm
+            if ($LASTEXITCODE -ne 0) { throw 'NASM could not be installed' }
+            $env:PATH += ";$env:ProgramFiles\NASM"
+          }
+          cargo test --locked -p servo-media-av1 --features media-video-in-page-process
+          if ($LASTEXITCODE -ne 0) { throw 'cargo test -p servo-media-av1 failed' }
+
       # The test build that a person can download (issue #122, docs/shell.md). It is made only
       # for a push to dev. This part collects the programs, runs them from the collected copy and
       # hands the copy on (to the job `windows-publish`, below) when its own steps have passed; the

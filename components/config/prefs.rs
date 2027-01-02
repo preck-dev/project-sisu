@@ -123,6 +123,7 @@ pub fn set(preferences: Preferences) {
         preferences.layout_css_writing_mode_enabled
     );
     stylo_static_prefs::set_pref!("layout.css.baseline-metric.modern.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.display-grid-lanes.enabled", true);
 
     *PREFERENCES.write().unwrap() = preferences;
 
@@ -186,6 +187,8 @@ pub const CONTENT_PROCESS_NAMES: &[&str] = &[
     // (`net_traits::third_party::excepts`).
     "network_cookies_third_party_blocked",
     "shell_background_color_rgba",
+    // Script makes the storage keys: without this a page would keep its storage when it is off.
+    "storage_enabled",
     "thread_pool_canvas_workers",
     "thread_pool_fallback_workers",
     "thread_pool_workers_max",
@@ -600,6 +603,8 @@ pub struct Preferences {
     pub session_history_max_kept_pages: i64,
     /// The background color of shell's viewport. This will be used by OpenGL's `glClearColor`.
     pub shell_background_color_rgba: [f64; 4],
+    /// <https://storage.spec.whatwg.org/#obtain-a-storage-key>
+    pub storage_enabled: bool,
     pub webgl_testing_context_creation_error: bool,
     /// Maximum number of workers for the main thread pool
     pub thread_pool_workers_max: u64,
@@ -842,6 +847,7 @@ impl Preferences {
             session_history_max_length: 20,
             session_history_max_kept_pages: 3,
             shell_background_color_rgba: [1.0, 1.0, 1.0, 1.0],
+            storage_enabled: true,
             log_filter: String::new(),
             thread_pool_workers_max: 4,
             thread_pool_async_runtime_workers_max: 6,
@@ -1243,6 +1249,7 @@ mod content_process_tests {
             "media_testing_enabled",
             "devtools_server_enabled",
             "shell_background_color_rgba",
+            "storage_enabled",
             "user_agent",
             "viewport_meta_enabled",
             "thread_pool_workers_max",
