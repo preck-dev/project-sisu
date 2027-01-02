@@ -541,6 +541,68 @@ fn test_cors_preflight_cache_fetch() {
 }
 
 #[test]
+fn test_cors_preflight_max_age() {
+    // What the server sends, what is kept, and how many preflights two requests need.
+    let two_hours = 2 * 60 * 60;
+    for (sent, kept, preflights) in [
+        (0, 0, 2),
+        (600, 600, 1),
+        (two_hours + 1, two_hours, 1),
+        (u64::MAX, two_hours, 1),
+    ] {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let asked = counter.clone();
+        let handler =
+            move |request: HyperRequest<Incoming>,
+                  response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+                if request.method() == Method::OPTIONS {
+                    asked.fetch_add(1, Ordering::SeqCst);
+                    response
+                        .headers_mut()
+                        .typed_insert(AccessControlAllowMethods::from_iter(vec![Method::PUT]));
+                    response
+                        .headers_mut()
+                        .typed_insert(AccessControlMaxAge::from(Duration::from_secs(sent)));
+                }
+                response
+                    .headers_mut()
+                    .typed_insert(AccessControlAllowOrigin::ANY);
+            };
+        let (server, url) = make_server(handler);
+
+        let mut request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url, Referrer::NoReferrer)
+            .method(Method::PUT)
+            .policy_container(Default::default())
+            .origin(mock_origin())
+            .build();
+        request.use_cors_preflight = true;
+        request.mode = RequestMode::CorsMode;
+
+        let mut cache = CorsCache::default();
+        let first = fetch_with_cors_cache(request.clone(), &mut cache);
+        assert!(!first.is_network_error(), "{sent}");
+        assert_eq!(cache.max_ages(), [Duration::from_secs(kept)], "{sent}");
+        let second = fetch_with_cors_cache(request, &mut cache);
+        assert!(!second.is_network_error(), "{sent}");
+        assert_eq!(counter.load(Ordering::SeqCst), preflights, "{sent}");
+        let _ = server.close();
+    }
+}
+
+#[test]
+fn test_cors_preflight_cache_with_the_largest_max_age() {
+    let url = ServoUrl::parse("http://example.org/").unwrap();
+    let url = UrlWithBlobClaim::from_url_without_having_claimed_blob(url);
+    let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url, Referrer::NoReferrer)
+        .policy_container(Default::default())
+        .origin(mock_origin())
+        .build();
+    let mut cache = CorsCache::default();
+    cache.match_method_and_update(&request, &Method::PUT, Duration::MAX);
+    assert!(!cache.match_method(&request, &Method::PUT));
+}
+
+#[test]
 fn test_cors_preflight_fetch_network_error() {
     static ACK: &'static [u8] = b"ACK";
     let state = Arc::new(AtomicUsize::new(0));
