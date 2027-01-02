@@ -308,15 +308,6 @@ fn first_process(
                             handle: ClientStorageThreadHandle::new(raw.clone()),
                         }));
                     },
-                    ClientStorageThreadMessage::CreateDatabase {
-                        bottle_id, sender, ..
-                    } => {
-                        push(
-                            &reached,
-                            format!("client-storage: CreateDatabase {bottle_id}"),
-                        );
-                        let _ = sender.send(Ok((PathBuf::from("database"), true)));
-                    },
                     other => push(&reached, format!("client-storage: {other:?}")),
                 }
             }
@@ -539,7 +530,8 @@ fn a_content_process_that_asks_for_what_it_does_not_hold_is_refused_and_it_is_lo
             "IndexedDB of its own origin: Ok([])",
             "IndexedDB of another origin: closed",
             "a bottle for its own origin: Ok(7)",
-            r#"a database in the bottle it was given: Ok(("database", true))"#,
+            "a database in the bottle it was given: closed",
+            "a database deleted in the bottle it was given: closed",
             "the bottle of another origin, through the handle that it was given: closed",
             "a database in a bottle that it was not given: closed",
             "Cache names of its own origin: CacheNames([[99]])",
@@ -559,7 +551,6 @@ fn a_content_process_that_asks_for_what_it_does_not_hold_is_refused_and_it_is_lo
         sorted(vec![
             "cache-storage: CacheNames http://www.own.example".to_owned(),
             "cache-storage: CacheNames http://www.own.example".to_owned(),
-            "client-storage: CreateDatabase 7".to_owned(),
             "client-storage: ObtainBottleMap http://www.own.example".to_owned(),
             "indexed-db: GetDatabases http://www.own.example".to_owned(),
             "indexed-db: GetDatabases http://www.own.example".to_owned(),
@@ -588,6 +579,8 @@ fn a_content_process_that_asks_for_what_it_does_not_hold_is_refused_and_it_is_lo
         sorted(vec![
             "cache-storage::CacheNames".to_owned(),
             "client-storage::CreateDatabase".to_owned(),
+            "client-storage::CreateDatabase".to_owned(),
+            "client-storage::DeleteDatabase".to_owned(),
             "client-storage::ObtainBottleMap".to_owned(),
             "embedder::GetClipboardText".to_owned(),
             "embedder::GetClipboardText".to_owned(),

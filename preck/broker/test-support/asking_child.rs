@@ -530,12 +530,19 @@ fn first_part(asks: &Asks) -> Vec<String> {
         },
     );
     if let Ok(Ok(map)) = map {
-        // Through the bottle's own handle, the way the engine does.
+        // The first process's own, also in a bottle that the process was given.
         say(
             "a database in the bottle it was given",
             wait(
                 &map.handle
                     .create_database(map.bottle_id, "database".to_owned()),
+            ),
+        );
+        say(
+            "a database deleted in the bottle it was given",
+            wait(
+                &map.handle
+                    .delete_database(map.bottle_id, "database".to_owned()),
             ),
         );
         say(

@@ -98,6 +98,7 @@ pub use crate::lifeline::{
 };
 pub use crate::media::admit as admit_media_process;
 pub use crate::page::PageAddress;
+pub use crate::paint::PaintingTotal;
 pub use crate::ports::{HeldPortMessage, MOST_WAITING_PORT_BYTES, MOST_WAITING_PORT_MESSAGES};
 pub use crate::record::{
     ADDRESSES_VARIABLE, ANNOUNCE_PASSES_VARIABLE, Allowed, HANG_ALERT_WINDOW,

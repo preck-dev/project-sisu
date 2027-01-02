@@ -212,6 +212,8 @@ Not all of the gain is this issue's: other changes of the fork lie between the t
 
 `using` directly in a function, module or static block was mended after this comparison (issue #2916, pin `d28677d4`): on the same commit of Test262 with `-O`, 45,839 to 45,918 passed, 79 won and none lost. Directly in a script it stays a `SyntaxError`, as the language has it.
 
+Compact notation, `formatRange`, the accounting sign, the minus sign with units and the rounding of `Intl.NumberFormat` were mended after it too (issue #2915, pin `86499678`): on the same commit of Test262 with `-O`, 45,918 to 45,973 passed.
+
 **Regular expressions: not built yet.** j8 uses `regress` as Boa does, and hands simple ASCII patterns to the crate `regex`, whose time grows only with the length of the text. The issue's condition for building that into our fork is at least 1 % of the time at one position, or a pattern that hangs today and would end. The first is not met; the second is, by patterns written by hand (below). The faster search is therefore a further change in the fork.
 
 Measured on 2 January 2027 with a build of the browser (on `dev` of that day) whose Boa printed the time of each search, never merged, on two replays of each recorded visit. j8's rule for the patterns it takes was written anew as a script (after `crates/j8builtins/src/dfa.rs`). Times are those of the search alone, without compiling the pattern. The printing of these lines is in the script thread's time (about 390,000 lines at position 100), so the shares are somewhat too low; none comes near 1 %.

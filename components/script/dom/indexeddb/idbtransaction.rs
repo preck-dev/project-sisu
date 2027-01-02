@@ -606,6 +606,32 @@ impl IDBTransaction {
             .send(IndexedDBThreadMsg::Sync(operation));
     }
 
+    /// The global of the transaction is going away. An upgrade transaction is aborted with its
+    /// open request instead.
+    pub(crate) fn abandon(&self) {
+        if !self.finished.get() && self.mode != IDBTransactionMode::Versionchange {
+            self.notify_backend_transaction_finished();
+        }
+    }
+
+    /// The document of the transaction is no longer fully active. It may be kept in the history,
+    /// where its tasks are held: a transaction that waited for them would keep every other
+    /// writer of the database waiting. What has not asked to commit is aborted now, and the
+    /// page is told if it comes back.
+    pub(crate) fn abort_for_left_document(&self, cx: &mut JSContext) {
+        if self.finished.get() || self.mode == IDBTransactionMode::Versionchange {
+            return;
+        }
+        if !self.commit_started.get() {
+            self.active.set(false);
+            self.initiate_abort(cx, Error::Abort(Some("The document was left".into())));
+            if !self.abort_requested.replace(true) {
+                self.finalize_abort();
+            }
+        }
+        self.notify_backend_transaction_finished();
+    }
+
     fn notify_backend_transaction_finished(&self) {
         let global = self.global();
         let _ = self.get_idb_thread().send(IndexedDBThreadMsg::Sync(

@@ -8,10 +8,12 @@
 //! page is filled with one plain colour of the chosen background: drawing the picture there
 //! made a new tab and typing an address slower than without it (issue #2661).
 //!
-//! Where a graphics card draws, the picture is drawn once for a size and given to the renderer
-//! in strips, as wide as the picture.
+//! Where a graphics card draws, the picture is drawn once for a size, when it is first shown,
+//! and given to the renderer in strips, as wide as the picture. Where the processor draws, it is
+//! never made.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use iced::advanced::image::{Handle, Image, Renderer as _};
 use iced::advanced::widget::{Tree, Widget};
@@ -26,11 +28,16 @@ const STRIP: u32 = 64;
 /// A picture in strips. A copy is cheap and is the same picture.
 #[derive(Clone)]
 pub struct BackdropPicture {
+    /// Another for each picture.
+    number: u64,
     height: u32,
-    strips: Arc<[Strip]>,
+    /// Made when a graphics card first draws them.
+    strips: Arc<Strips>,
     /// What the processor fills the picture's space with.
     plain: Color,
 }
+
+type Strips = LazyLock<Vec<Strip>, Box<dyn FnOnce() -> Vec<Strip> + Send>>;
 
 struct Strip {
     /// The first row of the picture that it holds, and how many.
@@ -40,39 +47,53 @@ struct Strip {
 }
 
 impl BackdropPicture {
-    /// Cuts up opaque RGBA of this size, which is not empty. Each strip reaches one point into
-    /// the next, so that no line shows where a strip's place is cut to a whole point, which at
-    /// a scale that is not whole can be one point early. `plain` is the colour in its place.
-    pub fn new(width: u32, height: u32, rgba: &[u8], plain: [u8; 3]) -> BackdropPicture {
-        let line = width as usize * 4;
-        let strips = (0..height)
-            .step_by(STRIP as usize)
-            .map(|top| {
-                let rows = (STRIP + 1).min(height - top);
-                let points = rgba[top as usize * line..(top + rows) as usize * line].to_vec();
-                Strip {
-                    top,
-                    rows,
-                    handle: Handle::from_rgba(width, rows, points),
-                }
-            })
-            .collect::<Vec<_>>();
+    /// A picture of this size, which is not empty, whose opaque RGBA `rgba` draws. It is not
+    /// called before a graphics card shows the picture. `plain` is the colour in its place.
+    pub fn new(
+        width: u32,
+        height: u32,
+        rgba: impl FnOnce() -> Vec<u8> + Send + 'static,
+        plain: [u8; 3],
+    ) -> BackdropPicture {
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let strips: Box<dyn FnOnce() -> Vec<Strip> + Send> =
+            Box::new(move || cut(width, height, &rgba()));
         BackdropPicture {
+            number: MADE.fetch_add(1, Ordering::Relaxed),
             height,
-            strips: strips.into(),
+            strips: Arc::new(LazyLock::new(strips)),
             plain: Color::from_rgb8(plain[0], plain[1], plain[2]),
         }
     }
 
     /// Another for each picture that is made.
-    pub fn id(&self) -> Option<iced::advanced::image::Id> {
-        self.strips.first().map(|strip| strip.handle.id())
+    pub fn id(&self) -> u64 {
+        self.number
     }
 
     /// Fills its space with the picture, stretched if the sizes differ.
     pub fn view<'a, M: 'a>(self) -> Element<'a, M> {
         Element::new(Shown(self))
     }
+}
+
+/// Cuts up the picture. Each strip reaches one point into the next, so that no line shows where
+/// a strip's place is cut to a whole point, which at a scale that is not whole can be one point
+/// early.
+fn cut(width: u32, height: u32, rgba: &[u8]) -> Vec<Strip> {
+    let line = width as usize * 4;
+    (0..height)
+        .step_by(STRIP as usize)
+        .map(|top| {
+            let rows = (STRIP + 1).min(height - top);
+            let points = rgba[top as usize * line..(top + rows) as usize * line].to_vec();
+            Strip {
+                top,
+                rows,
+                handle: Handle::from_rgba(width, rows, points),
+            }
+        })
+        .collect()
 }
 
 struct Shown(BackdropPicture);
@@ -181,7 +202,8 @@ mod tests {
         let window = Rectangle::with_size(size);
         let mut renderer = crate::drawing::processor_renderer(Font::DEFAULT, Pixels(16.0));
         renderer.reset(window);
-        let picture = BackdropPicture::new(300, 200, &vec![255; 300 * 200 * 4], [10, 20, 30]);
+        let never = || panic!("the processor made the picture");
+        let picture = BackdropPicture::new(300, 200, never, [10, 20, 30]);
         let element: Element<'_, ()> = picture.view();
         element.as_widget().draw(
             &Tree::empty(),
@@ -207,7 +229,8 @@ mod tests {
         for scale in [1.0_f32, 1.25, 1.5, 1.75] {
             for top in [0.0, TOP] {
                 for (wide, high) in [(731_u32, 577_u32), (977, 613), (1103, 811), (641, 523)] {
-                    let picture = BackdropPicture::new(700, 550, &vec![255; 700 * 550 * 4], PLAIN);
+                    let picture =
+                        BackdropPicture::new(700, 550, || vec![255; 700 * 550 * 4], PLAIN);
                     let size = Size::new(wide as f32 / scale, high as f32 / scale);
                     let above = (top * scale) as u32;
                     let points = drawn(picture, size, top).screenshot(
@@ -232,7 +255,7 @@ mod tests {
     #[test]
     fn the_strips_are_the_picture_and_none_is_high() {
         let (width, height) = (600, 300);
-        let picture = BackdropPicture::new(width, height, &places(width, height), PLAIN);
+        let picture = BackdropPicture::new(width, height, move || places(width, height), PLAIN);
         assert_eq!(picture.strips.len(), 5);
         let whole = places(width, height);
         for strip in picture.strips.iter() {
@@ -250,7 +273,8 @@ mod tests {
         for scale in [1.0_f32, 1.25, 1.5, 1.75] {
             for top in [0.0, TOP] {
                 let (width, height) = (700_u32, 550_u32);
-                let picture = BackdropPicture::new(width, height, &places(width, height), PLAIN);
+                let picture =
+                    BackdropPicture::new(width, height, move || places(width, height), PLAIN);
                 let size = Size::new(width as f32 / scale, height as f32 / scale);
                 let above = (top * scale) as u32;
                 let shot = drawn(picture, size, top).screenshot(
@@ -286,7 +310,7 @@ mod tests {
                 let picture = BackdropPicture::new(
                     width,
                     height,
-                    &vec![255; (width * height * 4) as usize],
+                    move || vec![255; (width * height * 4) as usize],
                     PLAIN,
                 );
                 let mut renderer = drawn(picture, size, TOP);
