@@ -13555,6 +13555,8 @@ mod tests {
     /// #2903: a storage thread that never answers does not hold up the quit.
     #[test]
     fn a_thread_that_does_not_answer_is_waited_for_until_the_deadline() {
+        // Before the first channel, as every test of this crate that makes one.
+        crate::event_loop::tests::ipc();
         let limit = Duration::from_millis(200);
         // The sender in the message is still held, as by a thread that stands still.
         let stuck = generic_channel::channel::<()>().unwrap();
