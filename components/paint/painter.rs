@@ -38,6 +38,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use servo_base::Epoch;
 use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_base::generic_channel::{GenericReceiver, GenericSharedMemory};
+use servo_base::gpu_name::is_software;
 use servo_base::id::{PainterId, PipelineId, WebViewId};
 use servo_base::threadboost::{BoostAffinity, ThreadPriority};
 use servo_config::{opts, pref};
@@ -210,6 +211,9 @@ fn create_webrender(
             enable_subpixel_aa: pref!(gfx_subpixel_text_antialiasing_enabled),
             allow_texture_swizzling: pref!(gfx_texture_swizzling_enabled),
             enable_dithering: true,
+            // With the processor each pass over a blurred backdrop at full size costs
+            // milliseconds. With a card the ordinary picture is kept.
+            reduced_backdrop_blur: is_software(&webrender_gl.get_string(RENDERER)),
             clear_color,
             upload_method,
             workers,

@@ -42,7 +42,7 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
 
 /// Whether the driver's `GL_RENDERER` is one of a renderer in software: Mesa's, SwiftShader,
 /// Windows' WARP or Apple's.
-fn is_software(renderer: &str) -> bool {
+pub fn is_software(renderer: &str) -> bool {
     let renderer = renderer.to_ascii_lowercase();
     [
         "llvmpipe",
