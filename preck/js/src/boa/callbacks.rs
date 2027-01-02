@@ -146,6 +146,8 @@ pub mod wrappers2 {
             set_pending_type_error(cx, "the value that is called is not a function");
             return false;
         };
+        #[cfg(target_pointer_width = "64")]
+        super::super::dom::check_call(&mut cx.state().ctx, &fun, &this, &args);
         match function.call(&this, &args, &mut cx.state().ctx) {
             Ok(value) => match to_jsval(cx, &value) {
                 Some(value) => {

@@ -17,6 +17,7 @@ use std::{io, thread};
 use ipc_channel::TryRecvError;
 use ipc_channel::ipc::{IpcReceiver, IpcSender};
 
+use crate::crash_trace::TracePipe;
 use crate::environment::set_child_environment;
 use crate::error::StartError;
 use crate::first_channel::{Accepted, Meeting};
@@ -253,6 +254,15 @@ impl Launcher {
             })?;
         }
 
+        // After `prepare`, which may say which descriptors the child keeps (issue #2797).
+        let trace = crate::crash_trace::pipe_if_watched(&mut command).map_err(|error| {
+            StartError::new(
+                kind,
+                error.kind(),
+                format!("the pipe for its crash trace could not be made ({error})"),
+            )
+        })?;
+
         // After `prepare` too: a lockdown that gives the child nothing to read does not take the
         // pipe away.
         let pipes = match &self.sound {
@@ -276,6 +286,11 @@ impl Launcher {
         let started = meeting.spawn(&mut command, |command, inherited| {
             #[cfg(windows)]
             let inherited = &pipes.add_to(inherited);
+            #[cfg(windows)]
+            let inherited = &match &trace {
+                Some(trace) => inherited.clone().with_handle(trace.for_child()),
+                None => inherited.clone(),
+            };
             match lockdown {
                 Some(lockdown) => lockdown.start(kind, command, inherited),
                 None => start_unconfined(kind, command, inherited),
@@ -296,7 +311,7 @@ impl Launcher {
         })?;
         lifetime::after_spawn(&process);
         process.set_thread_limit(lockdown.and_then(|lockdown| lockdown.thread_limit(kind)));
-        match pipes.forward(kind, process.pid()) {
+        match pipes.forward(kind, process.pid(), trace) {
             Ok(output) => process.set_output(output),
             Err(error) => {
                 process.kill();
@@ -640,8 +655,9 @@ impl Pipes {
     }
 
     /// Close this process's copies of the child's ends, and pass on what the child writes.
-    fn forward(self, kind: ChildKind, pid: u32) -> io::Result<Output> {
-        Output::forward(kind, pid, self.output, self.error)
+    fn forward(self, kind: ChildKind, pid: u32, trace: Option<TracePipe>) -> io::Result<Output> {
+        let trace = trace.map(TracePipe::into_reader);
+        Output::forward(kind, pid, self.output, self.error, trace)
     }
 }
 

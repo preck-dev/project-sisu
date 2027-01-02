@@ -52,6 +52,21 @@ use webrender_api::{
 
 use crate::viewport_description::ViewportDescription;
 
+/// How far an arrow key scrolls.
+pub const LINE_SCROLL_DISTANCE: f32 = 76.0;
+
+/// How far Page Down and a press on the track of a scroll bar go in a viewport of this
+/// height: all of it but two lines, so that one finds one's place. In a viewport of two lines
+/// or less that would be nothing or backwards, so it is half of it there.
+pub fn page_scroll_distance(viewport: f32) -> f32 {
+    let distance = viewport - 2.0 * LINE_SCROLL_DISTANCE;
+    if distance > 0.0 {
+        distance
+    } else {
+        viewport / 2.0
+    }
+}
+
 /// The number in a key that answers a request for a font or instance key which nothing will
 /// ever be drawn with: the window is gone, or the request is refused. WebRender counts a
 /// painter's keys up from 0, so this is the number of no other key (#1031). A font or instance

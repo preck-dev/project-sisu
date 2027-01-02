@@ -224,3 +224,24 @@ fn test_a_list_holds_no_more_than_its_limit() {
     assert!(matches!(list.add(&next), Err(Error::TooLarge(_))));
     assert_eq!(list.len(), MAX_FRAMES);
 }
+
+#[test]
+fn test_a_frame_of_no_duration_keeps_what_depends_on_it() {
+    let mut list = FrameList::new(&[(1, 1000)]);
+    let mut key = frame(1, 0., true);
+    key.duration = 0;
+    list.add(&key).unwrap();
+    list.add(&frame(1, 0., false)).unwrap();
+    assert_eq!((list.len(), list.bytes()), (2, 20));
+}
+
+#[test]
+fn test_new_tracks_go_on_in_the_list_of_the_old() {
+    let mut list = pictures(0..2, 1);
+    list.set_tracks(&[(7, 2000)]);
+    let mut next = frame(7, 0., true);
+    (next.presentation_time, next.decode_time, next.duration) = (4000, 4000, 2000);
+    list.add(&next).unwrap();
+    assert_eq!(list.buffered(false), [(0., 3.)]);
+    assert_eq!(list.last_start(), 2.);
+}

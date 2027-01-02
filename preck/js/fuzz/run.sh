@@ -51,7 +51,8 @@ WASM_FUZZ_SEEDS="${out}/corpus" cargo test --manifest-path "${root}/Cargo.toml" 
 
 cd "${fuzz}"
 # `-O` leaves the assertions to the profiles in Cargo.toml.
-cargo fuzz build --fuzz-dir . -O "${target}"
+# Pulley with its tail loop, as in the optimised builds of the browser (`mach` sets the same, issue #2677).
+RUSTFLAGS="${RUSTFLAGS:-} --cfg=pulley_assume_llvm_makes_tail_calls" cargo fuzz build --fuzz-dir . -O "${target}"
 # A worker writes its log into the directory it starts in.
 program=$(find "${fuzz}/target" -type f -name "${target}" -path '*/release/*' | head -n 1) || program=""
 if [[ -z "${program}" ]]; then

@@ -6,10 +6,12 @@
 
 pub mod async_runtime;
 mod byte_range;
+pub mod clearings;
 pub mod connections;
 pub mod connector;
 pub mod cookie;
 pub mod cookie_storage;
+pub mod datagrams;
 mod decoder;
 mod devtools;
 mod disk_cache;
@@ -25,6 +27,7 @@ pub mod http_cache;
 pub mod http_loader;
 pub mod image_cache;
 pub mod local_directory_listing;
+mod profile_saver;
 pub mod protocols;
 mod proxy_login;
 pub mod request_interceptor;

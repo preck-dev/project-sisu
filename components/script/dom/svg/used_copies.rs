@@ -95,6 +95,9 @@ pub(crate) struct PictureStyles {
     /// What the `<use>` elements in the `<svg>` itself show.
     pub(crate) uses: Vec<ShownCopy>,
     pub(crate) copies: Vec<PictureCopy>,
+    /// How often the web fonts of the page have changed, if the picture has text. A new font needs a
+    /// new picture, also where the styles are the same.
+    pub(crate) web_fonts: usize,
 }
 
 impl PictureStyles {
@@ -124,10 +127,18 @@ impl PictureStyles {
                 }
             })
             .collect();
+        let own = PictureStyle::of_picture_root(&nodes);
+        let has_text = own.has_text || picture.copies.iter().any(|copy| copy.style.has_text);
+        let web_fonts = if has_text {
+            svg.owner_window().font_context().web_font_generation()
+        } else {
+            0
+        };
         Self {
-            own: PictureStyle::of_picture_root(&nodes),
+            own,
             uses,
             copies: picture.copies,
+            web_fonts,
         }
     }
 }

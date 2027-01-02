@@ -20,7 +20,8 @@ use preck_process::{
 };
 
 use crate::probe::{
-    PLAIN_VARIABLE, PlainLockdown, Probe, RecordingLockdown, START_THREADS, WRITE_ON,
+    PLAIN_VARIABLE, PlainLockdown, Probe, RecordingLockdown, START_THREADS, SYSTEM_VARIABLE,
+    WRITE_ON,
 };
 
 fn main() {
@@ -38,7 +39,8 @@ fn main() {
     // A test that starts this program as a compiler gives it the compiler's own lockdown,
     // which tells the child of itself through these variables.
     let of_the_system = (std::env::var_os("PRECK_COMPILER_MAX_MEMORY").is_some() ||
-        (cfg!(windows) && std::env::var_os("PRECK_WINDOWS_LOCKDOWN").is_some()))
+        (cfg!(windows) && std::env::var_os("PRECK_WINDOWS_LOCKDOWN").is_some()) ||
+        std::env::var_os(SYSTEM_VARIABLE).is_some())
     .then(lockdown_for_this_system)
     .flatten();
     let lockdown: Option<&dyn Lockdown> = if let Some(lockdown) = &of_the_system {
@@ -48,6 +50,7 @@ fn main() {
     } else {
         lockdown.as_ref().map(|l| l as &dyn Lockdown)
     };
+    say::keep_trace_pipe();
     let bootstrap = match enter_with::<Probe>(token, lockdown) {
         Ok(bootstrap) => bootstrap,
         Err(error) => {
@@ -69,10 +72,10 @@ fn main() {
         return;
     }
 
-    let program = std::env::current_exe().expect("the program's own path");
-    let name = program
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
+    // A child under the Linux lockdown has no `/proc` to ask.
+    let name = std::env::current_exe()
+        .ok()
+        .and_then(|program| Some(program.file_name()?.to_string_lossy().into_owned()))
         .unwrap_or_default();
     // The test about descriptors in flight (F37) asks the child to fill sockets with them, or to
     // try to send one, and to say what it was given.

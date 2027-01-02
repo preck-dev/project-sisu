@@ -182,7 +182,7 @@ impl GlyphInfo<'_> {
     }
 
     /// Whether this is the first glyph that is stored for its cluster.
-    fn starts_cluster(self) -> bool {
+    pub fn starts_cluster(self) -> bool {
         match self {
             GlyphInfo::Simple(..) => true,
             GlyphInfo::Detail(entry) => !entry.continues_cluster,
