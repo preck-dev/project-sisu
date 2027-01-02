@@ -515,8 +515,9 @@ fn a_buffer_says_what_it_does_to_sound() {
     assert_eq!(
         sound.take_updates(),
         [
-            Update::Change(Change::Removed(1)),
-            Update::Change(Change::Removed(2))
+            // In the order of their times: frame 2 took the place of frame 0.
+            Update::Change(Change::Removed(2)),
+            Update::Change(Change::Removed(1))
         ]
     );
 }
