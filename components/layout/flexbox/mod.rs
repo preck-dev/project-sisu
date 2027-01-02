@@ -121,6 +121,12 @@ pub(crate) struct FlexContainer {
 }
 
 impl FlexContainer {
+    /// Whether the items can wrap into further columns, so that how tall they are together
+    /// depends on the height of this container.
+    pub(crate) fn wraps_into_columns(&self) -> bool {
+        self.config.flex_axis == FlexAxis::Column && self.config.flex_wrap != FlexWrap::NOWRAP
+    }
+
     pub fn construct(
         context: &LayoutContext,
         info: &NodeAndStyleInfo<'_>,

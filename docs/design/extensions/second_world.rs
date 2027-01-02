@@ -24,6 +24,9 @@
 //! ```
 //!
 //! Then `cargo test -p servo-script-bindings --no-default-features --features boa,generator-tests second_world`.
+//!
+//! Step A2 of issue #2752 mended what the second test shows, so that test fails on a newer tree. The rule is tested
+//! in `generator_tests/page_world.rs`.
 
 use std::ptr::NonNull;
 

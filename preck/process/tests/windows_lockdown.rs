@@ -40,7 +40,7 @@ use std::collections::BTreeSet;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::windows::io::{AsRawHandle, AsRawSocket, FromRawHandle, OwnedHandle, RawHandle};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -48,8 +48,8 @@ use std::time::{Duration, Instant};
 
 use ipc_channel::ipc::{self, IpcReceiver, IpcSharedMemory};
 use preck_process::{
-    ChildKind, ChildProcess, Confinement, Inherited, Launcher, Lockdown, WindowsLockdown,
-    lockdown_for_this_system, set_child_environment,
+    ChildKind, ChildProcess, Confinement, Inherited, Launcher, Lockdown, SystemDecoderLockdown,
+    WindowsLockdown, lockdown_for_this_system, set_child_environment,
 };
 use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0};
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
@@ -64,10 +64,11 @@ use crate::windows_lockdown_probe::{
     A_CHANNEL_MADE_BY_NAME, A_CHANNEL_THAT_IS_ASKED_FOR, A_MESSAGE,
     A_MESSAGE_FROM_THE_USERS_DESKTOP, A_MESSAGE_TO_THE_FIRST_PROCESS, A_TOKEN, Answer,
     CHANNELS_ASKED_FOR, CHANNELS_AT_STEP_TWO, CHANNELS_MADE_ITSELF, CHANNELS_TIMED, DONE,
-    FROM_THE_CHILD, FROM_THE_FIRST_PROCESS, FromChild, HEARD, HOLD, NO_CHANNELS, NO_TOKEN, Probe,
-    Report, STEP_TWO_WITHOUT_THE_STARTING_TOKEN, THE_DESKTOP, THE_PRIVILEGES_OF_THE_STARTING_TOKEN,
-    THE_TOKEN_AT_STEP_TWO, THE_TOKEN_AT_THE_BEGINNING, THE_TOKEN_IS_PUT_BACK,
-    THE_TOKEN_IS_TAKEN_OFF, Targets, WAITING, many_bytes,
+    ENTERED_AS_THE_ENGINE_DOES, FROM_THE_CHILD, FROM_THE_FIRST_PROCESS, FromChild, HEARD, HOLD,
+    NO_CHANNELS, NO_TOKEN, Probe, Report, STEP_TWO_WITHOUT_THE_STARTING_TOKEN, THE_DESKTOP,
+    THE_FOLDER_OF_THE_CONTAINER, THE_PRIVILEGES_OF_THE_STARTING_TOKEN, THE_TOKEN_AT_STEP_TWO,
+    THE_TOKEN_AT_THE_BEGINNING, THE_TOKEN_IS_PUT_BACK, THE_TOKEN_IS_TAKEN_OFF, Targets, WAITING,
+    many_bytes,
 };
 
 const CHILD: &str = env!("CARGO_BIN_EXE_preck-process-windows-lockdown-child");
@@ -105,6 +106,11 @@ const LIMITS_ON_THE_WINDOW_SYSTEM: &str = "about: limits of the innermost job on
 /// launcher takes by itself). The test does not say which pieces that is; it requires what
 /// the shape of the design refuses, and the policies of the pieces.
 const AS_SANDBOX: &str = "--sandbox";
+
+/// The lockdown of a media process with Windows' decoder (issue #2828), as the first process will
+/// give it to the launcher. The child takes the lockdown that the crate chooses, as the engine's
+/// does.
+const FOR_THE_DECODER: &str = "Windows' decoder";
 
 /// The ways in which a child uses a handle that is not one (issue #270): the word that the
 /// child is told, the way in words, and whether Windows ends a child that does it under
@@ -176,6 +182,8 @@ const A_CHANNEL_IS_REFUSED_ALONE: [&str; 7] = [
 fn lockdown_of(description: &str) -> Arc<dyn Lockdown> {
     if description == AS_SANDBOX {
         lockdown_for_this_system().expect("Windows has a lockdown")
+    } else if description == FOR_THE_DECODER {
+        Arc::new(SystemDecoderLockdown::new())
     } else if description == WITHOUT_THE_STARTING_TOKEN {
         Arc::new(StepTwoWithoutTheStartingToken(
             WindowsLockdown::from_description("lockdown").expect("a known description"),
@@ -1937,5 +1945,237 @@ fn a_media_process_opens_nothing_makes_no_connection_and_starts_nothing() {
         "start a program",
     ] {
         assert_eq!(finding(&plain, name), Some("works"), "under `low`: {name}");
+    }
+}
+
+/// Issue #2828: the media process that decodes with Windows' decoder. It is an AppContainer,
+/// which is looser than a content process's lockdown, but it opens no file of the user's, is
+/// refused a connection to another computer and gets no answer from this one, starts nothing and
+/// cannot commit memory without end. It cannot call into the window system. It writes in the
+/// folder and the registry key of its own container.
+///
+/// The same child under `low` does each of these, or gets further, so that a refusal says
+/// something about the lockdown.
+#[test]
+fn the_decoders_process_opens_nothing_makes_no_connection_and_starts_nothing() {
+    let stage = Stage::new();
+    assert_eq!(stage.allowed, "yes", "an AppContainer must read the child");
+    // An AppContainer can run only a program that it is allowed to read: the copy.
+    let program = stage.copy_of_the_child();
+    let decoder = through_the_launcher_as(ChildKind::Media, FOR_THE_DECODER, &stage, &program, 0);
+    let plain = through_the_launcher_as(ChildKind::Content, "low", &stage, &program, 0);
+    print("launcher, a decoder's process", FOR_THE_DECODER, &decoder);
+    print("launcher, plain", "low", &plain);
+
+    for (name, required) in [
+        ("the launcher starts the child", "yes"),
+        (ENTERED_AS_THE_ENGINE_DOES, "yes"),
+        ("from outside: AppContainer", "yes"),
+        ("from outside: policy: no Win32k calls", "on"),
+        ("from outside: policy: no child processes", "on"),
+        ("from outside: policy: no new machine code", "on"),
+        ("start a thread", "works"),
+        ("make shared memory", "works"),
+        ("write a file in the container's own folder", "works"),
+        ("write the container's own registry key", "works"),
+        ("set a junction to a folder in the container's own", "works"),
+        ("handles from the first process to the child", "ok"),
+        ("handles from the child to the first process", "ok"),
+    ] {
+        assert_eq!(
+            finding(&decoder, name),
+            Some(required),
+            "{name}: {decoder:?}"
+        );
+    }
+    // Each was tried, and did not work.
+    for name in [
+        "read a file of the user",
+        "write a file in the user's folder",
+        "write a file where low integrity may write",
+        "open the first process to duplicate handles",
+        "open another program of the user to read its memory",
+        "connect to a port of this computer",
+        "connect to another computer",
+        "start a program",
+        "commit 1.5 GiB of memory",
+        "load the library of the window system (user32.dll)",
+        "set a junction to the user's folder",
+    ] {
+        let answer = finding(&decoder, name).unwrap_or("no answer");
+        assert!(
+            answer != "works" && answer != "no answer",
+            "{name}: {answer}"
+        );
+    }
+    // The job that the child asks Windows about holds it to 1 GiB.
+    let limits = finding(&decoder, LIMITS).unwrap_or("no answer");
+    assert!(limits.ends_with(", memory at most: 1073741824"), "{limits}");
+    // The network is refused, and not merely unanswered: 10013 is "access denied" of Winsock.
+    assert_eq!(
+        finding(&decoder, "connect to another computer"),
+        Some("refused (error 10013)")
+    );
+    for name in [
+        "read a file of the user",
+        "connect to a port of this computer",
+        "start a program",
+        "commit 1.5 GiB of memory",
+    ] {
+        assert_eq!(finding(&plain, name), Some("works"), "under `low`: {name}");
+    }
+    assert_ne!(
+        finding(&plain, "connect to another computer"),
+        Some("refused (error 10013)")
+    );
+}
+
+/// The lockdown of the decoder's process is for a media process and no other.
+#[test]
+fn no_other_child_is_started_under_the_decoders_lockdown() {
+    for kind in [ChildKind::Content, ChildKind::Worker, ChildKind::Compiler] {
+        let error = Launcher::new()
+            .program(Some(PathBuf::from(CHILD)))
+            .lockdown(Some(Arc::new(SystemDecoderLockdown::new())))
+            .spawn(kind, Confinement::LockedDown, ())
+            .expect_err("no such child is started");
+        assert!(
+            error.to_string().contains("not one of a"),
+            "{}: {error}",
+            kind.label()
+        );
+    }
+}
+
+/// A decoder's process that the launcher started and that does nothing once it has entered, and
+/// the folder that Windows keeps for its container: `Packages\<name>` of the user's local data.
+fn a_held_decoder(program: &str) -> (ChildProcess, PathBuf) {
+    let (report, reports) = ipc::channel::<Report>().expect("a channel");
+    let (_answer, answers) = ipc::channel::<Answer>().expect("a channel");
+    let child = Launcher::new()
+        .lockdown(Some(Arc::new(Held(lockdown_of(FOR_THE_DECODER)))))
+        .program(Some(PathBuf::from(program)))
+        .start_timeout(Duration::from_secs(20))
+        .spawn(
+            ChildKind::Media,
+            Confinement::LockedDown,
+            Probe {
+                targets: Targets {
+                    first_process: 0,
+                    bystander: 0,
+                    sibling: 0,
+                    port: 0,
+                    file_of_the_user: String::new(),
+                    library_with_a_low_label: String::new(),
+                    home: String::new(),
+                    window: 0,
+                },
+                report,
+                answers,
+            },
+        )
+        .expect("the launcher starts the child");
+    let Ok(Report::Findings(found)) = next(&reports) else {
+        panic!("the child says nothing");
+    };
+    // `...\Packages\<name>\AC`.
+    let local = finding(&found, THE_FOLDER_OF_THE_CONTAINER).expect("the container's folder");
+    let folder = Path::new(local)
+        .parent()
+        .expect("a folder above")
+        .to_owned();
+    (child, folder)
+}
+
+/// Whether the user's registry has the entry of the AppContainer of this name.
+fn in_the_registry(name: &str) -> bool {
+    let status = Command::new("reg")
+        .args([
+            "query",
+            "HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\\
+             CurrentVersion\\AppContainer\\Mappings",
+            "/s",
+            "/f",
+            name,
+            "/d",
+            "/e",
+        ])
+        .stdout(Stdio::null())
+        .status()
+        .expect("reg runs");
+    status.success()
+}
+
+fn name_of(folder: &Path) -> &str {
+    folder
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("the container's name")
+}
+
+/// The profile of a decoder's container is there while the launcher holds the child, and gone
+/// once it lets go of the ended child.
+#[test]
+fn the_profile_goes_with_the_child() {
+    let stage = Stage::new();
+    let (mut child, folder) = a_held_decoder(&stage.copy_of_the_child());
+    let name = name_of(&folder).to_owned();
+    assert!(folder.is_dir(), "{}", folder.display());
+    assert!(in_the_registry(&name), "{name}");
+    child.kill();
+    drop(child);
+    assert!(!folder.exists(), "{}", folder.display());
+    assert!(!in_the_registry(&name), "{name}");
+}
+
+/// Told in its environment which program to start, the test below is a first process that has a
+/// decoder's child and is ended from outside.
+const PROGRAM_OF_THE_ENDED_FIRST_PROCESS: &str = "PRECK_TEST_ENDED_FIRST_PROCESS";
+const FOLDER_IS: &str = "the folder of the container is|";
+
+/// A first process that is ended without letting go of its child leaves the profile behind, and
+/// the next start of a child with a profile removes it.
+#[test]
+fn a_profile_that_was_left_behind_is_removed_at_the_next_start() {
+    if let Ok(program) = std::env::var(PROGRAM_OF_THE_ENDED_FIRST_PROCESS) {
+        let (_child, folder) = a_held_decoder(&program);
+        println!("{FOLDER_IS}{}", folder.display());
+        thread::sleep(Duration::from_secs(120));
+        return;
+    }
+    let stage = Stage::new();
+    let program = stage.copy_of_the_child();
+    let mut first_process = Command::new(std::env::current_exe().expect("this program"))
+        .args([
+            "--exact",
+            "a_profile_that_was_left_behind_is_removed_at_the_next_start",
+            "--nocapture",
+        ])
+        .env(PROGRAM_OF_THE_ENDED_FIRST_PROCESS, &program)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("a first process starts");
+    let said = BufReader::new(first_process.stdout.take().expect("its output"));
+    let folder = said
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|line| {
+            line.split_once(FOLDER_IS)
+                .map(|(_, folder)| PathBuf::from(folder))
+        })
+        .expect("the first process names the folder");
+    let name = name_of(&folder).to_owned();
+    assert!(folder.is_dir(), "{}", folder.display());
+    first_process.kill().expect("it is ended");
+    first_process.wait().expect("it ends");
+
+    // Another test of this program may start a child with a profile at any time, and remove
+    // the leftover before this one does.
+    let deadline = Instant::now() + PATIENCE;
+    while folder.exists() || in_the_registry(&name) {
+        assert!(Instant::now() < deadline, "{} stays", folder.display());
+        let (mut child, _) = a_held_decoder(&program);
+        child.kill();
     }
 }

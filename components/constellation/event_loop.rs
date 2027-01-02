@@ -529,6 +529,7 @@ impl EventLoop {
     /// whether the page belongs to what its web view shows (check 42). `sandboxing` is what the
     /// page is made with, which a frame in it has too (check 15). This must happen before the
     /// pipeline is sent to the process.
+    #[expect(clippy::fn_params_excessive_bools)]
     pub(crate) fn hold_pipeline(
         &self,
         pipeline: PipelineId,

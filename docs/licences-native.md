@@ -95,6 +95,7 @@ From `readelf -d` of a debug build of `servoshell` (`./mach build --media-stack 
 | Library (file) | Licence | Taken from | Named by |
 | --- | --- | --- | --- |
 | `libudev.so.1` | LGPL 2.1 or later | The system | `servoshell` only |
+| `libasound.so.2` (through `alsa-sys`) | LGPL 2.1 or later | The system | A build with `media-rust` only, which no release is. Such a program does not start without it. |
 | `libfontconfig.so.1` | The fontconfig licence (MIT-style) | The system | Both |
 | `libstdc++.so.6`, `libgcc_s.so.1` | GPL 3 with the GCC runtime library exception | The system | Both |
 | `libc.so.6`, `libm.so.6` | LGPL 2.1 or later | The system | Both |

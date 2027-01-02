@@ -109,6 +109,8 @@ mod process;
 mod program;
 mod protocol;
 #[cfg(windows)]
+mod system_decoder_lockdown;
+#[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 mod windows_create;
@@ -170,6 +172,8 @@ pub use crate::process::{ChildProcess, EndWatch};
 #[cfg(windows)]
 pub use crate::program::start_program_with_line;
 pub use crate::program::{StartedProgram, start_program};
+#[cfg(windows)]
+pub use crate::system_decoder_lockdown::SystemDecoderLockdown;
 #[cfg(windows)]
 pub use crate::windows::WindowsTestToken;
 #[cfg(windows)]

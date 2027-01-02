@@ -14,9 +14,7 @@ use style::{Atom, Zero};
 use taffy::style_helpers::{TaffyMaxContent, TaffyMinContent};
 use taffy::{AvailableSpace, MaybeMath, RequestedAxis, RunMode};
 
-use super::{
-    SpecificTaffyGridInfo, TaffyContainer, TaffyItemBox, TaffyItemBoxInner, TaffyStyloStyle,
-};
+use super::{TaffyContainer, TaffyItemBox, TaffyItemBoxInner, TaffyStyloStyle};
 use crate::cell::ArcRefCell;
 use crate::containing_block::{
     ConstraintSpace, ContainingBlock, ContainingBlockSize, IndefiniteContainingBlock,
@@ -82,6 +80,19 @@ struct TaffyContainerContext<'a> {
 
     /// Temporary location for children specific info, which will be moved into child fragments
     child_specific_layout_infos: Vec<Option<SpecificLayoutInfo>>,
+}
+
+impl TaffyContainerContext<'_> {
+    /// Run the Taffy layout algorithm that corresponds to the container's `display` value.
+    fn compute_container_layout(&mut self, inputs: taffy::LayoutInput) -> taffy::LayoutOutput {
+        match self.style.get_display().inside() {
+            DisplayInside::Grid => taffy::compute_grid_layout(self, DUMMY_NODE_ID, inputs),
+            DisplayInside::GridLanes => {
+                taffy::compute_grid_lanes_layout(self, DUMMY_NODE_ID, inputs)
+            },
+            _ => panic!("Servo is only configured to use Taffy for CSS Grid and Grid Lanes layout"),
+        }
+    }
 }
 
 struct ChildIter(std::ops::Range<usize>);
@@ -253,7 +264,8 @@ impl taffy::LayoutPartialTree for TaffyContainerContext<'_> {
                             preferred_aspect_ratio,
                             Au::from_f32_px(inline_size),
                         ),
-                    ),
+                    )
+                    .with_content_based_minimum(independent_context.has_content_based_minimum()),
                     Some(height) => Au::from_f32_px(height).into(),
                 };
 
@@ -374,8 +386,16 @@ impl taffy::LayoutGridContainer for TaffyContainerContext<'_> {
         _node_id: taffy::NodeId,
         specific_layout_info: taffy::DetailedGridInfo<Atom>,
     ) {
-        self.specific_layout_info = Some(SpecificLayoutInfo::Grid(Box::new(
-            SpecificTaffyGridInfo::from_detailed_grid_layout(specific_layout_info),
+        self.specific_layout_info = Some(SpecificLayoutInfo::Grid(Box::new(specific_layout_info)));
+    }
+
+    fn set_detailed_grid_lanes_info(
+        &mut self,
+        _node_id: taffy::NodeId,
+        specific_layout_info: taffy::DetailedGridLanesInfo<Atom>,
+    ) {
+        self.specific_layout_info = Some(SpecificLayoutInfo::GridLanes(Box::new(
+            specific_layout_info,
         )));
     }
 }
@@ -427,22 +447,8 @@ impl ComputeInlineContentSizes for TaffyContainer {
             child_specific_layout_infos: vec![None; self.children.len()],
         };
 
-        let (max_content_output, min_content_output) = match style.get_display().inside() {
-            DisplayInside::Grid => {
-                let max_content_output = taffy::compute_grid_layout(
-                    &mut grid_context,
-                    DUMMY_NODE_ID,
-                    max_content_inputs,
-                );
-                let min_content_output = taffy::compute_grid_layout(
-                    &mut grid_context,
-                    DUMMY_NODE_ID,
-                    min_content_inputs,
-                );
-                (max_content_output, min_content_output)
-            },
-            _ => panic!("Servo is only configured to use Taffy for CSS Grid layout"),
-        };
+        let max_content_output = grid_context.compute_container_layout(max_content_inputs);
+        let min_content_output = grid_context.compute_container_layout(min_content_inputs);
 
         let pb_sums = self
             .layout_style()
@@ -472,6 +478,7 @@ impl TaffyContainer {
         positioning_context: &mut PositioningContext,
         content_box_size_override: &ContainingBlock,
         containing_block: &IndefiniteContainingBlock,
+        lazy_block_size: &LazySize,
     ) -> IndependentFormattingContextLayoutResult {
         let mut container_ctx = TaffyContainerContext {
             layout_context,
@@ -510,7 +517,7 @@ impl TaffyContainer {
             height: containing_block.block_size().map(Au::to_f32_px),
         };
 
-        let layout_input = taffy::LayoutInput {
+        let mut layout_input = taffy::LayoutInput {
             run_mode: taffy::RunMode::PerformLayout,
             sizing_mode: taffy::SizingMode::InherentSize,
             axis: taffy::RequestedAxis::Vertical,
@@ -528,12 +535,30 @@ impl TaffyContainer {
             },
         };
 
-        let output = match container_ctx.style.get_display().inside() {
-            DisplayInside::Grid => {
-                taffy::compute_grid_layout(&mut container_ctx, DUMMY_NODE_ID, layout_input)
-            },
-            _ => panic!("Servo is only configured to use Taffy for CSS Grid layout"),
-        };
+        // A block size from the preferred aspect ratio that taller content can enlarge: find
+        // the size of the content first, then lay out at the size that results.
+        let mut natural_content_block_size = None;
+        if lazy_block_size.content_can_enlarge() {
+            let measured = container_ctx.compute_container_layout(taffy::LayoutInput {
+                run_mode: taffy::RunMode::ComputeSize,
+                // Without the sizing properties, Taffy would apply the ratio itself.
+                sizing_mode: taffy::SizingMode::ContentSize,
+                known_dimensions: taffy::Size {
+                    height: None,
+                    ..layout_input.known_dimensions
+                },
+                ..layout_input
+            });
+            let content_block_size =
+                Au::from_f32_px(measured.size.height) - pbm.padding_border_sums.block;
+            natural_content_block_size = Some(content_block_size);
+            layout_input.known_dimensions.height = Some(
+                (lazy_block_size.resolve(|| content_block_size) + pbm.padding_border_sums.block)
+                    .to_f32_px(),
+            );
+        }
+
+        let output = container_ctx.compute_container_layout(layout_input);
 
         let writing_mode = containing_block.style.writing_mode;
         let physical_padding = pbm.padding.to_physical(writing_mode);
@@ -744,7 +769,7 @@ impl TaffyContainer {
 
         IndependentFormattingContextLayoutResult {
             fragments: FragmentChildren(fragments_and_rects),
-            content_block_size: container_content_size.block,
+            content_block_size: natural_content_block_size.unwrap_or(container_content_size.block),
             content_inline_size_for_table: None,
             baselines: Baselines {
                 first: output.baselines.first.map(|baseline| {
