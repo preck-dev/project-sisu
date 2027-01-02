@@ -276,6 +276,13 @@ fn drag_out_of_the_frame(multiprocess: bool) -> Result<(), String> {
             return Err(format!("{case}: {heard}"));
         }
         wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+        // The pointer had left the frame's page, so it comes over the slider anew.
+        move_to(&webview, 50., 150.);
+        let heard = take_log(&servo_test, &webview, "pointermove slider 50 50")
+            .map_err(|error| format!("{case}: {error}"))?;
+        if heard != "pointerover slider,pointermove slider 50 50" {
+            return Err(format!("{case}: anew over the slider: {heard}"));
+        }
         // The page hears the pointer again, with no button down.
         move_to(&webview, 60., 40.);
         take_log(&servo_test, &webview, "page mousemove")
@@ -288,7 +295,7 @@ fn drag_out_of_the_frame(multiprocess: bool) -> Result<(), String> {
         move_to(&webview, 150., 190.);
         let heard = take_log(&servo_test, &webview, "pointermove body 150 90")
             .map_err(|error| format!("{case}: {error}"))?;
-        if heard != "pointerover body,pointermove body 150 90" {
+        if heard != "pointermove body 150 90" {
             return Err(format!("{case}: back in the frame: {heard}"));
         }
         button(&webview, MouseButtonAction::Down, 50., 150.);
