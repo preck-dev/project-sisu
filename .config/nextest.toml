@@ -13,6 +13,11 @@ fail-fast = false
 filter = 'package(servo) & binary(=multiprocess) & (test(=test_a_content_process_of_a_removed_frame_is_ended_and_no_tab_crashes) | test(=test_a_page_that_is_refused_all_the_time_does_not_end_its_process) | test(=test_a_content_process_that_breaks_the_rules_is_ended_and_its_tab_loads_again))'
 slow-timeout = { period = "20s", terminate-after = 4 }
 
+# Paints masks that go through half a million glyphs and boxes, in a debug build (issue #2756).
+[[profile.default.overrides]]
+filter = 'package(servo) & binary(=multiprocess) & test(/^test_a_background_is_cut_to_the_text_/)'
+slow-timeout = { period = "30s", terminate-after = 4 }
+
 # Each of these loads more than 20 pages, twice.
 [[profile.default.overrides]]
 filter = 'package(servo) & binary(=multiprocess) & test(/_is_loaded_again$/)'
