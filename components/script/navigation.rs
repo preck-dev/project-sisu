@@ -638,11 +638,17 @@ pub(crate) fn navigate(
     // navigable's active window to abort a document and its descendants given navigable's
     // active document.
     let trusted_document = Trusted::new(&*document);
+    let stopped_before = document.navigations_stopped_by_open();
     window
         .task_manager()
         .navigation_and_traversal_task_source()
         .queue(task!(abort_a_document_and_its_descendants: move |cx| {
             let document = trusted_document.root();
+            // `document.open()` has stopped this navigation since it was queued: what the
+            // written document loads is not this task's to abort (issue #2771).
+            if document.navigations_stopped_by_open() != stopped_before {
+                return;
+            }
             document.abort_a_document_and_its_descendants(cx, AbortReason::Navigate);
             // This is not in the specification: the constellation keeps how far the load of a
             // tab's page is, for when the page is shown again (issue #1245), and this one has
