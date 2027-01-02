@@ -20,6 +20,7 @@ use super::Reader;
 const AV1_WEBM: &[u8] = include_bytes!("testdata/av1.webm");
 const AV1_MP4: &[u8] = include_bytes!("testdata/av1.mp4");
 const VP9_WEBM: &[u8] = include_bytes!("testdata/vp9.webm");
+const VP9_MP4: &[u8] = include_bytes!("testdata/vp9.mp4");
 const VP8_WEBM: &[u8] = include_bytes!("testdata/vp8.webm");
 const H264_MP4: &[u8] = include_bytes!("testdata/h264.mp4");
 
@@ -51,6 +52,7 @@ fn test_mp4_and_webm_give_video_packets_with_times_and_key_frames() {
         (AV1_WEBM, CODEC_ID_AV1),
         (AV1_MP4, CODEC_ID_AV1),
         (VP9_WEBM, CODEC_ID_VP9),
+        (VP9_MP4, CODEC_ID_VP9),
         (VP8_WEBM, CODEC_ID_VP8),
         (H264_MP4, CODEC_ID_H264),
     ] {
@@ -80,7 +82,7 @@ fn read_to_the_end(file: &[u8]) {
 
 #[test]
 fn test_mp4_and_webm_that_break_off_or_lie_end() {
-    for file in [AV1_WEBM, AV1_MP4, VP9_WEBM, VP8_WEBM, H264_MP4] {
+    for file in [AV1_WEBM, AV1_MP4, VP9_WEBM, VP9_MP4, VP8_WEBM, H264_MP4] {
         for length in (0..file.len()).step_by(7) {
             read_to_the_end(&file[..length]);
         }

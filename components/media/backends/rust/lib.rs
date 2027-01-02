@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 mod keyframe;
+mod mp4;
 pub mod player;
 pub mod reader;
 pub mod sound;

@@ -17,12 +17,15 @@ use symphonia::core::packet::Packet;
 use symphonia::core::units::Time;
 
 use crate::keyframe::is_key_frame;
+use crate::mp4;
 
 /// What a tag or a picture inside a file may take, where Symphonia looks at a limit.
 const TAG_LIMIT: usize = 1024 * 1024;
 
 pub struct Reader {
     format: Box<dyn FormatReader>,
+    /// The tracks with the codecs that Symphonia leaves out, if it left any out.
+    named_tracks: Option<Vec<Track>>,
 }
 
 /// One packet of one track, with its times in seconds.
@@ -42,7 +45,8 @@ fn probe() -> Probe {
 }
 
 impl Reader {
-    pub fn open(source: Box<dyn MediaSource>) -> symphonia::core::errors::Result<Self> {
+    pub fn open(mut source: Box<dyn MediaSource>) -> symphonia::core::errors::Result<Self> {
+        let codecs = mp4::video_codecs(source.as_mut())?;
         let stream = MediaSourceStream::new(source, Default::default());
         let format = probe().probe(
             &Hint::new(),
@@ -52,11 +56,28 @@ impl Reader {
                 .limit_tag_bytes(Limit::Maximum(TAG_LIMIT))
                 .limit_visual_bytes(Limit::Maximum(TAG_LIMIT)),
         )?;
-        Ok(Self { format })
+        let named_tracks = (!codecs.is_empty()).then(|| {
+            let mut tracks = format.tracks().to_vec();
+            for track in &mut tracks {
+                let Some(CodecParameters::Video(video)) = &mut track.codec_params else {
+                    continue;
+                };
+                if let Some(&(_, codec)) = codecs.iter().find(|(id, _)| *id == track.id) {
+                    video.codec = codec;
+                }
+            }
+            tracks
+        });
+        Ok(Self {
+            format,
+            named_tracks,
+        })
     }
 
     pub fn tracks(&self) -> &[Track] {
-        self.format.tracks()
+        self.named_tracks
+            .as_deref()
+            .unwrap_or_else(|| self.format.tracks())
     }
 
     pub fn track(&self, id: u32) -> Option<&Track> {
