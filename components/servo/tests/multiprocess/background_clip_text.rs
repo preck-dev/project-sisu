@@ -20,19 +20,31 @@ use hyper::body::{Bytes, Incoming};
 use hyper::{Request as HyperRequest, Response as HyperResponse};
 use image::RgbaImage;
 use net::test_util::{make_body, make_server};
-use servo::WebViewBuilder;
+use servo::{WebViewBuilder, opts};
 
 use crate::common::{ServoTest, WebViewDelegateImpl};
 use crate::{BUSY_MACHINE_LIMIT, spin_for_at_most};
 
-tests![test_a_background_is_cut_to_the_text];
+tests![
+    test_a_background_is_cut_to_the_text_in_one_process,
+    // The broker's gate reads the display list only here.
+    test_a_background_is_cut_to_the_text_in_several_processes,
+];
 
 /// The glyph `X` of Ahem is a square of the size of the font, and a space draws nothing. Every
 /// box is 200 by 50 pixels for each line, on yellow, with lime behind the text. The yellow of
 /// `<body>` is the canvas background, which `background-clip` must leave whole.
+///
+/// The column on the right has descendants with a transform, and clips of their own or
+/// around them. Its last box, `deep`, has a hundred boxes in it, each with a background of
+/// lime clipped to the same 6,000 glyphs, the innermost one of blue. That is more than one
+/// display list may list in masks, so the blue is left out.
 const PAGE: &str = "<!DOCTYPE html><title>loading</title><style>\
     @font-face { font-family: ahem; src: url(/ahem.ttf) } \
     body { margin: 0; background: yellow; background-clip: text } \
+    p { margin: 0; height: 50px; background: linear-gradient(lime, lime); \
+    -webkit-background-clip: text } \
+    .turned { display: block; width: 50px; transform: translate(100px, 0) } \
     div { position: absolute; left: 0; width: 200px; height: 50px; \
     font: 50px/50px ahem; white-space: pre; \
     background: linear-gradient(lime, lime); -webkit-background-clip: text; \
@@ -48,7 +60,20 @@ const PAGE: &str = "<!DOCTYPE html><title>loading</title><style>\
     <div style='top: 470px; height: 30px; font-size: 30px; line-height: 30px; \
     background: lime; background-clip: text'><span style='position: relative'>X</span> \
     <span style='display: inline-block'>X</span></div>\
-    <script>document.fonts.ready.then(() => { \
+    <div style='left: 250px; top: 0'><span class=turned style='overflow: clip'>X</span></div>\
+    <div style='left: 250px; top: 60px'>\
+    <span class=turned style='overflow: hidden'>X</span></div>\
+    <div style='left: 250px; top: 120px'>\
+    <span class=turned style='clip-path: inset(0)'>X</span></div>\
+    <div style='left: 250px; top: 180px'>\
+    <span style='display: block; width: 100px; overflow: hidden'>\
+    <span class=turned style='transform: translate(75px, 0)'>X</span></span></div>\
+    <div id=deep style='left: 250px; top: 250px'></div>\
+    <script>let box = document.getElementById('deep'); \
+    for (let i = 0; i < 100; i++) box = box.appendChild(document.createElement('p')); \
+    box.style.backgroundImage = 'linear-gradient(blue, blue)'; \
+    box.innerHTML = 'X<span style=\'font-size: 1px\'>' + 'X'.repeat(6000) + '</span>'; \
+    document.fonts.ready.then(() => { \
     document.getElementById('scroller').scrollTop = 50; \
     requestAnimationFrame(() => requestAnimationFrame(() => document.title = 'done')); });\
     </script>";
@@ -88,6 +113,20 @@ const POINTS: &[(u32, u32, [u8; 3], &str)] = &[
     (15, 485, LIME, "a positioned descendant"),
     (75, 485, LIME, "an atomic inline descendant"),
     (45, 485, YELLOW, "between the descendants"),
+    (375, 25, LIME, "a moved descendant with `overflow: clip`"),
+    (275, 25, YELLOW, "where it was moved from"),
+    (375, 85, LIME, "a moved descendant with `overflow: hidden`"),
+    (275, 85, YELLOW, "where it was moved from"),
+    (375, 145, LIME, "a moved descendant with `clip-path`"),
+    (275, 145, YELLOW, "where it was moved from"),
+    (335, 205, LIME, "a moved descendant inside a clip"),
+    (365, 205, YELLOW, "the part of it that the clip cuts off"),
+    (
+        275,
+        275,
+        LIME,
+        "the innermost of the boxes, whose mask is over the bound",
+    ),
 ];
 
 /// The points whose colour is not the one that they are to have.
@@ -108,12 +147,26 @@ fn wrong_points(picture: &RgbaImage) -> Vec<String> {
     wrong
 }
 
-fn test_a_background_is_cut_to_the_text() {
+fn test_a_background_is_cut_to_the_text_in_one_process() {
+    a_background_is_cut_to_the_text(false);
+}
+
+fn test_a_background_is_cut_to_the_text_in_several_processes() {
+    a_background_is_cut_to_the_text(true);
+}
+
+fn a_background_is_cut_to_the_text(multiprocess: bool) {
     let font = std::fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/wpt/tests/fonts/Ahem.ttf"),
     )
     .expect("The font should be read");
-    let servo_test = ServoTest::new();
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut opts = opts::Opts::default();
+        opts.multiprocess = multiprocess;
+        let mut preferences = servo::Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        builder.opts(opts).preferences(preferences)
+    });
     let (_server, url) = make_server(
         move |request: HyperRequest<Incoming>,
               response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {

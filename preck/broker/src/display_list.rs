@@ -17,16 +17,16 @@
 
 use paint_api::display_list::{
     DisplayListDepth, MOST_GRADIENT_STOPS, MOST_NESTED, Nesting, PaintDisplayListInfo, ScrollTree,
-    SpatialTreeNodeInfo, is_property_binding_key_of,
+    SpatialTreeNodeInfo, UNSET_BINDING_KEY, is_property_binding_key_of,
 };
 use paint_api::scene_work::SceneWork;
 use webrender_api::units::{LayoutRect, LayoutSize};
 use webrender_api::{
-    BorderDetails, BuiltDisplayList, ClipChainId, ClipId, CommonItemProperties, DisplayItem,
-    DisplayItemRef, ExternalScrollId, FilterOp, ImageKey, MAX_TEXT_RUN_LENGTH, MixBlendMode,
-    NinePatchBorderSource, PipelineId, PrimitiveFlags, PropertyBinding, PropertyBindingKey,
-    RasterSpace, ReferenceFrameKind, ReferenceTransformBinding, SpatialId, SpatialTreeItem,
-    TransformStyle,
+    BorderDetails, BuiltDisplayList, ClipChainId, ClipId, ColorF, CommonItemProperties,
+    DisplayItem, DisplayItemRef, ExternalScrollId, FilterOp, ImageKey, MAX_TEXT_RUN_LENGTH,
+    MixBlendMode, NinePatchBorderSource, PipelineId, PrimitiveFlags, PropertyBinding,
+    PropertyBindingKey, RasterSpace, ReferenceFrameKind, ReferenceTransformBinding, SpatialId,
+    SpatialTreeItem, TransformStyle,
 };
 
 /// The spatial nodes that every page has without defining them: its root reference frame and its
@@ -603,8 +603,11 @@ impl<'a> Reader<'a> {
 
             DisplayItem::Rectangle(rectangle) => {
                 self.common(&rectangle.common)?;
-                if let PropertyBinding::Binding(key, _) = rectangle.color &&
-                    !is_own_key(key, self.page)
+                if let PropertyBinding::Binding(key, color) = rectangle.color &&
+                    !is_own_key(key, self.page) &&
+                    // Layout's key that nothing sets, which shows nothing.
+                    !(key == PropertyBindingKey::new(UNSET_BINDING_KEY) &&
+                        color == ColorF::TRANSPARENT)
                 {
                     return Err("animates something of another page");
                 }

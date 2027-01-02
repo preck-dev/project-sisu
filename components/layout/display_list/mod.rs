@@ -18,7 +18,7 @@ use layout_api::ReflowStatistics;
 use log::{debug, warn};
 use paint_api::display_list::{
     DisplayListDepth, Nesting, PaintDisplayListInfo, ScriptBlocks, SpatialTreeNodeInfo,
-    TouchAction, property_binding_key,
+    TouchAction, UNSET_BINDING_KEY, property_binding_key,
 };
 use paint_api::scene_work::SceneWork;
 use rustc_hash::FxHashMap;
@@ -473,6 +473,9 @@ impl DisplayListBuilder<'_> {
         if self.scene_work.is_full() {
             warn!("The scene of {page:?} is too large: the rest of the page is left out");
         }
+        if self.scene_work.mask_is_full() {
+            warn!("{page:?} fills too much text with backgrounds: the rest is left out");
+        }
     }
 
     fn define_clip_chain<const N: usize>(
@@ -489,16 +492,19 @@ impl DisplayListBuilder<'_> {
     fn push_group(
         &mut self,
         scroll_tree_node_id: ScrollTreeNodeId,
+        clip_chain_id: Option<ClipChainId>,
         blend_mode: MixBlendMode,
         flags: StackingContextFlags,
     ) {
         let spatial_id = self.spatial_id(scroll_tree_node_id);
-        self.scene_work
-            .push_stacking_context(None, blend_mode != MixBlendMode::Normal);
+        self.scene_work.push_stacking_context(
+            clip_chain_id.and_then(number_of_chain),
+            blend_mode != MixBlendMode::Normal,
+        );
         self.wr().push_stacking_context(
             spatial_id,
             PrimitiveFlags::default(),
-            None, // clip_chain_id
+            clip_chain_id,
             TransformStyle::Flat,
             blend_mode,
             &[], // filters
@@ -1775,6 +1781,13 @@ impl Fragment {
         let Some(shaped_text_slice) = shaped_text_slice else {
             return;
         };
+        if painting_text_mask &&
+            !builder
+                .scene_work
+                .take_mask_work(builder.glyph_buffer.len())
+        {
+            return;
+        }
         if fragment
             .text_overflow_cut
             .as_ref()
@@ -1996,27 +2009,36 @@ impl Fragment {
     }
 }
 
-/// Paints the text in `fragment` as a part of a `background-clip: text` mask. All
-/// descendants count, also those that are positioned or have a stacking context. Their
-/// transforms are not applied.
+/// Paints the text in `fragment` as a part of a `background-clip: text` mask. The mask goes
+/// through the fragment tree, so it has the descendants with a stacking context, and the
+/// positioned ones whose containing block is the element or inside it. A positioned box
+/// whose containing block is further out is only a placeholder here, and is left out.
 fn paint_text_mask(builder: &mut DisplayListBuilder, state: &TraversalState, fragment: &Fragment) {
-    if builder.scene_work.is_full() || fragment.is_hidden_from_painting() {
+    if builder.scene_work.is_full() ||
+        fragment.is_hidden_from_painting() ||
+        !builder.scene_work.take_mask_work(1)
+    {
         return;
     }
     match fragment {
         Fragment::LayoutRoot(layout_root) => paint_text_mask(builder, state, &layout_root.inner()),
         Fragment::Box(box_fragment) | Fragment::Float(box_fragment) => {
+            // A `<foreignObject>` is placed by its `<svg>`, which a mask does not follow.
             if box_fragment
                 .base
                 .flags
-                .contains(FragmentFlags::IS_COLLAPSED)
+                .intersects(FragmentFlags::IS_COLLAPSED | FragmentFlags::IS_SVG_FOREIGN_OBJECT)
             {
                 return;
             }
             let box_fragment = box_fragment.with_style();
-            let state = state.push_box_fragment(&box_fragment);
-            for child in &box_fragment.children {
-                paint_text_mask(builder, &state, child);
+            if box_fragment
+                .style()
+                .has_effective_transform(box_fragment.base.flags)
+            {
+                paint_text_mask_of_transformed_box(builder, state, &box_fragment);
+            } else {
+                paint_text_mask_of_children(builder, state, &box_fragment);
             }
         },
         Fragment::Positioning(positioning) => {
@@ -2039,6 +2061,53 @@ fn paint_text_mask(builder: &mut DisplayListBuilder, state: &TraversalState, fra
         Fragment::AbsoluteOrFixedPositionedPlaceholder(..) |
         Fragment::Image(..) |
         Fragment::IFrame(..) => {},
+    }
+}
+
+fn paint_text_mask_of_children(
+    builder: &mut DisplayListBuilder,
+    state: &TraversalState,
+    box_fragment: &BoxFragmentWithStyle<'_>,
+) {
+    let state = state.push_box_fragment(box_fragment);
+    for child in &box_fragment.children {
+        paint_text_mask(builder, &state, child);
+    }
+}
+
+/// A box with a transform has a reference frame of its own, which its text and its clips are
+/// in. As in `visit_stacking_context_reference_frame_info`, the clips from outside belong to a
+/// stacking context around it.
+fn paint_text_mask_of_transformed_box(
+    builder: &mut DisplayListBuilder,
+    state: &TraversalState,
+    box_fragment: &BoxFragmentWithStyle<'_>,
+) {
+    // There is none if the transform cannot be inverted: then nothing of the box is shown.
+    let Some(spatial_id) = box_fragment.spatial_tree_node() else {
+        return;
+    };
+    let clip_chain_id =
+        (state.clip_id != ClipId::INVALID).then(|| builder.clip_chain_id(state.clip_id));
+    if clip_chain_id.is_some() {
+        builder.push_group(
+            state.spatial_id,
+            clip_chain_id,
+            MixBlendMode::Normal,
+            StackingContextFlags::empty(),
+        );
+    }
+    // The frame begins at the corner of the border box.
+    let inside = TraversalState {
+        spatial_id,
+        clip_id: ClipId::INVALID,
+        origin: PhysicalPoint::zero() - box_fragment.border_rect().origin.to_vector(),
+        text_decorations: state.text_decorations.clone(),
+        ..state.without_text_decorations()
+    };
+    paint_text_mask_of_children(builder, &inside, box_fragment);
+    if clip_chain_id.is_some() {
+        builder.pop_stacking_context();
     }
 }
 
@@ -2225,6 +2294,7 @@ impl<'a> BuilderForBoxFragment<'a> {
             builder.push_flat_webrender_stacking_context_if_necessary(state.spatial_id);
         builder.push_group(
             state.spatial_id,
+            None,
             MixBlendMode::Normal,
             StackingContextFlags::IS_BLEND_CONTAINER,
         );
@@ -2246,26 +2316,27 @@ impl<'a> BuilderForBoxFragment<'a> {
         };
         builder.push_group(
             state.spatial_id,
+            None,
             MixBlendMode::DestinationIn,
             StackingContextFlags::empty(),
         );
 
         // The group changes nothing outside of its own bounds, so it has to reach over all
         // of the background. WebRender drops a transparent rectangle, but not one whose
-        // colour is bound to a property. Nothing ever sets this one.
+        // colour is bound to a property.
         let cover = self.border_rect;
         let common = builder.common_properties(state, cover, painter.style);
         builder.wr_for(&common).push_rect_with_animation(
             &common,
             cover,
-            PropertyBinding::Binding(PropertyBindingKey::new(u64::MAX), ColorF::TRANSPARENT),
+            PropertyBinding::Binding(
+                PropertyBindingKey::new(UNSET_BINDING_KEY),
+                ColorF::TRANSPARENT,
+            ),
         );
 
         let was_painting_text_mask = std::mem::replace(&mut builder.painting_text_mask, true);
-        let state = state.push_box_fragment(self.fragment);
-        for child in &self.fragment.children {
-            paint_text_mask(builder, &state, child);
-        }
+        paint_text_mask_of_children(builder, state, self.fragment);
         builder.painting_text_mask = was_painting_text_mask;
 
         builder.pop_stacking_context();

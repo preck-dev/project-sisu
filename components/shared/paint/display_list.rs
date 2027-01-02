@@ -330,6 +330,15 @@ impl PropertyUpdate {
     }
 }
 
+/// The key of a binding that nothing ever sets. Layout binds the colour of a transparent
+/// rectangle to it where the rectangle has to stay in the scene: WebRender drops a transparent
+/// one, but not one whose colour is bound. The broker's gate allows it on such a rectangle only.
+///
+/// It is not the key of a page's caret, whose lower half is never 0, and not one of
+/// [`property_binding_key`], which have the high bit set. `Paint` counts its own up from 0 and
+/// does not get this far.
+pub const UNSET_BINDING_KEY: u64 = 0x7fff_ffff << 32;
+
 /// The key of binding number `number` of the display list of `pipeline_id`. Layout and `Paint`
 /// both make it, so that no message has to name a binding. The high bit keeps it apart from
 /// the keys that `Paint` makes for itself. No bit of the pipeline is left out, so two pipelines
