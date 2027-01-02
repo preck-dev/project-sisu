@@ -1920,7 +1920,7 @@ impl HTMLMediaElement {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#potentially-playing>
-    fn is_potentially_playing(&self) -> bool {
+    pub(crate) fn is_potentially_playing(&self) -> bool {
         // > A media element is said to be potentially playing when
         // > its paused attribute is false, the element has not ended playback,
         // > playback has not stopped due to errors,
