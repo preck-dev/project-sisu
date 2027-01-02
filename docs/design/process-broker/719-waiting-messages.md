@@ -12,7 +12,9 @@ sent faster than the first process read filled its memory.
 
 **The rule: the gate waits.** With several processes, these readers hold a few messages and take
 more from the channel only when those have been taken. What is not read stays in the channel, and
-the process's own `send` blocks. Nothing is ended and no message is lost.
+the process's own `send` blocks. Nothing is ended and no message is lost. A channel of service
+worker managers whose reading thread cannot be started is not made: a private session that needs
+it counts as not started, and the browser goes on.
 
 | Reader | How it waits |
 |---|---|
@@ -113,7 +115,8 @@ on. For the window, through `admit_with`: at most 8 of 1 MiB with a window that 
 rounds every 16 ms within 5 s; at most about 32 pictures of 1 byte wait; measuring a message with shared memory takes no
 descriptor (`measure_descriptors.rs`); what is read late after a long wait is not counted; a document
 announced first is read first; and the gate goes on when the queue is dropped. Of 4,096 messages of a
-service worker manager, through its gate, at most 16 wait for the constellation, and all arrive. Messages of 8 MiB, as data and as shared memory, wait for the
+service worker manager, through its gate, at most 16 wait for the constellation, and all arrive; a channel whose reading
+thread cannot be started is not made. Messages of 8 MiB, as data and as shared memory, wait for the
 constellation by their bytes, and four processes with messages of 24 MiB have two waiting for the
 window. `paint_waiting.rs`: with painting taking nothing, of 100 pictures of 1 MiB and a bound of 32 MiB
 only some wait, the deletion of one still arrives, and later pictures are taken again; small

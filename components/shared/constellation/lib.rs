@@ -335,7 +335,8 @@ pub struct ScrollStateUpdate {
 }
 
 /// The channel on which service worker managers speak to the constellation. With several
-/// processes, a manager waits while the constellation is behind (#719).
+/// processes, a manager waits while the constellation is behind (#719). `None` if the channel,
+/// or the thread that reads it, cannot be made.
 pub fn service_worker_manager_channel(
     several_processes: bool,
 ) -> Option<(
@@ -343,5 +344,5 @@ pub fn service_worker_manager_channel(
     RoutedReceiver<ServiceWorkerManagerMsg>,
 )> {
     let (sender, receiver) = generic_channel::channel()?;
-    Some((sender, route_for_processes(receiver, several_processes)))
+    Some((sender, route_for_processes(receiver, several_processes)?))
 }

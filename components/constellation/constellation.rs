@@ -984,7 +984,9 @@ where
                 servo_base::threadboost::boost_thread(ThreadPriority::Elevated, BoostAffinity::Boost);
                 let (script_ipc_sender, script_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
-                let script_receiver = route_for_processes(script_ipc_receiver, opts::get().multiprocess);
+                let script_receiver =
+                    route_for_processes(script_ipc_receiver, opts::get().multiprocess)
+                        .expect("a thread to read a channel");
 
                 let (namespace_ipc_sender, namespace_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
@@ -997,7 +999,9 @@ where
                 let (media_ipc_sender, media_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
                 #[cfg(feature = "multiprocess")]
-                let media_receiver = route_for_processes(media_ipc_receiver, opts::get().multiprocess);
+                let media_receiver =
+                    route_for_processes(media_ipc_receiver, opts::get().multiprocess)
+                        .expect("a thread to read a channel");
 
                 #[cfg(feature = "multiprocess")]
                 let (redirect_sender, redirect_receiver) = unbounded();
@@ -1005,14 +1009,15 @@ where
                 let (background_hang_monitor_ipc_sender, background_hang_monitor_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
                 let background_hang_monitor_receiver =
-                    route_for_processes(background_hang_monitor_ipc_receiver, opts::get().multiprocess);
+                    route_for_processes(background_hang_monitor_ipc_receiver, opts::get().multiprocess)
+                        .expect("a thread to read a channel");
 
                 let (sw_manager_sender, sw_manager_receiver) =
                     service_worker_manager_channel(opts::get().multiprocess)
-                        .expect("ipc channel failure");
+                        .expect("a channel for service worker managers");
                 let (private_sw_manager_sender, private_sw_manager_receiver) =
                     service_worker_manager_channel(opts::get().multiprocess)
-                        .expect("ipc channel failure");
+                        .expect("a channel for service worker managers");
                 let (shared_worker_exit_sender, shared_worker_exit_receiver) = unbounded();
 
                 // If we are in multiprocess mode,

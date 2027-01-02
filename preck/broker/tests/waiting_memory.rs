@@ -27,7 +27,7 @@ use embedder_traits::{
 use net_traits::ResourceThreads;
 use pixels::PixelFormat;
 use preck_broker::{ProcessRecord, admit_service_worker_manager, admit_with, gate};
-use servo_base::generic_channel::{GenericSharedMemory, channel};
+use servo_base::generic_channel::{GenericSharedMemory, channel, refuse_reader_threads};
 use servo_base::id::{
     CursorId, Index, PainterId, PipelineId, PipelineNamespace, PipelineNamespaceId,
     ServiceWorkerRegistrationId, WebViewId,
@@ -86,7 +86,7 @@ fn flood<T>(
     let record = ProcessRecord::quiet(label);
     let (target, port) = channel::<T>().expect("a channel");
     // The reader of the first process, which does not take anything for now.
-    let waiting = route_for_processes(port, true);
+    let waiting = route_for_processes(port, true).expect("a reading thread");
     let gate = gate(&record, "test", target, |_, message| Some(message));
     let sent = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&sent);
@@ -155,7 +155,7 @@ fn large_shared_memory_waits_for_the_constellation_by_its_bytes() {
 fn a_reader_that_waits_for_room_goes_on_when_its_queue_is_dropped() {
     several_processes();
     let (target, port) = channel::<String>().expect("a channel");
-    let waiting = route_for_processes(port, true);
+    let waiting = route_for_processes(port, true).expect("a reading thread");
     let sender = thread::spawn(move || {
         for _ in 0..8 {
             if target.send("x".repeat(LARGE)).is_err() {
@@ -530,6 +530,19 @@ fn what_a_service_worker_manager_says_does_not_pile_up() {
     }
     sender.join().expect("the sender");
     assert_eq!(record.refused(), 0);
+}
+
+#[test]
+fn a_manager_channel_that_cannot_be_read_is_not_made() {
+    several_processes();
+    refuse_reader_threads(true);
+    let refused = service_worker_manager_channel(true);
+    refuse_reader_threads(false);
+    assert!(
+        refused.is_none(),
+        "a channel that nothing reads was handed out"
+    );
+    assert!(service_worker_manager_channel(true).is_some());
 }
 
 #[test]
