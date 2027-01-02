@@ -457,7 +457,7 @@ impl History {
         let _ = self.window.as_global_scope().resource_threads().send(
             CoreResourceMsg::SetHistoryState(state_id, stored_data, stored),
         );
-        // No answer comes for a state that the first process refuses to store.
+        // An error only if the network thread is gone.
         let _ = is_stored.recv();
         let msg = match push_or_replace {
             PushOrReplace::Push => ScriptToConstellationMessage::PushHistoryState(
