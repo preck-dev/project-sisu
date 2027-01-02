@@ -8,8 +8,11 @@ use dom_struct::dom_struct;
 use js::context::JSContext;
 use script_bindings::cell::DomRefCell;
 use script_bindings::reflector::reflect_dom_object;
+use stylo_atoms::Atom;
 
 use crate::dom::bindings::codegen::Bindings::SourceBufferListBinding::SourceBufferListMethods;
+use crate::dom::bindings::inheritance::Castable;
+use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::{Dom, DomRoot};
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::media::sourcebuffer::SourceBuffer;
@@ -32,6 +35,52 @@ impl SourceBufferList {
 
     pub(crate) fn new(cx: &mut JSContext, window: &Window) -> DomRoot<SourceBufferList> {
         reflect_dom_object(cx, Box::new(SourceBufferList::new_inherited()), window)
+    }
+
+    pub(crate) fn all(&self) -> Vec<DomRoot<SourceBuffer>> {
+        self.buffers
+            .borrow()
+            .iter()
+            .map(|buffer| DomRoot::from_ref(&**buffer))
+            .collect()
+    }
+
+    pub(crate) fn contains(&self, buffer: &SourceBuffer) -> bool {
+        self.buffers.borrow().iter().any(|held| &**held == buffer)
+    }
+
+    /// Adds the buffer before the first of `later` that the list holds, or at the end.
+    pub(crate) fn add(&self, buffer: &SourceBuffer, later: &[DomRoot<SourceBuffer>]) {
+        {
+            let mut buffers = self.buffers.borrow_mut();
+            let index = buffers
+                .iter()
+                .position(|held| later.iter().any(|other| **other == **held))
+                .unwrap_or(buffers.len());
+            buffers.insert(index, Dom::from_ref(buffer));
+        }
+        self.queue_event("addsourcebuffer");
+    }
+
+    pub(crate) fn remove(&self, buffer: &SourceBuffer) {
+        if self.contains(buffer) {
+            self.buffers.borrow_mut().retain(|held| &**held != buffer);
+            self.queue_event("removesourcebuffer");
+        }
+    }
+
+    pub(crate) fn clear(&self) {
+        if !self.buffers.borrow().is_empty() {
+            self.buffers.borrow_mut().clear();
+            self.queue_event("removesourcebuffer");
+        }
+    }
+
+    fn queue_event(&self, name: &str) {
+        self.global()
+            .task_manager()
+            .media_element_task_source()
+            .queue_simple_event(self.upcast(), Atom::from(name));
     }
 }
 

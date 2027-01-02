@@ -146,6 +146,7 @@ inventory! {
     Partly("1, 20", "F27") => [NewCookieListener],
     Checked("20") => [RemoveCookieListener],
     Checked("19") => [Cancel, SetResponseBackpressure, TotalSizeOfInFlightKeepAliveRecords],
+    Checked("76; where it may send is the network's to say") => [OpenDatagrams],
     Checked("21") => [GetHistoryState, RemoveHistoryStates],
     Partly("21", "F27") => [SetHistoryState],
     Checked("9") => [NetworkMediator],
@@ -166,6 +167,11 @@ inventory! {
 inventory! {
     web_socket: net_traits::WebSocketDomAction;
     Own("to the process's own WebSocket, whose Fetch was checked") => [Abort, SendMessage, Close],
+}
+
+inventory! {
+    datagrams: net_traits::DatagramAction;
+    Own("to the process's own datagram socket, whose page was checked") => [Send, Close],
 }
 
 inventory! {
@@ -191,16 +197,15 @@ inventory! {
 
 inventory! {
     indexed_db_sync: storage_traits::indexeddb::SyncOperation;
-    Checked("2, 3") => [OpenDatabase, DeleteDatabase, AbortPendingUpgrades],
+    Checked("2, 3") => [OpenDatabase, DeleteDatabase],
     Refused("6") => [Exit],
-    Checked("2") => [GetDatabases, UpgradeVersion, GetObjectStore, Commit, Abort, UpgradeTransactionFinished, RequestHandled, CreateTransaction, TxnMaybeCommit, TransactionFinished, CloseDatabase, Version, NotifyEndOfVersionChange],
+    Checked("2") => [GetDatabases, UpgradeVersion, GetObjectStore, Commit, Abort, UpgradeTransactionFinished, RequestHandled, CreateTransaction, TxnMaybeCommit, TransactionFinished, CloseDatabase, Version, AbortPendingUpgrades, NotifyEndOfVersionChange],
 }
 
 inventory! {
     client_storage: storage_traits::client_storage::ClientStorageThreadMessage;
     Checked("2, 30") => [ObtainBottleMap],
     Checked("3") => [CreateDatabase, DeleteDatabase],
-    Checked("2") => [Persisted, Persist, Estimate],
     Refused("6") => [EndPrivateSession, NewConnection, Exit, DatabaseOrigins, DeleteDatabasesOfSites],
 }
 
@@ -219,14 +224,14 @@ inventory! {
     cache_storage: storage_traits::cache_storage::CacheStorageThreadMessage;
     Checked("2, 3") => [HasCache, DeleteCache],
     Checked("2") => [CacheNames],
-    Refused("2") => [OpenCache],
+    Refused("2") => [OpenCache, CachesForMatch],
     Refused("6") => [Exit, EndPrivateSession],
 }
 
 // On the handle to a cache, which no content process is given.
 inventory! {
     cache_handle: storage_traits::cache_storage::CacheOperation;
-    Open("F43") => [Keys, Put],
+    Open("F43") => [Match, AddAll, Keys, Put, Delete],
 }
 
 // Painting.
@@ -235,7 +240,7 @@ inventory! {
     painting: paint_api::PaintMessage;
     Refused("18") => [ChangeRunningAnimationsState, SetFrameTreeForWebView, SetThrottled, NewWebRenderFrameReady, CollectMemoryReport, ScreenshotReadinessReponse, GenerateFontKeys, AddSystemFont, DisplayListReceived, FontsOfEndedProcess, TakenByPainting],
     Checked("18, 44, 59") => [SendDisplayList],
-    Checked("18, 44") => [SendInitialTransaction, ScrollNodeByDelta, ScrollNodeByKey, SmoothScrollNode, StopScrollGlide, ScrollViewportByKey, GenerateFrame],
+    Checked("18, 44") => [SendInitialTransaction, ScrollNodeToOffset, ScrollNodeByKey, SmoothScrollNode, StopScrollGlide, ScrollViewportByKey, GenerateFrame],
     Checked("18") => [PipelineExited, UpdateEpoch, UpdateProperties, GenerateImageKey, GenerateImageKeysForPipeline, UpdateImages, DelayNewFrameForCanvas, AddFont, AddFontInstance, RemoveFonts, Viewport],
 }
 
@@ -373,6 +378,7 @@ const INVENTORY: &[(&str, &[(&str, Stands)])] = &[
     ("network", network::ROWS),
     ("file_manager", file_manager::ROWS),
     ("web_socket", web_socket::ROWS),
+    ("datagrams", datagrams::ROWS),
     ("request_body", request_body::ROWS),
     ("web_storage", web_storage::ROWS),
     ("indexed_db", indexed_db::ROWS),

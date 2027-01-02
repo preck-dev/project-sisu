@@ -37,3 +37,5 @@ WEB-PLATFORM.TEST:*
 ## Too strict checks ##
 
 AHEM SYSTEM FONT: gfx-rs-gecko/descriptor-ranges.html
+# Loads Ahem with @font-face rules of its own, one for each weight, style and stretch.
+AHEM SYSTEM FONT: mozilla/svg/text-font.html

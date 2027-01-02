@@ -52,6 +52,21 @@ use webrender_api::{
 
 use crate::viewport_description::ViewportDescription;
 
+/// How far an arrow key scrolls.
+pub const LINE_SCROLL_DISTANCE: f32 = 76.0;
+
+/// How far Page Down and a press on the track of a scroll bar go in a viewport of this
+/// height: all of it but two lines, so that one finds one's place. In a viewport of two lines
+/// or less that would be nothing or backwards, so it is half of it there.
+pub fn page_scroll_distance(viewport: f32) -> f32 {
+    let distance = viewport - 2.0 * LINE_SCROLL_DISTANCE;
+    if distance > 0.0 {
+        distance
+    } else {
+        viewport / 2.0
+    }
+}
+
 /// The number in a key that answers a request for a font or instance key which nothing will
 /// ever be drawn with: the window is gone, or the request is refused. WebRender counts a
 /// painter's keys up from 0, so this is the number of no other key (#1031). A font or instance
@@ -123,10 +138,10 @@ pub enum PaintMessage {
     PipelineExited(WebViewId, PipelineId, PipelineExitSource),
     /// Inform WebRender of the existence of this pipeline.
     SendInitialTransaction(WebViewId, WebRenderPipelineId),
-    /// Scroll the given node ([`ExternalScrollId`]) by the provided delta. This
+    /// Scroll the given node ([`ExternalScrollId`]) to the provided offset. This
     /// will only adjust the node's scroll position and will *not* do panning in
     /// the pinch zoom viewport.
-    ScrollNodeByDelta(
+    ScrollNodeToOffset(
         WebViewId,
         WebRenderPipelineId,
         LayoutVector2D,
@@ -500,21 +515,21 @@ impl CrossProcessPaintApi {
         }
     }
 
-    /// Scroll the given node ([`ExternalScrollId`]) by the provided delta. This
+    /// Scroll the given node ([`ExternalScrollId`]) to the provided offset. This
     /// will only adjust the node's scroll position and will *not* do panning in
     /// the pinch zoom viewport.
-    pub fn scroll_node_by_delta(
+    pub fn scroll_node_to_offset(
         &self,
         webview_id: WebViewId,
         pipeline_id: WebRenderPipelineId,
-        delta: LayoutVector2D,
-        scroll_id: ExternalScrollId,
+        offset: LayoutVector2D,
+        external_scroll_id: ExternalScrollId,
     ) {
-        if let Err(error) = self.0.send(PaintMessage::ScrollNodeByDelta(
+        if let Err(error) = self.0.send(PaintMessage::ScrollNodeToOffset(
             webview_id,
             pipeline_id,
-            delta,
-            scroll_id,
+            offset,
+            external_scroll_id,
         )) {
             warn!("Error scrolling node: {error}");
         }

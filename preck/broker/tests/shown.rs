@@ -394,10 +394,10 @@ fn all_that_show(
             )),
         ),
         (
-            "ScrollNodeByDelta",
+            "ScrollNodeToOffset",
             AnyPage,
             false,
-            Paint(PaintMessage::ScrollNodeByDelta(
+            Paint(PaintMessage::ScrollNodeToOffset(
                 tab,
                 page.into(),
                 zero,

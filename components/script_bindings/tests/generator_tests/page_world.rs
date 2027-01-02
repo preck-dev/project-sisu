@@ -38,13 +38,13 @@ use js::rust::{get_object_class, is_dom_class};
 use js::{JSCLASS_IS_DOMJSCLASS, JSCLASS_IS_GLOBAL, rooted};
 use script_bindings::codegen::Globals::Globals;
 use script_bindings::principals::{ServoJSPrincipals, realm_principals, set_realm_principals};
-use script_bindings::reflector::{DomObject, reflect_dom_object};
+use script_bindings::reflector::{DomObject, reflect_dom_object, reflect_dom_object_with_proto};
 use script_bindings::root::MaybeUnreflectedDom;
 use servo_url::{Host, ImmutableOrigin, MutableOrigin};
 
 use crate::DomTypeHolder;
 use crate::dom::bindings::codegen::GenericBindings::WindowBinding::Window_Binding::WrapInIsolatedWorld;
-use crate::dom::types::{Document, Element, Node, TestNoInterfaceObject, Window};
+use crate::dom::types::{Document, Element, Event, Node, TestNoInterfaceObject, Window};
 use crate::harness::{Page, new_window, new_window_in, with_window_page, with_window_page_in};
 
 /// The global object of a window, as a pointer: what the window's wrapper is in the page world.
@@ -425,6 +425,46 @@ fn an_object_of_the_page_makes_its_interface_in_an_isolated_world_that_has_not_n
                  theElement instanceof Node && theElement instanceof Object &&
                  Object.hasOwn(proto, 'name') && proto instanceof Object &&
                  typeof TestNoInterfaceObject === 'undefined';",
+        );
+    });
+}
+
+/// What a constructor does in an isolated world (`docs/design/extensions.md`, section 2.3, row 1): the prototype of
+/// `new.target` is for the wrapper of that world alone.
+#[test]
+fn what_an_isolated_world_constructs_has_the_prototype_of_the_page_in_the_page() {
+    with_window_page(|page, window| {
+        let event = {
+            let cx = page.cx();
+            rooted!(&in(cx) let mut global = std::ptr::null_mut::<js::jsapi::JSObject>());
+            WrapInIsolatedWorld::<DomTypeHolder>(cx, window, global.handle_mut());
+            let mut content = Page::in_global(cx, global.handle());
+            content.check("globalThis.Mine = class extends Event {}; return true;");
+            let prototype = content.eval_object("Mine.prototype");
+            let (event, wrapper) = content.in_the_realm(|realm| {
+                let cx: &mut JSContext = realm;
+                rooted!(&in(cx) let prototype = prototype);
+                let event = reflect_dom_object_with_proto::<DomTypeHolder, Event, Window>(
+                    cx,
+                    Box::new(Event::for_a_test()),
+                    window,
+                    Some(prototype.handle()),
+                );
+                let wrapper = js::dom::wrap(&*event, cx);
+                (event, wrapper)
+            });
+            assert_ne!(event.reflector().get_jsobject().get(), wrapper);
+            content.define_object("theEvent", wrapper);
+            content.check(
+                "return Object.getPrototypeOf(theEvent) === Mine.prototype &&
+                     theEvent instanceof Event;",
+            );
+            event
+        };
+        page.define_object("theEvent", event.reflector().get_jsobject().get());
+        page.check(
+            "return Object.getPrototypeOf(theEvent) === Event.prototype &&
+                 theEvent.constructor.constructor === Function;",
         );
     });
 }

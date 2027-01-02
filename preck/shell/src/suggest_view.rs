@@ -40,6 +40,27 @@ pub fn rows_that_fit(window_height: f32) -> usize {
     ((window_height - taken) / look::SUGGESTION_ROW).max(0.0) as usize
 }
 
+/// How high [`panel`] is, for a page that has to make room under it. Where the line that warns
+/// of a dropped user name grows, it is taken as high as with the warning on two lines.
+pub fn height(open: &Panel) -> f32 {
+    let warns = matches!(
+        open.enter_line(),
+        EnterLine::Go {
+            dropped_user: true,
+            ..
+        }
+    );
+    let enter = if warns {
+        look::GAP + 3.0 * look::TEXT * LINE_HEIGHT
+    } else {
+        look::SUGGESTION_ROW
+    };
+    enter + open.rows.len() as f32 * look::SUGGESTION_ROW + 2.0 * look::MENU_PADDING + look::GAP
+}
+
+/// Iced's height of a line of text, in sizes of the text.
+const LINE_HEIGHT: f32 = 1.3;
+
 /// Where the panel is drawn, and how.
 #[derive(Clone, Copy)]
 pub struct Place {
@@ -277,5 +298,58 @@ mod tests {
         assert!(rows_that_fit(800.0) >= 7);
         assert!(rows_that_fit(300.0) < 7);
         assert_eq!(rows_that_fit(100.0), 0);
+    }
+
+    #[test]
+    fn the_panel_is_as_high_as_it_says() {
+        use iced::advanced::layout::Limits;
+        use iced::advanced::widget::Tree;
+        use iced::{Font, Pixels, Size};
+
+        let row = |number: usize| crate::suggest::Row {
+            kind: Kind::History,
+            path: None,
+            tab: None,
+            title: format!("Page {number}"),
+            url: format!("https://{number}.example/"),
+            shown: format!("{number}.example"),
+            not_secure: false,
+        };
+        let renderer = crate::drawing::processor_renderer(Font::DEFAULT, Pixels(look::TEXT));
+        let laid_out = |open: &Panel, width: f32| {
+            let mut element: Element<'_, ()> = panel(
+                Paint::new(look::Colours::new(
+                    look::Scheme::Fjord,
+                    look::Variant::Dark,
+                    &look::System::default(),
+                )),
+                open,
+                &[],
+                Place {
+                    window_width: 0.0,
+                    scale: 1.0,
+                },
+                |_| (),
+                (),
+                (),
+            );
+            let mut tree = Tree::new(&element);
+            let limits = Limits::new(Size::ZERO, Size::new(width, 2000.0));
+            element
+                .as_widget_mut()
+                .layout(&mut tree, &renderer, &limits)
+                .size()
+                .height
+        };
+        for rows in [0, 1, crate::suggest::MAX_ROWS] {
+            let open = Panel::new("w", (0..rows).map(row).collect()).expect("a panel");
+            assert_eq!(laid_out(&open, 560.0), height(&open), "{rows} rows");
+        }
+        // A warning that wraps is not taken as lower than it is.
+        let open = Panel::new("https://someone@site.example/", Vec::new()).expect("a panel");
+        for width in [560.0, 360.0] {
+            assert!(laid_out(&open, width) <= height(&open), "{width}");
+            assert!(laid_out(&open, width) > look::SUGGESTION_ROW, "{width}");
+        }
     }
 }

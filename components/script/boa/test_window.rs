@@ -86,7 +86,7 @@ use servo_constellation_traits::{
 use servo_url::{MutableOrigin, ServoUrl};
 use storage_traits::StorageThreads;
 use storage_traits::cache_storage::CacheStorageThreadMessage;
-use storage_traits::client_storage::ClientStorageThreadMessage;
+use storage_traits::client_storage::{ClientStorageThreadMessage, StorageKey};
 use storage_traits::indexeddb::IndexedDBThreadMsg;
 use storage_traits::webstorage_thread::WebStorageThreadMsg;
 use style::thread_state::{self, ThreadState};
@@ -348,6 +348,12 @@ impl RealWindow<'_> {
         })
     }
 
+    /// Lets listeners of an isolated world run in a debug build, which otherwise stops when one is given the page's
+    /// event (row 7 of section 2.3 of `docs/design/extensions.md`, until step B3).
+    pub fn leave_listeners_unchecked(&self) {
+        js::dom::leave_calls_unchecked();
+    }
+
     /// The global object of the world that the scripts of the test run in. The window keeps it alive.
     fn global_object(&self) -> NonNull<JSObject> {
         js::dom::existing_wrapper(&*self.window, self.world)
@@ -474,7 +480,8 @@ impl RealWindow<'_> {
         let container = window.Navigator(cx).ServiceWorker(cx);
         let url = ServoUrl::parse("https://example.org/worker.js").expect("a URL");
         let promise = Promise::new_in_realm(cx);
-        container.create_and_schedule_unregister_job(cx, url.origin(), url.clone(), url, &promise);
+        let storage_key = StorageKey::new(url.origin()).expect("a storage key");
+        container.create_and_schedule_unregister_job(cx, storage_key, url.clone(), url, &promise);
         assert_eq!(container.waiting_for_a_test(), 1);
         let registered = container
             .Register(

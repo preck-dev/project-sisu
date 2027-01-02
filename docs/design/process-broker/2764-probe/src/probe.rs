@@ -33,6 +33,9 @@ use windows::Win32::System::Diagnostics::Debug::{
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::core::{GUID, HRESULT, Interface, PCSTR, PCWSTR, Result, s, w};
 
+mod pace;
+mod reach;
+
 /// How many pictures each decoding is to give.
 const PICTURES: usize = 30;
 
@@ -105,6 +108,46 @@ const ROWS: &[(&str, &str)] = &[
         "all, `appcontainer`",
         "appcontainer,profile,no-win32k,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
     ),
+    (
+        "all but `no-win32k`, `appcontainer`, `on-restricted`",
+        "appcontainer,on-restricted,profile,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
+    ),
+    (
+        "all, `appcontainer`, `on-restricted`",
+        "appcontainer,on-restricted,profile,no-win32k,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
+    ),
+    (
+        "all but `no-win32k`, `appcontainer`, `microsoft-only`",
+        "appcontainer,profile,microsoft-only,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
+    ),
+    (
+        "all but `no-win32k`, `lpac`, `lpac-com`",
+        "lpac,lpac-com,profile,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
+    ),
+    (
+        "all but `no-win32k`, `lpac`, `lpac-media`",
+        "lpac,lpac-media,profile,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
+    ),
+    (
+        "all but `no-win32k`, `lpac`, `registry-read`",
+        "lpac,registry-read,profile,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
+    ),
+    (
+        "all but `no-win32k`, `lpac`, `lpac-com`, `lpac-media`",
+        "lpac,lpac-com,lpac-media,profile,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
+    ),
+    (
+        "all but `no-win32k`, `lpac`, `lpac-com`, `registry-read`",
+        "lpac,lpac-com,registry-read,profile,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
+    ),
+    (
+        "all but `no-win32k`, `lpac`, `lpac-com`, `lpac-media`, `registry-read`",
+        "lpac,lpac-com,lpac-media,registry-read,profile,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
+    ),
+    (
+        "all, `lpac`, `lpac-com`, `lpac-media`, `registry-read`",
+        "lpac,lpac-com,lpac-media,registry-read,profile,no-win32k,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
+    ),
 ];
 
 const ORDERS: &[(&str, &str)] = &[
@@ -138,6 +181,21 @@ pub fn main() {
     unsafe {
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     }
+    match arguments.first().map(String::as_str) {
+        Some("--reach") => {
+            reach::report(arguments.get(1).expect("the file for the results"));
+            return;
+        },
+        Some("--pace") => {
+            start().expect("Media Foundation starts in the first process");
+            pace::report(
+                arguments.get(1).expect("the file for the results"),
+                &arguments[2..],
+            );
+            return;
+        },
+        _ => {},
+    }
     let out = arguments.first().expect("the file for the results").clone();
     start().expect("Media Foundation starts in the first process");
     let mut report = String::new();
@@ -161,7 +219,13 @@ pub fn main() {
             let _ = writeln!(report, "| Pieces | {} |", titles.join(" | "));
             let _ = writeln!(report, "|---|{}", "---|".repeat(COLUMNS.len()));
             for (title, pieces) in ROWS {
-                let cells = run(pieces, order, data.to_str().expect("a path"));
+                let cells = run(
+                    pieces,
+                    order,
+                    data.to_str().expect("a path"),
+                    COLUMNS,
+                    PATIENCE,
+                );
                 let _ = writeln!(report, "| {title} | {} |", cells.join(" | "));
                 println!("probe|{name}|{order}|{title}|{}", cells.join("|"));
             }
@@ -173,7 +237,13 @@ pub fn main() {
 }
 
 /// One child under `pieces`; the cells of its row.
-fn run(pieces: &str, order: &str, data: &str) -> Vec<String> {
+fn run(
+    pieces: &str,
+    order: &str,
+    data: &str,
+    columns: &[(&str, &str)],
+    patience: Duration,
+) -> Vec<String> {
     let arguments = |file: usize, pipe: usize| {
         vec![
             "--child".to_owned(),
@@ -226,7 +296,7 @@ fn run(pieces: &str, order: &str, data: &str) -> Vec<String> {
         Ok(child) => child,
         Err(error) => {
             let mut cells = vec![format!("no process: {error}")];
-            cells.resize(COLUMNS.len(), "–".to_owned());
+            cells.resize(columns.len(), "–".to_owned());
             return cells;
         },
     };
@@ -242,10 +312,10 @@ fn run(pieces: &str, order: &str, data: &str) -> Vec<String> {
             }
         }
     });
-    let mut cells: Vec<Option<String>> = vec![None; COLUMNS.len()];
+    let mut cells: Vec<Option<String>> = vec![None; columns.len()];
     let mut doing: Option<usize> = None;
     let mut enter_failed = None;
-    let deadline = Instant::now() + PATIENCE;
+    let deadline = Instant::now() + patience;
     let in_time = loop {
         match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(line) => {
@@ -255,7 +325,7 @@ fn run(pieces: &str, order: &str, data: &str) -> Vec<String> {
                     parts.next().unwrap_or_default(),
                     parts.next().unwrap_or_default(),
                 );
-                let column = COLUMNS.iter().position(|column| column.0 == name);
+                let column = columns.iter().position(|column| column.0 == name);
                 match (kind, column) {
                     ("begin", Some(column)) => doing = Some(column),
                     ("cell", Some(column)) => {
@@ -305,6 +375,7 @@ fn run(pieces: &str, order: &str, data: &str) -> Vec<String> {
         .collect()
 }
 
+#[derive(Default)]
 struct Clip {
     subtype: GUID,
     size: u64,
@@ -781,7 +852,14 @@ fn child(arguments: &[String]) {
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).expect("the pictures");
     drop(file);
-    let clip = Clip::from_bytes(&bytes);
+    // The targets of `--reach` are text, not pictures.
+    let reaching = order == "reach";
+    let targets = reaching.then(|| String::from_utf8_lossy(&bytes).into_owned());
+    let clip = if reaching {
+        Clip::default()
+    } else {
+        Clip::from_bytes(&bytes)
+    };
     let mut say = |line: String| {
         let _ = writeln!(pipe, "{}", line.replace(['\r', '\n'], " "));
     };
@@ -842,6 +920,34 @@ fn child(arguments: &[String]) {
     };
 
     match order.as_str() {
+        "reach" => {
+            reach::load();
+            if enter(&mut say) {
+                reach::tries(targets.as_deref().unwrap_or_default(), &mut say);
+            }
+        },
+        order if order.starts_with("pace:") => {
+            let (fps, how) = order["pace:".len()..].split_once(':').expect("fps and how");
+            let fps: f64 = fps.parse().expect("pictures a second");
+            if enter(&mut say) &&
+                step(&mut say, "pictures", || {
+                    start().map(|()| ((), "–".to_owned()))
+                })
+                .is_some()
+            {
+                let found = find(clip.subtype).unwrap_or_default();
+                let decoder = if how == "cpu" {
+                    make_on_processor(&found).map(|(decoder, _)| decoder)
+                } else {
+                    make_on_card(&found)
+                };
+                let done =
+                    decoder.and_then(|decoder| pace::decode(&decoder, &clip, fps, how, &mut say));
+                if let Err(error) = done {
+                    say(format!("cell\tpictures\t{error}"));
+                }
+            }
+        },
         "before" => {
             let Some(()) = step(&mut say, "start", || {
                 start().map(|()| ((), "yes".to_owned()))

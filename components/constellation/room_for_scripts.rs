@@ -40,6 +40,7 @@ impl FrontTab {
     /// The tab is new, or shown again. Without the focus, as in a window behind another one, it takes nothing from a
     /// tab in front that is shown. If that one is hidden or gone, this one comes in its place: it can be a new tab
     /// whose window still has the keyboard.
+    #[expect(clippy::fn_params_excessive_bools)]
     pub(crate) fn show(
         &mut self,
         webview_id: WebViewId,

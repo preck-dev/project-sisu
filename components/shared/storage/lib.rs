@@ -6,7 +6,7 @@ use malloc_size_of::malloc_size_of_is_0;
 use profile_traits::generic_channel as profile_generic_channel;
 use profile_traits::time::ProfilerChan;
 use serde::{Deserialize, Serialize};
-use servo_base::generic_channel::{self, GenericCallback, GenericSend, GenericSender, SendResult};
+use servo_base::generic_channel::{self, GenericSend, GenericSender, SendResult};
 use servo_url::ImmutableOrigin;
 
 use crate::cache_storage::CacheStorageThreadMessage;
@@ -26,6 +26,12 @@ pub struct StorageThreads {
     idb_thread: GenericSender<IndexedDBThreadMsg>,
     web_storage_thread: GenericSender<WebStorageThreadMsg>,
     cache_storage_thread: GenericSender<CacheStorageThreadMessage>,
+    /// The second channels of two of the threads, for what the gates of content processes pass
+    /// on (#719). Only the first process has them: they are never sent to another.
+    #[serde(skip)]
+    client_storage_for_processes: Option<GenericSender<ClientStorageThreadMessage>>,
+    #[serde(skip)]
+    cache_storage_for_processes: Option<GenericSender<CacheStorageThreadMessage>>,
 }
 
 impl StorageThreads {
@@ -40,39 +46,39 @@ impl StorageThreads {
             idb_thread,
             web_storage_thread,
             cache_storage_thread,
+            client_storage_for_processes: None,
+            cache_storage_for_processes: None,
         }
     }
 
-    pub fn persisted(
-        &self,
-        origin: ImmutableOrigin,
-        sender: GenericCallback<Result<bool, String>>,
-    ) -> SendResult {
-        self.client_storage_thread
-            .send(ClientStorageThreadMessage::Persisted { origin, sender })
+    /// Give the gates of content processes their own way to the threads of client and cache
+    /// storage, on channels that those threads read no faster than they work. The constellation
+    /// sends into the other channels and so never waits behind a process (#719).
+    pub fn with_channels_for_processes(
+        mut self,
+        client_storage: Option<GenericSender<ClientStorageThreadMessage>>,
+        cache_storage: Option<GenericSender<CacheStorageThreadMessage>>,
+    ) -> StorageThreads {
+        self.client_storage_for_processes = client_storage;
+        self.cache_storage_for_processes = cache_storage;
+        self
     }
 
-    pub fn persist(
-        &self,
-        origin: ImmutableOrigin,
-        permission_granted: bool,
-        sender: GenericCallback<Result<bool, String>>,
-    ) -> SendResult {
-        self.client_storage_thread
-            .send(ClientStorageThreadMessage::Persist {
-                origin,
-                permission_granted,
-                sender,
-            })
+    /// Where a gate passes on what its process says to client storage. In one process there are
+    /// no gates and no second channel.
+    pub fn client_storage_for_processes(&self) -> GenericSender<ClientStorageThreadMessage> {
+        self.client_storage_for_processes
+            .as_ref()
+            .unwrap_or(&self.client_storage_thread)
+            .clone()
     }
 
-    pub fn estimate(
-        &self,
-        origin: ImmutableOrigin,
-        sender: GenericCallback<Result<(u64, u64), String>>,
-    ) -> SendResult {
-        self.client_storage_thread
-            .send(ClientStorageThreadMessage::Estimate { origin, sender })
+    /// As [`client_storage_for_processes`](Self::client_storage_for_processes), for cache storage.
+    pub fn cache_storage_for_processes(&self) -> GenericSender<CacheStorageThreadMessage> {
+        self.cache_storage_for_processes
+            .as_ref()
+            .unwrap_or(&self.cache_storage_thread)
+            .clone()
     }
 
     pub fn client_storage_handle(&self) -> ClientStorageThreadHandle {

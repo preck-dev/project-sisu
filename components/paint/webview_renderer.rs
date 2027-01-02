@@ -728,7 +728,7 @@ impl WebViewRenderer {
                             .root_pipeline_id
                             .and_then(|id| self.pipelines.get(&id))
                             .map(|details| &details.scroll_tree);
-                        self.bar_pointer.pressed(
+                        let taken = self.bar_pointer.pressed(
                             bars,
                             tree,
                             zoomed,
@@ -736,7 +736,13 @@ impl WebViewRenderer {
                             event.button,
                             point,
                             page_holds,
-                        )
+                        );
+                        // A thumb that is taken holds the page: a glide does not go on under it.
+                        if self.bar_pointer.is_dragging() {
+                            self.scroll_glides.drop_steps();
+                            self.report_stopped_glides();
+                        }
+                        taken
                     },
                     MouseButtonAction::Up => self.bar_pointer.released(bars, event.button, point),
                 }
@@ -787,6 +793,46 @@ impl WebViewRenderer {
         }
         self.report_stopped_glides();
         (pinch_zoom_result, results)
+    }
+
+    /// Take the step that a press on a track asks for at `now`, as the Page Down or Page Up
+    /// key does. Returns also when to be asked again.
+    pub(crate) fn follow_scroll_bar_track(
+        &mut self,
+        now: Instant,
+    ) -> (PinchZoomResult, Vec<ScrollResult>, Option<Duration>) {
+        let zoomed = self.zoomed_view();
+        let bars = self.page_bars();
+        let root = self.root_pipeline_id;
+        let tree = root
+            .and_then(|id| self.pipelines.get(&id))
+            .map(|details| &details.scroll_tree);
+        let on_the_way = root
+            .zip(tree)
+            .and_then(|(root, tree)| {
+                let node = scroll_bar::root_node(root);
+                let destination = self.scroll_glides.destination(root, node)?;
+                Some(destination - tree.scroll_offset(node)?)
+            })
+            .unwrap_or_default();
+        let step = self
+            .bar_pointer
+            .track_step(bars, tree, zoomed, root, on_the_way, now);
+        let Some((axis, by, repeat)) = step.by else {
+            return (PinchZoomResult::DidNotPinchZoom, Vec::new(), step.wait);
+        };
+        let by = match axis {
+            scroll_bar::Axis::Vertical => LayoutVector2D::new(0., by),
+            scroll_bar::Axis::Horizontal => LayoutVector2D::new(by, 0.),
+        };
+        let (pinch_zoom_result, results) = self.scroll_viewport_by_key(by, repeat);
+        if pinch_zoom_result == PinchZoomResult::DidPinchZoom {
+            if results.is_empty() {
+                self.send_pinch_zoom_infos_to_script();
+            }
+            self.webview.notify_viewport_updated();
+        }
+        (pinch_zoom_result, results, step.wait)
     }
 
     fn dispatch_input_event_with_hit_testing(
@@ -2334,12 +2380,12 @@ pub(crate) fn note_frame_tree_change(
 mod tests {
     use std::cell::{Cell, LazyCell};
 
-    use embedder_traits::{EventLoopWaker, RefreshDriver, ScreenGeometry};
+    use embedder_traits::{EventLoopWaker, MouseButtonEvent, RefreshDriver, ScreenGeometry};
     use paint_api::display_list::{
         AxesScrollSensitivity, ScrollableNodeInfo, SpatialTreeNodeInfo, TouchAction,
     };
     use servo_base::id::TEST_WEBVIEW_ID;
-    use webrender_api::units::LayoutSize;
+    use webrender_api::units::{DeviceSize, LayoutSize};
     use webrender_api::{IdNamespace, PipelineId as WebRenderPipelineId};
 
     use super::*;
@@ -2447,6 +2493,39 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_thumb_that_is_taken_stops_a_glide() {
+        let mut preferences = servo_config::prefs::get().clone();
+        preferences.gfx_scroll_bars_enabled = true;
+        servo_config::prefs::set(preferences);
+        let mut renderer = renderer();
+        renderer.root_pipeline_id = Some(page(1));
+        // The default is 0, which would leave the bar without a zone.
+        renderer.hidpi_scale_factor = Scale::new(1.0);
+        renderer.rect = DeviceRect::from_size(DeviceSize::new(500.0, 500.0));
+        renderer.scroll_viewport_by_key(LayoutVector2D::new(0.0, 500.0), false);
+        assert!(renderer.scroll_glides_running());
+
+        let bars = renderer.page_bars().unwrap();
+        let bar = bars.vertical.unwrap();
+        let tree = &renderer.pipelines[&page(1)].scroll_tree;
+        let position = scroll_bar::position(
+            tree,
+            node(page(1)),
+            ZoomedView::NONE,
+            scroll_bar::Axis::Vertical,
+        )
+        .unwrap();
+        let middle = bars.thumb_start(bar, position) + bar.thumb / 2.0;
+        renderer.take_for_scroll_bar(&InputEvent::MouseButton(MouseButtonEvent::new(
+            MouseButtonAction::Down,
+            MouseButton::Primary,
+            DevicePoint::new(495.0, middle).into(),
+        )));
+        assert!(renderer.bar_pointer.is_dragging());
+        assert!(!renderer.scroll_glides_running());
     }
 
     #[test]

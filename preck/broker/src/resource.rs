@@ -26,8 +26,8 @@ use net_traits::request::{
 };
 use net_traits::response::{PendingRedirect, ResponseInit};
 use net_traits::{
-    CookieSource, CoreResourceMsg, FetchChannels, FetchResponseMsg, NetworkError,
-    ResourceFetchTiming, ResourceTimingType, WebSocketNetworkEvent, third_party,
+    CookieSource, CoreResourceMsg, DatagramEvent, DatagramRefusal, FetchChannels, FetchResponseMsg,
+    NetworkError, ResourceFetchTiming, ResourceTimingType, WebSocketNetworkEvent, third_party,
 };
 use profile_traits::generic_callback::GenericCallback as ProfileCallback;
 use servo_base::generic_channel::{
@@ -38,7 +38,9 @@ use servo_base::id::{CookieStoreId, HistoryStateId, PipelineId};
 use servo_url::{ImmutableOrigin, ServoUrl};
 
 use crate::answers::broken_off;
-use crate::budget::{DESCRIPTORS_OF_A_CHANNEL, DESCRIPTORS_OF_A_SENDER, MOST_WEBSOCKETS};
+use crate::budget::{
+    DESCRIPTORS_OF_A_CHANNEL, DESCRIPTORS_OF_A_SENDER, MOST_DATAGRAM_SOCKETS, MOST_WEBSOCKETS,
+};
 use crate::gate::{Owed, gate_answering_notify};
 use crate::orb::OpaqueResponseBlocking;
 use crate::record::{LiveRequest, ProcessRecord, navigation_key};
@@ -1513,6 +1515,11 @@ fn check_using(
         CoreResourceMsg::FileManagerForProcess(..) => first_process_only("FileManagerForProcess"),
         CoreResourceMsg::ProcessFilesEnded(_) => first_process_only("ProcessFilesEnded"),
 
+        // **Check 76.** A datagram socket is for a page that the process holds: it ends with
+        // that page, and the network counts its limits for that page.
+        CoreResourceMsg::OpenDatagrams { page, .. } => {
+            pipeline_of_the_process(record, "OpenDatagrams", *page)
+        },
         // The identifiers that a process made (F1): the requests, the history states and the pages'
         // keep-alive records. The cookie listeners are with the cookies, above.
         CoreResourceMsg::Cancel(ids) => requests_of_the_process(record, "Cancel", ids),
@@ -1574,6 +1581,8 @@ fn note_late(record: &ProcessRecord, message: &CoreResourceMsg) {
 fn may_be_passed_on(record: &ProcessRecord, message: &CoreResourceMsg) -> bool {
     let builder = match message {
         CoreResourceMsg::Fetch(builder, _) | CoreResourceMsg::FetchRedirect(builder, ..) => builder,
+        // A socket would outlive the process that asked for it.
+        CoreResourceMsg::OpenDatagrams { .. } => return !record.is_closed(),
         _ => return true,
     };
     let answered_into_a_callback = matches!(
@@ -1676,6 +1685,10 @@ fn refusal(message: CoreResourceMsg, reason: &str) -> Option<Owed> {
             Some(Owed::new(reply, [0]))
         },
         CoreResourceMsg::ToFileManager(message) => files::refusal(message),
+        CoreResourceMsg::OpenDatagrams { events, .. } => Some(Owed::new(
+            events,
+            [DatagramEvent::Closed(DatagramRefusal::Broker)],
+        )),
         _ => None,
     }
 }
@@ -1954,6 +1967,28 @@ fn websocket(
     .map_err(|error| format!("its events could not be passed on ({error:?})"))
 }
 
+/// As [`websocket`], for the events of a datagram socket.
+fn datagrams(
+    record: &ProcessRecord,
+    target: GenericCallback<DatagramEvent>,
+) -> Result<GenericCallback<DatagramEvent>, String> {
+    let slot = record
+        .answers()
+        .datagram_slot()
+        .ok_or_else(|| format!("it has {MOST_DATAGRAM_SOCKETS} datagram sockets open already"))?;
+    // The callback's channel, the receiver of what the page sends, and the socket.
+    let descriptors = record
+        .answers()
+        .hold_descriptors(DESCRIPTORS_OF_A_CHANNEL + 2)?;
+    GenericCallback::new(move |event: Result<DatagramEvent, SendError>| {
+        let _held = (&slot, &descriptors);
+        if let Ok(event) = event {
+            let _ = target.send(event);
+        }
+    })
+    .map_err(|error| format!("its events could not be passed on ({error:?})"))
+}
+
 /// Whether the request's client names an answer that the network kept (a preload).
 fn names_a_kept_answer(builder: &RequestBuilder) -> bool {
     builder
@@ -2132,6 +2167,27 @@ fn watch(record: &Arc<ProcessRecord>, message: CoreResourceMsg) -> Option<CoreRe
                     ),
                     &reason,
                 );
+                None
+            },
+        },
+        CoreResourceMsg::OpenDatagrams {
+            page,
+            ipv6,
+            events,
+            actions,
+            unreadable_report: _,
+        } => match datagrams(record, events.clone()) {
+            Ok(events) => Some(CoreResourceMsg::OpenDatagrams {
+                page,
+                ipv6,
+                events,
+                actions,
+                // What the page says is read on the router, in the group of its process.
+                unreadable_report: record.unreadable_report(),
+            }),
+            Err(reason) => {
+                record.refuse_asked(CHANNEL, "OpenDatagrams", reason);
+                let _ = events.send(DatagramEvent::Closed(DatagramRefusal::TooManySockets));
                 None
             },
         },

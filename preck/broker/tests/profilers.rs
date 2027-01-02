@@ -42,7 +42,7 @@ use servo_base::id::{
 use servo_default_resources as _;
 use servo_url::ServoUrl;
 use storage_traits::client_storage::{
-    ClientStorageThreadMessage, StorageIdentifier, StorageProxyMap, StorageType,
+    ClientStorageThreadMessage, StorageIdentifier, StorageKey, StorageProxyMap, StorageType,
 };
 
 fn own() -> ServoUrl {
@@ -113,8 +113,8 @@ fn obtain_bottle() -> (
         ClientStorageThreadMessage::ObtainBottleMap {
             storage_type: StorageType::Local,
             webview: None,
+            storage_key: StorageKey::new(own().origin()).expect("a storage key"),
             storage_identifier: StorageIdentifier::LocalStorage,
-            origin: own().origin(),
             sender,
         },
         receiver,

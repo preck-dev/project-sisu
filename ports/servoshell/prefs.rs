@@ -47,7 +47,6 @@ pub(crate) static EXPERIMENTAL_PREFS: &[&str] = &[
     "dom_storage_manager_api_enabled",
     "dom_webgl2_enabled",
     "dom_webgpu_enabled",
-    "layout_css_aspect_ratio_enabled",
     "layout_css_backdrop_filter_enabled",
     "layout_css_columns_enabled",
     "layout_css_ellipse_corners_enabled",
@@ -884,6 +883,7 @@ fn parse_diagnostics_logging(cli_options: Vec<String>) -> Result<DiagnosticsLogg
 /// a build with `multiprocess` and a run with `--multiprocess`. (`--multiprocess --sandbox` in a
 /// build that has content processes but no lockdown for the system is refused later, by
 /// `preck-process`, before a child is started: `docs/design/process-launch.md`, section 5.)
+#[expect(clippy::fn_params_excessive_bools)]
 fn sandbox_without_content_processes(sandbox: bool, multiprocess: bool) -> Option<&'static str> {
     if !sandbox {
         return None;

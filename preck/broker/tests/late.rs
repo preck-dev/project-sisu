@@ -56,7 +56,9 @@ use servo_default_resources as _;
 use servo_url::ServoUrl;
 use storage_traits::StorageThreads;
 use storage_traits::cache_storage::CacheStorageThreadMessage;
-use storage_traits::client_storage::{ClientStorageThreadMessage, StorageIdentifier, StorageType};
+use storage_traits::client_storage::{
+    ClientStorageThreadMessage, StorageIdentifier, StorageKey, StorageType,
+};
 use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use webrender_api::IdNamespace;
 use webxr_api::{Registry, RegistryMsg, SessionInit, SessionMode};
@@ -292,8 +294,8 @@ fn a_late_storage_message_is_dropped_and_not_counted() {
         .send(ClientStorageThreadMessage::ObtainBottleMap {
             storage_type: StorageType::Local,
             webview: None,
+            storage_key: StorageKey::new(own().origin()).expect("a storage key"),
             storage_identifier: StorageIdentifier::LocalStorage,
-            origin: own().origin(),
             sender,
         })
         .expect("the gate takes it");
@@ -320,7 +322,7 @@ fn a_late_storage_message_is_dropped_and_not_counted() {
         let (callback, answer) = GenericCallback::new_blocking().expect("a callback");
         cache_gate
             .send(CacheStorageThreadMessage::CacheNames {
-                origin: address.origin(),
+                storage_key: StorageKey::new(address.origin()).expect("a storage key"),
                 callback,
             })
             .expect("the gate takes it");
@@ -362,8 +364,8 @@ fn a_late_client_storage_message_for_another_origin_is_counted() {
     gate.send(ClientStorageThreadMessage::ObtainBottleMap {
         storage_type: StorageType::Local,
         webview: None,
+        storage_key: StorageKey::new(other().origin()).expect("a storage key"),
         storage_identifier: StorageIdentifier::LocalStorage,
-        origin: other().origin(),
         sender,
     })
     .expect("the gate takes it");

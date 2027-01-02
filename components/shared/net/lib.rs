@@ -7,6 +7,7 @@
 use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 use std::fmt::{self, Debug, Display};
+use std::net::SocketAddr;
 use std::sync::{LazyLock, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
@@ -424,6 +425,7 @@ pub struct ChannelFetchTaskTarget {
 
 impl ChannelFetchTaskTarget {
     /// <https://fetch.spec.whatwg.org/#concept-fetch>
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn new(
         sender: GenericCallback<FetchResponseMsg>,
         expect_backpressure: bool,
@@ -452,7 +454,7 @@ impl FetchTaskTarget for ChannelFetchTaskTarget {
         let metadata = response.metadata().and_then(|mut metadata| {
             // A new document has the times of its request while it is being parsed.
             if request.mode == RequestMode::Navigate {
-                let timing = Some(response.get_resource_timing().inner().clone());
+                let timing = Some(response.get_resource_timing().inner().for_the_asker(true));
                 match &mut metadata {
                     FetchMetadata::Unfiltered(metadata) => metadata.timing = timing,
                     FetchMetadata::Filtered { unsafe_, .. } => unsafe_.timing = timing,
@@ -464,14 +466,7 @@ impl FetchTaskTarget for ChannelFetchTaskTarget {
             // Step 6: Let internalResponse be response, if response is a network error; otherwise
             // response’s internal response.
             let internal = response.actual_response();
-            let mut cached = CacheResponseMetadata {
-                url_list: internal.url_list.clone(),
-                cors_exposed_header_name_list: internal.cors_exposed_header_name_list.clone(),
-                range_requested: internal.range_requested,
-                request_includes_credentials: internal.request_includes_credentials,
-                cache_state: internal.cache_state,
-                opaque_body: None,
-            };
+            let mut cached = CacheResponseMetadata::from_internal_response(internal, None);
             let internal_metadata = match &mut metadata {
                 FetchMetadata::Unfiltered(metadata) => metadata,
                 FetchMetadata::Filtered { filtered, unsafe_ } => {
@@ -512,7 +507,10 @@ impl FetchTaskTarget for ChannelFetchTaskTarget {
         let result = response
             .get_network_error()
             .map_or_else(|| Ok(()), |network_error| Err(network_error.clone()));
-        let timing = response.get_resource_timing().inner().clone();
+        let timing = response
+            .get_resource_timing()
+            .inner()
+            .for_the_asker(request.mode == RequestMode::Navigate);
 
         if let Some(completion) = self.opaque_body.take() {
             let body = if response.aborted.load(std::sync::atomic::Ordering::Acquire) {
@@ -1018,6 +1016,51 @@ pub enum WebSocketNetworkEvent {
     Fail,
 }
 
+/// What a page says to its datagram socket ([`CoreResourceMsg::OpenDatagrams`]).
+#[derive(Debug, Deserialize, Serialize)]
+pub enum DatagramAction {
+    Send(SocketAddr, Vec<u8>),
+    Close,
+}
+
+/// What the first process says of a datagram socket. No address of the socket itself is among it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum DatagramEvent {
+    Opened,
+    Received(SocketAddr, Vec<u8>),
+    /// A datagram to this address was not sent.
+    NotSent(SocketAddr, DatagramRefusal),
+    /// The socket is closed, or was not opened.
+    Closed(DatagramRefusal),
+}
+
+/// Why a datagram was not sent, or why a socket is closed.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum DatagramRefusal {
+    /// The page asked for the close.
+    Asked,
+    /// WebRTC is off (`dom_webrtc_enabled`).
+    Off,
+    /// A proxy is set, or its setting has changed.
+    Proxy,
+    PageGone,
+    /// The system gave no socket, or the socket failed.
+    Failed,
+    /// Refused by the broker.
+    Broker,
+    TooManySockets,
+    TooManyAddresses,
+    TooManyChecks,
+    TooManyBytes,
+    TooLarge,
+    /// Not an address that one computer can have, or not of the socket's family.
+    NoSuchAddress,
+    /// An address of the local network from which no check has come.
+    LocalAddress,
+    /// The address has answered no check, and this is none.
+    NotAnswered,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 /// IPC channels to communicate with the script thread about network or DOM events.
 pub enum FetchChannels {
@@ -1034,6 +1077,16 @@ pub enum FetchChannels {
 #[derive(Debug, Deserialize, Serialize)]
 pub enum CoreResourceMsg {
     Fetch(RequestBuilder, FetchChannels),
+    /// A UDP socket for a page (`docs/design/calls.md`, step 1), of IPv6 or of IPv4. The first
+    /// process holds it: `net::datagrams` says what it lets through.
+    OpenDatagrams {
+        page: PipelineId,
+        ipv6: bool,
+        events: GenericCallback<DatagramEvent>,
+        actions: CallbackSetter<DatagramAction>,
+        /// The first process's gate writes this over.
+        unreadable_report: UnreadableReport,
+    },
     Cancel(Vec<RequestId>),
     /// The page is gone: forget the answers that are kept for its preloads and that no request
     /// has used, and start the time limit of its `keepalive` requests. The page's navigations,
@@ -1699,6 +1752,24 @@ pub struct CacheResponseMetadata {
     pub request_includes_credentials: bool,
     pub cache_state: response::CacheState,
     pub opaque_body: Option<OpaqueResponseBody>,
+}
+
+impl CacheResponseMetadata {
+    /// <https://fetch.spec.whatwg.org/#responses>
+    pub fn from_internal_response(
+        internal: &Response,
+        opaque_body: Option<OpaqueResponseBody>,
+    ) -> Self {
+        Self {
+            url_list: internal.url_list.clone(),
+            cors_exposed_header_name_list: internal.cors_exposed_header_name_list.clone(),
+            range_requested: internal.range_requested,
+            request_includes_credentials: internal.request_includes_credentials,
+            // A response has an associated cache state (the empty string, "local", or "validated").
+            cache_state: internal.cache_state,
+            opaque_body,
+        }
+    }
 }
 
 /// Metadata about a loaded resource, such as is obtained from HTTP headers.

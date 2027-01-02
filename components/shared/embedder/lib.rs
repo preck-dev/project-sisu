@@ -954,6 +954,25 @@ impl WebResourceResponse {
     }
 }
 
+/// What the system wishes of the scroll bar of a page (rule SB10 of
+/// `docs/design/ux/scroll-bars.md`). It goes to `Paint` alone: no page is told of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollBarStyle {
+    /// The thumb is wide also without the pointer on it: Windows, "Always show scrollbars".
+    pub wide: bool,
+    /// The colours of a contrast theme, in which the thumb is wide too.
+    pub contrast: Option<ScrollBarColours>,
+}
+
+/// The colours of the scroll bar in a contrast theme, as red, green and blue.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollBarColours {
+    /// The theme's colour of text.
+    pub thumb: [u8; 3],
+    /// The theme's colour of a window.
+    pub track: [u8; 3],
+}
+
 /// The type of platform theme.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, MallocSizeOf, PartialEq, Serialize)]
 pub enum Theme {
@@ -1700,7 +1719,8 @@ pub const WAITING_BYTES_FOR_THE_CONSTELLATION: usize = 16 << 20;
 /// With several processes, a sender waits while the constellation is behind, so that what a
 /// content process sends does not pile up in the first process (#719). The constellation never
 /// sends into such a channel itself. In a single process the queue stays without an end: a script
-/// thread and the constellation could otherwise each wait for the other to read.
+/// thread and the constellation could otherwise each wait for the other to read. The threads of
+/// client and cache storage read what their content processes send in the same way.
 /// `None` if the thread that reads the channel cannot be started.
 pub fn route_for_processes<T>(
     receiver: GenericReceiver<T>,

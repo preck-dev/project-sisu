@@ -37,8 +37,8 @@ use app_units::Au;
 use fonts::platform::skrifa::font::PlatformFont as Skrifa;
 use fonts::{FontData, FontIdentifier, PlatformFontMethods};
 use preck_fonts_check::reader::Reader;
-use skrifa::Tag;
 use skrifa::font::Variation;
+use skrifa::{GlyphId, Tag};
 use uuid::Uuid;
 
 const FONT_DIRECTORY: &str = concat!(
@@ -378,7 +378,7 @@ fn compare(recorded: &Recorded, outlines: bool) -> Row {
                 continue;
             },
             Said::NoAdvance(glyph) => {
-                if from_skrifa != Some(glyph) {
+                if from_skrifa != Some(GlyphId::new(glyph)) {
                     row.index_mismatches += 1;
                 }
                 continue;
@@ -390,7 +390,8 @@ fn compare(recorded: &Recorded, outlines: bool) -> Row {
                 bounds,
             } => (glyph, advance, advance_bold, bounds),
         };
-        if from_skrifa != Some(glyph) {
+        let glyph_id = GlyphId::new(glyph);
+        if from_skrifa != Some(glyph_id) {
             row.index_mismatches += 1;
             println!(
                 "{}: U+{:04X} is glyph {glyph} in FreeType and {from_skrifa:?} in Skrifa",
@@ -402,8 +403,8 @@ fn compare(recorded: &Recorded, outlines: bool) -> Row {
         let at = || format!("U+{:04X}", character as u32);
 
         let (Some(sk), Some(sk_bold)) = (
-            skrifa.glyph_h_advance(glyph),
-            skrifa_bold.glyph_h_advance(glyph),
+            skrifa.glyph_h_advance(glyph_id),
+            skrifa_bold.glyph_h_advance(glyph_id),
         ) else {
             row.advance.see(f64::INFINITY, at);
             row.advance_bold.see(f64::INFINITY, at);
@@ -431,7 +432,7 @@ fn compare(recorded: &Recorded, outlines: bool) -> Row {
             row.advance_bold.see((ft_bold - sk_bold).abs(), at);
         }
 
-        let from_skrifa = skrifa.typographic_bounds(glyph);
+        let from_skrifa = skrifa.typographic_bounds(glyph_id);
         for (name, ft, sk) in [
             ("x", from_freetype[0], from_skrifa.origin.x),
             ("y", from_freetype[1], from_skrifa.origin.y),

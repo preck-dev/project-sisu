@@ -813,7 +813,8 @@ impl IndependentFormattingContext {
             block_stretch_size,
             is_table,
             compute_ratio_dependent_block_size(preferred_aspect_ratio, inline_size),
-        );
+        )
+        .with_content_based_minimum(self.has_content_based_minimum());
 
         let containing_block = &containing_block.into();
         let (layout, is_cached) = self.layout_and_is_cached(

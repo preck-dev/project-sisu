@@ -11,6 +11,7 @@ use std::mem;
 use std::ops::{Deref, DerefMut};
 #[cfg(feature = "boa")]
 use std::ptr;
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -25,6 +26,7 @@ use js::jsapi::{JS_GetFunctionObject, SupportUnscopables};
 use js::jsval::JSVal;
 #[cfg(feature = "boa")]
 use js::jsval::UndefinedValue;
+use js::realm::AutoRealm;
 #[cfg(feature = "boa")]
 use js::realm::CurrentRealm;
 use js::rust::HandleObject;
@@ -278,7 +280,14 @@ impl CompiledEventListener {
                             (object.is::<Window>() || object.is::<WorkerGlobalScope>())
                         {
                             rooted!(&in(cx) let mut error: JSVal);
-                            event.Error(error.handle_mut());
+                            {
+                                // In the handler's realm: an isolated world is not given the page's error, nor the
+                                // page that of an isolated world.
+                                let object = handler.callback_holder().realm_object();
+                                let object = NonNull::new(object).expect("a handler is an object");
+                                let mut realm = AutoRealm::new(cx, object);
+                                event.Error(&mut realm, error.handle_mut());
+                            }
                             rooted!(&in(cx) let mut rooted_return_value: JSVal);
                             let return_value = handler.Call_(
                                 cx,

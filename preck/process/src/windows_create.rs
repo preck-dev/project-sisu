@@ -38,7 +38,7 @@ use windows_sys::Win32::Foundation::{
     DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_INSUFFICIENT_BUFFER, GetLastError, HANDLE,
     WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
-use windows_sys::Win32::Security::SECURITY_CAPABILITIES;
+use windows_sys::Win32::Security::{SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES};
 use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, CreateProcessW,
     DETACHED_PROCESS, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
@@ -70,10 +70,12 @@ pub(crate) struct Creation<'a> {
     pub(crate) inherit: &'a [RawHandle],
     /// The child's standard output and standard error. `None`: it has neither.
     pub(crate) output: Option<[RawHandle; 2]>,
-    /// The identifier of the AppContainer that the process is to run in, with no capabilities.
+    /// The identifier of the AppContainer that the process is to run in.
     pub(crate) app_container: Option<*mut c_void>,
     /// With `app_container`: a less privileged AppContainer.
     pub(crate) less_privileged: bool,
+    /// With `app_container`: the capabilities that the container has.
+    pub(crate) capabilities: &'a [SID_AND_ATTRIBUTES],
     /// The mitigation policies, as the two numbers of `PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY`.
     pub(crate) mitigations: [u64; 2],
     /// The process may not make child processes (a property of its token).
@@ -93,6 +95,7 @@ impl<'a> Creation<'a> {
             output,
             app_container: None,
             less_privileged: false,
+            capabilities: &[],
             mitigations: [0, 0],
             no_child_processes: false,
             desktop: None,
@@ -227,8 +230,12 @@ fn create_in(
         .app_container
         .map(|identifier| SECURITY_CAPABILITIES {
             AppContainerSid: identifier,
-            Capabilities: ptr::null_mut(),
-            CapabilityCount: 0,
+            Capabilities: if creation.capabilities.is_empty() {
+                ptr::null_mut()
+            } else {
+                creation.capabilities.as_ptr().cast_mut()
+            },
+            CapabilityCount: creation.capabilities.len() as u32,
             Reserved: 0,
         });
     let no_child_processes = NO_CHILD_PROCESSES;
@@ -552,7 +559,7 @@ fn environment(command: &Command) -> io::Result<Vec<u16>> {
 }
 
 /// A copy of `handle` that a child may inherit.
-fn inheritable_copy(handle: RawHandle) -> io::Result<OwnedHandle> {
+pub(crate) fn inheritable_copy(handle: RawHandle) -> io::Result<OwnedHandle> {
     let mut copy = ptr::null_mut();
     // SAFETY: a plain call. `handle` is open for the length of this call, and `DuplicateHandle`
     // writes the new handle to `copy`.
