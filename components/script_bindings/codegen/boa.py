@@ -74,6 +74,7 @@ from codegen import (
     innerContainerType,
     instantiateJSToNativeConversionTemplate,
     methodLength,
+    toBindingModuleFileFromDescriptor,
     toBindingNamespace,
     type_needs_auto_root,
     wrapForType,
@@ -345,6 +346,40 @@ class CGBoaIteratorIds(CGThing):
 pub const fn iterator_id(id: ID) -> ID {{
     match id {{
 {"".join(rows)}        _ => panic!("the interface has no iterator interface"),
+    }}
+}}
+"""
+
+
+class CGBoaPrototypeMakers(CGThing):
+    """`RegisterBindings::prototype_maker`: the `GetProtoObject` of each interface, by the id that an object has of
+    its interface. An isolated world (issue 2752) wraps objects that were made without it, and has only the id."""
+
+    def __init__(self, config: Configuration) -> None:
+        CGThing.__init__(self)
+        self.config = config
+
+    def define(self) -> str:
+        rows = []
+        for d in self.config.getDescriptors(isCallback=False, isNamespace=False, register=True):
+            # An inline interface (`GlobalScope`) and one that is not registered (`WindowProxy`) have an id and no
+            # prototype object.
+            if has_interface_objects(d):
+                path = f"GenericBindings::{toBindingModuleFileFromDescriptor(d)}::{toBindingNamespace(d.name)}"
+                rows.append(f"        ID::{d.name} => {path}::GetProtoObject::<D>,\n")
+        rows.sort()
+        return f"""
+/// What makes the prototype object, and with it all the objects, of an interface in a realm.
+pub type PrototypeMaker = fn(&mut js::context::JSContext, js::rust::HandleObject, js::rust::MutableHandleObject);
+
+/// The `GetProtoObject` of the interface with the id `id`.
+///
+/// # Panics
+/// If the interface has no prototype object: an object of it cannot be wrapped by its id alone.
+pub fn prototype_maker<D: DomTypes>(id: u16) -> PrototypeMaker {{
+    use crate::codegen::PrototypeList::{{ID, proto_id_to_id}};
+    match proto_id_to_id(id) {{
+{"".join(rows)}        _ => panic!("the interface {{id}} has no prototype object"),
     }}
 }}
 """
@@ -2925,7 +2960,8 @@ class BoaBackend(Backend):
                 "pub fn RegisterProxyHandlers<D: DomTypes>() {}\n\n"
                 "/// Boa has no static data to set up: interface objects are made in each realm (decision D7).\n"
                 "pub fn InitAllStatics<D: DomTypes>() {}\n"
-            )
+            ),
+            CGBoaPrototypeMakers(config),
         ]
 
     def global_root(self, name: str, config: Configuration) -> CGThing | None:

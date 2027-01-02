@@ -51,6 +51,7 @@ use js::rust::{HandleObject, MutableHandleObject};
 
 use crate::codegen::Globals::Globals;
 use crate::codegen::PrototypeList;
+use crate::codegen::RegisterBindings::prototype_maker;
 use crate::interfaces::Interface;
 
 /// The index of an interface object or a prototype object in the table of a realm: the prototype id of the
@@ -151,6 +152,10 @@ const fn late_interfaces<D: crate::DomTypes>() -> LateInterfaces {
         names: || interface_map::<D>().keys().copied().collect(),
         enabled: |cx, global, name| (interface_map::<D>()[name].enabled)(cx, global),
         define: |cx, global, name| (interface_map::<D>()[name].define)(cx, global),
+        make_prototype: |cx, global, id| {
+            js::rooted!(&in(cx) let mut prototype = std::ptr::null_mut::<js::jsapi::JSObject>());
+            prototype_maker::<D>(id)(cx, global, prototype.handle_mut());
+        },
         window: Globals::WINDOW.bits() as u32,
     }
 }

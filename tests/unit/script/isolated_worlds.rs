@@ -256,7 +256,7 @@ mod leaks {
     /// Row 3. There is one window proxy for each browsing context, the page's, and a second world has no wrapper for
     /// it: the content process ends at the word `window`. Step B1.
     #[test]
-    #[should_panic(expected = "has no prototype for the interface")]
+    #[should_panic(expected = "has no prototype object")]
     fn row_3_window_is_the_global_of_the_world() {
         in_two_worlds(STRICT, |page, world| {
             page.in_isolated_world(world, |content| {

@@ -54,6 +54,7 @@ use boa_engine::{Context, js_string};
 use boa_gc::{Finalize, Trace, Tracer};
 
 use super::handle::{Dom, DomRoot};
+use super::late_interfaces::make_prototype;
 use super::live;
 use super::proxy::{object_in_front, proxy_target};
 use super::reflector::{DomObject, HasPrototype, PAGE_WORLD, PrototypeInitializer, ReflectorBase};
@@ -191,22 +192,34 @@ fn wrapper_in<T: DomObject>(
     given: Option<&JsObject>,
 ) -> NonNull<JSObject> {
     let base: &ReflectorBase = dom.reflector().base();
-    let (number, prototype, holder, handler) = {
+    let of_the_world = |ctx: &Context| {
         let host = ctx.realm().host_defined();
         let world = host.get::<WorldData>().expect(
             "the current realm is not a world: `install_world` makes a realm one, before an object is wrapped in it",
         );
         // First, because nearly every call is for an object that has one, and the tables are searched row by row.
         if let Some(existing) = NonNull::new(base.wrapper(world.number)) {
-            return existing;
+            return Err(existing);
         }
-        (
+        Ok((
             world.number,
             world.prototype(base.proto_id()),
             world.unforgeable_holder(base.proto_id()),
             world.proxy_handler(base.proto_id()),
-        )
+        ))
     };
+    let mut found = match of_the_world(ctx) {
+        Ok(found) => found,
+        Err(existing) => return existing,
+    };
+    // An interface that this world has not needed before. The holder and the handler are made with the prototype.
+    if found.1.is_none() && make_prototype(ctx, base.proto_id()) {
+        found = match of_the_world(ctx) {
+            Ok(found) => found,
+            Err(existing) => return existing,
+        };
+    }
+    let (number, prototype, holder, handler) = found;
     let prototype = match given {
         Some(given) => given.clone(),
         None => prototype.unwrap_or_else(|| {

@@ -394,6 +394,42 @@ fn an_isolated_world_beside_a_page_has_the_same_window() {
 }
 
 #[test]
+fn an_object_of_the_page_makes_its_interface_in_an_isolated_world_that_has_not_named_it() {
+    with_window_page(|page, window| {
+        let element = reflect_dom_object::<DomTypeHolder, Element, Window>(
+            page.cx(),
+            Box::new(Element::for_a_test()),
+            window,
+        );
+        let hidden = reflect_dom_object::<DomTypeHolder, TestNoInterfaceObject, Window>(
+            page.cx(),
+            Box::new(TestNoInterfaceObject::for_a_test()),
+            window,
+        );
+        let cx = page.cx();
+        rooted!(&in(cx) let mut global = std::ptr::null_mut::<js::jsapi::JSObject>());
+        WrapInIsolatedWorld::<DomTypeHolder>(cx, window, global.handle_mut());
+        let mut content = Page::in_global(cx, global.handle());
+        // No generated `Wrap` runs here, and no script has named `Element`: the id of the object is all there is.
+        let (element, hidden) = content.in_the_realm(|realm| {
+            (
+                js::dom::wrap(&*element, realm),
+                js::dom::wrap(&*hidden, realm),
+            )
+        });
+        content.define_object("theElement", element);
+        content.define_object("hidden", hidden);
+        content.check(
+            "const proto = Object.getPrototypeOf(hidden);
+             return Object.getPrototypeOf(theElement) === Element.prototype &&
+                 theElement instanceof Node && theElement instanceof Object &&
+                 Object.hasOwn(proto, 'name') && proto instanceof Object &&
+                 typeof TestNoInterfaceObject === 'undefined';",
+        );
+    });
+}
+
+#[test]
 fn the_principals_of_a_realm_are_in_its_host_data_and_share_the_origin() {
     with_window_page(|page, window| {
         let cx = page.cx();
