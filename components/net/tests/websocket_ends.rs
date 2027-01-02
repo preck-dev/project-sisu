@@ -253,15 +253,25 @@ fn test_a_cookie_of_a_websocket_under_way_during_a_clearing_is_not_stored() {
     let clearings: [(&str, fn(&ResourceThreads), usize); 3] = [
         (
             "another site",
-            |threads| threads.clear_cookies_for_sites(&["other.test"]),
+            |threads| {
+                threads.clear_cookies_for_sites(&["other.test"]);
+            },
             1,
         ),
         (
             "the site",
-            |threads| threads.clear_cookies_for_sites(&["127.0.0.1"]),
+            |threads| {
+                threads.clear_cookies_for_sites(&["127.0.0.1"]);
+            },
             0,
         ),
-        ("every cookie", |threads| threads.clear_cookies(), 0),
+        (
+            "every cookie",
+            |threads| {
+                threads.clear_cookies();
+            },
+            0,
+        ),
     ];
     for (name, clear, kept) in clearings {
         let directory = TempDir::new().unwrap();

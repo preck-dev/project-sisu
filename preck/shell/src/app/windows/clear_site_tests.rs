@@ -107,7 +107,10 @@ fn go(windows: &mut Windows, at: usize, address: &str, title: &str) {
 /// Presses the button and "Clear" in the window in this place.
 fn clear_in(windows: &mut Windows, at: usize) {
     let id = windows.open[at].0;
-    let _ = windows.open[at].1.toggle_site_panel();
+    // After a clearing the panel stays open (rule SD5).
+    if !windows.open[at].1.site.is_open() {
+        let _ = windows.open[at].1.toggle_site_panel();
+    }
     for control in [Control::ClearData, Control::ClearConfirm] {
         let _ = windows.update(Routed::One(id, Message::PanelPressed(control)));
     }

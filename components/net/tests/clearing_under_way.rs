@@ -41,10 +41,10 @@ type Clearing = (&'static str, fn(&ResourceThreads));
 /// Clearing the site of the server, and clearing another one.
 const OF_SITES: [Clearing; 2] = [
     ("the site", |threads| {
-        threads.clear_cookies_for_sites(&["other.test", "localhost"])
+        threads.clear_cookies_for_sites(&["other.test", "localhost"]);
     }),
     ("another site", |threads| {
-        threads.clear_cookies_for_sites(&["other.test"])
+        threads.clear_cookies_for_sites(&["other.test"]);
     }),
 ];
 
