@@ -497,7 +497,7 @@ fn a_buffer_says_what_it_does_to_sound() {
     assert_eq!((first, duration, bytes.len()), (1.5, 0.02, 3));
     assert_eq!(sound.take_updates(), []);
 
-    // The same times again: what goes is said before what comes.
+    // The first time again: what goes is said before what comes.
     append(&mut sound, &fragment(0x02_0000, 0, &[5], 7)).unwrap();
     let updates = sound.take_updates();
     assert!(
@@ -505,7 +505,6 @@ fn a_buffer_says_what_it_does_to_sound() {
             updates[..],
             [
                 Update::Change(Change::Removed(0)),
-                Update::Change(Change::Removed(1)),
                 Update::Frame { number: 2, .. }
             ]
         ),
@@ -513,7 +512,13 @@ fn a_buffer_says_what_it_does_to_sound() {
     );
 
     sound.remove(0., 10.);
-    assert_eq!(sound.take_updates(), [Update::Change(Change::Removed(2))]);
+    assert_eq!(
+        sound.take_updates(),
+        [
+            Update::Change(Change::Removed(1)),
+            Update::Change(Change::Removed(2))
+        ]
+    );
 }
 
 #[test]
