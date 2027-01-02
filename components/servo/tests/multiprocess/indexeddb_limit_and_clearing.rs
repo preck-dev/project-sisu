@@ -10,7 +10,7 @@
 //! An engine starts once in a program, so each run of it here is a program of its own. The first
 //! program keeps the server. Its two names, `localhost` and `127.0.0.1`, are two sites.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -86,6 +86,38 @@ async function fill(db, base) {
         }
     }
     throw new Error('no limit');
+}
+
+// The person clears while a database is being made: its request fails, once.
+async function clearedInUpgrade() {
+    const happened = [];
+    const request = indexedDB.open('upgrading');
+    request.onupgradeneeded = () => {
+        request.result.onclose = () => happened.push('close');
+        const store = request.result.createObjectStore('values');
+        request.transaction.onabort = () => happened.push('abort');
+        const again = () => {
+            store.count().onsuccess = () => {
+                window.ready = true;
+                again();
+            };
+        };
+        again();
+    };
+    await new Promise(resolve => {
+        request.onsuccess = () => {
+            happened.push('success');
+            resolve();
+        };
+        request.onerror = event => {
+            happened.push(request.error.name);
+            event.preventDefault();
+            resolve();
+        };
+    });
+    // Time for a second answer, which must not come.
+    await new Promise(resolve => setTimeout(resolve, 500));
+    check(happened.sort().join() === 'AbortError,abort,close', happened.join());
 }
 
 async function fillToTheLimit() {
@@ -219,16 +251,31 @@ fn sites_with_indexeddb(servo_test: &ServoTest) -> Vec<String> {
     sites.iter().map(|site| site.name()).collect()
 }
 
+/// The registry of client storage, somewhere below `directory`.
+fn find_registry(directory: &Path) -> Option<PathBuf> {
+    for entry in std::fs::read_dir(directory).ok()?.flatten() {
+        let path = entry.path();
+        if path.ends_with("reg.sqlite") {
+            return Some(path);
+        }
+        if let Some(found) = find_registry(&path) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 /// Run one step in the engine of this program.
 fn run_step(multiprocess: bool, step: &str) {
     let url = Url::parse(&std::env::var(URL_VARIABLE).expect("the URL")).expect("a URL");
     let mut other_url = url.clone();
     other_url.set_host(Some("127.0.0.1")).expect("a host");
     let storage = PathBuf::from(std::env::var_os(STORAGE_VARIABLE).expect("the storage"));
+    let storage_kept = storage.clone();
     let servo_test = ServoTest::new_with_builder(|builder| {
         let mut opts = opts::Opts::default();
         opts.multiprocess = multiprocess;
-        opts.storage_directory = Some(storage);
+        opts.storage_directory = Some(storage.clone());
         let mut preferences = servo::Preferences::default();
         preferences.network_proxy_mode = "none".into();
         preferences.dom_indexeddb_enabled = true;
@@ -246,6 +293,22 @@ fn run_step(multiprocess: bool, step: &str) {
 
     match step {
         "fill" => {
+            let webview = open_page(&servo_test, url.clone());
+            first_page_seen();
+            run_function(&servo_test, &webview, "clearedInUpgrade");
+            let state = wait_for(
+                &servo_test,
+                &webview,
+                "window.said || window.ready",
+                &JSValue::Boolean(false),
+            );
+            assert_eq!(state, JSValue::Boolean(true));
+            servo_test.servo().site_data_manager().clear_site_data(
+                PageKind::Both,
+                &["localhost"],
+                StorageType::IndexedDB,
+            );
+            expect_done(&servo_test, &webview, "clearedInUpgrade");
             run(&url, "fillToTheLimit");
             run(&other_url, "storeOne");
         },
@@ -272,6 +335,13 @@ fn run_step(multiprocess: bool, step: &str) {
         },
         "look" => {
             assert_eq!(sites_with_indexeddb(&servo_test), ["127.0.0.1"]);
+            // The list was answered, so the registry has started: the address of the cleared
+            // site is gone from it.
+            let registry = std::fs::read(find_registry(&storage_kept).expect("the registry"))
+                .expect("the registry can be read");
+            let holds = |text: &str| registry.windows(text.len()).any(|w| w == text.as_bytes());
+            assert!(holds("http://127.0.0.1"));
+            assert!(!holds("http://localhost"));
             run(&url, "gone");
             run(&other_url, "stillThere");
         },

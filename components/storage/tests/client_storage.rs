@@ -635,3 +635,52 @@ fn test_closed_connection_still_answers_earlier_requests() {
     ));
     assert!(after.recv().unwrap().is_err());
 }
+
+#[test]
+fn test_only_indexeddb_databases_are_listed_and_unused_shelves_go() {
+    let storage_directory = tempfile::tempdir().unwrap();
+    let path = storage_directory.path().join("reg.sqlite");
+    let mut engine = SqliteEngine::new(storage_directory.path().to_owned()).unwrap();
+    let mut bottle = |identifier, origin: &str| {
+        engine
+            .obtain_a_storage_bottle_map(Shed::Local, identifier, origin)
+            .unwrap()
+    };
+    let indexeddb = bottle(StorageIdentifier::IndexedDB, "https://idb.example");
+    let caches = bottle(StorageIdentifier::Caches, "https://cache.example");
+    bottle(StorageIdentifier::IndexedDB, "https://unused.example");
+    bottle(StorageIdentifier::IndexedDB, "https://persistent.example");
+    engine.create_database(indexeddb, "a".to_owned()).unwrap();
+    engine.create_database(caches, "b".to_owned()).unwrap();
+    assert!(engine.persist("https://persistent.example", true).unwrap());
+
+    let listed = engine.databases().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].origin, "https://idb.example");
+
+    let shelves = || {
+        let registry = Connection::open(&path).unwrap();
+        let mut statement = registry
+            .prepare("SELECT origin FROM shelves ORDER BY origin;")
+            .unwrap();
+        statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>()
+    };
+    engine.drop_unused_shelves().unwrap();
+    assert_eq!(
+        shelves(),
+        [
+            "https://cache.example",
+            "https://idb.example",
+            "https://persistent.example"
+        ]
+    );
+    engine
+        .forget_persistence(&|origin| origin == "https://persistent.example")
+        .unwrap();
+    engine.drop_unused_shelves().unwrap();
+    assert_eq!(shelves(), ["https://cache.example", "https://idb.example"]);
+}

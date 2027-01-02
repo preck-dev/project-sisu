@@ -22,9 +22,8 @@ const STORAGE: StorageType = StorageType::Local
 impl Engine {
     /// Clears the cookies and the site data of every site (rule CL2): all the cookies, and the
     /// `localStorage`, `sessionStorage` and IndexedDB of every site that the engine lists. The
-    /// engine does
-    /// not say when any of it was made, so nothing is cleared for a time only. Returns the number
-    /// of sites whose storage was cleared.
+    /// engine does not say when any of it was made, so nothing is cleared for a time only.
+    /// Returns the number of sites whose storage was cleared.
     ///
     /// A page that is open keeps what it has read until it is loaded again (rule CL4). Its
     /// connections to IndexedDB are closed.

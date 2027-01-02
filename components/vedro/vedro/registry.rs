@@ -49,8 +49,13 @@ pub trait RegistryEngine {
     ) -> Result<i64, ClientStorageError<Self::Error>>;
     fn persisted(&mut self, origin: &str) -> Result<bool, String>;
     fn persist(&mut self, origin: &str, permission_granted: bool) -> Result<bool, String>;
-    /// Every database there is, for every origin.
+    /// Every IndexedDB database there is, for every origin.
     fn databases(&mut self) -> Result<Vec<StoredDatabase>, String>;
+    /// Drop every shelf that has no database and is not persistent, with the origin that it
+    /// names. Only while nobody holds the id of a bottle.
+    fn drop_unused_shelves(&mut self) -> Result<(), String>;
+    /// Make the buckets of every origin that `matches` best-effort again.
+    fn forget_persistence(&mut self, matches: &dyn Fn(&str) -> bool) -> Result<(), String>;
     /// Drop all that an engine without files holds. An engine with files keeps everything.
     fn forget(&mut self);
 }
@@ -136,6 +141,8 @@ impl SqliteEngine {
 
     fn init(connection: &Connection) -> rusqlite::Result<()> {
         connection.execute(r#"PRAGMA foreign_keys = ON;"#, [])?;
+        // The address of a site must not stay in the file after its rows are deleted.
+        connection.execute_batch("PRAGMA secure_delete = ON;")?;
         connection.execute(
             r#"CREATE TABLE IF NOT EXISTS sheds (
             id INTEGER PRIMARY KEY,
@@ -646,11 +653,12 @@ impl RegistryEngine for SqliteEngine {
                  JOIN databases ON directories.database_id = databases.id
                  JOIN bottles ON databases.bottle_id = bottles.id
                  JOIN buckets ON bottles.bucket_id = buckets.id
-                 JOIN shelves ON buckets.shelf_id = shelves.id;",
+                 JOIN shelves ON buckets.shelf_id = shelves.id
+                 WHERE bottles.identifier = ?1;",
             )
             .map_err(|error| error.to_string())?;
         let rows = statement
-            .query_map([], |row| {
+            .query_map([StorageIdentifier::IndexedDB.as_str()], |row| {
                 Ok(StoredDatabase {
                     bottle_id: row.get(0)?,
                     name: row.get(1)?,
@@ -661,5 +669,48 @@ impl RegistryEngine for SqliteEngine {
             .map_err(|error| error.to_string())?;
         rows.collect::<Result<_, _>>()
             .map_err(|error| error.to_string())
+    }
+
+    fn drop_unused_shelves(&mut self) -> Result<(), String> {
+        self.connection
+            .execute(
+                "DELETE FROM shelves WHERE id NOT IN (
+                     SELECT shelf_id FROM buckets WHERE mode = ?1
+                     UNION
+                     SELECT buckets.shelf_id FROM buckets
+                     JOIN bottles ON bottles.bucket_id = buckets.id
+                     JOIN databases ON databases.bottle_id = bottles.id
+                 );",
+                [BucketMode::Persistent.as_str()],
+            )
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    fn forget_persistence(&mut self, matches: &dyn Fn(&str) -> bool) -> Result<(), String> {
+        let tx = self
+            .connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
+        let buckets = tx
+            .prepare(
+                "SELECT buckets.id, shelves.origin FROM buckets
+                 JOIN shelves ON buckets.shelf_id = shelves.id;",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| {
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|error| error.to_string())?;
+        for (bucket, origin) in buckets {
+            if matches(&origin) {
+                set_bucket_mode(bucket, BucketMode::default(), &tx)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        tx.commit().map_err(|error| error.to_string())
     }
 }

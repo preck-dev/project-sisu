@@ -718,7 +718,7 @@ fn check_6_every_arm_that_only_the_first_process_sends_is_refused() {
     record.grant_bottle(41);
 
     let storage = storage_arms_of_the_first_process();
-    // 5 of web storage, 3 of IndexedDB, 3 of client storage, 2 of the Cache API.
+    // 5 of web storage, 4 of IndexedDB, 5 of client storage, 2 of the Cache API.
     assert_eq!(storage.len(), 5 + 4 + 5 + 2);
     for (name, message) in &storage {
         let refused = message

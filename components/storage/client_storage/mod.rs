@@ -256,10 +256,20 @@ where
                 );
             }
         }
+        if let Err(error) = self
+            .engine
+            .forget_persistence(&|origin| sites.contains(&site_of(origin)))
+        {
+            warn!("Persistence of cleared sites was not taken back: {error}");
+        }
         self.sync_quota();
     }
 
     pub fn start(&mut self) {
+        // No bottle has been handed out yet. A site that was cleared leaves nothing behind.
+        if let Err(error) = self.engine.drop_unused_shelves() {
+            warn!("Unused shelves were not dropped: {error}");
+        }
         self.sync_quota();
         loop {
             let message = match self.next_event() {

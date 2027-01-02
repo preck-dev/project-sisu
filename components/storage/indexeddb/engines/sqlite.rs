@@ -7,7 +7,7 @@ use std::sync::Arc;
 use log::{info, warn};
 use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
 use rusqlite::types::Type;
-use rusqlite::{Connection, Error, OptionalExtension, params};
+use rusqlite::{Connection, Error, OptionalExtension, Transaction, TransactionBehavior, params};
 use sea_query::{Condition, Expr, ExprTrait, IntoCondition, SqliteQueryBuilder};
 use sea_query_rusqlite::RusqliteBinder;
 use servo_base::threadpool::ThreadPool;
@@ -112,23 +112,39 @@ fn within_quota<T>(
     let Some((quota, directory)) = counted else {
         return write().map_err(write_error);
     };
-    connection
-        .execute_batch("SAVEPOINT quota")
+    // Immediate: what `write` reads cannot be changed by another connection before it writes.
+    // Dropping the transaction takes it back, unless SQLite already has, as it does on a full
+    // disk; the error of `write` is the answer in both cases.
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)
         .map_err(write_error)?;
-    let result = write().map_err(write_error).and_then(|value| {
-        if quota.grow(directory, live_size(connection).map_err(write_error)?) {
-            Ok(value)
-        } else {
-            Err(BackendError::QuotaExceeded)
+    let value = write().map_err(write_error)?;
+    if !quota.grow(directory, live_size(&transaction).map_err(write_error)?) {
+        return Err(BackendError::QuotaExceeded);
+    }
+    if let Err(error) = transaction.commit() {
+        record(connection, counted);
+        return Err(write_error(error));
+    }
+    Ok(value)
+}
+
+/// Gives the free pages back to the disk, so that a file is not larger than what is counted.
+fn shrink(connection: &Connection) {
+    let shrink = || -> Result<(), Error> {
+        let read = |pragma: &str| connection.query_row(pragma, [], |row| row.get::<_, i64>(0));
+        if read("PRAGMA auto_vacuum;")? == 0 || read("PRAGMA freelist_count;")? == 0 {
+            return Ok(());
         }
-    });
-    let end = if result.is_ok() {
-        "RELEASE quota"
-    } else {
-        "ROLLBACK TO quota; RELEASE quota"
+        // It frees one page for each step.
+        let mut statement = connection.prepare("PRAGMA incremental_vacuum;")?;
+        let mut rows = statement.query([])?;
+        while rows.next()?.is_some() {}
+        // With a write-ahead log the file gets shorter at a checkpoint.
+        connection.query_row("PRAGMA wal_checkpoint(PASSIVE);", [], |_| Ok(()))
     };
-    connection.execute_batch(end).map_err(write_error)?;
-    result
+    if let Err(error) = shrink() {
+        warn!("A database was not made smaller: {error}");
+    }
 }
 
 pub struct SqliteEngine {
@@ -179,6 +195,8 @@ impl SqliteEngine {
             // TODO: Handle errors properly
             let _ = connection.execute(stmt, ());
         }
+        // On Windows a file that is mapped cannot be made shorter, which `shrink` needs.
+        let _ = connection.query_row("PRAGMA mmap_size = 0;", [], |_| Ok(()));
         keep_in_memory(&connection, &db_path)?;
 
         Ok(Self {
@@ -215,6 +233,8 @@ impl SqliteEngine {
             return Ok(connection);
         }
         info!("Initializing indexeddb database at {:?}", path);
+        // Before anything is written: later it cannot be chosen.
+        connection.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")?;
         for stmt in DB_INIT_PRAGMAS {
             // FIXME(arihant2math): this fails occasionally
             let _ = connection.execute(stmt, ());
@@ -632,7 +652,9 @@ impl KvsEngine for SqliteEngine {
     }
 
     fn delete_store(&self, store_name: &str) -> Result<(), Self::Error> {
-        Self::delete_store(&self.connection, store_name)
+        let result = Self::delete_store(&self.connection, store_name);
+        shrink(&self.connection);
+        result
     }
 
     fn rename_store(&self, store_name: &str, new_name: &str) -> Result<(), Self::Error> {
@@ -921,6 +943,8 @@ impl KvsEngine for SqliteEngine {
                 }
             }
             if writes {
+                // After what deletes, overwrites or was taken back.
+                shrink(&connection);
                 record(&connection, &counted);
             }
             // Closed before the batch counts as done: the files may be deleted next.
@@ -1067,6 +1091,7 @@ mod tests {
     use std::sync::Arc;
 
     use profile_traits::generic_callback::GenericCallback;
+    use rusqlite::{Connection, Error};
     use serde::{Deserialize, Serialize};
     use servo_base::generic_channel::{self, GenericReceiver, GenericSender};
     use servo_base::id::{PIPELINE_NAMESPACE, PipelineNamespace, PipelineNamespaceId, WebViewId};
@@ -1077,15 +1102,16 @@ mod tests {
         ClientStorageThreadHandle, StorageIdentifier, StorageProxyMap, StorageType,
     };
     use storage_traits::indexeddb::{
-        AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, CreateObjectResult,
-        IndexedDBKeyRange, IndexedDBKeyType, IndexedDBTxnMode, IterationLimit, KeyPath,
-        PutItemResult,
+        AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, BackendError,
+        CreateObjectResult, IndexedDBKeyRange, IndexedDBKeyType, IndexedDBTxnMode, IterationLimit,
+        KeyPath, PutItemResult,
     };
     use url::Host;
 
     use crate::indexeddb::IndexedDBDescription;
-    use crate::indexeddb::engines::sqlite::encoding;
+    use crate::indexeddb::engines::sqlite::{encoding, within_quota};
     use crate::indexeddb::engines::{KvsEngine, KvsOperation, KvsTransaction, SqliteEngine};
+    use crate::quota::{Limits, Quota};
     use crate::{ClientStorageThreadFactory, DataDirectory};
 
     fn install_test_namespace() {
@@ -1138,6 +1164,23 @@ mod tests {
             .unwrap()
             .unwrap();
         (storage_directory, path, created, storage_proxy_map, handle)
+    }
+
+    fn get_channel<T>() -> (GenericSender<T>, GenericReceiver<T>)
+    where
+        T: for<'de> Deserialize<'de> + Serialize,
+    {
+        generic_channel::channel().unwrap()
+    }
+
+    fn get_callback<T>(chan: GenericSender<T>) -> GenericCallback<T>
+    where
+        T: for<'de> Deserialize<'de> + Serialize + Send + Sync,
+    {
+        GenericCallback::new(move |r| {
+            assert!(chan.send(r.unwrap()).is_ok());
+        })
+        .expect("Could not construct callback")
     }
 
     #[test]
@@ -1374,23 +1417,6 @@ mod tests {
 
     #[test]
     fn test_async_operations() {
-        fn get_channel<T>() -> (GenericSender<T>, GenericReceiver<T>)
-        where
-            T: for<'de> Deserialize<'de> + Serialize,
-        {
-            generic_channel::channel().unwrap()
-        }
-
-        fn get_callback<T>(chan: GenericSender<T>) -> GenericCallback<T>
-        where
-            T: for<'de> Deserialize<'de> + Serialize + Send + Sync,
-        {
-            GenericCallback::new(move |r| {
-                assert!(chan.send(r.unwrap()).is_ok());
-            })
-            .expect("Could not construct callback")
-        }
-
         let (_data_directory, path, created, _proxy_map, _handle) =
             create_db("test_db".to_string());
         let thread_pool = get_pool();
@@ -1763,6 +1789,98 @@ mod tests {
                 last(10)
             ),
             vec![2, 3, 4, 5, 6, 7]
+        );
+    }
+
+    #[test]
+    fn test_the_file_shrinks_when_records_are_removed() {
+        let (_data_directory, path, created, _proxy_map, _handle) =
+            create_db("test_db".to_string());
+        let file = path.join(vedro::DATABASE_FILE);
+        let db = SqliteEngine::new(
+            path,
+            created,
+            &IndexedDBDescription {
+                name: "test_db".to_string(),
+                origin: test_origin(),
+            },
+            get_pool(),
+        )
+        .unwrap();
+        db.create_store("store", None, false).unwrap();
+        let run = |operation| {
+            let (done, is_done) = std::sync::mpsc::channel();
+            db.process_transaction(
+                KvsTransaction {
+                    mode: IndexedDBTxnMode::Readwrite,
+                    requests: VecDeque::from(vec![KvsOperation {
+                        store_name: "store".to_owned(),
+                        operation,
+                    }]),
+                },
+                Box::new(move || done.send(()).unwrap()),
+            );
+            is_done.recv().unwrap();
+        };
+        let put = get_channel();
+        run(AsyncOperation::ReadWrite(
+            AsyncReadWriteOperation::PutItem {
+                callback: get_callback(put.0),
+                key: Some(IndexedDBKeyType::Number(1.0)),
+                value: vec![7; 8 * 1024 * 1024],
+                should_overwrite: false,
+                key_generator_current_number: None,
+            },
+        ));
+        assert!(std::fs::metadata(&file).unwrap().len() > 8 * 1024 * 1024);
+        let remove = get_channel();
+        run(AsyncOperation::ReadWrite(
+            AsyncReadWriteOperation::RemoveItem {
+                callback: get_callback(remove.0),
+                key_range: IndexedDBKeyRange::only(IndexedDBKeyType::Number(1.0)),
+            },
+        ));
+        assert!(std::fs::metadata(&file).unwrap().len() < 1024 * 1024);
+    }
+
+    #[test]
+    fn test_a_write_within_the_quota_on_a_full_disk() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("database");
+        let connection = Connection::open(&file).unwrap();
+        connection
+            .execute_batch("CREATE TABLE t (data BLOB); PRAGMA max_page_count = 4;")
+            .unwrap();
+        let other = Connection::open(&file).unwrap();
+        other.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let counted = Some((
+            Arc::new(Quota::new(Limits::private())),
+            directory.path().to_owned(),
+        ));
+        let insert = "INSERT INTO t VALUES (zeroblob(100000))";
+
+        let result = within_quota(&connection, &counted, || {
+            // Nobody else can write between what is read here and what is written.
+            assert!(other.execute("INSERT INTO t VALUES (1)", []).is_err());
+            connection.execute(insert, [])
+        });
+        assert!(
+            matches!(result, Err(BackendError::QuotaExceeded)),
+            "{result:?}"
+        );
+        assert!(connection.is_autocommit());
+
+        // SQLite may have taken the transaction back already.
+        let result = within_quota(&connection, &counted, || -> Result<(), Error> {
+            connection.execute_batch("ROLLBACK")?;
+            Err(Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
+                None,
+            ))
+        });
+        assert!(
+            matches!(result, Err(BackendError::QuotaExceeded)),
+            "{result:?}"
         );
     }
 }

@@ -15,7 +15,8 @@
 //! theirs are much smaller.
 //!
 //! What counts is the pages of a database that are in use, so that what a page deletes is free
-//! at once, although the file does not shrink.
+//! at once. The file shrinks when the transaction has ended. A database that was made before
+//! there were limits cannot shrink, so all of its file counts.
 //!
 //! One ledger is shared by the client storage thread, which knows the databases and answers
 //! `navigator.storage.estimate()`, and the IndexedDB threads, which write.
@@ -77,10 +78,16 @@ pub(crate) fn site_of(origin: &str) -> String {
         .map_or_else(|| origin.to_owned(), |host| host.to_string())
 }
 
-/// The bytes of the database of `connection` that are in use.
+/// The bytes of the database of `connection` that count: the pages in use, or the whole file
+/// if free pages cannot be given back to the disk.
 pub(crate) fn live_size(connection: &Connection) -> rusqlite::Result<u64> {
     let read = |pragma: &str| connection.query_row(pragma, [], |row| row.get::<_, i64>(0));
-    let pages = read("PRAGMA page_count;")?.saturating_sub(read("PRAGMA freelist_count;")?);
+    let free = if read("PRAGMA auto_vacuum;")? == 0 {
+        0
+    } else {
+        read("PRAGMA freelist_count;")?
+    };
+    let pages = read("PRAGMA page_count;")?.saturating_sub(free);
     let bytes = pages.saturating_mul(read("PRAGMA page_size;")?);
     Ok(bytes.try_into().unwrap_or(0))
 }
@@ -260,6 +267,9 @@ pub(crate) fn disk_size(_: &Path) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    // Which part of a name is the site is read from a resource.
+    use servo_default_resources as _;
+
     use super::*;
 
     fn database(origin: &str, path: &str) -> StoredDatabase {
