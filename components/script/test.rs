@@ -9,7 +9,7 @@ pub use crate::dom::bindings::str::{ByteString, DOMString};
 // pub use crate::dom::node::Node;
 
 pub mod gathering {
-    pub use crate::event_loop::gathering::{gather, put_behind_older};
+    pub use crate::event_loop::gathering::{ask_once, gather, put_behind_older};
 }
 
 pub mod idle_period {

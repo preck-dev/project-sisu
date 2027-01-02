@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use script::test::gathering::{gather, put_behind_older};
+use script::test::gathering::{ask_once, gather, put_behind_older};
 
 #[derive(Debug, PartialEq)]
 enum Message {
@@ -65,4 +65,13 @@ fn newer_input_goes_first_when_no_older_input_waits() {
 
     put_behind_older(&mut waiting, Input(1), from_first_process);
     assert_eq!(waiting, [Input(1), Task(1), Task(2)]);
+}
+
+#[test]
+fn a_page_that_is_asked_again_is_answered_once() {
+    let mut asked = Vec::new();
+    for page in [1, 2, 1, 1, 2] {
+        ask_once(&mut asked, page);
+    }
+    assert_eq!(asked, [1, 2]);
 }

@@ -506,6 +506,10 @@ pub struct ScriptThread {
     /// The last sign of somebody scrolling.
     last_scroll: Cell<Option<Instant>>,
 
+    /// Pages whose cursor has been asked for and not answered yet (issue #2831).
+    #[no_trace]
+    cursors_asked_for: RefCell<Vec<PipelineId>>,
+
     /// Whether an animation tick or ScriptThread-triggered rendering update is pending. This might
     /// either be because the Servo renderer is managing animations and the [`ScriptThread`] has
     /// received a [`ScriptThreadMessage::TickAllAnimations`] message, because the [`ScriptThread`]
@@ -1229,6 +1233,7 @@ impl ScriptThread {
                     scheduled_update_the_rendering: Default::default(),
                     idle_period_end: Default::default(),
                     last_scroll: Default::default(),
+                    cursors_asked_for: Default::default(),
                     needs_rendering_update: Arc::new(AtomicBool::new(false)),
                     #[cfg(feature = "devtools")]
                     debugger_global: debugger_global
@@ -1909,6 +1914,8 @@ impl ScriptThread {
 
         let built_any_display_lists =
             self.needs_rendering_update.load(Ordering::Relaxed) && self.update_the_rendering(cx);
+        // After the display list, which must not wait for these hit tests.
+        self.answer_cursor_requests(cx);
 
         self.maybe_fulfill_font_ready_promises(cx);
         self.maybe_resolve_pending_screenshot_readiness_requests(cx);
@@ -2716,7 +2723,7 @@ impl ScriptThread {
                 }
             },
             ScriptThreadMessage::RefreshCursor(pipeline_id) => {
-                self.handle_refresh_cursor(cx, pipeline_id);
+                gathering::ask_once(&mut self.cursors_asked_for.borrow_mut(), pipeline_id);
             },
             ScriptThreadMessage::SetConnectionIsDirect(direct) => {
                 self.set_connection_is_direct(cx, direct)
@@ -5949,11 +5956,21 @@ impl ScriptThread {
         ));
     }
 
-    fn handle_refresh_cursor(&self, cx: &mut JSContext, pipeline_id: PipelineId) {
-        let Some(document) = self.documents.borrow().find_document(pipeline_id) else {
-            return;
-        };
-        document.event_handler().handle_refresh_cursor(cx);
+    /// Finds the cursor under the pointer for each page that was asked for it, once however often
+    /// it was asked.
+    fn answer_cursor_requests(&self, cx: &mut JSContext) {
+        for pipeline_id in self.cursors_asked_for.take() {
+            let Some(document) = self.documents.borrow().find_document(pipeline_id) else {
+                continue;
+            };
+            let mut realm = enter_auto_realm(cx, &*document);
+            let cx = &mut realm.current_realm();
+            self.profile_event(
+                ScriptThreadEventCategory::ConstellationMsg,
+                Some(pipeline_id),
+                || document.event_handler().handle_refresh_cursor(cx),
+            );
+        }
     }
 
     /// Whether no proxy is set (XP12). Without a script thread to ask, the answer is no.
