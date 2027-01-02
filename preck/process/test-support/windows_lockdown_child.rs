@@ -93,6 +93,11 @@ mod windows {
         many_bytes,
     };
 
+    /// The pieces of the lockdown of a media process with Windows' decoder, as a child is told
+    /// them.
+    const OF_THE_DECODER: &str = "appcontainer,job,job-ui,policies,no-new-code,no-win32k,\
+                                  system-fonts,no-child,strict-handles,profile,desktop";
+
     pub(crate) fn main() {
         let arguments: Vec<String> = std::env::args().skip(1).collect();
         match arguments.first().map(String::as_str) {
@@ -374,11 +379,16 @@ mod windows {
         // starting token on its thread.
         let without_the_token = std::env::var_os(STEP_TWO_WITHOUT_THE_STARTING_TOKEN)
             .map(|_| StepTwoWithoutTheStartingToken::new(&lockdown));
+        // Issue #2828: the decoder's process enters as the engine's children do, through the
+        // lockdown that the crate chooses, which has to know those pieces again.
+        let engines = (lockdown.description() == OF_THE_DECODER)
+            .then(|| lockdown_for_this_system().expect("Windows has a lockdown"));
         // Issue #272: every child says how many channels it had made when step 2 was done.
         let at_step_two = ChannelsAtStepTwo {
-            lockdown: match &without_the_token {
-                Some(without_the_token) => without_the_token as &dyn Lockdown,
-                None => &lockdown as &dyn Lockdown,
+            lockdown: match (&without_the_token, &engines) {
+                (Some(without_the_token), _) => without_the_token as &dyn Lockdown,
+                (None, Some(engines)) => &**engines as &dyn Lockdown,
+                (None, None) => &lockdown as &dyn Lockdown,
             },
             said: Mutex::new(None),
         };
@@ -835,6 +845,11 @@ mod windows {
             let address = SocketAddr::from((Ipv4Addr::LOCALHOST, targets.port));
             TcpStream::connect_timeout(&address, Duration::from_secs(5)).map(drop)
         });
+        // An address that is nobody's (RFC 5737), so what differs is what this machine allows.
+        tried("connect to another computer", &|| {
+            let address = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 1), 9));
+            TcpStream::connect_timeout(&address, Duration::from_secs(5)).map(drop)
+        });
         tried("listen on a port", &|| {
             TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map(drop)
         });
@@ -849,6 +864,8 @@ mod windows {
                 .status()
                 .map(drop)
         });
+        // More than the job of a decoder's process lets it commit (issue #2828).
+        tried("commit 1.5 GiB of memory", &|| commit(3 << 29));
         tried("start a thread", &|| {
             thread::Builder::new().spawn(|| ()).map(|thread| {
                 let _ = thread.join();
@@ -1120,6 +1137,20 @@ mod windows {
             }
             RegCloseKey(key);
             RegDeleteKeyW(HKEY_CURRENT_USER, name.as_ptr());
+        }
+        Ok(())
+    }
+
+    /// Commits `size` bytes, without touching them, and gives them back.
+    fn commit(size: usize) -> io::Result<()> {
+        // SAFETY: plain calls on memory that this function has just been given.
+        #[allow(unsafe_code)]
+        unsafe {
+            let memory = VirtualAlloc(ptr::null(), size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            if memory.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            VirtualFree(memory, 0, MEM_RELEASE);
         }
         Ok(())
     }

@@ -48,8 +48,8 @@ use std::time::{Duration, Instant};
 
 use ipc_channel::ipc::{self, IpcReceiver, IpcSharedMemory};
 use preck_process::{
-    ChildKind, ChildProcess, Confinement, Inherited, Launcher, Lockdown, WindowsLockdown,
-    lockdown_for_this_system, set_child_environment,
+    ChildKind, ChildProcess, Confinement, Inherited, Launcher, Lockdown, SystemDecoderLockdown,
+    WindowsLockdown, lockdown_for_this_system, set_child_environment,
 };
 use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0};
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
@@ -105,6 +105,11 @@ const LIMITS_ON_THE_WINDOW_SYSTEM: &str = "about: limits of the innermost job on
 /// launcher takes by itself). The test does not say which pieces that is; it requires what
 /// the shape of the design refuses, and the policies of the pieces.
 const AS_SANDBOX: &str = "--sandbox";
+
+/// The lockdown of a media process with Windows' decoder (issue #2828), as the first process will
+/// give it to the launcher. The child takes the lockdown that the crate chooses, as the engine's
+/// does.
+const FOR_THE_DECODER: &str = "Windows' decoder";
 
 /// The ways in which a child uses a handle that is not one (issue #270): the word that the
 /// child is told, the way in words, and whether Windows ends a child that does it under
@@ -176,6 +181,8 @@ const A_CHANNEL_IS_REFUSED_ALONE: [&str; 7] = [
 fn lockdown_of(description: &str) -> Arc<dyn Lockdown> {
     if description == AS_SANDBOX {
         lockdown_for_this_system().expect("Windows has a lockdown")
+    } else if description == FOR_THE_DECODER {
+        Arc::new(SystemDecoderLockdown::new())
     } else if description == WITHOUT_THE_STARTING_TOKEN {
         Arc::new(StepTwoWithoutTheStartingToken(
             WindowsLockdown::from_description("lockdown").expect("a known description"),
@@ -1937,5 +1944,95 @@ fn a_media_process_opens_nothing_makes_no_connection_and_starts_nothing() {
         "start a program",
     ] {
         assert_eq!(finding(&plain, name), Some("works"), "under `low`: {name}");
+    }
+}
+
+/// Issue #2828: the media process that decodes with Windows' decoder. It is an AppContainer,
+/// which is looser than a content process's lockdown, but it opens no file of the user's, makes
+/// no connection, starts nothing and cannot commit memory without end. It cannot call into the
+/// window system.
+///
+/// The same child under `low` does each of these, or gets further, so that a refusal says
+/// something about the lockdown.
+#[test]
+fn the_decoders_process_opens_nothing_makes_no_connection_and_starts_nothing() {
+    let stage = Stage::new();
+    assert_eq!(stage.allowed, "yes", "an AppContainer must read the child");
+    // An AppContainer can run only a program that it is allowed to read: the copy.
+    let program = stage.copy_of_the_child();
+    let decoder = through_the_launcher_as(ChildKind::Media, FOR_THE_DECODER, &stage, &program, 0);
+    let plain = through_the_launcher_as(ChildKind::Content, "low", &stage, &program, 0);
+    print("launcher, a decoder's process", FOR_THE_DECODER, &decoder);
+    print("launcher, plain", "low", &plain);
+
+    for (name, required) in [
+        ("the launcher starts the child", "yes"),
+        ("from outside: AppContainer", "yes"),
+        ("from outside: policy: no Win32k calls", "on"),
+        ("from outside: policy: no child processes", "on"),
+        ("from outside: policy: no new machine code", "on"),
+        ("start a thread", "works"),
+        ("make shared memory", "works"),
+        ("handles from the first process to the child", "ok"),
+        ("handles from the child to the first process", "ok"),
+    ] {
+        assert_eq!(
+            finding(&decoder, name),
+            Some(required),
+            "{name}: {decoder:?}"
+        );
+    }
+    // Each was tried, and did not work.
+    for name in [
+        "read a file of the user",
+        "write a file in the user's folder",
+        "write a file where low integrity may write",
+        "open the first process to duplicate handles",
+        "open another program of the user to read its memory",
+        "connect to a port of this computer",
+        "connect to another computer",
+        "start a program",
+        "commit 1.5 GiB of memory",
+        "load the library of the window system (user32.dll)",
+    ] {
+        let answer = finding(&decoder, name).unwrap_or("no answer");
+        assert!(
+            answer != "works" && answer != "no answer",
+            "{name}: {answer}"
+        );
+    }
+    // The network is refused, and not merely unanswered: 10013 is "access denied" of Winsock.
+    assert_eq!(
+        finding(&decoder, "connect to another computer"),
+        Some("refused (error 10013)")
+    );
+    for name in [
+        "read a file of the user",
+        "connect to a port of this computer",
+        "start a program",
+        "commit 1.5 GiB of memory",
+    ] {
+        assert_eq!(finding(&plain, name), Some("works"), "under `low`: {name}");
+    }
+    assert_ne!(
+        finding(&plain, "connect to another computer"),
+        Some("refused (error 10013)")
+    );
+}
+
+/// The lockdown of the decoder's process is for a media process and no other.
+#[test]
+fn no_other_child_is_started_under_the_decoders_lockdown() {
+    for kind in [ChildKind::Content, ChildKind::Worker, ChildKind::Compiler] {
+        let error = Launcher::new()
+            .program(Some(PathBuf::from(CHILD)))
+            .lockdown(Some(Arc::new(SystemDecoderLockdown::new())))
+            .spawn(kind, Confinement::LockedDown, ())
+            .expect_err("no such child is started");
+        assert!(
+            error.to_string().contains("not one of a"),
+            "{}: {error}",
+            kind.label()
+        );
     }
 }

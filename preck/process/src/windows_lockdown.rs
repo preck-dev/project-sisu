@@ -134,6 +134,7 @@ use windows_sys::Win32::System::Threading::{
 use crate::kind::ChildKind;
 use crate::lockdown::{Inherited, Lockdown};
 use crate::process::ChildProcess;
+use crate::system_decoder_lockdown::{self, SystemDecoderLockdown};
 use crate::windows::{
     WindowsTestToken, integrity_level, open_token, owned, refuse_lower_levels, set_integrity_level,
 };
@@ -345,12 +346,14 @@ pub struct WindowsLockdown {
 }
 
 /// What the job of a child holds it to beyond the limits of every child's job (issue #1990): the
-/// memory that it commits and its processor time in its own code. A child with a budget also runs
-/// below normal priority.
+/// memory that it commits and, for a compiler, its processor time in its own code. A child with a
+/// limit on that time also runs below normal priority.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct JobBudget {
     pub(crate) memory: u64,
-    pub(crate) cpu_seconds: u64,
+    /// `None` for a child that runs for as long as it is wanted, as a media process does; it
+    /// also keeps its priority.
+    pub(crate) cpu_seconds: Option<u64>,
 }
 
 impl WindowsLockdown {
@@ -890,10 +893,48 @@ fn require_that_new_machine_code_is_refused() -> io::Result<()> {
 /// in the environment changes them: a program that could write a variable of the user's could
 /// otherwise ask for less, without a word (issue #945).
 pub(crate) fn for_this_process() -> Arc<dyn Lockdown> {
-    Arc::new(
+    Arc::new(ForThisProcess(
         WindowsLockdown::from_description(WindowsLockdown::TURNED_ON)
             .expect("a unit test reads the pieces that are turned on"),
-    )
+    ))
+}
+
+/// [`WindowsLockdown::TURNED_ON`], and in a media process that the first process started under the
+/// lockdown of Windows' decoder (issue #2828), that one. The variable that says so is the first
+/// process's own word in the child's block, and it can name nothing but those pieces: the first
+/// process has asked Windows about them before the child runs.
+struct ForThisProcess(WindowsLockdown);
+
+pub(crate) fn enters_decoder_lockdown(kind: ChildKind, told: Option<&str>) -> bool {
+    kind == ChildKind::Media && told == Some(system_decoder_lockdown::PIECES)
+}
+
+impl Lockdown for ForThisProcess {
+    fn prepare(&self, kind: ChildKind, command: &mut Command) -> io::Result<()> {
+        self.0.prepare(kind, command)
+    }
+
+    fn start(
+        &self,
+        kind: ChildKind,
+        command: &mut Command,
+        inherited: &Inherited,
+    ) -> io::Result<ChildProcess> {
+        self.0.start(kind, command, inherited)
+    }
+
+    fn adopt(&self, kind: ChildKind, child: &ChildProcess) -> io::Result<()> {
+        self.0.adopt(kind, child)
+    }
+
+    fn enter(&self, kind: ChildKind) -> io::Result<()> {
+        let told = std::env::var(WindowsLockdown::VARIABLE).ok();
+        if enters_decoder_lockdown(kind, told.as_deref()) {
+            SystemDecoderLockdown::new().enter(kind)
+        } else {
+            self.0.enter(kind)
+        }
+    }
 }
 
 /// Say which step failed.
@@ -1651,14 +1692,16 @@ fn put_in_a_job(
         limits.BasicLimitInformation.LimitFlags = LIMITS_OF_A_CHILDS_JOB;
         limits.BasicLimitInformation.ActiveProcessLimit = 1;
         if let Some(budget) = budget {
-            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY |
-                JOB_OBJECT_LIMIT_PROCESS_TIME |
-                JOB_OBJECT_LIMIT_PRIORITY_CLASS;
+            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
             limits.ProcessMemoryLimit = usize::try_from(budget.memory).unwrap_or(usize::MAX);
-            // In units of 100 nanoseconds.
-            limits.BasicLimitInformation.PerProcessUserTimeLimit =
-                i64::try_from(budget.cpu_seconds.saturating_mul(10_000_000)).unwrap_or(i64::MAX);
-            limits.BasicLimitInformation.PriorityClass = BELOW_NORMAL_PRIORITY_CLASS;
+            if let Some(seconds) = budget.cpu_seconds {
+                limits.BasicLimitInformation.LimitFlags |=
+                    JOB_OBJECT_LIMIT_PROCESS_TIME | JOB_OBJECT_LIMIT_PRIORITY_CLASS;
+                // In units of 100 nanoseconds.
+                limits.BasicLimitInformation.PerProcessUserTimeLimit =
+                    i64::try_from(seconds.saturating_mul(10_000_000)).unwrap_or(i64::MAX);
+                limits.BasicLimitInformation.PriorityClass = BELOW_NORMAL_PRIORITY_CLASS;
+            }
         }
         if SetInformationJobObject(
             job.as_raw_handle(),

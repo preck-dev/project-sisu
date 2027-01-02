@@ -7,8 +7,9 @@
 # The media process on Windows (issue #2764)
 
 Video is decoded in a process of its own ([the media page](454-media-process.md)). This page is about Windows: what the
-launcher starts today, what Windows' own decoders do under each piece of the lockdown, the lockdowns that are
-**proposed for them and not built**, and what is missing before the media process can be on by default.
+launcher starts today, what Windows' own decoders do under each piece of the lockdown, the lockdowns for them (the one
+for H.264 on the processor is built, [#2828](https://github.com/preck-dev/project-sisu/issues/2828); the other is
+**proposed and not built**), and what is missing before the media process can be on by default.
 
 ## What the launcher starts
 
@@ -20,7 +21,7 @@ makes no connection and starts nothing. `a_media_process_opens_nothing_makes_no_
 (`preck/process/tests/windows_lockdown.rs`) tries each on a real child.
 
 Nothing in the browser starts one on Windows yet (see [What is missing](#what-is-missing-before-it-can-be-on-by-default)),
-and Windows' own decoders do not work under these pieces.
+and Windows' own decoders do not work under these pieces. They have [a lockdown of their own](#lockdowns-for-windows-decoders).
 
 ## The probe
 
@@ -120,9 +121,9 @@ with a registered profile, and the program readable by every AppContainer:
 - **The less privileged one** (`lpac`) does not get as far as COM (access denied, 0x80070005). That row had **no
   capability** (the lockdown passes none), so the refusal says nothing about an LPAC that has the COM capability.
 
-## Lockdowns for Windows' decoders (proposed, not built)
+## Lockdowns for Windows' decoders
 
-To be read before they are built ([#2764](https://github.com/preck-dev/project-sisu/issues/2764)). An AppContainer
+Proposed in [#2764](https://github.com/preck-dev/project-sisu/issues/2764). An AppContainer
 without `no-win32k` is the only row that decoded all three codecs, on the processor and on the card, and it leaves much of
 the kernel within reach. So it is not the default: each codec gets the strictest process that decodes it, and each row
 below is a **kind of process of its own**.
@@ -130,7 +131,7 @@ below is a **kind of process of its own**.
 | What is decoded | Process | Default |
 |---|---|---|
 | AV1 | our Rust decoder ([#2698](https://github.com/preck-dev/project-sisu/issues/2698)) in the media process that the launcher starts today: token `lockdown`, every piece of the content lockdown, `no-new-code` | yes |
-| H.264, on the processor | Windows' decoder; the row "all, `appcontainer`": token `appcontainer` with `profile`, no capability, one container for each process; `job`, `job-ui`, `policies`, `no-new-code`, `no-win32k`, `system-fonts`, `no-child`, `strict-handles`, `desktop` | yes |
+| H.264, on the processor | Windows' decoder; the row "all, `appcontainer`": token `appcontainer` with `profile`, no capability, one container for each process; `job`, `job-ui`, `policies`, `no-new-code`, `no-win32k`, `system-fonts`, `no-child`, `strict-handles`, `desktop` (`SystemDecoderLockdown` in `preck-process`) | yes |
 | the card; VP9 and AV1 by Windows' decoders | the row "all but `no-win32k`, `appcontainer`": the same without `no-win32k` | **no: off**, never started in a published build ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)) |
 
 One container for each process, because two processes in one AppContainer have the same identity.
@@ -158,12 +159,19 @@ The kind that is off reaches more, because it has no `no-win32k`:
 
 That is about what a browser's graphics process has, not what a page's process has.
 
-### Before it is built
+### What is built (#2828)
 
-- A refusal test for each thing that the process must not do: the user's files, a connection to this computer and to
-  another one, a program started.
-- A limit on the memory of the process, as the compiler's job has one.
-- **These rows in the probe.** None was tried; the lockdown cannot make the first two today.
+`SystemDecoderLockdown`, the second row, for a child of the kind `Media`. The launcher is given it; the child needs
+nothing, the lockdown that it takes by itself knows these pieces when the first process names them. Nothing in the
+browser starts such a process yet.
+
+- The job lets it commit 1 GiB at most, and the first process is told to hold it to 256 threads.
+- `the_decoders_process_opens_nothing_makes_no_connection_and_starts_nothing`
+  (`preck/process/tests/windows_lockdown.rs`) tries on a real child: the user's files, a connection to this computer
+  and one to another (refused by Windows, and not merely unanswered), a program, more memory than the limit, and the
+  library of the window system.
+
+**Rows that the probe still lacks.** None was tried; the lockdown cannot make the first two today.
 
 | Row to add | Why | Result |
 |---|---|---|
@@ -200,10 +208,11 @@ That is about what a browser's graphics process has, not what a page's process h
    (`components/constellation/media_processes.rs`).
 7. The sound: the pipe to the first process, and the thread that plays it (`preck/media/src/sound.rs`,
    `MediaLockdown`), are Linux only.
-8. No limit on the memory of the process and no count of its threads: on Linux it has both.
+8. The strict process has no limit on its memory and no count of its threads: on Linux it has both. The one for
+   Windows' decoder has both.
 9. A test of the whole path, and the smoke test under the lockdown with a clip.
-10. For H.264 by Windows' decoder: the AppContainer kind above. The card, VP9 and AV1 by Windows are not needed for
-    it ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)).
+10. For H.264 by Windows' decoder: the decoder itself, and starting the AppContainer kind above. The card, VP9 and
+    AV1 by Windows are not needed for it ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)).
 
 ## The audit
 
