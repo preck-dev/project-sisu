@@ -937,12 +937,16 @@ impl<'a> LazySize<'a> {
             };
             let content_size = LazyCell::new(get_content_size);
             let size = resolve(&|| *content_size);
-            // Only an `auto` size is taken from the ratio, and only an `auto` minimum is
+            // The size is taken from the ratio if it is `auto`, or an intrinsic keyword, which
+            // behaves as `auto` in the block axis. Only an `auto` minimum is
             // the content's.
             let ratio_size = data.ratio_dependent_block_size.filter(|_| {
                 data.content_based_minimum &&
                     matches!(data.automatic_size, Size::FitContent) &&
-                    data.sizes.preferred.is_initial() &&
+                    matches!(
+                        data.sizes.preferred,
+                        Size::Initial | Size::MinContent | Size::MaxContent | Size::FitContent
+                    ) &&
                     data.sizes.min.is_initial()
             });
             let Some(ratio_size) = ratio_size else {
