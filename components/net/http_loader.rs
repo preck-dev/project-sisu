@@ -5,10 +5,8 @@
 use std::collections::HashSet;
 use std::iter::FromIterator;
 use std::pin::{Pin, pin};
-use std::sync::Arc as StdArc;
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(feature = "devtools")]
-use std::sync::{LazyLock, Weak};
+use std::sync::{Arc as StdArc, LazyLock, Weak};
 use std::time::{Duration, SystemTime};
 
 use async_recursion::async_recursion;
@@ -636,6 +634,7 @@ enum BodyChunk {
 const BODY_PIECES_OF_A_PROCESS: usize = 256;
 
 /// The most of a streamed body that is copied for the developer tools.
+#[cfg(feature = "devtools")]
 const STREAMED_BODY_COPY_LIMIT: usize = 16 * 1024 * 1024;
 
 /// The room of each process (see [`UnreadableReport`]) for pieces of streamed bodies. Requests
@@ -1281,6 +1280,8 @@ fn obtain_response_setup_router_callback(
     let asked: StdArc<Mutex<Option<Asked>>> = Default::default();
     // Cancelled when no more is to be asked for, also when the route itself is dropped.
     let over = CancellationToken::new();
+    // The stall limit passed while a piece was asked for: its answer may still come, late.
+    let late = StdArc::new(AtomicBool::new(false));
 
     // https://fetch.spec.whatwg.org/#concept-request-transmit-body
     // Request each chunk, corresponding to Step 3 and 4, and Step 5.1.2.3.
@@ -1290,6 +1291,7 @@ fn obtain_response_setup_router_callback(
         let over = over.clone();
         let watch = watch.clone();
         let stalled = stalled.clone();
+        let late = late.clone();
         let fetch_terminated = fetch_terminated.clone();
         spawn_task(async move {
             let ask = async {
@@ -1301,6 +1303,11 @@ fn obtain_response_setup_router_callback(
                         },
                         None => None,
                     };
+                    // Given up or whole: the process is not asked again. The router takes the
+                    // sink before it lets go of a piece.
+                    if sink.lock().is_none() {
+                        return;
+                    }
                     let (gone, goes) = oneshot::channel();
                     *asked.lock() = Some(Asked { room: permit, gone });
                     let _ = watch.send(true);
@@ -1334,8 +1341,13 @@ fn obtain_response_setup_router_callback(
                 () = stalled.cancelled() => {},
                 () = ask => {},
             }
-            // Gives back the room of a piece that will not come.
-            asked.lock().take();
+            // Gives back the room of a piece that will not come. Under the lock, so that the
+            // router cannot find the piece no longer asked for before it can see that its
+            // answer is late.
+            let mut waited_for = asked.lock();
+            if waited_for.take().is_some() && stalled.is_cancelled() {
+                late.store(true, Ordering::SeqCst);
+            }
         });
     }
 
@@ -1374,7 +1386,10 @@ fn obtain_response_setup_router_callback(
             // piece of a streamed body only if it is no larger than one may be.
             let refuse = |why: &str| {
                 warn!("{why}");
-                unreadable_report.tell(why);
+                // The one answer that a page owes after the stall limit is no fault of its own.
+                if !late.swap(false, Ordering::SeqCst) {
+                    unreadable_report.tell(why);
+                }
                 // A body that was whole already stays so.
                 if sink.lock().is_some() {
                     give_up();
@@ -4225,6 +4240,15 @@ mod tests {
 
     /// A streamed body of a process whose room is `room`, and what its writer holds.
     fn streamed(room: &StdArc<Semaphore>, report: UnreadableReport) -> Writer {
+        streamed_until(room, report, CancellationToken::new())
+    }
+
+    /// [`streamed`], with the token that the stall limit cancels.
+    fn streamed_until(
+        room: &StdArc<Semaphore>,
+        report: UnreadableReport,
+        stalled: CancellationToken,
+    ) -> Writer {
         start_runtime();
         let (requester, asked) = ipc::channel().unwrap();
         let (sink, sent) = unbounded_channel();
@@ -4236,7 +4260,7 @@ mod tests {
             BodySink::Chunked(sink, StdArc::default()),
             Some(room.clone()),
             fetch_terminated,
-            CancellationToken::new(),
+            stalled,
         )
         .unwrap();
         let Ok(BodyChunkRequest::Connect(process)) = asked.recv() else {
@@ -4335,6 +4359,69 @@ mod tests {
             assert!(sent.blocking_recv().is_none(), "case {number}");
             assert_eq!(told.load(Ordering::SeqCst), number + 1);
         }
+    }
+
+    /// Waits up to ten seconds for `done`.
+    fn comes_true(done: impl Fn() -> bool) -> bool {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while !done() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        done()
+    }
+
+    /// After a body that the page gave up, and after a refused piece, the page is not asked
+    /// again (it has let go of its stream), and the room is free.
+    #[test]
+    fn test_a_body_that_is_given_up_is_not_asked_for_again() {
+        let too_large = GenericSharedMemory::from_bytes(&vec![7; BODY_PIECE_LIMIT + 1]);
+        let messages = [
+            BodyChunkResponse::Error,
+            BodyChunkResponse::Chunk(too_large),
+        ];
+        for (number, message) in messages.into_iter().enumerate() {
+            let room = StdArc::new(Semaphore::new(1));
+            let (asked, process, _sent, mut terminated) =
+                streamed(&room, UnreadableReport::default());
+            assert!(asks(&asked));
+            process.send(message).unwrap();
+            assert_eq!(terminated.blocking_recv(), Some(true), "case {number}");
+            assert!(asks_nothing(&asked), "case {number}");
+            let free = comes_true(|| room.available_permits() == 1);
+            assert!(free, "case {number}");
+        }
+    }
+
+    /// The piece that was asked for may come after the stall limit: the process is not told of
+    /// for it, but for what it sends beyond that.
+    #[test]
+    fn test_a_piece_after_the_stall_limit_is_not_counted() {
+        let told = StdArc::new(AtomicUsize::new(0));
+        let listener = UnreadableListener::new(
+            {
+                let told = told.clone();
+                move |_| {
+                    told.fetch_add(1, Ordering::SeqCst);
+                }
+            },
+            || {},
+        );
+        let room = StdArc::new(Semaphore::new(1));
+        let stalled = CancellationToken::new();
+        let (asked, process, _sent, mut terminated) =
+            streamed_until(&room, listener.report(), stalled.clone());
+        assert!(asks(&asked));
+        stalled.cancel();
+        // The asking has ended.
+        assert!(comes_true(|| room.available_permits() == 1));
+        piece(&process, 1);
+        // Refused all the same. It is told of, if at all, before the fetch is ended.
+        assert_eq!(terminated.blocking_recv(), Some(true));
+        assert_eq!(told.load(Ordering::SeqCst), 0);
+        piece(&process, 1);
+        assert!(comes_true(|| told.load(Ordering::SeqCst) > 0));
+        // The router takes one message after the other: only the second one was told of.
+        assert_eq!(told.load(Ordering::SeqCst), 1);
     }
 
     /// The largest piece that may be is taken.
