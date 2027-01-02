@@ -72,6 +72,9 @@ const PAGE: &str = "<!DOCTYPE html><title>loading</title><style>\
     <span class=turned style='transform: translate(75px, 0)'>X</span></span></div>\
     <div id=deep style='left: 250px; top: 250px'></div>\
     <div style='left: 250px; top: 320px'></div>\
+    <div style='left: 250px; top: 390px; overflow: hidden; background: none'>\
+    <div style='top: 0'></div></div>\
+    <div style='left: 250px; top: 450px; height: 30px; text-indent: -9999px'>X</div>\
     <script>let box = document.getElementById('deep'); \
     for (let i = 0; i < 100; i++) box = box.appendChild(document.createElement('p')); \
     box.style.backgroundImage = 'linear-gradient(blue, blue)'; \
@@ -132,6 +135,13 @@ const POINTS: &[(u32, u32, [u8; 3], &str)] = &[
         "the innermost of the boxes, whose mask is over the bound",
     ),
     (275, 345, YELLOW, "a box without text"),
+    (
+        275,
+        415,
+        YELLOW,
+        "a box without text that fills a box that clips",
+    ),
+    (275, 465, YELLOW, "a box whose text is indented out of it"),
 ];
 
 /// The points whose colour is not the one that they are to have.
