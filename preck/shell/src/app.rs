@@ -154,7 +154,7 @@ mod question_tests;
 mod report;
 #[cfg(test)]
 mod restart_tests;
-mod reveal;
+pub(crate) mod reveal;
 #[cfg(test)]
 mod row_menu_tests;
 #[cfg(test)]
