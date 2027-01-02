@@ -25,7 +25,11 @@ pub fn tab_menu_stop_node(stop: Stop) -> NodeId {
 
 /// The entry that a node stands for, if it is one.
 pub fn tab_menu_stop_of(node: NodeId) -> Option<Stop> {
-    if let Some(window) = node.0.checked_sub(TAB_MENU_WINDOW) {
+    if let Some(window) = node
+        .0
+        .checked_sub(TAB_MENU_WINDOW)
+        .filter(|window| *window < LIST_SPAN)
+    {
         return Some(Stop::MoveTo(window));
     }
     match node.0.checked_sub(TAB_MENU_STOP)? {

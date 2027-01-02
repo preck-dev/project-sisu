@@ -770,6 +770,8 @@ impl Paint {
                     painter.remove_fonts(keys.clone(), instance_keys.clone());
                 }
             },
+            // Dropping it is the answer.
+            PaintMessage::TakenByPainting(..) => {},
             PaintMessage::FontsOfEndedProcess(painter_id, pipelines, keys, instance_keys) => {
                 for mut painter in self.painters_of(painter_id) {
                     painter.fonts_of_an_ended_process(

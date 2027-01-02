@@ -49,6 +49,66 @@ fn downloads_state(panel: bool, page: bool) -> State {
     }
 }
 
+/// The list of downloads has no upper end, and its numbers must not run into others (issue
+/// #2783).
+#[test]
+fn a_page_of_thousands_of_downloads_has_no_node_twice() {
+    use crate::download_page::Screen;
+
+    let mut list = crate::download_list::List::in_memory();
+    for _ in 0..10_001 {
+        list.add(crate::download::Entry {
+            id: 0,
+            name: "a".to_owned(),
+            folder: "/tmp".to_owned(),
+            url: "http://example.org/a".to_owned(),
+            ask_url: String::new(),
+            host: "example.org".to_owned(),
+            state: crate::download::State::Finished,
+            received: 1,
+            total: Some(1),
+            accepts_ranges: false,
+            validator: None,
+            referrer: None,
+            repeatable: true,
+            started: 0,
+        });
+    }
+    let screen = Screen::page(&list).arranged("", &jiff::tz::TimeZone::UTC, 0);
+    let last_stop = screen.stops().len() - 1;
+    let state = State {
+        downloads_page: Some(screen),
+        ..downloads_state(false, true)
+    };
+    let update = build(&state, &Layout::default());
+    let mut seen = std::collections::HashSet::new();
+    for (id, _) in &update.nodes {
+        assert!(seen.insert(*id), "{id:?} is there twice");
+    }
+    // The last button is still told from every other control.
+    assert!(seen.contains(&ours_button_node(last_stop)));
+    for index in [last_stop, 1_000_000] {
+        assert_eq!(
+            focus_of(ours_button_node(index), 1),
+            Some(Focus::Stop(index))
+        );
+    }
+    // The buttons, the rows and their words are numbered above every range that has an end.
+    // Rows or words alone would meet another range only after far more downloads than here.
+    let bounded_end = SELECT_OPTION + SELECT_SPAN;
+    assert!(ours_button_node(0).0 >= bounded_end);
+    let mut rows = 0;
+    for (id, node) in &update.nodes {
+        if node.role() == accesskit::Role::ListItem {
+            rows += 1;
+            assert!(id.0 >= bounded_end, "the row {id:?}");
+            let words = node.children()[0];
+            assert!(words.0 >= bounded_end, "the words {words:?}");
+        }
+    }
+    assert_eq!(rows, 10_001);
+}
+
 /// A node that is there twice makes the whole update be left out.
 #[test]
 fn the_new_tab_page_and_the_panel_of_downloads_share_no_node() {

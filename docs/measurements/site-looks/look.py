@@ -219,11 +219,14 @@ class Browser:
         else:
             command = [os.environ.get("GECKODRIVER", "geckodriver"), "--port", str(port),
                        "--profile-root", self.profile]  # fmt: skip
-            firefox: dict = {"args": ["-headless"]}
+            # The errors of the page's scripts go to the log (issue #2704).
+            firefox: dict = {"args": ["-headless"], "prefs": {"browser.dom.window.dump.enabled": True}}
             if "FIREFOX" in os.environ:
                 firefox["binary"] = os.path.abspath(os.environ["FIREFOX"])
             options["moz:firefoxOptions"] = firefox
-        self.process = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # What the program itself says; our engine's log is the one in `ours-log`.
+        with open(os.path.join(scratch, f"{which}.log"), "wb") as log:
+            self.process = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT)
         try:
             self.wait_for_port(port)
             value = self.call("POST", "/session", {"capabilities": {"alwaysMatch": options}})

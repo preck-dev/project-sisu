@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>The page of visit.py --self-test</title>
+<style>
+p { zoo-m: 1; color: green }
+p:zoo { color: red }
+@zoo (a: b) { p { color: red } }
+</style>
+<script>
+// The address names globals that our engine lacks. The probe must see the questions and not make them appear.
+const names = location.search.slice(1).split(",");
+const before = names.map((name) => [name in window, window[name] === undefined]);
+</script>
+<p>not yet</p>
+<script>
+const p = document.querySelector("p");
+const checks = [
+  () => before.every(([there, empty]) => there !== empty),
+  () => p instanceof Object && window instanceof Object && new Event("x") instanceof Object,
+  () => p.noSuchName === undefined && !("noSuchName" in p),
+  () => { p.ownName = 1; return Object.hasOwn(p, "ownName") && p.ownName === 1; },
+  () => { class Own extends EventTarget {} const o = new Own(); o.x = 2; return o.x === 2 && o.hasOwnProperty("x"); },
+  () => typeof noSuchGlobal === "undefined",
+  () => { try { noSuchGlobal; } catch (error) { return error instanceof ReferenceError; } },
+  () => { const names = []; for (const name in new EventTarget()) names.push(name); return names.includes("addEventListener"); },
+  () => CSS.supports("color", "red") && !CSS.supports("zoo-m", "1") && matchMedia("(min-width: 1px)").matches,
+];
+const failed = checks.map((check, i) => { try { return check() ? 0 : i + 1; } catch (error) { return `${i + 1} (${error})`; } });
+p.textContent = failed.some(Boolean) ? "failed: " + failed.filter(Boolean) : `all ${checks.length} checks pass`;
+</script>
+<script>noSuchFunction();</script>
+</html>

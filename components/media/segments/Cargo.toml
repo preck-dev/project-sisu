@@ -1,0 +1,23 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "servo-media-segments"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Reads the initialization and media segments of fragmented MP4 and WebM, piece by piece."
+
+[lib]
+name = "servo_media_segments"
+path = "lib.rs"
+
+[lints]
+workspace = true
