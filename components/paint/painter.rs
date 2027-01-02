@@ -255,23 +255,6 @@ fn draws_on_processor(renderer: &str) -> bool {
     .any(|name| renderer.contains(name))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::draws_on_processor;
-
-    #[test]
-    fn the_processor_is_known_by_the_name_of_its_renderer() {
-        assert!(draws_on_processor("llvmpipe (LLVM 19.1.7, 256 bits)"));
-        assert!(draws_on_processor(
-            "ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0)"
-        ));
-        assert!(!draws_on_processor(
-            "ANGLE (NVIDIA, NVIDIA GeForce GTX 1070 Direct3D11 vs_5_0 ps_5_0)"
-        ));
-        assert!(!draws_on_processor("Mesa Intel(R) UHD Graphics 620"));
-    }
-}
-
 /// A [`Painter`] is responsible for all of the painting to a particular [`RenderingContext`].
 /// This holds all of the WebRender specific data structures and state necessary for painting
 /// and handling events that happen to `WebView`s that use a particular [`RenderingContext`].
@@ -3019,6 +3002,18 @@ mod tests {
         }
 
         fn wake(&self) {}
+    }
+
+    #[test]
+    fn the_processor_is_known_by_the_name_of_its_renderer() {
+        assert!(draws_on_processor("llvmpipe (LLVM 19.1.7, 256 bits)"));
+        assert!(draws_on_processor(
+            "ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0)"
+        ));
+        assert!(!draws_on_processor(
+            "ANGLE (NVIDIA, NVIDIA GeForce GTX 1070 Direct3D11 vs_5_0 ps_5_0)"
+        ));
+        assert!(!draws_on_processor("Mesa Intel(R) UHD Graphics 620"));
     }
 
     #[test]
