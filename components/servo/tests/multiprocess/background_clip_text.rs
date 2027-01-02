@@ -36,11 +36,12 @@ tests![
 /// `<body>` is the canvas background, which `background-clip` must leave whole.
 ///
 /// The column on the right has descendants with a transform, and clips of their own or
-/// around them. Its last box, `deep`, has a hundred boxes in it, each with a background of
-/// lime clipped to the text in the innermost one, which has a background of blue. The text is
+/// around them. The last box of the page, `deep`, has a hundred boxes in it, each with a
+/// background of lime clipped to the text in the innermost one, which has a background of blue. The text is
 /// an `X`, 1,200 transparent glyphs and 4,000 empty boxes. The masks of all of them go through
 /// more glyphs and boxes than one display list may, but through less without the glyphs, so
-/// the blue is left out only if both are counted.
+/// the blue is left out only if both are counted. What is painted
+/// after it has no mask any more, so no other box may follow it.
 const PAGE: &str = "<!DOCTYPE html><title>loading</title><style>\
     @font-face { font-family: ahem; src: url(/ahem.ttf) } \
     body { margin: 0; background: yellow; background-clip: text } \
@@ -70,12 +71,12 @@ const PAGE: &str = "<!DOCTYPE html><title>loading</title><style>\
     <div style='left: 250px; top: 180px'>\
     <span style='display: block; width: 100px; overflow: hidden'>\
     <span class=turned style='transform: translate(75px, 0)'>X</span></span></div>\
-    <div id=deep style='left: 250px; top: 250px'></div>\
     <div style='left: 250px; top: 320px'></div>\
     <div style='left: 250px; top: 390px; overflow: hidden; background: none'>\
     <div style='top: 0'></div></div>\
     <div style='left: 250px; top: 450px; height: 30px; text-indent: -9999px'>X</div>\
     <div style='left: 450px; top: 0; width: 50px; background-image: url(/missing.png)'>X</div>\
+    <div id=deep style='left: 250px; top: 250px'></div>\
     <script>let box = document.getElementById('deep'); \
     for (let i = 0; i < 100; i++) box = box.appendChild(document.createElement('p')); \
     box.style.backgroundImage = 'linear-gradient(blue, blue)'; \
@@ -86,12 +87,51 @@ const PAGE: &str = "<!DOCTYPE html><title>loading</title><style>\
     requestAnimationFrame(() => requestAnimationFrame(() => document.title = 'done')); });\
     </script>";
 
+/// Pages without a canvas background, on which the box is the first thing that is painted. The
+/// picture that WebRender keeps of the page is then cut itself, and must not be taken as opaque:
+/// what is cut away has to show the white of the window, not black.
+const FIRST_BOX_PAGE: &str = "<!DOCTYPE html><title>loading</title><style>\
+    @font-face { font-family: ahem; src: url(/ahem.ttf) } \
+    body { margin: 0 } \
+    div { width: 400px; height: 200px; font: 50px/50px ahem; \
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent }</style>";
+const FIRST_BOX_SCRIPT: &str = "<script>document.fonts.ready.then(() => \
+    requestAnimationFrame(() => requestAnimationFrame(() => document.title = 'done')))</script>";
+
+/// The box of each such page, and what is at its points.
+const FIRST_BOXES: &[(&str, &[Point])] = &[
+    (
+        "<div style='background-image: linear-gradient(lime, lime)'>X</div>",
+        &[
+            (25, 25, LIME, "a gradient fills the glyph of the first box"),
+            (300, 25, WHITE, "beside the glyph of a gradient"),
+            (25, 150, WHITE, "below the glyph of a gradient"),
+        ],
+    ),
+    (
+        "<div style='background-color: lime'>X</div>",
+        &[
+            (25, 25, LIME, "a colour fills the glyph of the first box"),
+            (300, 25, WHITE, "beside the glyph of a colour"),
+            (25, 150, WHITE, "below the glyph of a colour"),
+        ],
+    ),
+    (
+        "<div style='background-image: linear-gradient(lime, lime)'></div>",
+        &[(25, 25, WHITE, "a first box without text")],
+    ),
+];
+
+const WHITE: [u8; 3] = [255, 255, 255];
 const YELLOW: [u8; 3] = [255, 255, 0];
 const LIME: [u8; 3] = [0, 255, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 
-/// What is at some points of the page, and why.
-const POINTS: &[(u32, u32, [u8; 3], &str)] = &[
+/// Where, which colour, and why.
+type Point = (u32, u32, [u8; 3], &'static str);
+
+/// What is at some points of the page.
+const POINTS: &[Point] = &[
     (25, 25, LIME, "the background fills the first glyph"),
     (
         125,
@@ -147,8 +187,8 @@ const POINTS: &[(u32, u32, [u8; 3], &str)] = &[
 ];
 
 /// The points whose colour is not the one that they are to have.
-fn wrong_points(picture: &RgbaImage) -> Vec<String> {
-    let mut wrong: Vec<String> = POINTS
+fn wrong_points(picture: &RgbaImage, points: &[Point]) -> Vec<String> {
+    points
         .iter()
         .filter_map(|(x, y, color, what)| {
             let pixel = picture.get_pixel(*x, *y).0;
@@ -156,10 +196,45 @@ fn wrong_points(picture: &RgbaImage) -> Vec<String> {
                 .any(|channel| pixel[channel].abs_diff(color[channel]) > 3)
                 .then(|| format!("{what}: {:?} at {x}, {y}, not {color:?}", &pixel[..3]))
         })
-        .collect();
-    // The underline goes on under the spaces, where there is no glyph.
-    if !(170..240).any(|y| picture.get_pixel(125, y).0[..3] == LIME) {
-        wrong.push("the background does not fill the underline".into());
+        .collect()
+}
+
+/// What is wrong on the page at `url`. Pictures are taken until nothing is, or 20 times.
+fn wrong_on_the_page(
+    servo_test: &ServoTest,
+    url: url::Url,
+    check: impl Fn(&RgbaImage) -> Vec<String>,
+) -> Vec<String> {
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(Rc::new(WebViewDelegateImpl::default()))
+        .hidpi_scale_factor(Scale::new(1.))
+        .url(url)
+        .build();
+    webview.show();
+    spin_for_at_most(servo_test, BUSY_MACHINE_LIMIT, || {
+        webview.page_title().as_deref() != Some("done")
+    });
+    assert_eq!(webview.page_title().as_deref(), Some("done"));
+
+    let mut wrong = Vec::new();
+    for _ in 0..20 {
+        let result = Rc::new(RefCell::new(None));
+        let taken = result.clone();
+        webview.take_screenshot(None, move |screenshot| {
+            *taken.borrow_mut() = Some(screenshot);
+        });
+        spin_for_at_most(servo_test, Duration::from_secs(5), || {
+            result.borrow().is_none()
+        });
+        let picture = result
+            .take()
+            .expect("A picture should come")
+            .expect("Should get a picture of the page");
+        wrong = check(&picture);
+        if wrong.is_empty() {
+            break;
+        }
+        spin_for_at_most(servo_test, Duration::from_millis(100), || true);
     }
     wrong
 }
@@ -193,7 +268,16 @@ fn a_background_is_cut_to_the_text(multiprocess: bool) {
                     *response.status_mut() = StatusCode::NOT_FOUND;
                     ("text/plain", Vec::new())
                 },
-                _ => ("text/html", PAGE.as_bytes().to_vec()),
+                path => {
+                    let page = match path.strip_prefix("/first/") {
+                        Some(index) => {
+                            let (the_box, _) = FIRST_BOXES[index.parse::<usize>().unwrap()];
+                            format!("{FIRST_BOX_PAGE}{the_box}{FIRST_BOX_SCRIPT}")
+                        },
+                        None => PAGE.to_string(),
+                    };
+                    ("text/html", page.into_bytes())
+                },
             };
             response
                 .headers_mut()
@@ -202,36 +286,24 @@ fn a_background_is_cut_to_the_text(multiprocess: bool) {
         },
     );
     servo_test.set_deadline(Duration::from_secs(60));
-    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
-        .delegate(Rc::new(WebViewDelegateImpl::default()))
-        .hidpi_scale_factor(Scale::new(1.))
-        .url(url.url().into_url())
-        .build();
-    webview.show();
-    spin_for_at_most(&servo_test, BUSY_MACHINE_LIMIT, || {
-        webview.page_title().as_deref() != Some("done")
-    });
-    assert_eq!(webview.page_title().as_deref(), Some("done"));
-
-    let mut wrong = Vec::new();
-    for _ in 0..20 {
-        let result = Rc::new(RefCell::new(None));
-        let taken = result.clone();
-        webview.take_screenshot(None, move |screenshot| {
-            *taken.borrow_mut() = Some(screenshot);
-        });
-        spin_for_at_most(&servo_test, Duration::from_secs(5), || {
-            result.borrow().is_none()
-        });
-        let picture = result
-            .take()
-            .expect("A picture should come")
-            .expect("Should get a picture of the page");
-        wrong = wrong_points(&picture);
-        if wrong.is_empty() {
-            break;
+    let mut wrong = wrong_on_the_page(&servo_test, url.url().into_url(), |picture| {
+        let mut wrong = wrong_points(picture, POINTS);
+        // The underline goes on under the spaces, where there is no glyph.
+        if !(170..240).any(|y| picture.get_pixel(125, y).0[..3] == LIME) {
+            wrong.push("the background does not fill the underline".into());
         }
-        spin_for_at_most(&servo_test, Duration::from_millis(100), || true);
+        wrong
+    });
+    for (index, (_, points)) in FIRST_BOXES.iter().enumerate() {
+        let address = url
+            .url()
+            .join(&format!("/first/{index}"))
+            .expect("An address");
+        wrong.extend(wrong_on_the_page(
+            &servo_test,
+            address.into_url(),
+            |picture| wrong_points(picture, points),
+        ));
     }
     assert_eq!(wrong, Vec::<String>::new());
 }
