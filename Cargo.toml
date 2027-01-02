@@ -277,14 +277,14 @@ rustls-platform-verifier = "0.7.0"
 rustls-webpki = { version = "0.103", default-features = false, features = ["std"] }
 schannel = "0.1"
 seccompiler = { version = "0.5.0", default-features = false }
-selectors = { git = "https://github.com/Preckster/stylo", rev = "182bf661288950edf53e7dde4062067976b75611" }
+selectors = { git = "https://github.com/Preckster/stylo", rev = "03149522ff3b858ec9064e132c105838d577e417" }
 serde = "1.0.228"
 serde_bytes = "0.11"
 serde_core = "1.0.226"
 serde_json = "1.0"
 serde_test = "1.0"
 serde_with = "3.13"
-servo_arc = { git = "https://github.com/Preckster/stylo", rev = "182bf661288950edf53e7dde4062067976b75611" }
+servo_arc = { git = "https://github.com/Preckster/stylo", rev = "03149522ff3b858ec9064e132c105838d577e417" }
 sha1 = "0.11"
 sha2 = "0.11"
 sha3 = "0.12"
@@ -298,12 +298,12 @@ sponge-cursor = "0.1"
 stacker = "0.1"
 string_cache = "0.11"
 strum = { version = "0.28", features = ["derive"] }
-stylo = { git = "https://github.com/Preckster/stylo", rev = "182bf661288950edf53e7dde4062067976b75611" }
-stylo_atoms = { git = "https://github.com/Preckster/stylo", rev = "182bf661288950edf53e7dde4062067976b75611" }
-stylo_dom = { git = "https://github.com/Preckster/stylo", rev = "182bf661288950edf53e7dde4062067976b75611" }
-stylo_malloc_size_of = { git = "https://github.com/Preckster/stylo", rev = "182bf661288950edf53e7dde4062067976b75611" }
-stylo_static_prefs = { git = "https://github.com/Preckster/stylo", rev = "182bf661288950edf53e7dde4062067976b75611" }
-stylo_traits = { git = "https://github.com/Preckster/stylo", rev = "182bf661288950edf53e7dde4062067976b75611" }
+stylo = { git = "https://github.com/Preckster/stylo", rev = "03149522ff3b858ec9064e132c105838d577e417" }
+stylo_atoms = { git = "https://github.com/Preckster/stylo", rev = "03149522ff3b858ec9064e132c105838d577e417" }
+stylo_dom = { git = "https://github.com/Preckster/stylo", rev = "03149522ff3b858ec9064e132c105838d577e417" }
+stylo_malloc_size_of = { git = "https://github.com/Preckster/stylo", rev = "03149522ff3b858ec9064e132c105838d577e417" }
+stylo_static_prefs = { git = "https://github.com/Preckster/stylo", rev = "03149522ff3b858ec9064e132c105838d577e417" }
+stylo_traits = { git = "https://github.com/Preckster/stylo", rev = "03149522ff3b858ec9064e132c105838d577e417" }
 surfman = "0.14.0"
 svgtypes = "0.16"
 swapper = "0.1"
