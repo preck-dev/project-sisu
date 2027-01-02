@@ -10,6 +10,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use base64::prelude::*;
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use hayro_interpret::font::{Glyph, GlyphRun};
 use hayro_interpret::hayro_cmap::BfString;
 use hayro_interpret::hayro_syntax::Pdf;
@@ -354,4 +356,246 @@ fn test_the_text_read_back_from_the_pdf_is_the_pages() {
     assert!(column[0].y > 368. && column[0].y < 380., "{all}");
     let step = column[1].y - column[0].y;
     assert!(step > 10. && step < 25., "{all}");
+}
+
+/// The side of a cell of the page of boxes, in CSS pixels, and the cells in a row.
+const CELL: u32 = 100;
+const COLUMNS: u32 = 5;
+
+const GROUND: [u8; 3] = [250, 240, 230];
+
+/// One cell for each thing that is painted of a box: what it is, and its content. In a cell,
+/// `b` is a box of 80 by 80 pixels with 10 around it.
+const BOXES: [(&str, &str); 21] = [
+    (
+        "background clip",
+        "<div class=b style='background: rgb(0,100,200); background-clip: content-box; \
+         padding: 12px; border: 8px solid transparent'></div>",
+    ),
+    (
+        "round corners",
+        "<div class=b style='background: rgb(0,120,60); border-radius: 40px'></div>",
+    ),
+    (
+        "borders of four kinds",
+        "<div class=b style='border-style: solid; border-width: 6px 14px 22px 30px; \
+         border-color: red green blue black'></div>",
+    ),
+    (
+        "round border",
+        "<div class=b style='border: 14px solid rgb(120,0,120); border-radius: 36px'></div>",
+    ),
+    (
+        "double",
+        "<div class=b style='border: 18px double rgb(0,0,150); border-radius: 20px'></div>",
+    ),
+    (
+        "inset and groove",
+        "<div class=b style='height: 36px; border: 12px inset rgb(90,180,90)'></div>\
+         <div class=b style='top: 54px; height: 36px; border: 12px groove rgb(90,90,200)'></div>",
+    ),
+    (
+        "dashed",
+        "<div class=b style='border: 8px dashed black'></div>",
+    ),
+    (
+        "dotted",
+        "<div class=b style='border: 8px dotted black'></div>",
+    ),
+    (
+        "clipped child",
+        "<div class=b style='overflow: hidden; border-radius: 40px'>\
+         <div style='width: 200px; height: 200px; background: rgb(200,80,0)'></div></div>",
+    ),
+    (
+        "clip without an inside",
+        "<div class=b style='overflow: hidden; height: 0'>\
+         <div style='height: 80px; background: red'></div></div>",
+    ),
+    (
+        "clip path",
+        "<div class=b style='background: rgb(0,150,150); clip-path: circle(40px)'></div>",
+    ),
+    (
+        "turned",
+        "<div class=b style='left: 22px; top: 22px; width: 56px; height: 56px; \
+         background: rgb(100,60,0); transform: rotate(30deg)'></div>",
+    ),
+    (
+        "skewed",
+        "<div class=b style='left: 30px; top: 30px; width: 40px; height: 40px; \
+         background: rgb(60,60,60); transform: scale(1.5) skewX(20deg)'></div>",
+    ),
+    (
+        "opacity of a group",
+        "<div class=b style='opacity: 0.5'>\
+         <div style='position: absolute; width: 60px; height: 60px; background: red'></div>\
+         <div style='position: absolute; left: 20px; top: 20px; width: 60px; height: 60px; \
+         background: blue'></div></div>",
+    ),
+    (
+        "outline",
+        "<div class=b style='left: 20px; top: 20px; width: 60px; height: 60px; \
+         border-radius: 16px; outline: 6px solid rgb(200,0,0); outline-offset: 4px'></div>",
+    ),
+    (
+        "collapsed borders",
+        "<table style='position: absolute; left: 10px; top: 10px; border-collapse: collapse'>\
+         <tr><td></td><td></td></tr><tr><td></td><td></td></tr></table>",
+    ),
+    (
+        "row background",
+        "<table style='position: absolute; left: 10px; top: 10px; border-spacing: 6px'>\
+         <tr style='background: rgb(0,90,90)'><td></td><td></td></tr>\
+         <tr><td></td><td style='background: rgb(160,0,80)'></td></tr></table>",
+    ),
+    (
+        "sticky in a scrolled box",
+        "<div class=b id=scrolled style='overflow: hidden'>\
+         <div style='height: 40px; background: gray'></div>\
+         <div style='position: sticky; top: 0; height: 24px; background: blue'></div>\
+         <div style='height: 300px; background: rgb(220,200,0)'></div></div>",
+    ),
+    (
+        "hidden",
+        "<div class=b style='visibility: hidden; background: red; border: 5px solid black'></div>",
+    ),
+    (
+        "translucent",
+        "<div class=b style='width: 60px; height: 60px; background: rgba(255,0,0,0.5)'></div>\
+         <div class=b style='left: 30px; top: 30px; width: 60px; height: 60px; \
+         border: 20px solid rgba(0,0,255,0.5); box-sizing: border-box'></div>",
+    ),
+    (
+        "clip property",
+        "<div class=b style='background: black; clip: rect(10px, 70px, 50px, 20px)'></div>",
+    ),
+];
+
+fn page_of_boxes() -> Url {
+    let mut html = format!(
+        "<!DOCTYPE html><style>
+        body {{ margin: 0; background: rgb({}, {}, {}) }}
+        .c {{ position: absolute; width: 100px; height: 100px }}
+        .b {{ position: absolute; left: 10px; top: 10px; width: 80px; height: 80px;
+              box-sizing: border-box }}
+        td {{ width: 30px; height: 30px; padding: 0; border: 6px solid rgb(40, 40, 40) }}
+        table[style*=spacing] td {{ border: 0 }}
+        </style>",
+        GROUND[0], GROUND[1], GROUND[2]
+    );
+    for (index, (_, content)) in BOXES.iter().enumerate() {
+        let (column, row) = (index as u32 % COLUMNS, index as u32 / COLUMNS);
+        html.push_str(&format!(
+            "<div class=c style='left: {}px; top: {}px'>{content}</div>",
+            column * CELL,
+            row * CELL
+        ));
+    }
+    html.push_str(
+        "<script>
+            document.body.offsetWidth;
+            document.getElementById('scrolled').scrollTop = 100;
+            document.title = 'ready';
+        </script>",
+    );
+    Url::parse(&format!(
+        "data:text/html;base64,{}",
+        BASE64_STANDARD.encode(html)
+    ))
+    .expect("The URL of the page should be valid")
+}
+
+/// The sheet as pixels, one for each CSS pixel of a page that is 500 wide: three quarters of
+/// a point.
+fn draw_sheet(pdf: Vec<u8>) -> image::RgbaImage {
+    let pdf = Pdf::new(pdf).expect("a PDF that can be read");
+    let pixmap = render(
+        &pdf.pages()[0],
+        &RenderCache::new(),
+        &InterpreterSettings::default(),
+        &RenderSettings::default(),
+        &PixmapSettings {
+            x_scale: 4. / 3.,
+            y_scale: 4. / 3.,
+            bg_color: WHITE,
+        },
+    );
+    image::RgbaImage::from_raw(
+        pixmap.width().into(),
+        pixmap.height().into(),
+        pixmap.data_as_u8_slice().to_vec(),
+    )
+    .expect("four bytes for each pixel")
+}
+
+fn differ(a: [u8; 3], b: [u8; 3]) -> bool {
+    a.iter().zip(b).any(|(a, b)| a.abs_diff(b) > 40)
+}
+
+#[test]
+fn test_the_boxes_of_the_pdf_look_like_the_screenshot() {
+    let servo_test = ServoTest::new();
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(Rc::new(WebViewDelegateImpl::default()))
+        .url(page_of_boxes())
+        .build();
+    let loading = webview.clone();
+    servo_test.spin(move || loading.page_title().as_deref() != Some("ready"));
+
+    let screenshot = Rc::new(RefCell::new(None));
+    let kept = screenshot.clone();
+    webview.take_screenshot(None, move |image| *kept.borrow_mut() = Some(image));
+    let waiting = screenshot.clone();
+    servo_test.spin(move || waiting.borrow().is_none());
+    let screen = screenshot
+        .take()
+        .expect("spun until there is one")
+        .expect("a screenshot");
+
+    let answer = ask(&webview, PaperSize::A4);
+    let waiting = answer.clone();
+    servo_test.spin(move || waiting.borrow().is_none());
+    let sheet = draw_sheet(answer.take().expect("an answer").expect("a PDF"));
+
+    let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    for (name, image) in [("boxes-screen.png", &screen), ("boxes-pdf.png", &sheet)] {
+        image
+            .save(directory.join(name))
+            .expect("the picture should be written");
+    }
+
+    let mut wrong = Vec::new();
+    for (index, (what, _)) in BOXES.iter().enumerate() {
+        let (column, row) = (index as u32 % COLUMNS, index as u32 / COLUMNS);
+        let (mut different, mut on_screen, mut on_sheet) = (0, 0, 0);
+        for pixel in 0..CELL * CELL {
+            let (x, y) = (column * CELL + pixel % CELL, row * CELL + pixel / CELL);
+            let [r, g, b, _] = screen.get_pixel(x, y).0;
+            let [r2, g2, b2, _] = sheet.get_pixel(x, y).0;
+            different += u32::from(differ([r, g, b], [r2, g2, b2]));
+            on_screen += u32::from(differ([r, g, b], GROUND));
+            on_sheet += u32::from(differ([r2, g2, b2], GROUND));
+        }
+        println!("{what}: {different} differ, {on_screen} on screen, {on_sheet} in the PDF");
+        let shows_nothing = matches!(*what, "clip without an inside" | "hidden");
+        // The page itself must show the thing, or the comparison says nothing.
+        let page_is_right = if shows_nothing {
+            on_screen == 0
+        } else {
+            on_screen > 400
+        };
+        // Where dashes and dots begin is the painter's choice, so only their amount counts.
+        let alike = if matches!(*what, "dashed" | "dotted") {
+            on_sheet * 10 > on_screen * 7 && on_sheet * 10 < on_screen * 13
+        } else {
+            different <= 150
+        };
+        if !page_is_right || !alike {
+            wrong.push(format!(
+                "{what}: {different} differ, {on_screen} on screen, {on_sheet} in the PDF"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}, pictures in {directory:?}");
 }

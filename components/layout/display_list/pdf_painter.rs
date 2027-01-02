@@ -5,24 +5,23 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Paints the page into a PDF (`docs/design/printing.md`), a third [`PaintTraversalHandler`]
-//! beside the display list and hit testing. It paints the text and the lines of its
-//! decorations, where they are in the page that is scrolled to its top; boxes and pictures come
-//! with the next steps.
+//! beside the display list and hit testing. It paints the boxes, the text and the lines of its
+//! decorations, where they are in the page that is scrolled to its top; pictures come with the
+//! next step.
 //!
 //! Each glyph is given the characters that it was shaped from, so that the text can be
 //! searched and copied. That is the text as layout has it: what `text-transform` and
 //! `-webkit-text-security` made of the page's, so a password stays hidden.
 
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 use std::sync::Arc;
 
 use app_units::Au;
 use euclid::default::Transform2D;
 use fonts::{Font, FontRef, GlyphInfo};
-use krilla::color::rgb;
 use krilla::geom::{PathBuilder, Point, Rect, Transform};
 use krilla::num::NormalizedF32;
-use krilla::paint::{Fill, LineCap, Stroke, StrokeDash};
+use krilla::paint::{Fill, FillRule, LineCap, Stroke, StrokeDash};
 use krilla::surface::Surface;
 use krilla::text::{GlyphId, KrillaGlyph};
 use paint_api::display_list::{ScrollTree, SpatialTreeNodeInfo};
@@ -30,37 +29,67 @@ use rustc_hash::FxHashMap;
 use servo_base::id::ScrollTreeNodeId;
 use servo_geometry::FastLayoutTransform;
 use style::Zero;
+use style::computed_values::background_clip::single_value::T as BackgroundClip;
 use style::computed_values::text_decoration_style::T as TextDecorationStyle;
 use style::computed_values::visibility::T as Visibility;
 use style::values::computed::TextDecorationLine;
+use webrender_api::units::LayoutSideOffsets;
 
+use super::background::get_cyclic;
+use super::clip::StackingContextTreeClipStore;
 use super::paint_traversal::{PaintTraversal, PaintTraversalHandler, TraversalState};
-use super::{DecorationLine, StackingContext, StackingContextTree, rgba};
+use super::pdf_boxes::{draw_border, fill_rounded_rect, paint_of, rounded_rect};
+use super::{
+    BuilderForBoxFragment, ClipId, DecorationLine, StackingContext, StackingContextTree,
+    ToWebRender, offset_radii, rgba, root_background_style,
+};
 use crate::flow::inline::TypesetOrientation;
-use crate::fragment_tree::{BoxFragmentWithStyle, TextFragment};
-use crate::geom::{PhysicalPoint, PhysicalRect};
-use crate::style_ext::ComputedValuesExt;
+use crate::fragment_tree::{
+    BackgroundMode, BoxFragment, BoxFragmentWithStyle, FragmentFlags, FragmentTree, TextFragment,
+};
+use crate::geom::{PhysicalPoint, PhysicalRect, PhysicalSides};
+use crate::style_ext::{BorderStyleColor, ComputedValuesExt};
 
 /// What the fonts slant by when they have no italic of their own, as an angle.
 const DEFAULT_OBLIQUE_DEGREES: f32 = 14.0;
 
 /// Paints what is in `stacking_context_tree` onto `surface`, whose unit is a CSS pixel.
-pub(crate) fn paint_pdf_page(surface: &mut Surface, stacking_context_tree: &StackingContextTree) {
+pub(crate) fn paint_pdf_page(
+    surface: &mut Surface,
+    fragment_tree: &FragmentTree,
+    stacking_context_tree: &StackingContextTree,
+) {
     let paint_info = &stacking_context_tree.paint_info;
     let mut painter = PdfPainter {
         surface,
         scroll_tree: &paint_info.scroll_tree,
         root_scroll_node_id: paint_info.root_scroll_node_id,
+        fragment_tree,
+        clip_store: &stacking_context_tree.clip_store,
+        paint_body_background: true,
+        open_clip: ClipId::INVALID,
+        open_clip_depth: 0,
+        open_clip_hides: false,
         fonts: Default::default(),
         character_offsets: Default::default(),
     };
     PaintTraversal::traverse(&stacking_context_tree.root_stacking_context, &mut painter);
+    painter.close_clips();
 }
 
 struct PdfPainter<'a, 'surface> {
     surface: &'a mut Surface<'surface>,
     scroll_tree: &'a ScrollTree,
     root_scroll_node_id: ScrollTreeNodeId,
+    fragment_tree: &'a FragmentTree,
+    clip_store: &'a StackingContextTreeClipStore,
+    /// Whether the `<body>` box has a background of its own, or the canvas has taken it.
+    paint_body_background: bool,
+    /// The clips that the surface has now: those of `open_clip`, pushed `open_clip_depth`
+    /// deep. `open_clip_hides` says that nothing shows through them.
+    open_clip: ClipId,
+    open_clip_depth: usize,
+    open_clip_hides: bool,
     /// The fonts of the PDF by the font of layout; `None` for one that cannot be written.
     fonts: FxHashMap<*const Font, Option<krilla::text::Font>>,
     /// For each text of an inline formatting context, the byte offset of each of its
@@ -105,6 +134,15 @@ impl PdfPainter<'_, '_> {
                 SpatialTreeNodeInfo::Scroll(scroll) if id != self.root_scroll_node_id => {
                     Transform2D::translation(-scroll.offset.x, -scroll.offset.y)
                 },
+                // On the page scrolled to its top nothing sticks. In a box that is scrolled,
+                // what sticks is where the screen has it.
+                SpatialTreeNodeInfo::Sticky(_) if self.is_in_a_scrolled_box(id) => {
+                    let mut offset = self.scroll_tree.cumulative_sticky_offsets(id);
+                    if let Some(parent) = node.parent {
+                        offset -= self.scroll_tree.cumulative_sticky_offsets(parent);
+                    }
+                    Transform2D::translation(offset.x, offset.y)
+                },
                 SpatialTreeNodeInfo::Scroll(_) | SpatialTreeNodeInfo::Sticky(_) => {
                     Transform2D::identity()
                 },
@@ -113,6 +151,161 @@ impl PdfPainter<'_, '_> {
             next = node.parent;
         }
         transform
+    }
+
+    /// Whether the nearest scroll node around `id` is that of a box and not of the page.
+    fn is_in_a_scrolled_box(&self, id: ScrollTreeNodeId) -> bool {
+        let mut next = self.scroll_tree.get_node(id).parent;
+        while let Some(id) = next {
+            let node = self.scroll_tree.get_node(id);
+            if matches!(node.info, SpatialTreeNodeInfo::Scroll(_)) {
+                return id != self.root_scroll_node_id;
+            }
+            next = node.parent;
+        }
+        false
+    }
+
+    /// [`Self::transform_of`] for the PDF library. `None` for a box that is turned to be seen
+    /// from its edge, which shows nothing.
+    fn pdf_transform_of(&self, id: ScrollTreeNodeId) -> Option<Transform> {
+        let transform = self.transform_of(id);
+        let parts = [
+            transform.m11,
+            transform.m12,
+            transform.m21,
+            transform.m22,
+            transform.m31,
+            transform.m32,
+        ];
+        if parts.iter().any(|part| !part.is_finite()) || transform.determinant() == 0. {
+            return None;
+        }
+        let [a, b, c, d, e, f] = parts;
+        Some(Transform::from_row(a, b, c, d, e, f))
+    }
+
+    fn close_clips(&mut self) {
+        for _ in 0..self.open_clip_depth {
+            self.surface.pop();
+        }
+        self.open_clip = ClipId::INVALID;
+        self.open_clip_depth = 0;
+        self.open_clip_hides = false;
+    }
+
+    /// Gives the surface the clips of `clip_id`, and says whether anything shows through them.
+    /// They stay until something with other clips is painted, or a group begins or ends.
+    fn open_clips(&mut self, clip_id: ClipId) -> bool {
+        if clip_id == self.open_clip {
+            return !self.open_clip_hides;
+        }
+        self.close_clips();
+        self.open_clip = clip_id;
+        let mut paths = Vec::new();
+        let mut next = clip_id;
+        while next != ClipId::INVALID {
+            let clip = self.clip_store.get(next);
+            // The library gets no clip from a shape without an inside.
+            let path = self
+                .pdf_transform_of(clip.parent_scroll_node_id)
+                .filter(|_| !clip.rect.is_empty())
+                .and_then(|transform| rounded_rect(clip.rect, clip.radii)?.transform(transform));
+            let Some(path) = path else {
+                self.open_clip_hides = true;
+                return false;
+            };
+            paths.push(path);
+            next = clip.parent_clip_id;
+        }
+        for path in paths.iter().rev() {
+            self.surface.push_clip_path(path, &FillRule::NonZero);
+        }
+        self.open_clip_depth = paths.len();
+        true
+    }
+
+    /// Calls `paint` with the clips and the transform of `state` on the surface, unless nothing
+    /// of it would show.
+    fn in_place_of(&mut self, state: &TraversalState, paint: impl FnOnce(&mut Self)) {
+        if !self.open_clips(state.clip_id) {
+            return;
+        }
+        let Some(transform) = self.pdf_transform_of(state.spatial_id) else {
+            return;
+        };
+        self.surface.push_transform(&transform);
+        paint(self);
+        self.surface.pop();
+    }
+
+    /// Begins a group that is painted as one with `opacity`, if that is not full.
+    fn push_opacity(&mut self, opacity: f32) -> bool {
+        if opacity >= 1. {
+            return false;
+        }
+        self.close_clips();
+        self.surface
+            .push_opacity(NormalizedF32::new(opacity.max(0.)).unwrap_or(NormalizedF32::ZERO));
+        true
+    }
+
+    fn pop_opacity(&mut self) {
+        self.close_clips();
+        self.surface.pop();
+    }
+
+    /// The background colours of a box. Its pictures and shadows are not painted yet.
+    fn draw_background(
+        &mut self,
+        fragment: &BoxFragmentWithStyle<'_>,
+        builder: &BuilderForBoxFragment,
+    ) {
+        let flags = fragment.base.flags;
+        // The root element's background is that of the canvas, and the `<body>`'s may be too.
+        if flags.intersects(FragmentFlags::IS_ROOT_ELEMENT) ||
+            (!self.paint_body_background &&
+                flags.intersects(FragmentFlags::IS_BODY_ELEMENT_OF_HTML_ELEMENT_ROOT))
+        {
+            return;
+        }
+        if let BackgroundMode::None = fragment.background_mode {
+            return;
+        }
+        // The rows and columns of a table, behind its cells.
+        if let BackgroundMode::Extra(ref extra_backgrounds) = fragment.background_mode {
+            for extra_background in extra_backgrounds {
+                let style = extra_background.style.borrow();
+                let color = style.resolve_color(&style.get_background().background_color);
+                fill_rounded_rect(
+                    self.surface,
+                    builder.border_rect,
+                    builder.border_radius(),
+                    rgba(color),
+                );
+            }
+        }
+
+        let style = fragment.style();
+        let background = style.get_background();
+        let color = style.resolve_color(&background.background_color);
+        // The colour is clipped as the bottom-most layer of pictures is.
+        let last_layer = background.background_image.0.len() - 1;
+        let (rect, radii) = match get_cyclic(&background.background_clip.0, last_layer) {
+            BackgroundClip::ContentBox => (
+                *builder.content_rect(),
+                offset_radii(
+                    builder.border_radius(),
+                    -(fragment.border() + fragment.padding()).to_webrender(),
+                ),
+            ),
+            BackgroundClip::PaddingBox => (
+                *builder.padding_rect(),
+                offset_radii(builder.border_radius(), -fragment.border().to_webrender()),
+            ),
+            _ => (builder.border_rect, builder.border_radius()),
+        };
+        fill_rounded_rect(self.surface, rect, radii, rgba(color));
     }
 
     fn font(&mut self, font: &FontRef) -> Option<krilla::text::Font> {
@@ -471,22 +664,115 @@ fn run_end(glyphs: &[PlacedGlyph], first: usize, right_to_left: bool) -> usize {
         .unwrap_or(glyphs.len())
 }
 
-fn paint_of(color: webrender_api::ColorF) -> (rgb::Color, NormalizedF32) {
-    let byte = |channel: f32| (channel * 255.).round() as u8;
-    (
-        rgb::Color::new(byte(color.r), byte(color.g), byte(color.b)),
-        NormalizedF32::new(color.a).unwrap_or(NormalizedF32::ONE),
-    )
-}
-
 impl PaintTraversalHandler for PdfPainter<'_, '_> {
-    type StackingContextState = ();
+    /// Whether an opacity group was begun.
+    type StackingContextState = bool;
 
-    fn visit_stacking_context(&mut self, _: &StackingContext) {}
+    fn visit_stacking_context(&mut self, stacking_context: &StackingContext) -> bool {
+        let opacity = stacking_context
+            .fragment()
+            .map_or(1., |fragment| fragment.style().get_effects().opacity);
+        self.push_opacity(opacity)
+    }
 
-    fn leave_stacking_context(&mut self, _: &TraversalState, (): ()) {}
+    fn leave_stacking_context(&mut self, _: &TraversalState, pushed: bool) {
+        if pushed {
+            self.pop_opacity();
+        }
+    }
 
-    fn visit_box(&mut self, _: &TraversalState, _: &BoxFragmentWithStyle<'_>) {}
+    fn enter_opacity_group(&mut self, _: &TraversalState, opacity: f32) -> usize {
+        usize::from(self.push_opacity(opacity))
+    }
+
+    fn leave_opacity_group(&mut self, pushed: usize) {
+        if pushed > 0 {
+            self.pop_opacity();
+        }
+    }
+
+    fn visit_box_for_root_background(&mut self, state: &TraversalState) {
+        let Some(fragment) = self.fragment_tree.root_box_fragment() else {
+            return;
+        };
+        let (style, paint_body_background) =
+            root_background_style(self.fragment_tree, &fragment.with_style());
+        self.paint_body_background = paint_body_background;
+        let color = rgba(style.resolve_color(&style.get_background().background_color));
+        let area = self
+            .fragment_tree
+            .initial_containing_block
+            .union(&self.fragment_tree.scrollable_overflow())
+            .to_webrender();
+        self.in_place_of(state, |painter| {
+            fill_rounded_rect(painter.surface, area, Default::default(), color);
+        });
+    }
+
+    fn visit_box(&mut self, state: &TraversalState, fragment: &BoxFragmentWithStyle<'_>) {
+        if fragment.style().get_inherited_box().visibility != Visibility::Visible ||
+            fragment.base.flags.contains(FragmentFlags::DO_NOT_PAINT)
+        {
+            return;
+        }
+        let builder = BuilderForBoxFragment::new(fragment, state.origin);
+        self.in_place_of(state, |painter| {
+            painter.draw_background(fragment, &builder);
+            // Borders that collapse are painted for their table as a whole.
+            if fragment.is_table_grid_with_collapsed_borders() || fragment.has_collapsed_borders() {
+                return;
+            }
+            let widths = fragment.border().to_webrender();
+            if widths == Default::default() {
+                return;
+            }
+            draw_border(
+                painter.surface,
+                builder.border_rect,
+                builder.border_radius(),
+                widths,
+                &BorderStyleColor::from_style(fragment.style()),
+            );
+        });
+    }
+
+    fn visit_box_for_collapsed_table_borders(
+        &mut self,
+        state: &TraversalState,
+        fragment: &BoxFragmentWithStyle<'_>,
+    ) {
+        if fragment.style().get_inherited_box().visibility != Visibility::Visible {
+            return;
+        }
+        let builder = BuilderForBoxFragment::new(fragment, state.origin);
+        self.in_place_of(state, |painter| {
+            builder.for_each_collapsed_border(|rect, widths, sides| {
+                draw_border(painter.surface, rect, Default::default(), widths, &sides);
+                ControlFlow::Continue(())
+            });
+        });
+    }
+
+    fn visit_box_for_outline(&mut self, state: &TraversalState, fragment: &Arc<BoxFragment>) {
+        let fragment = fragment.with_style();
+        if fragment.style().get_inherited_box().visibility != Visibility::Visible {
+            return;
+        }
+        let Some(outline) = BuilderForBoxFragment::new(&fragment, state.origin).outline() else {
+            return;
+        };
+        let side = outline.style_color;
+        let sides = PhysicalSides::new(side.clone(), side.clone(), side.clone(), side);
+        self.in_place_of(state, |painter| {
+            draw_border(
+                painter.surface,
+                outline.rect,
+                outline.radius,
+                LayoutSideOffsets::new_all_same(outline.width),
+                &sides,
+            );
+        });
+    }
 
     fn visit_text(
         &mut self,
@@ -503,32 +789,15 @@ impl PaintTraversalHandler for PdfPainter<'_, '_> {
         {
             return;
         }
-        let transform = self.transform_of(state.spatial_id);
-        let parts = [
-            transform.m11,
-            transform.m12,
-            transform.m21,
-            transform.m22,
-            transform.m31,
-            transform.m32,
-        ];
-        // A box that is turned to be seen from its edge shows nothing.
-        if parts.iter().any(|part| !part.is_finite()) || transform.determinant() == 0. {
-            return;
-        }
-        let [a, b, c, d, e, f] = parts;
-        self.surface
-            .push_transform(&Transform::from_row(a, b, c, d, e, f));
-
-        let (_, glyph_origin, baseline) = fragment.baselines(state);
-        let baseline = baseline.cast_unit();
-        for kind in [TextDecorationLine::UNDERLINE, TextDecorationLine::OVERLINE] {
-            self.draw_decorations(fragment, state, &baseline, kind);
-        }
-        self.draw_text(fragment, glyph_origin);
-        self.draw_decorations(fragment, state, &baseline, TextDecorationLine::LINE_THROUGH);
-
-        self.surface.pop();
+        self.in_place_of(state, |painter| {
+            let (_, glyph_origin, baseline) = fragment.baselines(state);
+            let baseline = baseline.cast_unit();
+            for kind in [TextDecorationLine::UNDERLINE, TextDecorationLine::OVERLINE] {
+                painter.draw_decorations(fragment, state, &baseline, kind);
+            }
+            painter.draw_text(fragment, glyph_origin);
+            painter.draw_decorations(fragment, state, &baseline, TextDecorationLine::LINE_THROUGH);
+        });
     }
 }
 

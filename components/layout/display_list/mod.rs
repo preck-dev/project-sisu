@@ -4,7 +4,7 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::VecDeque;
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock};
 
@@ -92,6 +92,7 @@ pub(crate) mod moving;
 mod paint_timing_handler;
 mod paint_traversal;
 mod painted_region;
+mod pdf_boxes;
 mod pdf_painter;
 mod sent;
 mod stacking_context;
@@ -1513,23 +1514,9 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
         };
         let fragment = fragment.with_style();
 
-        let source_style = {
-            // > For documents whose root element is an HTML HTML element or an XHTML html element
-            // > [HTML]: if the computed value of background-image on the root element is none and its
-            // > background-color is transparent, user agents must instead propagate the computed
-            // > values of the background properties from that element’s first HTML BODY or XHTML body
-            // > child element.
-            let root_fragment_style = fragment.style();
-            if root_fragment_style.background_is_transparent() {
-                let body_fragment = self.fragment_tree.body_fragment();
-                self.paint_body_background = body_fragment.is_none();
-                body_fragment
-                    .map(|body_fragment| body_fragment.style().clone())
-                    .unwrap_or(fragment.style().clone())
-            } else {
-                root_fragment_style.clone()
-            }
-        };
+        let (source_style, paint_body_background) =
+            root_background_style(self.fragment_tree, &fragment);
+        self.paint_body_background = paint_body_background;
 
         // This can happen if the root fragment does not have a `<body>` child (either because it is
         // `display: none` or `display: contents`) or if the `<body>`'s background is transparent.
@@ -1912,6 +1899,29 @@ impl Fragment {
 }
 
 /// A line of a text decoration, ready to be painted.
+/// The style whose background is that of the canvas, and whether the `<body>` box still has
+/// its own to paint.
+fn root_background_style(
+    fragment_tree: &FragmentTree,
+    root: &BoxFragmentWithStyle<'_>,
+) -> (ServoArc<ComputedValues>, bool) {
+    // > For documents whose root element is an HTML HTML element or an XHTML html element
+    // > [HTML]: if the computed value of background-image on the root element is none and its
+    // > background-color is transparent, user agents must instead propagate the computed
+    // > values of the background properties from that element’s first HTML BODY or XHTML body
+    // > child element.
+    let root_fragment_style = root.style();
+    if !root_fragment_style.background_is_transparent() {
+        return (root_fragment_style.clone(), true);
+    }
+    let body_fragment = fragment_tree.body_fragment();
+    let paint_body_background = body_fragment.is_none();
+    let style = body_fragment
+        .map(|body_fragment| body_fragment.style().clone())
+        .unwrap_or_else(|| root_fragment_style.clone());
+    (style, paint_body_background)
+}
+
 struct DecorationLine {
     color: AbsoluteColor,
     style: ComputedTextDecorationStyle,
@@ -1920,6 +1930,15 @@ struct DecorationLine {
     rect: Box2D<Au, StyloCSSPixel>,
     /// The other line of a double one.
     second_rect: Option<Box2D<Au, StyloCSSPixel>>,
+}
+
+/// Where the outline of a box is and what it looks like.
+struct Outline {
+    /// The outer edge.
+    rect: units::LayoutRect,
+    width: f32,
+    style_color: BorderStyleColor,
+    radius: BorderRadius,
 }
 
 struct BuilderForBoxFragment<'a> {
@@ -2450,6 +2469,39 @@ impl<'a> BuilderForBoxFragment<'a> {
         builder: &mut DisplayListBuilder,
         state: &TraversalState,
     ) {
+        let mut common =
+            builder.common_properties(state, units::LayoutRect::default(), self.fragment.style());
+        let radius = wr::BorderRadius::default();
+        self.for_each_collapsed_border(|border_rect, widths, sides| {
+            if builder.scene_work.is_full() {
+                return ControlFlow::Break(());
+            }
+            let details = wr::BorderDetails::Normal(wr::NormalBorder {
+                left: self.build_border_side(sides.left),
+                right: self.build_border_side(sides.right),
+                top: self.build_border_side(sides.top),
+                bottom: self.build_border_side(sides.bottom),
+                radius,
+                do_aa: true,
+            });
+            common.clip_rect = border_rect;
+            builder
+                .wr_for(&common)
+                .push_border(&common, border_rect, widths, details);
+            ControlFlow::Continue(())
+        });
+    }
+
+    /// Calls `each` with the rectangle, the widths and the sides of every cell's part of the
+    /// collapsed borders of a table grid, until it says to stop.
+    fn for_each_collapsed_border(
+        &self,
+        mut each: impl FnMut(
+            units::LayoutRect,
+            LayoutSideOffsets,
+            PhysicalSides<BorderStyleColor>,
+        ) -> ControlFlow<()>,
+    ) {
         if self
             .fragment
             .base
@@ -2465,28 +2517,20 @@ impl<'a> BuilderForBoxFragment<'a> {
         else {
             return;
         };
-        let mut common =
-            builder.common_properties(state, units::LayoutRect::default(), self.fragment.style());
-        let radius = wr::BorderRadius::default();
         let mut column_sum = Au::zero();
         for (x, column_size) in table_info.track_sizes.x.iter().enumerate() {
             let mut row_sum = Au::zero();
             for (y, row_size) in table_info.track_sizes.y.iter().enumerate() {
-                if builder.scene_work.is_full() {
-                    return;
-                }
                 let left_border = &table_info.collapsed_borders.x[x][y];
                 let right_border = &table_info.collapsed_borders.x[x + 1][y];
                 let top_border = &table_info.collapsed_borders.y[y][x];
                 let bottom_border = &table_info.collapsed_borders.y[y + 1][x];
-                let details = wr::BorderDetails::Normal(wr::NormalBorder {
-                    left: self.build_border_side(left_border.style_color.clone()),
-                    right: self.build_border_side(right_border.style_color.clone()),
-                    top: self.build_border_side(top_border.style_color.clone()),
-                    bottom: self.build_border_side(bottom_border.style_color.clone()),
-                    radius,
-                    do_aa: true,
-                });
+                let sides = PhysicalSides::new(
+                    top_border.style_color.clone(),
+                    right_border.style_color.clone(),
+                    bottom_border.style_color.clone(),
+                    left_border.style_color.clone(),
+                );
                 let mut border_widths = PhysicalSides::new(
                     top_border.width,
                     right_border.width,
@@ -2513,13 +2557,9 @@ impl<'a> BuilderForBoxFragment<'a> {
                     .translate(self.fragment.content_rect().origin.to_vector())
                     .translate(self.containing_block_origin.to_vector())
                     .to_webrender();
-                common.clip_rect = border_rect;
-                builder.wr_for(&common).push_border(
-                    &common,
-                    border_rect,
-                    border_widths.to_webrender(),
-                    details,
-                );
+                if each(border_rect, border_widths.to_webrender(), sides).is_break() {
+                    return;
+                }
                 row_sum += *row_size;
             }
             column_sum += *column_size;
@@ -2680,10 +2720,31 @@ impl<'a> BuilderForBoxFragment<'a> {
     }
 
     fn build_outline(&self, builder: &mut DisplayListBuilder, state: &TraversalState) {
+        let Some(outline) = self.outline() else {
+            return;
+        };
+        let style = self.fragment.style();
+        let common = builder.common_properties(state, outline.rect, style);
+        let side = self.build_border_side(outline.style_color);
+        let details = wr::BorderDetails::Normal(wr::NormalBorder {
+            top: side,
+            right: side,
+            bottom: side,
+            left: side,
+            radius: outline.radius,
+            do_aa: true,
+        });
+        let widths = SideOffsets2D::new_all_same(outline.width);
+        builder
+            .wr_for(&common)
+            .push_border(&common, outline.rect, widths, details)
+    }
+
+    fn outline(&self) -> Option<Outline> {
         let style = self.fragment.style();
         let outline = style.get_outline();
         if outline.outline_style.none_or_hidden() {
-            return;
+            return None;
         }
         let width = outline.outline_width.0.to_f32_px();
         let (width, border_style, color) = match outline.outline_style {
@@ -2698,7 +2759,7 @@ impl<'a> BuilderForBoxFragment<'a> {
         };
 
         if width == 0.0 {
-            return;
+            return None;
         }
 
         // <https://drafts.csswg.org/css-ui-3/#outline-offset>
@@ -2715,12 +2776,6 @@ impl<'a> BuilderForBoxFragment<'a> {
             offset.max(-self.border_rect.width() / 2.0 + width),
             offset.max(-self.border_rect.height() / 2.0 + width),
         );
-        let common = builder.common_properties(state, outline_rect, style);
-        let side = self.build_border_side(BorderStyleColor {
-            style: border_style,
-            color,
-        });
-
         let mut radius = offset_radii(self.border_radius(), SideOffsets2D::new_all_same(offset));
         if matches!(outline.outline_style, OutlineStyle::Auto) &&
             radius.top_left.is_empty() &&
@@ -2741,18 +2796,12 @@ impl<'a> BuilderForBoxFragment<'a> {
             radius.bottom_right = Size2D::new(radius_value, radius_value);
         }
 
-        let details = wr::BorderDetails::Normal(wr::NormalBorder {
-            top: side,
-            right: side,
-            bottom: side,
-            left: side,
+        Some(Outline {
+            rect: outline_rect,
+            width,
+            style_color: BorderStyleColor::new(border_style, color),
             radius,
-            do_aa: true,
-        });
-        let widths = SideOffsets2D::new_all_same(width);
-        builder
-            .wr_for(&common)
-            .push_border(&common, outline_rect, widths, details)
+        })
     }
 
     fn build_box_shadow(&self, builder: &mut DisplayListBuilder, state: &TraversalState) {
