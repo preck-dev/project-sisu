@@ -34,6 +34,8 @@ pub enum BackendError {
     QuotaExceeded,
     /// The transaction was aborted
     Abort,
+    /// A unique index already has the value
+    Constraint,
 
     DbErr(DbError),
 }
@@ -51,6 +53,7 @@ impl Display for BackendError {
             BackendError::StoreNotFound => write!(f, "StoreNotFound"),
             BackendError::QuotaExceeded => write!(f, "QuotaExceeded"),
             BackendError::Abort => write!(f, "Abort"),
+            BackendError::Constraint => write!(f, "Constraint"),
             BackendError::DbErr(err) => write!(f, "{err}"),
         }
     }
@@ -327,7 +330,17 @@ pub struct IndexedDBObjectStore {
 #[derive(Clone, Debug, Deserialize, MallocSizeOf, PartialEq, Serialize)]
 pub enum PutItemResult {
     Key(IndexedDBKeyType),
+    /// The record was not stored: its key is taken and it may not be overwritten, or a unique
+    /// index already has one of its values for another record.
     CannotOverwrite,
+}
+
+/// The keys under which one record is found in one index. Script works them out, since only it
+/// can read a stored value.
+#[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
+pub struct IndexKeys {
+    pub index_name: String,
+    pub keys: Vec<IndexedDBKeyType>,
 }
 
 #[derive(Debug, Deserialize, MallocSizeOf, Serialize)]
@@ -366,7 +379,7 @@ pub enum AsyncReadOnlyOperation {
 }
 
 impl AsyncReadOnlyOperation {
-    fn notify_error(&self, error: BackendError) {
+    pub fn notify_error(&self, error: BackendError) {
         let _ = match self {
             Self::GetKey { callback, .. } => callback.send(Err(error)),
             Self::GetItem { callback, .. } => callback.send(Err(error)),
@@ -388,6 +401,16 @@ pub enum AsyncReadWriteOperation {
         should_overwrite: bool,
         /// New object store key generator current number to persist if the put succeeds.
         key_generator_current_number: Option<i64>,
+        /// The record's keys in the indexes of the store.
+        index_keys: Vec<IndexKeys>,
+    },
+
+    /// Fills a new index with the records that the store already has: for each primary key, the
+    /// record's keys in the index.
+    FillIndex {
+        callback: GenericCallback<BackendResult<()>>,
+        index_name: String,
+        records: Vec<(IndexedDBKeyType, Vec<IndexedDBKeyType>)>,
     },
 
     /// Removes the key/value pair for the given key in the associated idb data
@@ -404,6 +427,7 @@ impl AsyncReadWriteOperation {
         let _ = match self {
             Self::PutItem { callback, .. } => callback.send(Err(error)),
             Self::RemoveItem { callback, .. } => callback.send(Err(error)),
+            Self::FillIndex { callback, .. } => callback.send(Err(error)),
             Self::Clear(callback) => callback.send(Err(error)),
         };
     }
@@ -469,6 +493,12 @@ pub enum AsyncOperation {
     ReadOnly(AsyncReadOnlyOperation),
     ReadWrite(AsyncReadWriteOperation),
     Schema(AsyncSchemaOperation),
+    /// A read that goes through an index of the store. The key ranges are ranges of index keys,
+    /// and a "key" that is answered is the primary key of the record.
+    ReadOnlyIndex {
+        index_name: String,
+        operation: AsyncReadOnlyOperation,
+    },
 }
 
 impl AsyncOperation {
@@ -477,6 +507,7 @@ impl AsyncOperation {
             Self::ReadOnly(operation) => operation.notify_error(error),
             Self::ReadWrite(operation) => operation.notify_error(error),
             Self::Schema(operation) => operation.notify_error(error),
+            Self::ReadOnlyIndex { operation, .. } => operation.notify_error(error),
         }
     }
 }
