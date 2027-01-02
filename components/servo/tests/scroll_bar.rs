@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use dpi::PhysicalSize;
 use servo::{
-    Cursor, DeviceIntRect, InputEvent, JSValue, MouseButton, MouseButtonAction, MouseButtonEvent,
-    MouseMoveEvent, Preferences, WebView, WebViewBuilder, WheelDelta, WheelEvent, WheelMode,
+    Code, Cursor, DeviceIntRect, InputEvent, JSValue, Key, KeyState, KeyboardEvent, Location,
+    Modifiers, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, NamedKey,
+    Preferences, WebView, WebViewBuilder, WheelDelta, WheelEvent, WheelMode,
 };
 use url::Url;
 use webrender_api::units::DevicePoint;
@@ -156,6 +157,30 @@ impl Page {
         self.webview.notify_input_event(InputEvent::Wheel(event));
     }
 
+    fn key(&self, state: KeyState, key: NamedKey, code: Code, modifiers: Modifiers) {
+        self.webview
+            .notify_input_event(InputEvent::Keyboard(KeyboardEvent::new_without_event(
+                state,
+                Key::Named(key),
+                code,
+                Location::Standard,
+                modifiers,
+                false,
+                false,
+            )));
+    }
+
+    /// Wait until the page is at `offset` along this axis, and see that it stays there.
+    fn stays_at(&self, scroll: &str, offset: f64) {
+        self.servo_test.spin_for(
+            || format!("{scroll} to be {offset}, not {}", self.number(scroll)),
+            || (self.number(scroll) - offset).abs() >= 1.,
+        );
+        self.wait(Duration::from_millis(500));
+        let stayed = self.number(scroll);
+        assert!((stayed - offset).abs() < 1., "{scroll} went on to {stayed}");
+    }
+
     /// Let script hear of the input that was sent.
     fn settle(&self) {
         wait_for_webview_scene_to_be_up_to_date(&self.servo_test, &self.webview);
@@ -187,7 +212,7 @@ fn the_bar_is_drawn_can_be_dragged_and_needs_no_new_scene() {
     page.wait_for_pixel(490, 200, HELD);
     page.wait_for_pixel(490, 60, [230, 230, 230]);
     // Outside the window, and beyond the end.
-    page.move_to(900., 2000.);
+    page.move_to(600., 2000.);
     page.wait_for_pixel(490, 480, HELD);
     page.move_to(495., 60.);
     page.wait_for_pixel(490, 60, HELD);
@@ -234,12 +259,8 @@ fn the_zone_is_not_the_pages() {
     page.move_to(495., 300.);
     page.servo_test
         .spin(|| page.webview.cursor() != Cursor::default());
-    // On the track, by every button: nothing moves and nothing is told.
-    for button in [
-        MouseButton::Primary,
-        MouseButton::Secondary,
-        MouseButton::Auxiliary,
-    ] {
+    // On the track, by the other buttons: nothing moves and nothing is told.
+    for button in [MouseButton::Secondary, MouseButton::Auxiliary] {
         page.button(MouseButtonAction::Down, button, 495., 300.);
         page.button(MouseButtonAction::Up, button, 495., 300.);
     }
@@ -249,6 +270,14 @@ fn the_zone_is_not_the_pages() {
     assert_eq!(page.run("told.join()"), JSValue::String("".into()));
     assert_eq!(page.number("scrollY"), 0.);
     assert_eq!(page.webview.cursor(), Cursor::default());
+
+    // Nor is the page told of the press that scrolls it.
+    page.press(495., 300.);
+    page.release(495., 300.);
+    page.stays_at("scrollY", 348.);
+    assert_eq!(page.run("told.join()"), JSValue::String("".into()));
+    page.run("scrollTo(0, 0)");
+    page.settle();
 
     // A drag that began on the page goes on through the zone.
     page.move_to(450., 60.);
@@ -354,6 +383,200 @@ fn zoomed_with_two_fingers_a_drag_moves_the_view_and_the_page() {
     page.settle();
     assert_eq!(page.number("scrollY"), 0.);
     assert_eq!(page.number("visualViewport.offsetTop"), 0.);
+}
+
+#[test]
+fn a_press_on_the_track_goes_as_far_as_the_page_down_key() {
+    let page = Page::open("");
+    page.wait_for_pixel(495, 60, GREY);
+    let down = |state| {
+        page.key(
+            state,
+            NamedKey::PageDown,
+            Code::PageDown,
+            Modifiers::empty(),
+        )
+    };
+    down(KeyState::Down);
+    down(KeyState::Up);
+    page.stays_at("scrollY", 348.);
+    page.press(495., 400.);
+    page.release(495., 400.);
+    page.stays_at("scrollY", 696.);
+    // Above the thumb, which is at 174, it goes up.
+    page.press(495., 60.);
+    page.release(495., 60.);
+    page.stays_at("scrollY", 348.);
+}
+
+#[test]
+fn a_held_track_stops_when_the_thumb_is_under_the_pointer() {
+    let page = Page::open("<style>body { height: 20000px }</style>");
+    page.wait_for_pixel(495, 10, GREY);
+    // The thumb is 32 pixels long and goes 466, for a range of 19,500. After eight steps of
+    // 348 it begins at 68, after nine at 76: the pointer at 105 is then on it.
+    page.press(495., 105.);
+    page.stays_at("scrollY", 9. * 348.);
+    page.release(495., 105.);
+    page.stays_at("scrollY", 9. * 348.);
+}
+
+#[test]
+fn a_held_track_stops_when_the_button_is_let_go() {
+    let page = Page::open("<style>body { height: 1000000px }</style>");
+    page.wait_for_pixel(495, 10, GREY);
+    let pressed = Instant::now();
+    page.press(495., 400.);
+    page.servo_test.spin(|| page.number("scrollY") < 3. * 348.);
+    assert!(pressed.elapsed() >= Duration::from_millis(250));
+    page.release(495., 400.);
+    page.wait(Duration::from_millis(500));
+    let stopped = page.number("scrollY");
+    page.wait(Duration::from_millis(500));
+    assert_eq!(page.number("scrollY"), stopped);
+}
+
+#[test]
+fn a_held_track_stops_at_the_end_of_the_page() {
+    let page = Page::open("");
+    page.wait_for_pixel(495, 60, GREY);
+    page.press(495., 499.);
+    page.stays_at("scrollY", 1500.);
+    // At the other end of the track: it does not turn round.
+    page.move_to(495., 0.);
+    page.stays_at("scrollY", 1500.);
+    page.release(495., 0.);
+}
+
+#[test]
+fn a_press_on_the_lower_track_goes_sideways() {
+    let page = Page::open("<div style='width: 2000px; height: 1px'></div>");
+    page.wait_for_pixel(60, 495, GREY);
+    page.press(400., 495.);
+    page.release(400., 495.);
+    page.stays_at("scrollX", 348.);
+    assert_eq!(page.number("scrollY"), 0.);
+}
+
+#[test]
+fn with_shift_the_thumb_comes_to_the_pointer_and_can_be_dragged() {
+    let page = Page::open("");
+    page.wait_for_pixel(495, 60, GREY);
+    page.key(
+        KeyState::Down,
+        NamedKey::Shift,
+        Code::ShiftLeft,
+        Modifiers::empty(),
+    );
+    // The thumb of 125 pixels goes 373: its middle at 300 has it begin 236.5 down.
+    page.press(495., 300.);
+    page.stays_at("scrollY", (236.5_f64 * 1500. / 373.).round());
+    page.wait_for_pixel(490, 300, HELD);
+    page.move_to(495., 250.);
+    page.stays_at("scrollY", (186.5_f64 * 1500. / 373.).round());
+    page.release(495., 250.);
+    page.key(
+        KeyState::Up,
+        NamedKey::Shift,
+        Code::ShiftLeft,
+        Modifiers::empty(),
+    );
+    // Without Shift again: a step of a page.
+    page.press(495., 10.);
+    page.release(495., 10.);
+    page.stays_at("scrollY", (186.5_f64 * 1500. / 373.).round() - 348.);
+
+    // Where the page was not given the key, the embedder says it.
+    page.webview.set_shift_held(true);
+    page.press(495., 499.);
+    page.release(495., 499.);
+    page.stays_at("scrollY", 1500.);
+}
+
+#[test]
+fn far_beside_the_bar_a_drag_goes_back_on_windows_only() {
+    let page = Page::open("");
+    page.wait_for_pixel(495, 60, GREY);
+    page.press(495., 60.);
+    page.move_to(495., 160.);
+    let dragged = (100_f64 * 1500. / 373.).round();
+    page.stays_at("scrollY", dragged);
+    page.move_to(300., 160.);
+    let beside = if cfg!(target_os = "windows") {
+        0.
+    } else {
+        dragged
+    };
+    page.stays_at("scrollY", beside);
+    page.move_to(495., 160.);
+    page.stays_at("scrollY", dragged);
+    page.release(300., 160.);
+    page.stays_at("scrollY", beside);
+}
+
+#[test]
+fn no_bar_while_a_part_of_the_page_fills_the_screen() {
+    let page = Page::open(
+        "<button id=b style='width:200px;height:50px' onclick='this.requestFullscreen()'>b\
+         </button>",
+    );
+    page.wait_for_pixel(495, 60, GREY);
+    page.move_to(20., 120.);
+    page.press(20., 120.);
+    page.release(20., 120.);
+    page.servo_test
+        .spin(|| page.run("document.fullscreenElement !== null") != JSValue::Boolean(true));
+    page.settle();
+    assert_ne!(page.pixel(495, 60), GREY);
+    // The press is the page's.
+    page.run("told.length = 0");
+    page.press(495., 300.);
+    page.release(495., 300.);
+    page.settle();
+    assert_eq!(
+        page.run("told.some((it) => it === 'mousedown 495 300')"),
+        JSValue::Boolean(true)
+    );
+    page.webview.exit_fullscreen();
+    page.wait_for_pixel(495, 60, GREY);
+}
+
+#[test]
+fn a_drag_at_200_percent_follows_the_thumb() {
+    let page = Page::open("");
+    page.webview.set_hidpi_scale_factor(euclid::Scale::new(2.));
+    page.servo_test.spin(|| page.number("innerWidth") != 250.);
+    page.settle();
+    // The thumb is 8 wide at 6 from the edge, and 64 long. The page is 400 wide, so there is
+    // a bar at the lower edge too, and the track is 472.
+    page.wait_for_pixel(488, 40, GREY);
+    page.press(488., 30.);
+    page.move_to(488., 130.);
+    page.release(488., 130.);
+    // 1,750 of the page for 404 of the thumb's way.
+    page.stays_at("scrollY", (100_f64 * 1750. / 404.).round());
+}
+
+#[test]
+fn hover_in_a_frame_ends_on_the_bar() {
+    let page = Page::open(
+        "<iframe style='position:fixed;right:0;top:0;width:100px;height:500px;border:0' \
+         srcdoc='<body style=\"margin:0;height:500px;cursor:pointer\">x'></iframe>",
+    );
+    page.settle();
+    let hovered = "document.querySelector('iframe').contentDocument.body.matches(':hover')";
+    page.move_to(440., 300.);
+    page.servo_test
+        .spin(|| page.run(hovered) != JSValue::Boolean(true));
+    page.move_to(495., 300.);
+    page.servo_test
+        .spin(|| page.run(hovered) != JSValue::Boolean(false));
+    page.settle();
+    assert_eq!(page.webview.cursor(), Cursor::default());
+    // And back: the page's own pointer comes again.
+    page.move_to(440., 300.);
+    page.servo_test
+        .spin(|| page.webview.cursor() != Cursor::Named(servo::NamedCursor::Pointer));
 }
 
 /// What a page measures of its width.

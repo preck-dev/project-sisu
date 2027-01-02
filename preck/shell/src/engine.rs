@@ -2955,6 +2955,12 @@ impl Engine {
             .notify_input_event(InputEvent::MouseMove(event));
     }
 
+    /// Whether Shift is held, wherever the keyboard is: a press on the track of the page's
+    /// scroll bar with Shift brings the thumb to the pointer (issue #2855).
+    pub fn shift_held(&self, held: bool) {
+        self.view().webview.set_shift_held(held);
+    }
+
     /// Passes a button on to the shown page. Returns the number of this event.
     pub fn mouse_button(&self, pressed: bool, button: PageButton, x: f32, y: f32) -> u64 {
         self.give_all();

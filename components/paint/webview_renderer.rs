@@ -728,7 +728,7 @@ impl WebViewRenderer {
                             .root_pipeline_id
                             .and_then(|id| self.pipelines.get(&id))
                             .map(|details| &details.scroll_tree);
-                        self.bar_pointer.pressed(
+                        let taken = self.bar_pointer.pressed(
                             bars,
                             tree,
                             zoomed,
@@ -736,7 +736,13 @@ impl WebViewRenderer {
                             event.button,
                             point,
                             page_holds,
-                        )
+                        );
+                        // A thumb that is taken holds the page: a glide does not go on under it.
+                        if self.bar_pointer.is_dragging() {
+                            self.scroll_glides.drop_steps();
+                            self.report_stopped_glides();
+                        }
+                        taken
                     },
                     MouseButtonAction::Up => self.bar_pointer.released(bars, event.button, point),
                 }
@@ -787,6 +793,46 @@ impl WebViewRenderer {
         }
         self.report_stopped_glides();
         (pinch_zoom_result, results)
+    }
+
+    /// Take the step that a press on a track asks for at `now`, as the Page Down or Page Up
+    /// key does. Returns also when to be asked again.
+    pub(crate) fn follow_scroll_bar_track(
+        &mut self,
+        now: Instant,
+    ) -> (PinchZoomResult, Vec<ScrollResult>, Option<Duration>) {
+        let zoomed = self.zoomed_view();
+        let bars = self.page_bars();
+        let root = self.root_pipeline_id;
+        let tree = root
+            .and_then(|id| self.pipelines.get(&id))
+            .map(|details| &details.scroll_tree);
+        let on_the_way = root
+            .zip(tree)
+            .and_then(|(root, tree)| {
+                let node = scroll_bar::root_node(root);
+                let destination = self.scroll_glides.destination(root, node)?;
+                Some(destination - tree.scroll_offset(node)?)
+            })
+            .unwrap_or_default();
+        let step = self
+            .bar_pointer
+            .track_step(bars, tree, zoomed, root, on_the_way, now);
+        let Some((axis, by, repeat)) = step.by else {
+            return (PinchZoomResult::DidNotPinchZoom, Vec::new(), step.wait);
+        };
+        let by = match axis {
+            scroll_bar::Axis::Vertical => LayoutVector2D::new(0., by),
+            scroll_bar::Axis::Horizontal => LayoutVector2D::new(by, 0.),
+        };
+        let (pinch_zoom_result, results) = self.scroll_viewport_by_key(by, repeat);
+        if pinch_zoom_result == PinchZoomResult::DidPinchZoom {
+            if results.is_empty() {
+                self.send_pinch_zoom_infos_to_script();
+            }
+            self.webview.notify_viewport_updated();
+        }
+        (pinch_zoom_result, results, step.wait)
     }
 
     fn dispatch_input_event_with_hit_testing(

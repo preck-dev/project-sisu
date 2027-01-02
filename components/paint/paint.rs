@@ -1300,6 +1300,13 @@ impl Paint {
         crate::painter::SCENES_BUILT.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Whether Shift is held, which a press on the track of a scroll bar asks for.
+    pub fn set_shift_held(&self, webview_id: WebViewId, held: bool) {
+        if let Some(mut painter) = self.maybe_painter_of_mut(webview_id) {
+            painter.set_shift_held(webview_id, held);
+        }
+    }
+
     /// A part of the page fills the screen, or no longer does.
     pub fn set_fullscreen(&self, webview_id: WebViewId, fullscreen: bool) {
         if self.shutdown_state() != ShutdownState::NotShuttingDown {
