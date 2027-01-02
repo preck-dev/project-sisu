@@ -1255,9 +1255,12 @@ impl ScriptThread {
     }
 
     /// Runs the tasks that are queued, and the tasks that they queue, as a turn of the event loop does but
-    /// without waiting for one, for `boa/test_window.rs`.
+    /// without waiting for one, for `boa/test_window.rs`. Those of the timers that are due are among them.
     #[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
     pub(crate) fn run_tasks_for_a_test(&self, cx: &mut JSContext) {
+        self.timer_scheduler
+            .borrow_mut()
+            .dispatch_completed_timers();
         loop {
             let fully_active = self.get_fully_active_document_ids();
             let Ok(message) = self.task_queue.take_tasks_and_recv(&fully_active) else {
