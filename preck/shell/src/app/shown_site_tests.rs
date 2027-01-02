@@ -26,6 +26,8 @@ fn window(url: Option<&str>) -> App {
         ..Options::default()
     };
     let mut app = App::without_engine_as(options, system, WindowKind::Ordinary).0;
+    // Without a blocker there is no switch to look for.
+    app.site.set_blocker(crate::switch::Blocker::On);
     let tab = app.tabs.active_mut();
     tab.content = Content::Web;
     tab.address = PAGE.to_owned();

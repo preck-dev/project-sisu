@@ -89,7 +89,6 @@ use crate::settings::page::{
 use crate::settings::profile::Context as SettingsContext;
 use crate::settings::window::{self as settings_window, Loaded};
 use crate::sidebar::{Scrolls, Stands, scrolled_by};
-use crate::site::site_key;
 use crate::site_state::{PageSite, Pressed, Seen, SiteState};
 use crate::sites::Tile;
 use crate::start_page::{self, Choice, Choices, StartPage, Stop};

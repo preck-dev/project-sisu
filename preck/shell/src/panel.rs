@@ -207,9 +207,6 @@ pub struct Facts<'a> {
 impl Panel {
     pub fn new(facts: &Facts<'_>) -> Panel {
         let site = Site::of(facts.address);
-        let host = site
-            .as_ref()
-            .map_or_else(|| facts.address.to_owned(), |site| site.host.clone());
         let (first, second) = facts.connection.lines();
         let heading = match (&site, facts.connection.plain_heading()) {
             (Some(site), _) if facts.connection.is_from_a_site() => site.name.clone(),
