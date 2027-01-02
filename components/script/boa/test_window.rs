@@ -751,6 +751,7 @@ impl Thread<'_> {
                     target_snapshot_params: TargetSnapshotParams::default(),
                     frame_name: None,
                     history_state: None,
+                    manual_scroll_restoration: false,
                     redirect: None,
                 },
             );

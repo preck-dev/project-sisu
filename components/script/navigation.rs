@@ -186,6 +186,7 @@ pub(crate) struct InProgressLoad {
     /// The state of the history entry, for a page that history loads again.
     #[no_trace]
     pub(crate) history_state: Option<RestoredHistoryState>,
+    pub(crate) manual_scroll_restoration: bool,
     /// A redirect to another site that another process's navigation was answered with, to follow
     /// in place of fetching the address (issue #941).
     #[no_trace]
@@ -217,6 +218,7 @@ impl InProgressLoad {
             target_snapshot_params: new_pipeline_info.target_snapshot_params,
             frame_name: new_pipeline_info.frame_name,
             history_state: new_pipeline_info.history_state,
+            manual_scroll_restoration: new_pipeline_info.manual_scroll_restoration,
             redirect: new_pipeline_info.redirect,
             post_became_get: false,
         }
