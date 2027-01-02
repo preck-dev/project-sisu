@@ -1389,7 +1389,9 @@ impl WebViewTrait for ServoRendererWebView {
 
     fn set_default_cursor(&self) {
         if let Some(webview) = WebView::from_weak_handle(&self.weak_handle) {
-            webview.set_cursor(Default::default());
+            // `Paint` calls this while it handles input, which may come from a method of
+            // this `WebView`, and the delegate may call back into it. So it is done later.
+            webview.servo().add_pending_default_cursor(webview.id());
         }
     }
 }

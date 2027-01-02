@@ -70,6 +70,13 @@ impl Page {
         webview.show();
         webview.resize(PhysicalSize::new(500, 500));
         show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+        // The helper above leaves the body green.
+        evaluate_javascript(
+            &servo_test,
+            webview.clone(),
+            "document.body.style.background = ''",
+        )
+        .expect("Could not take the helper's colour away");
         wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
         Self {
             servo_test,
@@ -313,7 +320,8 @@ fn zoomed_with_two_fingers_a_drag_moves_the_view_and_the_page() {
         .spin(|| page.number("visualViewport.scale") != 2.);
     // The way is 1,500 of the page and 250 of the view; the thumb is 500 * 250 / 2,000.
     page.wait_for_pixel(495, 60, GREY);
-    assert_eq!(page.pixel(495, 70), WHITE);
+    // Below it is the page, which shows its red line twice as large.
+    assert_eq!(page.pixel(495, 70), [255, 0, 0]);
     page.press(495., 30.);
     page.move_to(495., 900.);
     page.release(495., 900.);
