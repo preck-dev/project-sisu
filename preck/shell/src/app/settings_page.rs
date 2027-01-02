@@ -217,15 +217,26 @@ impl App {
         note!("{}", node_action_line(request.action, &item));
         match request.action {
             AccessAction::Click if item.act != SettingsAct::None => self.settings_act(item.act),
-            // "Details" is pressed only where that gives what was asked for.
-            AccessAction::Expand | AccessAction::Collapse
-                if matches!(
-                    item.kind,
-                    SettingsKind::Disclosure { open }
-                        if open != (request.action == AccessAction::Expand)
-                ) =>
-            {
-                self.settings_act(item.act)
+            // Something happens only where that gives what was asked for.
+            AccessAction::Expand | AccessAction::Collapse => {
+                let wanted = request.action == AccessAction::Expand;
+                match item.kind {
+                    SettingsKind::Disclosure { open } if open != wanted => {
+                        self.settings_act(item.act)
+                    },
+                    SettingsKind::Choice { open } if open != wanted && !item.disabled => {
+                        if wanted {
+                            return self.settings_act(item.act);
+                        }
+                        // A press on the open list would take the value that the arrows are
+                        // on. Closing it changes no setting.
+                        if let Some(page) = self.settings.as_mut() {
+                            page.close_list();
+                        }
+                        self.settings_changed()
+                    },
+                    _ => Task::none(),
+                }
             },
             AccessAction::Focus => {
                 if let (Some(stop), Some(page)) = (item.stop, self.settings.as_mut()) {

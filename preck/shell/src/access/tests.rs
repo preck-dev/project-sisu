@@ -25,6 +25,7 @@ mod find;
 mod group_menu;
 mod keyboard;
 mod menu;
+mod node_numbers;
 mod notification;
 mod page_tree;
 mod pages;

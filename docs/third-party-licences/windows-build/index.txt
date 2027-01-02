@@ -25,5 +25,6 @@
 # download matches no line here, or if a file named here is missing.
 #
 # DLLs | licence file | what it is | source
-libEGL.dll, libGLESv2.dll | ANGLE-LICENSE.txt | ANGLE, built by the mozangle crate (BSD 3-clause licence) | https://github.com/servo/mozangle and https://chromium.googlesource.com/angle/angle
+libEGL.dll, libGLESv2.dll | ANGLE-LICENSE.txt | ANGLE, built by the mozangle crate (BSD 3-clause licence) | https://github.com/Preckster/mozangle and https://chromium.googlesource.com/angle/angle
 msvcp140.dll, vcruntime140.dll, api-ms-win-crt-*.dll | Microsoft-VC-Redist.txt | Microsoft's Visual C++ runtime and Universal C runtime, which Microsoft lets programs ship as "distributable code" under its Visual Studio licence terms (https://visualstudio.microsoft.com/license-terms/). Microsoft-VC-Redist.txt is the file Visual Studio itself ships for this: a short note that gives the address of the current list of distributable files and their terms (https://aka.ms/vs/17/redist.txt) | Not open source; Microsoft supplies these files as binaries
+(none: in the programs) | COPYRIGHT-library.html | The copyright notices of Rust's standard library and the packages inside it, which are compiled into the programs; put here from the toolchain that built them (MIT or Apache 2.0) | https://github.com/rust-lang/rust

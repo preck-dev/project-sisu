@@ -109,7 +109,14 @@ pub(super) fn settings_nodes(
                 node.add_action(Action::Click);
             }
         }
-        if let SettingsKind::Disclosure { open } = item.kind {
+        // "Details", and a list that opens unless it is greyed, offer the one of Expand and
+        // Collapse that changes them (issues #2689 and #2706).
+        let open = match item.kind {
+            SettingsKind::Disclosure { open } => Some(open),
+            SettingsKind::Choice { open } if !item.disabled => Some(open),
+            _ => None,
+        };
+        if let Some(open) = open {
             node.add_action(if open {
                 Action::Collapse
             } else {
