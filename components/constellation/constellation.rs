@@ -504,9 +504,9 @@ pub struct Constellation<STF, SWF> {
     /// The navigations of content processes that were redirected to another site, from the
     /// gates of their network channels (#941).
     #[cfg(feature = "multiprocess")]
-    redirect_receiver: Receiver<(PipelineId, Redirected)>,
+    redirect_receiver: Receiver<(PipelineId, Redirected, preck_broker::RedirectPlace)>,
     #[cfg(feature = "multiprocess")]
-    pub(crate) redirect_sender: Sender<(PipelineId, Redirected)>,
+    pub(crate) redirect_sender: Sender<(PipelineId, Redirected, preck_broker::RedirectPlace)>,
 
     /// The requests for a pipeline namespace of the processes that have a gate, each with the
     /// record of the process that asked.
@@ -1972,7 +1972,8 @@ where
                     .map(Request::MediaProcess),
                 #[cfg(feature = "multiprocess")]
                 8 => {
-                    let (pipeline_id, redirect) = oper
+                    // Taken: its place is free for the process's next one (#719).
+                    let (pipeline_id, redirect, _) = oper
                         .recv(&self.redirect_receiver)
                         .expect("The constellation holds a sender of the redirects");
                     Ok(Request::Redirect(pipeline_id, redirect))

@@ -38,6 +38,7 @@ mod lifeline;
 mod page;
 mod ports;
 mod record;
+mod redirects;
 
 pub mod answers;
 pub mod canvas;
@@ -107,6 +108,7 @@ pub use crate::record::{
     PictureChoice, ProcessRecord, READ_WINDOW, REFUSAL_WINDOW, RELEASED_GRACE, Refusal, Shown,
     UserInput, WRITE_WINDOW, worker_manager_label,
 };
+pub use crate::redirects::{MOST_WAITING_REDIRECT_BYTES, MOST_WAITING_REDIRECTS, RedirectPlace};
 pub use crate::webgl::admit as admit_webgl;
 pub use crate::webxr::{
     admit as admit_webxr_registry, admit_with_test_api as admit_webxr_registry_with,

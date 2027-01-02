@@ -68,6 +68,14 @@ the order in which they asked, and one larger than that waits alone. The marker 
 message gives the room back when the window takes it or drops it. Only the window gives it back,
 and the window never waits for a gate.
 
+**Redirected page loads: over the bound, the load fails.** The gate of the network tells the
+constellation of each redirect of a navigation (#941) on a thread that all processes share, which
+cannot wait. At most 1,024 redirects of a process and 16 MiB of their addresses and headers
+(`MOST_WAITING_REDIRECTS`, `MOST_WAITING_REDIRECT_BYTES`; one larger alone) wait for the
+constellation. Over that the request is answered with a network error, also for a redirect that
+stays in the site, which the constellation must hear of before the process follows it. The process
+is not told the other site's address and is not ended; the other processes are not affected.
+
 **Late through this wait is not counted.** While a gate waits, what the process sent meanwhile
 stays in the channel, and its page may be closed or left before it is read. After a wait of 1 s or
 more, a refusal about a window that the process held a page of is not counted towards ending the
@@ -100,8 +108,6 @@ a gate with a thread of its own, not in a route on the router's thread.
   gates hold in their hands;
 - a total over all processes for what waits for painting, and painting's channel of a service
   worker manager (`admit_paint_relay`, F21);
-- the constellation's queue of redirected page loads (`redirect_receiver`, #941), which has no
-  bound;
 - the size of a single message;
 - two ways into the threads of client and cache storage that do not go through the second
   channel and end in queues without a bound: the events of client storage connections and the
@@ -110,7 +116,10 @@ a gate with a thread of its own, not in a route on the router's thread.
   carries shared memory is small. Their regions are the first process's only when it reads them;
 - what the first process has sent towards a child (request bodies, #1530).
 
-**Test:** `preck/broker/tests/waiting_memory.rs`: a sender into a gate whose reader takes nothing
+**Test:** `preck/broker/tests/rules.rs`, `check_8_redirects_that_wait_for_the_constellation_are_bounded`:
+with a constellation that takes nothing, no more than the bound wait, in number and in bytes, the
+rest end in a network error, another process is not affected, and places are free again once taken.
+`preck/broker/tests/waiting_memory.rs`: a sender into a gate whose reader takes nothing
 gets at most a few messages of 1 MiB of data ahead (before, all 512 did), and with shared memory
 at most a few regions are mapped in the first process; all messages arrive once the reader goes
 on. For the window, through `admit_with`: at most 8 of 1 MiB with a window that reads nothing; 10,000 console lines reach a window that
