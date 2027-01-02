@@ -1965,7 +1965,16 @@ impl NetworkError {
     }
 
     pub fn from_hyper_error(error: &HyperError, certificate: Option<CertificateDer>) -> Self {
-        let error_string = error.to_string();
+        let mut error_string = error.to_string();
+        // hyper's own words for a request that failed on its way say nothing of the reason.
+        // Those of a failed connect are left as they are: they are told apart by them.
+        if !error.is_connect() {
+            let causes =
+                std::iter::successors(std::error::Error::source(error), |cause| cause.source());
+            if let Some(reason) = causes.last() {
+                error_string = format!("{error_string}: {reason}");
+            }
+        }
         match certificate {
             Some(certificate) => NetworkError::SslValidation(error_string, certificate.to_vec()),
             _ => NetworkError::HttpError(error_string),
