@@ -650,42 +650,50 @@ pub trait CacheStorageThreadFactory {
 }
 
 impl CacheStorageThreadFactory for CacheStorageThreadHandle {
-    /// <https://html.spec.whatwg.org/multipage/#starting-a-new-parallel-queue>
     fn new(
-        (generic_sender, generic_receiver): CacheStorageChannel,
+        channel: CacheStorageChannel,
         client_storage: ClientStorageThreadHandle,
     ) -> CacheStorageThreadHandle {
-        // Current memory-only implementation needs no tempdir or config dir.
-        let sender_clone = generic_sender.clone();
-        // Step 1: Let parallelQueue be a new parallel queue.
-        let (events_sender, events_receiver) = unbounded();
-        // Step 2: Run the following steps in parallel:
-        thread::Builder::new()
-            .name("CacheStorageThread".to_owned())
-            .spawn(move || {
-                let engine = MemCacheStorageEngine {
-                    caches_by_storage_key: Default::default(),
-                    caches: HashMap::new(),
-                    next_cache_id: 0,
-                    events: events_sender,
-                    client_storage,
-                };
-                let mut cache_storage_thread = CacheStorageThread::new(
-                    sender_clone,
-                    generic_receiver,
-                    events_receiver,
-                    engine,
-                );
-                cache_storage_thread.start();
-            })
-            .expect("Thread spawning failed");
-
-        CacheStorageThreadHandle::new(generic_sender)
+        start_cache_storage_thread(channel, crossbeam_channel::never(), client_storage)
     }
+}
+
+/// A thread that also reads `processes`, what the gates of content processes pass on (#719).
+/// <https://html.spec.whatwg.org/multipage/#starting-a-new-parallel-queue>
+pub(crate) fn start_cache_storage_thread(
+    (generic_sender, generic_receiver): CacheStorageChannel,
+    processes: RoutedReceiver<CacheStorageThreadMessage>,
+    client_storage: ClientStorageThreadHandle,
+) -> CacheStorageThreadHandle {
+    // Current memory-only implementation needs no tempdir or config dir.
+    let sender_clone = generic_sender.clone();
+    // Step 1: Let parallelQueue be a new parallel queue.
+    let (events_sender, events_receiver) = unbounded();
+    // Step 2: Run the following steps in parallel:
+    thread::Builder::new()
+        .name("CacheStorageThread".to_owned())
+        .spawn(move || {
+            let engine = MemCacheStorageEngine {
+                caches_by_storage_key: Default::default(),
+                caches: HashMap::new(),
+                next_cache_id: 0,
+                events: events_sender,
+                client_storage,
+            };
+            let mut cache_storage_thread =
+                CacheStorageThread::new(sender_clone, generic_receiver, events_receiver, engine);
+            cache_storage_thread.processes = processes;
+            cache_storage_thread.start();
+        })
+        .expect("Thread spawning failed");
+
+    CacheStorageThreadHandle::new(generic_sender)
 }
 
 struct CacheStorageThread<E: CacheStorageEngine> {
     receiver: RoutedReceiver<CacheStorageThreadMessage>,
+    /// What the gates of content processes pass on, on a channel that has an end (#719).
+    processes: RoutedReceiver<CacheStorageThreadMessage>,
     events: Receiver<CacheEvent>,
     // Note: a sender to self might be required later for the storage engine.
     _sender: GenericSender<CacheStorageThreadMessage>,
@@ -706,6 +714,7 @@ where
         CacheStorageThread {
             _sender,
             receiver: receiver.route_preserving_errors(),
+            processes: crossbeam_channel::never(),
             events,
             engine,
         }
@@ -719,6 +728,18 @@ where
                 recv(self.receiver) -> message => match message {
                     Ok(Ok(message)) => message,
                     _ => return,
+                },
+                recv(self.processes) -> message => match message {
+                    Ok(Ok(message)) => message,
+                    Ok(Err(error)) => {
+                        error!("A cache storage message cannot be read: {error:?}");
+                        continue;
+                    },
+                    // No gate can pass anything on any more.
+                    Err(_) => {
+                        self.processes = crossbeam_channel::never();
+                        continue;
+                    },
                 },
                 recv(self.events) -> event => {
                     let Ok(event) = event else { return };

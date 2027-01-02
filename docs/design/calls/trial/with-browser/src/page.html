@@ -344,7 +344,8 @@ function expect(ok, fault) {
 
 // ---- The cases ----
 
-async function start() {
+// Until both sides are connected: sound, video and a channel, all of them both ways.
+async function open() {
     const tracks = () => {
         for (const track of [microphone(1), camera(2)]) pc.addTrack(track, new MediaStream());
     };
@@ -354,7 +355,40 @@ async function start() {
     else useChannel(pc.createDataChannel("trial"));
     await negotiate(OFFERS, {meanwhile: tracks});
     await connected();
+}
+
+async function start() {
+    await open();
     return flows("start", ["s1", "v2"], ["s11", "v12"], 20);
+}
+
+// Only whether the browser shows a picture of the library, and what it asked for meanwhile.
+async function begin() {
+    await open();
+    const from = performance.now();
+    const rows = [];
+    let first, last;
+    while (performance.now() - from < SECONDS * 1000) {
+        await sleep(50);
+        if (first === undefined && shown.has("v12")) first = performance.now() - from;
+        if (rows.length * 250 > performance.now() - from) continue;
+        const {sum} = await statistics();
+        const total = field => sum("inbound-rtp", "video", field);
+        last = {
+            packets: total("packetsReceived"), again: total("retransmittedPacketsReceived"),
+            pictures: total("framesReceived"), decoded: total("framesDecoded"), keys: total("keyFramesDecoded"),
+            wanted: total("pliCount") + total("firCount"), nacks: total("nackCount"),
+        };
+        rows.push(`${(performance.now() - from).toFixed(0)} ms: ${JSON.stringify(last)}`);
+    }
+    await tell("note", rows.join("\n"));
+    const {counters} = read(await tell("seen"));
+    notes.push(first === undefined ? "first picture never" : `first picture after ${first.toFixed(0)} ms`);
+    notes.push(`the browser got ${last.packets} packets (${last.again} sent again) and ${last.pictures} pictures, ` +
+        `decoded ${last.decoded} (${last.keys} key pictures), asked for packets ${last.nacks} times`);
+    notes.push(`requests for a key picture: the browser counts ${last.wanted}, at the socket ${counters.keys_at_socket}, ` +
+        `of these lost by the dice ${counters.keys_lost}, at the library ${counters.keys_came}, at the program ${counters.keys_wanted}`);
+    expect(first !== undefined, `no picture in ${SECONDS} s`);
 }
 
 // Sound, video and messages both ways, for some time. Limits, set before the first run: without
@@ -526,7 +560,7 @@ async function sizesOut() {
 
 (async () => {
     const cases = {
-        "whole": whole, "relay-udp": whole, "relay-tcp": whole, "tracks": tracks,
+        "whole": whole, "relay-udp": whole, "relay-tcp": whole, "begin": begin, "tracks": tracks,
         "rebind": moved, "change": moved, "sizes-in": sizesIn, "sizes-out": sizesOut,
     };
     try {

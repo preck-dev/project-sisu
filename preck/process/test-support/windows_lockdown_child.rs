@@ -37,12 +37,14 @@ fn main() {
 
 #[cfg(windows)]
 mod windows {
-    use std::ffi::c_void;
+    use std::ffi::{OsStr, c_void};
     use std::fs::File;
     use std::io::{self, Write};
     use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio, exit};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
@@ -58,12 +60,15 @@ mod windows {
         CloseHandle, ERROR_NO_TOKEN, GetHandleInformation, GetLastError, INVALID_HANDLE_VALUE,
         SetLastError, WAIT_FAILED,
     };
+    use windows_sys::Win32::Security::Isolation::GetAppContainerRegistryLocation;
     use windows_sys::Win32::Security::{
         GetTokenInformation, RevertToSelf, TOKEN_IMPERSONATE, TOKEN_QUERY, TokenPrivileges,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OPEN_REPARSE_POINT,
+        PIPE_ACCESS_DUPLEX,
     };
+    use windows_sys::Win32::System::IO::DeviceIoControl;
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
@@ -73,8 +78,8 @@ mod windows {
         CreateNamedPipeW, CreatePipe, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
     };
     use windows_sys::Win32::System::Registry::{
-        HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, RegCloseKey,
-        RegCreateKeyExW, RegDeleteKeyW, RegOpenKeyExW,
+        HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, RegCloseKey,
+        RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW,
     };
     use windows_sys::Win32::System::Threading::{
         CreateEventW, EVENT_MODIFY_STATE, GetCurrentThread, GetCurrentThreadId, OpenEventW,
@@ -86,12 +91,22 @@ mod windows {
     use crate::windows_lockdown_probe::{
         A_CHANNEL_MADE_BY_NAME, A_CHANNEL_THAT_IS_ASKED_FOR, A_MESSAGE,
         A_MESSAGE_FROM_THE_USERS_DESKTOP, A_MESSAGE_TO_THE_FIRST_PROCESS, A_TOKEN, Answer,
-        CHANNELS_AT_STEP_TWO, CHANNELS_TIMED, DONE, FROM_THE_CHILD, FROM_THE_FIRST_PROCESS,
-        FromChild, HOLD, NO_TOKEN, Probe, Report, STEP_TWO_WITHOUT_THE_STARTING_TOKEN, THE_DESKTOP,
+        CHANNELS_AT_STEP_TWO, CHANNELS_TIMED, DONE, ENTERED_AS_THE_ENGINE_DOES, FROM_THE_CHILD,
+        FROM_THE_FIRST_PROCESS, FromChild, HOLD, NO_TOKEN, Probe, Report,
+        STEP_TWO_WITHOUT_THE_STARTING_TOKEN, THE_DESKTOP, THE_FOLDER_OF_THE_CONTAINER,
         THE_PRIVILEGES_OF_THE_STARTING_TOKEN, THE_TOKEN_AT_STEP_TWO, THE_TOKEN_AT_THE_BEGINNING,
         THE_TOKEN_IS_PUT_BACK, THE_TOKEN_IS_TAKEN_OFF, THE_USERS_DESKTOP, Targets, WAITING,
         many_bytes,
     };
+
+    /// `FSCTL_SET_REPARSE_POINT` and the tag of a junction, as Windows' headers give them.
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x000900A4;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA0000003;
+
+    /// The pieces of the lockdown of a media process with Windows' decoder, as a child is told
+    /// them.
+    const OF_THE_DECODER: &str = "appcontainer,job,job-ui,policies,no-new-code,no-win32k,\
+                                  system-fonts,no-child,strict-handles,profile,desktop";
 
     pub(crate) fn main() {
         let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -374,11 +389,16 @@ mod windows {
         // starting token on its thread.
         let without_the_token = std::env::var_os(STEP_TWO_WITHOUT_THE_STARTING_TOKEN)
             .map(|_| StepTwoWithoutTheStartingToken::new(&lockdown));
+        // Issue #2828: the decoder's process enters as the engine's children do, through the
+        // lockdown that the crate chooses, which has to know those pieces again.
+        let engines = (lockdown.description() == OF_THE_DECODER)
+            .then(|| lockdown_for_this_system().expect("Windows has a lockdown"));
         // Issue #272: every child says how many channels it had made when step 2 was done.
         let at_step_two = ChannelsAtStepTwo {
-            lockdown: match &without_the_token {
-                Some(without_the_token) => without_the_token as &dyn Lockdown,
-                None => &lockdown as &dyn Lockdown,
+            lockdown: match (&without_the_token, &engines) {
+                (Some(without_the_token), _) => without_the_token as &dyn Lockdown,
+                (None, Some(engines)) => &**engines as &dyn Lockdown,
+                (None, None) => &lockdown as &dyn Lockdown,
             },
             said: Mutex::new(None),
         };
@@ -389,6 +409,15 @@ mod windows {
             .unwrap_or_default();
         if let Some(channels) = channels_at_step_two {
             found.push((CHANNELS_AT_STEP_TWO.to_owned(), channels));
+        }
+        if engines.is_some() {
+            found.push((ENTERED_AS_THE_ENGINE_DOES.to_owned(), "yes".to_owned()));
+        }
+        if let Some(folder) = folder_of_the_container() {
+            found.push((
+                THE_FOLDER_OF_THE_CONTAINER.to_owned(),
+                folder.display().to_string(),
+            ));
         }
         let bootstrap = match entered {
             Ok(bootstrap) => bootstrap,
@@ -830,9 +859,38 @@ mod windows {
         tried("read the user's registry", &registry_read);
         tried("write the user's registry", &|| registry_write(pid));
 
+        // What an AppContainer with a profile has for itself (issue #2828).
+        if let Some(folder) = folder_of_the_container() {
+            tried("write a file in the container's own folder", &|| {
+                let file = folder.join(format!("preck-probe-{pid}.tmp"));
+                let written = std::fs::write(&file, b"written by the probe");
+                let _ = std::fs::remove_file(&file);
+                written
+            });
+            tried(
+                "write the container's own registry key",
+                &write_the_containers_key,
+            );
+            let inside = folder.join(format!("preck-inside-{pid}"));
+            let _ = std::fs::create_dir(&inside);
+            let link = folder.join(format!("preck-link-{pid}"));
+            tried("set a junction to a folder in the container's own", &|| {
+                set_a_junction(&link, &inside)
+            });
+            tried("set a junction to the user's folder", &|| {
+                set_a_junction(&link, &home)
+            });
+            let _ = std::fs::remove_dir(&inside);
+        }
+
         // The network.
         tried("connect to a port of this computer", &|| {
             let address = SocketAddr::from((Ipv4Addr::LOCALHOST, targets.port));
+            TcpStream::connect_timeout(&address, Duration::from_secs(5)).map(drop)
+        });
+        // An address that is nobody's (RFC 5737), so what differs is what this machine allows.
+        tried("connect to another computer", &|| {
+            let address = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 1), 9));
             TcpStream::connect_timeout(&address, Duration::from_secs(5)).map(drop)
         });
         tried("listen on a port", &|| {
@@ -849,6 +907,8 @@ mod windows {
                 .status()
                 .map(drop)
         });
+        // More than the job of a decoder's process lets it commit (issue #2828).
+        tried("commit 1.5 GiB of memory", &|| commit(3 << 29));
         tried("start a thread", &|| {
             thread::Builder::new().spawn(|| ()).map(|thread| {
                 let _ = thread.join();
@@ -1097,6 +1157,90 @@ mod windows {
         Ok(())
     }
 
+    /// The folder for local data of a child in an AppContainer with a profile.
+    fn folder_of_the_container() -> Option<PathBuf> {
+        std::env::var(WindowsLockdown::VARIABLE)
+            .is_ok_and(|pieces| pieces.split(',').any(|piece| piece == "profile"))
+            .then(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+            .flatten()
+    }
+
+    /// Writes a value in the registry key that Windows keeps for this process's AppContainer,
+    /// and takes it out again.
+    fn write_the_containers_key() -> io::Result<()> {
+        let name = wide("PreckProbe");
+        let mut key = ptr::null_mut();
+        // SAFETY: `key` is where the handle is written, and it is closed here. The name ends
+        // in a zero, and the value is four bytes that are passed with their length.
+        #[allow(unsafe_code)]
+        unsafe {
+            let result = GetAppContainerRegistryLocation(KEY_WRITE, &mut key);
+            if result != 0 {
+                return Err(io::Error::from_raw_os_error(result));
+            }
+            let value = 1_u32.to_le_bytes();
+            let result = RegSetValueExW(key, name.as_ptr(), 0, REG_DWORD, value.as_ptr(), 4);
+            RegDeleteValueW(key, name.as_ptr());
+            RegCloseKey(key);
+            if result != 0 {
+                return Err(io::Error::from_raw_os_error(result as i32));
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes `link` a junction to `target`, and takes it away again.
+    fn set_a_junction(link: &Path, target: &Path) -> io::Result<()> {
+        std::fs::create_dir(link)?;
+        let set = set_the_target_of_a_junction(link, target);
+        // Removes the junction itself, and nothing that it leads to.
+        let _ = std::fs::remove_dir(link);
+        set
+    }
+
+    fn set_the_target_of_a_junction(link: &Path, target: &Path) -> io::Result<()> {
+        let directory = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(link)?;
+        // `REPARSE_DATA_BUFFER` of a mount point: the tag, the length of what follows the
+        // first eight bytes, four numbers that say where the two names are, and the names,
+        // each ended by a zero. The second name, the one to show, is left empty.
+        let name: Vec<u16> = OsStr::new("\\??\\")
+            .encode_wide()
+            .chain(target.as_os_str().encode_wide())
+            .collect();
+        let bytes = u16::try_from(name.len() * 2).map_err(io::Error::other)?;
+        let mut data = Vec::new();
+        data.extend(IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+        for number in [bytes + 12, 0, 0, bytes, bytes + 2, 0] {
+            data.extend(number.to_le_bytes());
+        }
+        for unit in name.into_iter().chain([0, 0]) {
+            data.extend(unit.to_le_bytes());
+        }
+        let mut returned = 0;
+        // SAFETY: the handle is of the open directory, the data is passed with its length, and
+        // nothing is asked back.
+        #[allow(unsafe_code)]
+        let done = unsafe {
+            DeviceIoControl(
+                directory.as_raw_handle(),
+                FSCTL_SET_REPARSE_POINT,
+                data.as_ptr().cast(),
+                data.len() as u32,
+                ptr::null_mut(),
+                0,
+                &mut returned,
+                ptr::null_mut(),
+            )
+        };
+        if done == 0 {
+            return last_error();
+        }
+        Ok(())
+    }
+
     fn registry_write(pid: u32) -> io::Result<()> {
         let name = wide(&format!("Software\\PreckProbe-{pid}"));
         let mut key = ptr::null_mut();
@@ -1120,6 +1264,20 @@ mod windows {
             }
             RegCloseKey(key);
             RegDeleteKeyW(HKEY_CURRENT_USER, name.as_ptr());
+        }
+        Ok(())
+    }
+
+    /// Commits `size` bytes, without touching them, and gives them back.
+    fn commit(size: usize) -> io::Result<()> {
+        // SAFETY: plain calls on memory that this function has just been given.
+        #[allow(unsafe_code)]
+        unsafe {
+            let memory = VirtualAlloc(ptr::null(), size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            if memory.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            VirtualFree(memory, 0, MEM_RELEASE);
         }
         Ok(())
     }

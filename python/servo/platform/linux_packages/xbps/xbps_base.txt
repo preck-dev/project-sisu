@@ -21,6 +21,7 @@ ncurses-devel
 ccache
 glu-devel
 clang
+alsa-lib-devel
 gstreamer1-devel
 gst-plugins-base1-devel
 gst-plugins-good1

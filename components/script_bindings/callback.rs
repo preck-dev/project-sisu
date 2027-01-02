@@ -6,11 +6,13 @@
 
 use std::default::Default;
 use std::ffi::CStr;
+use std::ptr::NonNull;
 use std::rc::Rc;
 
 use js::context::JSContext;
 use js::jsapi::{Heap, IsCallable, JSObject};
 use js::jsval::{JSVal, NullValue, ObjectValue, UndefinedValue};
+use js::realm::AutoRealm;
 use js::rust::wrappers2::{EnterRealm, JS_WrapObject, LeaveRealm};
 use js::rust::{HandleObject, MutableHandleValue};
 
@@ -19,7 +21,6 @@ use crate::error::{Error, Fallible};
 use crate::interfaces::{DocumentHelpers, DomHelpers, GlobalScopeHelpers};
 use crate::js::JS_GetProperty;
 use crate::permanent_root::PermanentRoot;
-use crate::realms::enter_auto_realm;
 use crate::reflector::DomObject;
 use crate::root::Dom;
 use crate::settings_stack::{run_a_callback, run_a_script};
@@ -523,7 +524,12 @@ pub(crate) fn call_setup<D: DomTypes, T: HasCallbackHolder<D = D>, R>(
                     realm_object,
                     handling,
                     |cx| {
-                        let mut realm = enter_auto_realm::<D>(cx, &**global);
+                        // The callback's realm and not its global's: in an isolated world that one is the page's,
+                        // and the page would be given the error as its own. Asked anew, because the call may
+                        // have moved the object.
+                        let object = callback.callback_holder().realm_object();
+                        let object = NonNull::new(object).expect("a callback is an object");
+                        let mut realm = AutoRealm::new(cx, object);
                         let cx = &mut realm.current_realm();
                         <D as DomHelpers<D>>::report_pending_exception(cx);
                     },

@@ -547,6 +547,21 @@ impl IndependentFormattingContext {
         )
     }
 
+    /// Whether the content can make a box with a preferred aspect ratio taller than the
+    /// ratio says.
+    pub(crate) fn has_content_based_minimum(&self) -> bool {
+        let content_depends_on_height = matches!(
+            &self.contents,
+            IndependentFormattingContextContents::Flex(flex) if flex.wraps_into_columns()
+        );
+        !self.is_replaced() &&
+            !content_depends_on_height &&
+            !self.style().has_size_containment() &&
+            !self
+                .style()
+                .establishes_scroll_container(self.base.base_fragment_info.flags)
+    }
+
     #[inline]
     pub(crate) fn is_table(&self) -> bool {
         matches!(
@@ -633,6 +648,7 @@ impl IndependentFormattingContext {
                 positioning_context,
                 containing_block_for_children,
                 containing_block,
+                lazy_block_size,
             ),
             IndependentFormattingContextContents::Table(table) => table.layout(
                 layout_context,

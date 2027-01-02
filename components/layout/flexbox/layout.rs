@@ -56,6 +56,9 @@ struct FlexContext<'a> {
     layout_context: &'a LayoutContext<'a>,
     containing_block: &'a ContainingBlock<'a>, // For items
     container_inner_size_constraint: FlexRelativeVec2<SizeConstraint>,
+    /// The cross size comes from the preferred aspect ratio and taller items can still
+    /// enlarge it, so it is not known before they are laid out.
+    content_can_enlarge_cross_size: bool,
 }
 
 /// A flex item with some intermediate results
@@ -644,6 +647,8 @@ impl FlexContainer {
         debug_assert!(!containing_block.has_quirky_block_size());
         let mut flex_context = FlexContext {
             config: self.config.clone(),
+            content_can_enlarge_cross_size: self.config.flex_axis == FlexAxis::Row &&
+                lazy_block_size.content_can_enlarge(),
             layout_context,
             containing_block,
             // https://drafts.csswg.org/css-flexbox/#definite-sizes
@@ -759,7 +764,20 @@ impl FlexContainer {
             cross: container_cross_size,
         };
 
-        let mut remaining_free_cross_space = container_cross_size - content_cross_size;
+        // A single line is as tall as its container. If the content could enlarge the
+        // container, the line was measured by its items only.
+        let mut initial_line_layouts = initial_line_layouts;
+        let mut lines_cross_size = content_cross_size;
+        if flex_context.content_can_enlarge_cross_size &&
+            flex_context.config.container_is_single_line
+        {
+            for line in initial_line_layouts.iter_mut() {
+                line.line_size.cross = container_cross_size;
+            }
+            lines_cross_size = container_cross_size;
+        }
+
+        let mut remaining_free_cross_space = container_cross_size - lines_cross_size;
 
         // Implement fallback alignment.
         //
@@ -1504,7 +1522,10 @@ impl InitialFlexLineLayout<'_> {
             .container_inner_size_constraint
             .cross
             .to_definite()
-            .filter(|_| flex_context.config.container_is_single_line)
+            .filter(|_| {
+                flex_context.config.container_is_single_line &&
+                    !flex_context.content_can_enlarge_cross_size
+            })
     }
 
     /// <https://drafts.csswg.org/css-flexbox/#algo-cross-line>
@@ -1937,6 +1958,7 @@ impl FlexItem<'_> {
                 is_table,
                 compute_ratio_dependent_block_size(self.preferred_aspect_ratio, inline_size),
             )
+            .with_content_based_minimum(independent_formatting_context.has_content_based_minimum())
         };
 
         let layout = independent_formatting_context.layout(
@@ -2240,11 +2262,29 @@ impl FlexItem<'_> {
         get_content_size: impl FnOnce() -> ContentSizes,
         ratio_dependent_block_size: Option<Au>,
     ) -> Au {
+        let stretch_size = Some(Au::zero().max(line_cross_size - self.pbm_auto_is_zero.cross));
+        if cross_axis == LogicalAxis::Block {
+            return LazySize::new(
+                &self.content_cross_sizes,
+                cross_axis,
+                self.automatic_cross_size,
+                Au::zero,
+                stretch_size,
+                false, /* is_table, see below */
+                ratio_dependent_block_size,
+            )
+            .with_content_based_minimum(
+                self.box_
+                    .independent_formatting_context
+                    .has_content_based_minimum(),
+            )
+            .resolve(|| get_content_size().max_content);
+        }
         self.content_cross_sizes.resolve(
             cross_axis,
             self.automatic_cross_size,
             Au::zero,
-            Some(Au::zero().max(line_cross_size - self.pbm_auto_is_zero.cross)),
+            stretch_size,
             get_content_size,
             // Tables have a special sizing in the block axis in that handles collapsed rows,
             // but it would prevent stretching. So we only recognize tables in the inline axis.
@@ -2514,8 +2554,39 @@ impl FlexItemBox {
             // > The content size suggestion is the min-content size in the main axis, clamped, if it has a
             // > preferred aspect ratio, by any definite minimum and maximum cross sizes converted through the
             // > aspect ratio.
+            // With a preferred aspect ratio, `main_content_sizes` can be the size that the
+            // ratio gives. Content that is larger than that must not overflow, so the
+            // suggestion is the larger of the two.
+            let min_content_size = || {
+                if preferred_aspect_ratio.is_none() ||
+                    !self
+                        .independent_formatting_context
+                        .has_content_based_minimum()
+                {
+                    return main_content_sizes.min_content;
+                }
+                let size_of_the_content = if cross_axis_is_item_block_axis {
+                    self.inline_content_sizes(
+                        layout_context,
+                        cross_size,
+                        preferred_aspect_ratio,
+                        containing_block.style.writing_mode,
+                    )
+                    .min_content
+                } else {
+                    self.layout_for_block_content_size(
+                        layout_context,
+                        containing_block,
+                        content_box_sizes_and_pbm,
+                        preferred_aspect_ratio,
+                        automatic_cross_size_for_intrinsic_sizing,
+                        IntrinsicSizingMode::Content,
+                    )
+                };
+                main_content_sizes.min_content.max(size_of_the_content)
+            };
             let content_size_suggestion = match preferred_aspect_ratio {
-                Some(ratio) => main_content_sizes.min_content.clamp_between_extremums(
+                Some(ratio) => min_content_size().clamp_between_extremums(
                     ratio.compute_dependent_size(
                         main_axis_in_container_writing_mode,
                         min_cross_size,
@@ -2524,7 +2595,7 @@ impl FlexItemBox {
                         ratio.compute_dependent_size(main_axis_in_container_writing_mode, l)
                     }),
                 ),
-                None => main_content_sizes.min_content,
+                None => min_content_size(),
             };
 
             // > The content-based minimum size of a flex item is the smaller of its specified size
@@ -2875,6 +2946,7 @@ impl FlexItemBox {
             IntrinsicSizingMode::Size => {
                 get_ratio_dependent_block_size().unwrap_or_else(content_block_size)
             },
+            IntrinsicSizingMode::Content => content_block_size(),
         }
     }
 

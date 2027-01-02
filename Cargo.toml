@@ -63,8 +63,8 @@ base64 = "0.23.0"
 base64ct = { version = "1.8", features = ["alloc"] }
 bitflags = "2.11"
 blurmock = "0.1.2"
-boa_engine = { git = "https://github.com/Preckster/boa", rev = "7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
-boa_gc = { git = "https://github.com/Preckster/boa", rev = "7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2", features = ["crossbeam-channel"] }
+boa_engine = { git = "https://github.com/Preckster/boa", rev = "fc008940148c89cb67714939d6d6f98026a6750d", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
+boa_gc = { git = "https://github.com/Preckster/boa", rev = "fc008940148c89cb67714939d6d6f98026a6750d", features = ["crossbeam-channel"] }
 bpaf = "0.9.26"
 brotli = "9.1.1"
 btleplug = "0.13"
@@ -80,6 +80,7 @@ chacha20poly1305 = { version = "0.11", features = ["rand_core", "zeroize"] }
 chardetng = "1.0"
 content-security-policy = { version = "0.9", features = ["serde"] }
 cookie = { package = "cookie", version = "0.18" }
+cpal = "0.18"
 criterion = "0.8"
 crossbeam-channel = "0.5"
 crypto-bigint = "0.7"
@@ -140,6 +141,8 @@ hilog = "0.2.2"
 hitrace = { version = "0.2.0", features = ["api-19", "tracing-rs"] }
 hkdf = "0.13"
 html5ever = "0.40.1"
+# Reads PDFs back in tests (docs/design/printing.md); it is not in the browser.
+hayro-interpret = { version = "0.10.0", default-features = false }
 http = "1.4"
 http-body-util = "0.1"
 httparse = "1.9"
@@ -428,6 +431,7 @@ servo-media-gstreamer-render-unix = { version = "=0.10.0", path = "components/me
 servo-media-ohos = { version = "=0.10.0", path = "components/media/backends/ohos" }
 servo-media-player = { version = "=0.10.0", path = "components/media/player" }
 servo-media-rust = { version = "=0.10.0", path = "components/media/backends/rust" }
+servo-media-segments = { version = "=0.10.0", path = "components/media/segments" }
 servo-media-streams = { version = "=0.10.0", path = "components/media/streams" }
 servo-media-traits = { version = "=0.10.0", path = "components/media/traits" }
 servo-media-webrtc = { version = "=0.10.0", path = "components/media/webrtc" }
