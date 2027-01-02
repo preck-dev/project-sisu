@@ -183,6 +183,8 @@ pub const CONTENT_PROCESS_NAMES: &[&str] = &[
     // (`net_traits::third_party::excepts`).
     "network_cookies_third_party_blocked",
     "shell_background_color_rgba",
+    // Script makes the storage keys: without this a page would keep its storage when it is off.
+    "storage_enabled",
     "thread_pool_canvas_workers",
     "thread_pool_fallback_workers",
     "thread_pool_workers_max",
@@ -1226,6 +1228,7 @@ mod content_process_tests {
             "media_testing_enabled",
             "devtools_server_enabled",
             "shell_background_color_rgba",
+            "storage_enabled",
             "user_agent",
             "viewport_meta_enabled",
             "thread_pool_workers_max",

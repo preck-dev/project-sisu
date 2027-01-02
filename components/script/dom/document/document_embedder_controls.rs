@@ -266,20 +266,21 @@ impl DocumentEmbedderControls {
     where
         Callback: Fn(&ControlElement) -> bool,
     {
-        for (index, control_element) in self.visible_elements.borrow().iter() {
-            if callback(control_element) {
-                continue;
-            }
-
-            let id = EmbedderControlId {
-                webview_id: self.window.webview_id(),
-                pipeline_id: self.window.pipeline_id(),
-                index: index.0,
-            };
-
-            self.window
-                .send_to_embedder(EmbedderMsg::HideEmbedderControl(id));
-        }
+        self.visible_elements
+            .borrow_mut()
+            .retain(|index, control_element| {
+                if callback(control_element) {
+                    return true;
+                }
+                let id = EmbedderControlId {
+                    webview_id: self.window.webview_id(),
+                    pipeline_id: self.window.pipeline_id(),
+                    index: index.0,
+                };
+                self.window
+                    .send_to_embedder(EmbedderMsg::HideEmbedderControl(id));
+                false
+            });
     }
 
     pub(crate) fn handle_embedder_control_response(

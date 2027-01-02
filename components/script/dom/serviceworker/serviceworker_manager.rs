@@ -980,7 +980,8 @@ impl ServiceWorkerManager {
         // Note: the algorithm will continue in the handler for the ServiceWorkerMsg::FinishInstall message.
 
         // Step 21. Invoke Try Activate with registration.
-        self.try_activate_registration(job.scope_url);
+        // Note: that handler does it, once the pages have heard of the new worker. Done here, it
+        // would not wait for them.
     }
 
     /// <https://w3c.github.io/ServiceWorker/#update>

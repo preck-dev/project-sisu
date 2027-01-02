@@ -103,6 +103,7 @@ use servo_constellation_traits::{
 use servo_geometry::DeviceIndependentIntRect;
 use servo_url::{ImmutableOrigin, MutableOrigin, OriginSnapshot, ServoUrl};
 use storage_traits::StorageThreads;
+use storage_traits::client_storage::StorageKey;
 use storage_traits::webstorage_thread::WebStorageType;
 use style::dom::OpaqueNode;
 use style::error_reporting::{ContextualParseError, ParseErrorReporter};
@@ -705,6 +706,16 @@ impl Window {
     pub(crate) fn origin(&self) -> MutableOrigin {
         // > Return the origin of window's associated Document.
         self.Document().origin().clone()
+    }
+
+    /// Whether the document may have `localStorage` and `sessionStorage`. One that is embedded in
+    /// another site may, although it can obtain no storage key: its [`Storage`] keeps what it is
+    /// given in memory, for itself alone (`docs/design/third-party.md`).
+    fn has_key_for_web_storage(&self) -> bool {
+        let origin = self
+            .as_global_scope()
+            .obtain_storage_key_for_non_storage_purposes();
+        StorageKey::new(origin).is_some()
     }
 
     /// Whether the window has its document. A window is made first and its document after it
@@ -1884,7 +1895,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         // Step 2. Let map be the result of running obtain a session storage bottle map
         // with this's relevant settings object and "sessionStorage".
         // Step 3. If map is failure, then throw a "SecurityError" DOMException.
-        if self.as_global_scope().obtain_storage_key().is_none() {
+        if !self.has_key_for_web_storage() {
             return Err(Error::Security(Some(
                 "Cannot obtain a storage key for sessionStorage.".to_owned(),
             )));
@@ -1911,7 +1922,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         // Step 2. Let map be the result of running obtain a local storage bottle map
         // with this's relevant settings object and "localStorage".
         // Step 3. If map is failure, then throw a "SecurityError" DOMException.
-        if self.as_global_scope().obtain_storage_key().is_none() {
+        if !self.has_key_for_web_storage() {
             return Err(Error::Security(Some(
                 "Cannot obtain a storage key for localStorage.".to_owned(),
             )));

@@ -5390,6 +5390,10 @@ impl ScriptThread {
         }
     }
 
+    #[expect(
+        clippy::redundant_clone,
+        reason = "False positive: the copy gets another type"
+    )]
     fn handle_fetch_eof(
         &self,
         cx: &mut JSContext,
