@@ -4,15 +4,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use std::io::PipeReader;
+use std::io::{PipeReader, PipeWriter};
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 use std::{io, thread};
-#[cfg(windows)]
-use std::{io::PipeWriter, os::windows::io::AsRawHandle};
 
 use ipc_channel::TryRecvError;
 use ipc_channel::ipc::{IpcReceiver, IpcSender};
@@ -91,6 +91,7 @@ pub struct Launcher {
     program: Option<PathBuf>,
     lockdown: Option<Arc<dyn Lockdown>>,
     start_timeout: Duration,
+    sound: Option<PipeWriter>,
 }
 
 impl Default for Launcher {
@@ -101,6 +102,7 @@ impl Default for Launcher {
             program: None,
             lockdown: lockdown_for_this_system(),
             start_timeout: DEFAULT_START_TIMEOUT,
+            sound: None,
         }
     }
 }
@@ -128,6 +130,16 @@ impl Launcher {
     /// launcher did not run counts as one second at most.
     pub fn start_timeout(mut self, timeout: Duration) -> Launcher {
         self.start_timeout = timeout;
+        self
+    }
+
+    /// The writing end of the pipe that a child's sound goes through
+    /// (`docs/design/media-rust.md`). The child has it as its standard input, which it otherwise
+    /// has nothing at: that is the one descriptor that a child can be given and can take
+    /// ([`content_sound_pipe`](crate::content_sound_pipe)) without `unsafe` code. Drop the
+    /// launcher after the start: it holds this process's copy.
+    pub fn sound(mut self, pipe: PipeWriter) -> Launcher {
+        self.sound = Some(pipe);
         self
     }
 
@@ -250,6 +262,19 @@ impl Launcher {
                 format!("the pipe for its crash trace could not be made ({error})"),
             )
         })?;
+
+        // After `prepare` too: a lockdown that gives the child nothing to read does not take the
+        // pipe away.
+        let pipes = match &self.sound {
+            Some(sound) => pipes.with_sound(&mut command, sound).map_err(|error| {
+                StartError::new(
+                    kind,
+                    error.kind(),
+                    format!("the pipe for its sound could not be given to it ({error})"),
+                )
+            })?,
+            None => pipes,
+        };
 
         // Tie the child's life to this process's, whatever happens to this one (issue #87).
         lifetime::before_spawn(&mut command);
@@ -580,6 +605,9 @@ struct Pipes {
     /// command says about them.
     #[cfg(windows)]
     for_child: [PipeWriter; 2],
+    /// As `for_child`: the pipe of the sound, if the child is given one.
+    #[cfg(windows)]
+    sound: Option<PipeWriter>,
 }
 
 impl Pipes {
@@ -600,7 +628,20 @@ impl Pipes {
             error,
             #[cfg(windows)]
             for_child,
+            #[cfg(windows)]
+            sound: None,
         })
+    }
+
+    /// Give `command` a copy of `sound` as its standard input.
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    fn with_sound(mut self, command: &mut Command, sound: &PipeWriter) -> io::Result<Pipes> {
+        command.stdin(sound.try_clone()?);
+        #[cfg(windows)]
+        {
+            self.sound = Some(sound.try_clone()?);
+        }
+        Ok(self)
     }
 
     /// `inherited`, with the child's ends of the pipes named.
@@ -610,6 +651,7 @@ impl Pipes {
         inherited
             .clone()
             .with_output(output.as_raw_handle(), error.as_raw_handle())
+            .with_input(self.sound.as_ref().map(AsRawHandle::as_raw_handle))
     }
 
     /// Close this process's copies of the child's ends, and pass on what the child writes.

@@ -11171,6 +11171,7 @@ dependencies = [
  "log",
  "malloc_size_of_derive",
  "rubato",
+ "rustix 1.1.7",
  "servo-base",
  "servo-malloc-size-of",
  "servo-media",

@@ -174,10 +174,8 @@ fn buffered<S: Send + 'static>(
     let mixer = Mixer::start(move || {
         count.fetch_add(1, Ordering::SeqCst);
         let buffer = Arc::new(Buffer::default());
-        Ok(Box::new(Buffered {
-            _stream: stream(buffer.clone()),
-            buffer,
-        }) as Box<dyn Device>)
+        let stream = stream(buffer.clone());
+        Ok(Box::new(Buffered::started(buffer, stream)) as Box<dyn Device>)
     })
     .unwrap();
     (mixer, opened)
@@ -232,4 +230,26 @@ fn a_device_is_given_up_and_closing_it_holds_up_nothing() {
         "{took:?}"
     );
     assert!(opened.load(Ordering::SeqCst) >= 2);
+}
+
+/// The sound has ended, and the device has been given up on, before its opening answers.
+#[test]
+fn a_device_that_opens_after_the_sound_has_ended_is_closed() {
+    let seen = Arc::new(Seen::default());
+    let opened = seen.clone();
+    let mixer = Mixer::start(move || {
+        opened.opened.fetch_add(1, Ordering::SeqCst);
+        thread::sleep(Duration::from_secs(4));
+        Ok(Box::new(Fake {
+            seen: opened.clone(),
+            lasts: usize::MAX,
+        }) as Box<dyn Device>)
+    })
+    .unwrap();
+    // The stream stays, as that of a paused player does.
+    let mut stream = mixer.stream();
+    write(&mut stream, 0.5, 1);
+    thread::sleep(Duration::from_secs(6));
+    assert_eq!(seen.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(seen.closed.load(Ordering::SeqCst), 1);
 }

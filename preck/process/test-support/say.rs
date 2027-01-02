@@ -74,6 +74,13 @@ pub fn say(what: &str) -> (String, bool) {
             (String::new(), true)
         },
         "hold" => (standard_streams(), true),
+        // Into the pipe of its sound.
+        "sound" => {
+            let mut pipe = preck_process::content_sound_pipe().expect("there is a pipe");
+            pipe.write_all(b"the sound of the child")
+                .expect("the pipe is read");
+            (String::new(), false)
+        },
         other => panic!("nothing is known as {other:?}"),
     }
 }

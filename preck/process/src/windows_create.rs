@@ -19,10 +19,10 @@
 //!   from outside and resumed its first thread;
 //! * inherits **only the handles that are listed**, and no others, whatever else in the first
 //!   process happens to be inheritable at that moment;
-//! * has **no console**, and no standard input. A console is shared with the program that
-//!   started the browser, and a process that holds it can put keystrokes into it. Standard
-//!   output and standard error are the pipes that the launcher made for this child (issue
-//!   #936), never handles of the first process's own.
+//! * has **no console**, and no standard input but the pipe of its sound, if it has one. A
+//!   console is shared with the program that started the browser, and a process that holds it can
+//!   put keystrokes into it. Standard output and standard error are the pipes that the launcher
+//!   made for this child (issue #936), never handles of the first process's own.
 
 use std::any::Any;
 use std::ffi::{OsStr, c_void};
@@ -70,6 +70,8 @@ pub(crate) struct Creation<'a> {
     pub(crate) inherit: &'a [RawHandle],
     /// The child's standard output and standard error. `None`: it has neither.
     pub(crate) output: Option<[RawHandle; 2]>,
+    /// The child's standard input. `None`: it has none.
+    pub(crate) input: Option<RawHandle>,
     /// The identifier of the AppContainer that the process is to run in.
     pub(crate) app_container: Option<*mut c_void>,
     /// With `app_container`: a less privileged AppContainer.
@@ -87,12 +89,17 @@ pub(crate) struct Creation<'a> {
 
 impl<'a> Creation<'a> {
     /// A process with no lockdown: the token and the desktop of this process, no AppContainer
-    /// and no policies, the handles in `inherit` and the two ends in `output`.
-    pub(crate) fn unconfined(inherit: &'a [RawHandle], output: Option<[RawHandle; 2]>) -> Self {
+    /// and no policies, the handles in `inherit`, the two ends in `output` and `input`.
+    pub(crate) fn unconfined(
+        inherit: &'a [RawHandle],
+        output: Option<[RawHandle; 2]>,
+        input: Option<RawHandle>,
+    ) -> Self {
         Creation {
             token: None,
             inherit,
             output,
+            input,
             app_container: None,
             less_privileged: false,
             capabilities: &[],
@@ -223,8 +230,15 @@ fn create_in(
     let [output, error] = creation.output.map_or([None, None], |ends| ends.map(Some));
     let output = output.map(inheritable_copy).transpose()?;
     let error = error.map(inheritable_copy).transpose()?;
+    let input = creation.input.map(inheritable_copy).transpose()?;
     let mut handles: Vec<HANDLE> = creation.inherit.to_vec();
-    handles.extend(output.iter().chain(&error).map(AsRawHandle::as_raw_handle));
+    handles.extend(
+        output
+            .iter()
+            .chain(&error)
+            .chain(&input)
+            .map(AsRawHandle::as_raw_handle),
+    );
 
     let capabilities = creation
         .app_container
@@ -290,7 +304,9 @@ fn create_in(
     let mut startup: STARTUPINFOEXW = unsafe { mem::zeroed() };
     startup.StartupInfo.cb = mem::size_of::<STARTUPINFOEXW>() as u32;
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.StartupInfo.hStdInput = ptr::null_mut();
+    startup.StartupInfo.hStdInput = input
+        .as_ref()
+        .map_or(ptr::null_mut(), AsRawHandle::as_raw_handle);
     startup.StartupInfo.hStdOutput = output
         .as_ref()
         .map_or(ptr::null_mut(), AsRawHandle::as_raw_handle);

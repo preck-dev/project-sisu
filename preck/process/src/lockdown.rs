@@ -122,6 +122,8 @@ pub struct Inherited {
     handles: Vec<std::os::windows::io::RawHandle>,
     #[cfg(windows)]
     output: Option<[std::os::windows::io::RawHandle; 2]>,
+    #[cfg(windows)]
+    input: Option<std::os::windows::io::RawHandle>,
 }
 
 #[cfg(windows)]
@@ -131,6 +133,7 @@ impl Inherited {
         Inherited {
             handles,
             output: None,
+            input: None,
         }
     }
 
@@ -153,6 +156,20 @@ impl Inherited {
 
     pub(crate) fn output(&self) -> Option<[std::os::windows::io::RawHandle; 2]> {
         self.output
+    }
+
+    /// The same, with the handle that is the child's standard input: the pipe of its sound
+    /// ([`Launcher::sound`](crate::Launcher::sound)). It need not be inheritable.
+    pub(crate) fn with_input(
+        mut self,
+        input: Option<std::os::windows::io::RawHandle>,
+    ) -> Inherited {
+        self.input = input;
+        self
+    }
+
+    pub(crate) fn input(&self) -> Option<std::os::windows::io::RawHandle> {
+        self.input
     }
 
     pub fn handles(&self) -> &[std::os::windows::io::RawHandle] {

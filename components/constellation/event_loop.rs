@@ -401,6 +401,14 @@ impl EventLoop {
         // process is started.
         let prefs = Box::new(prefs::get().for_content_process());
 
+        // The pipe of this process's sound. Without one the process plays silently.
+        let sound = constellation.content_sound.as_ref().and_then(|pipes| {
+            pipes()
+                .inspect_err(|error| log::warn!("No pipe for the sound of a process: {error}"))
+                .ok()
+        });
+        let (pipe, sound) = sound.unzip();
+
         let content = crate::UnprivilegedContent::ScriptEventLoop(NewScriptEventLoopProcessInfo {
             initial_script_state,
             constellation_to_bhm_receiver: backgrond_hand_monitor_receiver,
@@ -439,6 +447,7 @@ impl EventLoop {
                     ),
                     types: setup.types.clone(),
                 }),
+            sound: pipe.is_some(),
         });
         // The last of its gates is made: with one of them missing it is not started (#744).
         if let Some(record) = &process_record &&
@@ -447,7 +456,7 @@ impl EventLoop {
             error!("No content process is started: {why}");
             return Err(SendError::Disconnected);
         }
-        let process = crate::sandboxing::spawn_multiprocess(content)
+        let process = crate::sandboxing::spawn_with_sound(content, pipe)
             // With the reason: the embedder is told why its page has no process.
             .map_err(|error| SendError::NotStarted(error.to_string()))?;
         // The process may speak for its own system memory reporter, by the number that the system
@@ -465,6 +474,10 @@ impl EventLoop {
                 .clone()
                 .expect("a content process has a record"),
         );
+        // It ends with the process, not only with its pipe.
+        if let Some(sound) = sound {
+            constellation.process_manager.set_sound(id, sound);
+        }
 
         Ok(Self::for_process(
             script_chan,
@@ -1048,6 +1061,9 @@ pub struct NewScriptEventLoopProcessInfo {
     pub wasm_compiler: Option<GenericSender<CompilerRequest>>,
     /// With it, the process plays media in a media process of its own (issue #460).
     pub media: Option<MediaProcessInfo>,
+    /// The process was given the pipe that its sound goes through
+    /// (`docs/design/media-rust.md`).
+    pub sound: bool,
 }
 
 /// What the constellation sends to a content process must never make its own thread wait (F31, the

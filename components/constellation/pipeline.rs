@@ -515,6 +515,17 @@ impl Pipeline {
         }
     }
 
+    /// Tell the page's process whether its `WebView` is muted.
+    #[cfg(feature = "multiprocess")]
+    pub(crate) fn send_media_muted(&self, muted: bool) {
+        if let Err(error) = self
+            .event_loop
+            .send(ScriptThreadMessage::SetMediaMuted(self.id, muted))
+        {
+            warn!("Sending SetMediaMuted to script failed ({error}).");
+        }
+    }
+
     /// Set whether this [`Pipeline`] is throttled or unthrottled. If the Pipeline
     /// does not have an active Document, it will not be unthrottled until it does.
     pub(crate) fn send_throttle_messages(&self, throttled: bool) {

@@ -810,6 +810,7 @@ impl Lockdown for WindowsLockdown {
             token: token.as_ref().map(AsHandle::as_handle),
             inherit: inherited.handles(),
             output: inherited.output(),
+            input: inherited.input(),
             app_container: container.as_ref().map(|container| container.identifier),
             less_privileged: self.token == Token::LessPrivilegedAppContainer,
             capabilities: &capabilities.list,
