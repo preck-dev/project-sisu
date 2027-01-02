@@ -641,7 +641,13 @@ fn the_error_of_an_event_is_null_in_another_world() {
         page.check("return seen[1].error === error;");
         page.in_isolated_world(world, |content| {
             content.check("return seen.length === 2 && seen[1] === null;");
+            // What is no object is of no world.
+            run(
+                content,
+                "document.dispatchEvent(new ErrorEvent('oops', { error: 'text' }));",
+            );
         });
+        page.check("return seen.length === 3 && seen[2].error === 'text';");
     });
 }
 
