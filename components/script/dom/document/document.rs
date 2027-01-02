@@ -239,6 +239,7 @@ use crate::dom::trustedtypes::trustedhtml::TrustedHTML;
 use crate::dom::trustedtypes::trustedtypepolicyfactory::TrustedTypePolicyFactory;
 use crate::dom::types::{HTMLCanvasElement, VisibilityStateEntry};
 use crate::dom::uievent::UIEvent;
+use crate::dom::visualviewport::VisualViewport;
 use crate::dom::wakelock::wakelocksentinel::WakeLockSentinel;
 use crate::dom::window::scrolling_box::{ScrollAxisState, ScrollingBox};
 use crate::dom::window::{PerformReflow, Window};
@@ -1939,10 +1940,14 @@ impl Document {
             // let doc be the VisualViewport’s associated document and target be the
             // VisualViewport. Otherwise, box belongs to an element and let doc be the
             // element’s node document and target be the element.
-            let Some(element) = target.downcast::<Element>() else {
+            // TODO: The document's own viewport gets no `scrollend` yet.
+            let document = if target.is::<VisualViewport>() {
+                DomRoot::from_ref(self)
+            } else if let Some(element) = target.downcast::<Element>() {
+                element.owner_document()
+            } else {
                 continue;
             };
-            let document = element.owner_document();
 
             // Step 1.2: If box belongs to a snap container, snapcontainer, run the
             // update scrollsnapchange targets steps for snapcontainer.
@@ -3821,6 +3826,9 @@ impl Document {
             return true;
         }
         if self.window().has_unhandled_resize_event() {
+            return true;
+        }
+        if self.window().has_pending_visual_viewport_resize() {
             return true;
         }
         if self.has_pending_animated_image_update.get() || !self.dirty_canvases.borrow().is_empty()
