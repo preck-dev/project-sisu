@@ -501,9 +501,10 @@ fn test_the_late_end_of_a_glide_does_not_end_the_next_one() {
     assert_eq!(number(&test, &webview, "box.scrollTop"), at);
 }
 
-/// Issue #2938. Takes the thumb of the page's scroll bar, and returns what two lists in quick
-/// succession then leave out; lets go and waits until such lists are cut again.
-fn left_out_while_the_bar_is_held(most_bytes: i64) -> f64 {
+/// Issue #2938. Takes the thumb of the page's scroll bar after a cut list, and returns what is
+/// left out at once, with nothing changed on the page, and what two lists in quick succession
+/// then leave out; lets go and waits until such lists are cut again.
+fn left_out_while_the_bar_is_held(most_bytes: i64) -> (f64, f64) {
     let (test, webview) = open_with(PLACES, "burst", move |preferences| {
         preferences.gfx_scroll_bars_enabled = true;
         preferences.layout_display_list_held_bar_max_bytes = most_bytes;
@@ -518,20 +519,25 @@ fn left_out_while_the_bar_is_held(most_bytes: i64) -> f64 {
         )));
     };
     thumb(MouseButtonAction::Down);
+    let at_once = number(
+        &test,
+        &webview,
+        "ServoTestUtils.forceLayout(); ServoTestUtils.leftOutOfLastList()",
+    );
     let held = number(&test, &webview, BURST);
     thumb(MouseButtonAction::Up);
     assert_eq!(number(&test, &webview, BURST), 3.0, "Let go");
-    held
+    (at_once, held)
 }
 
 #[test]
 fn test_no_list_is_cut_while_the_scroll_bar_is_held() {
-    assert_eq!(left_out_while_the_bar_is_held(1 << 30), 0.0);
+    assert_eq!(left_out_while_the_bar_is_held(1 << 30), (0.0, 0.0));
 }
 
 #[test]
 fn test_a_page_too_large_for_whole_lists_is_cut_while_the_scroll_bar_is_held() {
-    assert_eq!(left_out_while_the_bar_is_held(0), 3.0);
+    assert_eq!(left_out_while_the_bar_is_held(0), (3.0, 3.0));
 }
 
 /// `#box` has a scroll bar of its own and holds what `PLACES` holds, on a page that is not long.
