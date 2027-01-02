@@ -332,7 +332,7 @@ fn persist_reaches(world: &World, connection: &Connection, said: bool) -> [bool;
     else {
         panic!("no persist()");
     };
-    let (sender, _receiver) = servo_base::generic_channel::channel().expect("a channel");
+    let (sender, _dropped) = callback(|_: Result<bool, String>| {});
     let message = ClientStorageThreadMessage::Persist {
         origin: own(),
         permission_granted: said,
