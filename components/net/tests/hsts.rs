@@ -10,6 +10,7 @@ use base64::Engine;
 use embedder_traits::resources::ResourceBytes;
 use net::hsts::{HstsEntry, HstsList, HstsPreloadList};
 use net_traits::IncludeSubdomains;
+use servo_url::ServoUrl;
 
 #[test]
 fn test_hsts_entry_is_not_expired_when_it_has_no_expires_at() {
@@ -426,4 +427,80 @@ fn test_hsts_list_with_expired_entry_is_not_is_host_secure() {
 fn test_preload_hsts_domains_well_formed() {
     let hsts_list = HstsPreloadList::from_servo_preload();
     assert_ne!(hsts_list.len(), 0);
+}
+
+/// A preload list of the given names. An odd id means "with its subdomains".
+/// The names must be in byte order.
+fn preload_list_of(entries: &[(&str, u64)]) -> HstsPreloadList {
+    let mut builder = fst::MapBuilder::memory();
+    for (name, id) in entries {
+        builder.insert(name, *id).unwrap();
+    }
+    let bytes = builder.into_inner().unwrap();
+    HstsPreloadList::from_preload(ResourceBytes::from_vec(bytes)).unwrap()
+}
+
+#[test]
+fn test_preload_entry_for_an_ending_counts_for_every_host_under_it() {
+    let list = preload_list_of(&[("dev", 1)]);
+
+    assert!(list.is_host_secure("dev"));
+    assert!(list.is_host_secure("example.dev"));
+    assert!(list.is_host_secure("a.b.example.dev"));
+
+    assert!(!list.is_host_secure("devx"));
+    assert!(!list.is_host_secure("example.devx"));
+    assert!(!list.is_host_secure("exampledev"));
+    assert!(!list.is_host_secure("dev.example.com"));
+}
+
+#[test]
+fn test_preload_entry_without_subdomains_counts_for_its_own_name_only() {
+    let list = preload_list_of(&[("app", 0), ("example.com", 2)]);
+
+    assert!(list.is_host_secure("app"));
+    assert!(!list.is_host_secure("example.app"));
+    assert!(list.is_host_secure("example.com"));
+    assert!(!list.is_host_secure("www.example.com"));
+    assert!(!list.is_host_secure("com"));
+}
+
+#[test]
+fn test_shipped_preload_list_covers_hosts_under_an_ending() {
+    let list = HstsPreloadList::from_servo_preload();
+
+    for host in [
+        "dev",
+        "example.dev",
+        "a.b.example.dev",
+        "app",
+        "example.app",
+    ] {
+        assert!(list.is_host_secure(host), "{host}");
+    }
+    for host in [
+        "localhost",
+        "a.localhost",
+        "127.0.0.1",
+        "192.0.2.1",
+        "[::1]",
+    ] {
+        assert!(!list.is_host_secure(host), "{host}");
+    }
+}
+
+#[test]
+fn test_apply_hsts_rules_for_a_host_under_a_preloaded_ending() {
+    let list = HstsList::default();
+    let apply = |address: &str| {
+        let mut url = ServoUrl::parse(address).unwrap();
+        list.apply_hsts_rules(&mut url);
+        url.into_string()
+    };
+
+    assert_eq!(apply("http://example.dev/a"), "https://example.dev/a");
+    assert_eq!(apply("ws://example.dev/a"), "wss://example.dev/a");
+    assert_eq!(apply("http://localhost/a"), "http://localhost/a");
+    assert_eq!(apply("http://127.0.0.1/a"), "http://127.0.0.1/a");
+    assert_eq!(apply("http://[::1]/a"), "http://[::1]/a");
 }

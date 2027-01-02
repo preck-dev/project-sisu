@@ -77,6 +77,10 @@ Copy-Item LICENSE -Destination "$Stage\LICENSE"
 Copy-Item docs\third-party-licences\windows-build\*.txt -Destination $licenceDir
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
 Copy-Item "$vs\Licenses\1033\Redist.txt" -Destination "$licenceDir\Microsoft-VC-Redist.txt"
+# The notices of Rust's standard library, which is compiled into the programs: the script fails
+# without the file of the version in rust-toolchain.toml.
+python etc\ci\rust_notices.py $licenceDir
+if ($LASTEXITCODE -ne 0) { throw 'the notices of the Rust standard library are not in the download' }
 
 # The address of the repository is the one the run belongs to, so that no name is written here.
 $repo = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
@@ -102,7 +106,7 @@ GStreamer file is in this folder.
 # The download fails here if any of this is missing, so that a later change to the libraries
 # (a new GStreamer, a new plug-in) cannot leave one without its licence.
 $problems = @()
-foreach ($name in 'LICENSE', 'SOURCE.txt', 'licences\index.txt') {
+foreach ($name in 'LICENSE', 'SOURCE.txt', 'licences\index.txt', 'licences\COPYRIGHT-library.html') {
   if (-not (Test-Path "$Stage\$name")) { $problems += "$name is not in the download" }
 }
 if ((Get-Item "$Stage\LICENSE").Length -lt 10000) { $problems += 'LICENSE is too short to be the Mozilla Public Licence 2.0' }
@@ -112,6 +116,9 @@ foreach ($program in ($Programs | Where-Object { $pages.ContainsKey($_) })) {
   if (-not (Test-Path $pagePath)) { $problems += "$pageName, the page of third-party licences of $program, is not in the download"; continue }
   if ((Get-Item $pagePath).Length -lt 10000) { $problems += "$pageName is too short to be a licence page" }
   if (Select-String -Path $pagePath -SimpleMatch 'PLACEHOLDER' -Quiet) { $problems += "$pageName still holds the word PLACEHOLDER" }
+  # Every font inside the program is named on its page (etc/ci/check_fonts.py says which it lacks).
+  python etc\ci\check_fonts.py $pagePath "$Stage\$program"
+  if ($LASTEXITCODE -ne 0) { $problems += "$program holds a font that $pageName does not name" }
 }
 if ($BoaCompilerPage) {
   $compilerPage = Join-Path $Stage 'LICENCES-preck-wasm-compiler.html'
