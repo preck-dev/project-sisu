@@ -518,6 +518,12 @@ impl Painter {
         self.send_transaction(transaction);
     }
 
+    pub(crate) fn set_shift_held(&mut self, webview_id: WebViewId, held: bool) {
+        if let Some(webview_renderer) = self.webview_renderers.get_mut(&webview_id) {
+            webview_renderer.bar_pointer.shift = held;
+        }
+    }
+
     pub(crate) fn set_fullscreen(&mut self, webview_id: WebViewId, fullscreen: bool) {
         let changed = self
             .webview_renderer_mut(webview_id)
@@ -548,11 +554,17 @@ impl Painter {
                     script_wait_timer.schedule(wait);
                 }
                 need_zoom = need_zoom || (zoom == PinchZoomResult::DidPinchZoom);
+                // A press on the track of a scroll bar, which goes on while it is held.
+                let (zoom, paged, wait) = webview_renderer.follow_scroll_bar_track(now);
+                need_zoom = need_zoom || (zoom == PinchZoomResult::DidPinchZoom);
+                if let Some(wait) = wait {
+                    script_wait_timer.schedule(wait);
+                }
                 // A held thumb of a scroll bar comes last, on top of what else moved.
                 let (zoom, dragged) = webview_renderer.follow_scroll_bar_drag();
                 need_zoom = need_zoom || (zoom == PinchZoomResult::DidPinchZoom);
                 bars_changed |= webview_renderer.bar_pointer.take_changed();
-                scroll_results.into_iter().chain(dragged)
+                scroll_results.into_iter().chain(paged).chain(dragged)
             })
             .collect();
 
@@ -2709,7 +2721,7 @@ impl CanvasImageTimer {
 }
 
 /// Wakes the event loop, so that [`Painter::perform_updates`] looks at how long input has
-/// waited for script or for a layout.
+/// waited for script or for a layout, or whether a held track of a scroll bar goes on.
 struct ScriptWaitTimer {
     event_loop_waker: Box<dyn EventLoopWaker>,
     timer_refresh_driver: Rc<TimerRefreshDriver>,
