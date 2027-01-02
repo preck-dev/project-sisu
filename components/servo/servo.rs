@@ -869,6 +869,8 @@ impl ServoInner {
             },
             EmbedderMsg::NotifyFullscreenStateChanged(webview_id, fullscreen) => {
                 if let Some(webview) = self.get_webview_handle(webview_id) {
+                    // A page that fills the screen with a part of it has no scroll bar.
+                    webview.set_paint_fullscreen(fullscreen);
                     webview
                         .delegate()
                         .notify_fullscreen_state_changed(webview, fullscreen);

@@ -1285,6 +1285,20 @@ impl Paint {
             .adjust_pinch_zoom(webview_id, pinch_zoom_delta, center);
     }
 
+    /// How many scenes have been built in this process.
+    pub fn scenes_built_for_testing(&self) -> usize {
+        crate::painter::SCENES_BUILT.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// A part of the page fills the screen, or no longer does.
+    pub fn set_fullscreen(&self, webview_id: WebViewId, fullscreen: bool) {
+        if self.shutdown_state() != ShutdownState::NotShuttingDown {
+            return;
+        }
+        self.painter_of_mut(webview_id)
+            .set_fullscreen(webview_id, fullscreen);
+    }
+
     pub fn pinch_zoom(&self, webview_id: WebViewId) -> f32 {
         self.painter_of(webview_id).pinch_zoom(webview_id)
     }

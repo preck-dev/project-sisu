@@ -910,6 +910,15 @@ impl WebView {
     }
 
     /// Tell the currently active page in this [`WebView`] to exit fullscreen mode.
+    /// How many scenes have been built in this process, for tests.
+    pub fn scenes_built_for_testing(&self) -> usize {
+        self.servo().paint().scenes_built_for_testing()
+    }
+
+    pub(crate) fn set_paint_fullscreen(&self, fullscreen: bool) {
+        self.servo().paint().set_fullscreen(self.id(), fullscreen);
+    }
+
     pub fn exit_fullscreen(&self) {
         self.servo()
             .constellation_proxy()
@@ -1375,6 +1384,12 @@ impl WebViewTrait for ServoRendererWebView {
     fn notify_viewport_updated(&self) {
         if let Some(webview) = WebView::from_weak_handle(&self.weak_handle) {
             webview.note_accessibility_viewport_changed();
+        }
+    }
+
+    fn set_default_cursor(&self) {
+        if let Some(webview) = WebView::from_weak_handle(&self.weak_handle) {
+            webview.set_cursor(Default::default());
         }
     }
 }

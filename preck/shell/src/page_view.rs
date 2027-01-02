@@ -294,7 +294,12 @@ where
             },
             Event::Mouse(mouse::Event::CursorMoved { .. }) => match landed
                 .position()
-                .filter(|position| self.sign.is_some() || bounds.contains(*position))
+                // A held thumb of the page's scroll bar follows the pointer wherever it goes.
+                .filter(|position| {
+                    self.sign.is_some() ||
+                        state.held.contains(&mouse::Button::Left) ||
+                        bounds.contains(*position)
+                })
                 .map(|position| Point::new(position.x - bounds.x, position.y - bounds.y))
             {
                 Some(point) => {
