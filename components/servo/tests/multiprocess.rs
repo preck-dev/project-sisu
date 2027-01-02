@@ -93,7 +93,14 @@ fn content_processes(list: &Path) -> Vec<u32> {
 /// its id.
 fn content_processes_since(list: &Path, before: &[u32]) -> Vec<u32> {
     let mut since = content_processes(list);
-    for old in before {
+    let all = since.clone();
+    for (index, old) in before.iter().enumerate() {
+        if all.iter().filter(|pid| *pid == old).count() >
+            before.iter().filter(|pid| *pid == old).count() &&
+            !before[..index].contains(old)
+        {
+            eprintln!("REUSED-ID {old}");
+        }
         if let Some(at) = since.iter().position(|process| process == old) {
             since.remove(at);
         }
