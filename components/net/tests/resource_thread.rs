@@ -422,7 +422,9 @@ fn blob_token(thread: &CoreResourceThread, id: Uuid) -> GetTokenForFileReply {
 /// What clears the cookies of every site, or the cached files.
 pub(crate) const CLEARINGS: [(&str, fn(&ResourceThreads)); 3] = [
     ("cached files", |threads| threads.clear_cache()),
-    ("cookies", |threads| threads.clear_cookies()),
+    ("cookies", |threads| {
+        threads.clear_cookies();
+    }),
     ("cookies, not waited for", |threads| {
         threads.clear_cookies_async(CookieOperationId(1))
     }),
@@ -653,10 +655,10 @@ fn test_clearing_sites_forgets_the_passwords_for_their_servers() {
 fn test_clearing_forgets_the_passwords_of_sign_ins() {
     let of_sites: [(&str, fn(&ResourceThreads)); 2] = [
         ("the site", |threads| {
-            threads.clear_cookies_for_sites(&["other.test", "localhost"])
+            threads.clear_cookies_for_sites(&["other.test", "localhost"]);
         }),
         ("another site", |threads| {
-            threads.clear_cookies_for_sites(&["other.test"])
+            threads.clear_cookies_for_sites(&["other.test"]);
         }),
     ];
     for (name, clear) in CLEARINGS.into_iter().chain(of_sites) {
@@ -771,9 +773,15 @@ fn test_calls_to_a_network_thread_that_leaves_return_nothing() {
             assert!(cookies.is_empty());
         },
         |threads| threads.clear_cache(),
-        |threads| threads.clear_cookies(),
-        |threads| threads.clear_session_cookies(),
-        |threads| threads.clear_cookies_for_sites(&["example.com"]),
+        |threads| {
+            threads.clear_cookies();
+        },
+        |threads| {
+            threads.clear_session_cookies();
+        },
+        |threads| {
+            threads.clear_cookies_for_sites(&["example.com"]);
+        },
         |threads| {
             let cookie = cookie::Cookie::new("late", "private");
             threads.set_cookie_for_url_sync(example_url(), cookie, CookieSource::HTTP);

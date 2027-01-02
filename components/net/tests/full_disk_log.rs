@@ -7,11 +7,10 @@
 //! A file of the profile that cannot be written is said once in the log, not at every try
 //! (issue #2931). Its own program: a process has one logger.
 
-use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
 use std::time::Duration;
+use std::{fs, thread};
 
 use embedder_traits::{EventLoopWaker, GenericEmbedderProxy};
 use net::async_runtime::init_async_runtime;

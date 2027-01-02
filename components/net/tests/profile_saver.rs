@@ -25,8 +25,7 @@ use net_traits::request::{Referrer, RequestBuilder};
 use net_traits::{CookieSource, CoreResourceThread, ResourceThreads};
 use profile_traits::mem::ProfilerChan as MemProfilerChan;
 use profile_traits::time::ProfilerChan;
-use servo_base::generic_channel;
-use servo_base::write_json_to_file;
+use servo_base::{generic_channel, write_json_to_file};
 use servo_url::ServoUrl;
 use tempfile::TempDir;
 

@@ -66,7 +66,12 @@ where
     T: Serialize,
 {
     try_write_json_to_file(data, config_dir, filename)
-        .inspect_err(|why| warn!("couldn't write {}: {why}", config_dir.join(filename).display()))
+        .inspect_err(|why| {
+            warn!(
+                "couldn't write {}: {why}",
+                config_dir.join(filename).display()
+            )
+        })
         .is_ok()
 }
 
@@ -137,7 +142,10 @@ fn rename_into_place(from: &Path, to: &Path) -> io::Result<()> {
 fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
     use std::os::windows::ffi::OsStrExt;
 
-    let mut wide: Vec<u16> = std::path::absolute(path)?.as_os_str().encode_wide().collect();
+    let mut wide: Vec<u16> = std::path::absolute(path)?
+        .as_os_str()
+        .encode_wide()
+        .collect();
     // `MAX_PATH` is 260, the ending zero included.
     if wide.len() >= 248 && !wide.starts_with(&[b'\\' as u16, b'\\' as u16, b'?' as u16]) {
         let (skipped, prefix) = if wide.starts_with(&[b'\\' as u16, b'\\' as u16]) {

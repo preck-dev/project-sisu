@@ -140,9 +140,11 @@ pub(crate) struct ProfileSaver {
 impl ProfileSaver {
     pub(crate) fn new(state: Arc<HttpState>, directory: PathBuf) -> ProfileSaver {
         // Nothing has changed yet: the stores hold what the files do.
+        let cookies = state.cookie_jar.read().changes();
+        let hsts = state.hsts_list.read().clone();
         let files = Files {
-            cookies: state.cookie_jar.read().changes(),
-            hsts: state.hsts_list.read().clone(),
+            cookies,
+            hsts,
             state,
             directory,
             hsts_left_to_the_end: false,

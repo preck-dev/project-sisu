@@ -327,12 +327,18 @@ impl SiteDataManager {
     /// Delete all session cookies (cookies that have no expiry or max-age) of the pages of
     /// `kind`.
     ///
-    /// An optional callback is provided for async operation.
-    pub fn clear_session_cookies(&self, kind: PageKind, callback: Option<Box<dyn FnOnce()>>) {
+    /// An optional callback is provided for async operation. Returns what
+    /// [`Self::clear_cookies`] does.
+    pub fn clear_session_cookies(
+        &self,
+        kind: PageKind,
+        callback: Option<Box<dyn FnOnce()>>,
+    ) -> bool {
+        let mut on_disk = true;
         match callback {
             None => {
                 for threads in self.resource_threads(kind) {
-                    threads.clear_session_cookies();
+                    on_disk &= threads.clear_session_cookies();
                 }
             },
             Some(callback) => {
@@ -342,6 +348,7 @@ impl SiteDataManager {
                 });
             },
         }
+        on_disk
     }
 
     /// An operation that is done when each set of `kind` has answered.
