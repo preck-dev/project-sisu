@@ -266,10 +266,19 @@ impl SiteDataManager {
     /// HTTP cache, the answers to their preflights, idle connections, TLS sessions, what their
     /// hosts asked for by HSTS, and the passwords of their HTTP sign-ins. A page that is open goes
     /// on, with new connections.
-    pub fn clear_site_data(&self, kind: PageKind, sites: &[&str], storage_types: StorageType) {
+    ///
+    /// Returns false if the cookies were asked for and the disk does not hold their clearing:
+    /// the file could not be written, or the disk has not answered.
+    pub fn clear_site_data(
+        &self,
+        kind: PageKind,
+        sites: &[&str],
+        storage_types: StorageType,
+    ) -> bool {
+        let mut on_disk = true;
         if storage_types.contains(StorageType::Cookies) {
             for threads in self.resource_threads(kind) {
-                threads.clear_cookies_for_sites(sites);
+                on_disk &= threads.clear_cookies_for_sites(sites);
             }
         }
 
@@ -290,16 +299,21 @@ impl SiteDataManager {
                 threads.clear_indexeddb_for_sites(sites);
             }
         }
+        on_disk
     }
 
     /// Clears all cookies of the pages of `kind`.
     ///
     /// An optional callback is provided for async operation.
-    pub fn clear_cookies(&self, kind: PageKind, callback: Option<Box<dyn FnOnce()>>) {
+    ///
+    /// Without a callback, returns false if the disk does not hold the clearing, as
+    /// [`Self::clear_site_data`] does. With one, returns true: it does not tell.
+    pub fn clear_cookies(&self, kind: PageKind, callback: Option<Box<dyn FnOnce()>>) -> bool {
+        let mut on_disk = true;
         match callback {
             None => {
                 for threads in self.resource_threads(kind) {
-                    threads.clear_cookies();
+                    on_disk &= threads.clear_cookies();
                 }
             },
             Some(callback) => {
@@ -307,17 +321,24 @@ impl SiteDataManager {
                 self.send_to_resource_threads(kind, |threads| threads.clear_cookies_async(id));
             },
         }
+        on_disk
     }
 
     /// Delete all session cookies (cookies that have no expiry or max-age) of the pages of
     /// `kind`.
     ///
-    /// An optional callback is provided for async operation.
-    pub fn clear_session_cookies(&self, kind: PageKind, callback: Option<Box<dyn FnOnce()>>) {
+    /// An optional callback is provided for async operation. Returns what
+    /// [`Self::clear_cookies`] does.
+    pub fn clear_session_cookies(
+        &self,
+        kind: PageKind,
+        callback: Option<Box<dyn FnOnce()>>,
+    ) -> bool {
+        let mut on_disk = true;
         match callback {
             None => {
                 for threads in self.resource_threads(kind) {
-                    threads.clear_session_cookies();
+                    on_disk &= threads.clear_session_cookies();
                 }
             },
             Some(callback) => {
@@ -327,6 +348,7 @@ impl SiteDataManager {
                 });
             },
         }
+        on_disk
     }
 
     /// An operation that is done when each set of `kind` has answered.

@@ -71,7 +71,7 @@ The window also keeps the number of blocked requests for each of the last seven 
 
 ## 6. Limits
 
-- Cookies and the list of sites that asked for encrypted connections are written within some seconds of a change (at most every 5 seconds), and when the window is closed (issue #2900). A window that is killed, or a computer that loses power, loses what changed in the last seconds before. After cookies are cleared, of one site or of all, the file is written before the window says that it is done.
+- Cookies and the list of sites that asked for encrypted connections are written within some seconds of a change (at most every 5 seconds), and when the window is closed (issue #2900). A window that is killed, or a computer that loses power, loses what changed in the last seconds before. After cookies are cleared, of one site or of all, the file is written before the window says that it is done. If it cannot be written (a full disk, a file that another program holds), or the disk does not answer within 5 seconds, the window says that the cookies may not be cleared on the disk yet; the write is tried again every 5 seconds, and pages go on loading meanwhile (issue #2931).
 - After all cookies and site data are cleared, the list of sites that asked for encrypted connections is not written again before the window is closed, and then removed.
 - A cookie that has expired leaves the file at the next write of the file.
 - Nothing in the folder is encrypted. Whoever can read the account's files can read it.

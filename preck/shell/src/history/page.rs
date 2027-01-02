@@ -568,6 +568,12 @@ impl Page {
         self.removed = None;
     }
 
+    /// The cookies of the last [`Request`] could not be put on the disk: the line no longer
+    /// says that it is done.
+    pub fn cookies_not_saved(&mut self) {
+        self.say(Some(words::COOKIES_NOT_SAVED.to_owned()));
+    }
+
     /// Closes the form with nothing cleared, and the keyboard goes to the button that opened it.
     fn close_form(&mut self) {
         self.form = None;
@@ -994,6 +1000,10 @@ mod tests {
         let line = page.line.clone().unwrap();
         assert!(line.starts_with("Cleared: cookies and site data, the list of downloads."));
         assert!(line.ends_with(words::PAGES_KEEP), "{line}");
+
+        // The window could not save them: the line no longer says that it is done.
+        page.cookies_not_saved();
+        assert_eq!(page.line.as_deref(), Some(words::COOKIES_NOT_SAVED));
     }
 
     #[test]

@@ -10,19 +10,19 @@
 //! The sign-ins to a server are not written here: nothing in the engine adds to them.
 //!
 //! A thread of its own writes the cookies and the list of HSTS hosts after a change, at most
-//! once in [`SAVE_INTERVAL`]. After a clearing the files are written on the thread that was
-//! asked to clear, before it answers. Every file is written beside and renamed into place
-//! ([`servo_base::write_json_to_file`]). Private pages have none of this.
+//! once in [`SAVE_INTERVAL`], and at once after a clearing, which it then answers: the thread
+//! that loads the pages never waits for the disk. Every file is written beside and renamed into
+//! place ([`servo_base::try_write_json_to_file`]). Private pages have none of this.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SendError, Sender, channel};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use log::warn;
-use parking_lot::Mutex;
-use servo_base::write_json_to_file;
+use serde::Serialize;
+use servo_base::try_write_json_to_file;
 
 use crate::hsts::HstsList;
 use crate::http_loader::HttpState;
@@ -30,101 +30,163 @@ use crate::http_loader::HttpState;
 /// How long a change waits for the disk at most, and how often the files are written at most.
 const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 
-/// What the files hold.
-struct Written {
+/// A clearing whose outcome has to be put on the disk.
+struct Clearing {
+    all_cookies: bool,
+    /// Told whether the files hold what is left.
+    answer: Box<dyn FnOnce(bool) + Send>,
+}
+
+/// What the files hold. Only the saver's thread writes them, so an older content never replaces
+/// a newer one.
+struct Files {
+    state: Arc<HttpState>,
+    directory: PathBuf,
     /// The count of changes of the cookie store.
     cookies: u64,
     hsts: HstsList,
     /// All cookies were cleared. The list of HSTS hosts still names the hosts of before, and
     /// an embedder may have removed its file, so the list is left to the orderly end.
     hsts_left_to_the_end: bool,
+    /// The last write of the cookies failed, and that of the list.
+    cookies_failing: bool,
+    hsts_failing: bool,
 }
 
-struct Files {
-    state: Arc<HttpState>,
-    directory: PathBuf,
-    /// Held for as long as a file is written: an older content never replaces a newer one.
-    written: Mutex<Written>,
+/// Write one file. A failure is logged once, not at every try until one succeeds.
+fn write<T: Serialize>(data: &T, directory: &Path, file: &str, failing: &mut bool) -> bool {
+    let written = try_write_json_to_file(data, directory, file);
+    if let Err(why) = &written &&
+        !*failing
+    {
+        let path = directory.join(file);
+        warn!("couldn't write {}: {why}", path.display());
+    }
+    *failing = written.is_err();
+    written.is_ok()
 }
 
 impl Files {
-    /// Write the cookies and the HSTS hosts, each if it changed or if `all` is set.
-    fn save(&self, written: &mut Written, all: bool) {
+    /// Write the cookies and the HSTS hosts, each if it changed or if `all` is set. Returns
+    /// false if one of them could not be written.
+    fn save(&mut self, all: bool) -> bool {
+        let mut saved = true;
         // The stores are locked for the copy only, not while it is written.
         let cookies = {
             let jar = self.state.cookie_jar.read();
-            (all || jar.changes() != written.cookies).then(|| (jar.for_disk(), jar.changes()))
+            (all || jar.changes() != self.cookies).then(|| (jar.for_disk(), jar.changes()))
         };
-        if let Some((jar, changes)) = cookies &&
-            write_json_to_file(&jar, &self.directory, "cookie_jar.json")
-        {
-            written.cookies = changes;
+        if let Some((jar, changes)) = cookies {
+            if write(
+                &jar,
+                &self.directory,
+                "cookie_jar.json",
+                &mut self.cookies_failing,
+            ) {
+                self.cookies = changes;
+            } else {
+                saved = false;
+            }
         }
 
-        if written.hsts_left_to_the_end {
-            return;
+        if self.hsts_left_to_the_end {
+            return saved;
         }
         let hsts = {
             let list = self.state.hsts_list.read();
-            (all || list.entries_map != written.hsts.entries_map).then(|| list.clone())
+            (all || list.entries_map != self.hsts.entries_map).then(|| list.clone())
         };
-        if let Some(list) = hsts &&
-            write_json_to_file(&list, &self.directory, "hsts_list.json")
-        {
-            written.hsts = list;
+        if let Some(list) = hsts {
+            if write(
+                &list,
+                &self.directory,
+                "hsts_list.json",
+                &mut self.hsts_failing,
+            ) {
+                self.hsts = list;
+            } else {
+                saved = false;
+            }
+        }
+        saved
+    }
+
+    /// Runs until the saver is dropped. Clearings that were asked for before are still done.
+    fn run(mut self, asked: Receiver<Clearing>) {
+        let mut next = Instant::now() + SAVE_INTERVAL;
+        loop {
+            match asked.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                Ok(clearing) => {
+                    self.hsts_left_to_the_end |= clearing.all_cookies;
+                    let saved = self.save(true);
+                    (clearing.answer)(saved);
+                },
+                Err(RecvTimeoutError::Timeout) => {
+                    self.save(false);
+                    next = Instant::now() + SAVE_INTERVAL;
+                },
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
         }
     }
 }
 
-/// The thread ends, after a write that is under way, when this is dropped.
+/// The thread ends, after the writes that are under way or asked for, when this is dropped.
 pub(crate) struct ProfileSaver {
-    files: Arc<Files>,
-    stop: Option<Sender<()>>,
+    ask: Option<Sender<Clearing>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl ProfileSaver {
     pub(crate) fn new(state: Arc<HttpState>, directory: PathBuf) -> ProfileSaver {
         // Nothing has changed yet: the stores hold what the files do.
-        let written = Written {
-            cookies: state.cookie_jar.read().changes(),
-            hsts: state.hsts_list.read().clone(),
-            hsts_left_to_the_end: false,
-        };
-        let files = Arc::new(Files {
+        let cookies = state.cookie_jar.read().changes();
+        let hsts = state.hsts_list.read().clone();
+        let files = Files {
+            cookies,
+            hsts,
             state,
             directory,
-            written: Mutex::new(written),
-        });
-        let (stop, stopped) = channel();
-        let of_thread = files.clone();
+            hsts_left_to_the_end: false,
+            cookies_failing: false,
+            hsts_failing: false,
+        };
+        let (ask, asked) = channel();
         let thread = thread::Builder::new()
             .name("ProfileSaver".to_owned())
-            .spawn(move || {
-                while stopped.recv_timeout(SAVE_INTERVAL) == Err(RecvTimeoutError::Timeout) {
-                    of_thread.save(&mut of_thread.written.lock(), false);
-                }
-            })
+            .spawn(move || files.run(asked))
             .inspect_err(|error| warn!("no thread to write the profile: {error}"))
             .ok();
         ProfileSaver {
-            files,
-            stop: Some(stop),
+            ask: Some(ask),
             thread,
         }
     }
 
-    /// Put on the disk what is left after a clearing, before returning.
-    pub(crate) fn save_after_clearing(&self, all_cookies: bool) {
-        let mut written = self.files.written.lock();
-        written.hsts_left_to_the_end |= all_cookies;
-        self.files.save(&mut written, true);
+    /// Have what is left after a clearing put on the disk. `answer` is told, on the saver's
+    /// thread, whether it is there. This returns at once.
+    pub(crate) fn save_after_clearing(
+        &self,
+        all_cookies: bool,
+        answer: Box<dyn FnOnce(bool) + Send>,
+    ) {
+        let clearing = Clearing {
+            all_cookies,
+            answer,
+        };
+        let Some(ask) = &self.ask else {
+            return (clearing.answer)(false);
+        };
+        // There is no thread to take it.
+        if let Err(SendError(clearing)) = ask.send(clearing) {
+            (clearing.answer)(false);
+        }
     }
 }
 
 impl Drop for ProfileSaver {
     fn drop(&mut self) {
-        drop(self.stop.take());
+        drop(self.ask.take());
         if let Some(thread) = self.thread.take() &&
             thread.join().is_err()
         {

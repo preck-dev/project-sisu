@@ -46,7 +46,7 @@ mach2 = { workspace = true }
 libc = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_Performance", "Win32_System_SystemInformation"] }
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_System_Performance", "Win32_System_SystemInformation"] }
 
 [lints]
 workspace = true

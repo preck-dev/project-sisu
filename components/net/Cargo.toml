@@ -146,6 +146,11 @@ path = "tests/main.rs"
 name = "cancelled_fetch"
 path = "tests/cancelled_fetch.rs"
 
+# Its own program: it counts what is logged, and a process has one logger.
+[[test]]
+name = "full_disk_log"
+path = "tests/full_disk_log.rs"
+
 # Its own program: it changes the proxy preferences of the whole process again and again.
 [[test]]
 name = "proxy_preferences"

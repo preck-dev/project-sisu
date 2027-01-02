@@ -555,13 +555,13 @@ fn test_a_connection_made_after_a_clearing_by_a_request_from_before_is_not_kept(
     let full = HandshakeKind::Full;
     let of_sites: [(&str, fn(&ResourceThreads)); 3] = [
         ("the page's site", |threads| {
-            threads.clear_cookies_for_sites(&["a.test"])
+            threads.clear_cookies_for_sites(&["a.test"]);
         }),
         ("the server's site", |threads| {
-            threads.clear_cookies_for_sites(&["localhost"])
+            threads.clear_cookies_for_sites(&["localhost"]);
         }),
         ("another site", |threads| {
-            threads.clear_cookies_for_sites(&["e.test"])
+            threads.clear_cookies_for_sites(&["e.test"]);
         }),
     ];
     for (name, clear) in CLEARINGS.into_iter().chain(of_sites) {

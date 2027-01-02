@@ -25,9 +25,7 @@ use net_traits::request::{Referrer, RequestBuilder};
 use net_traits::{CookieSource, CoreResourceThread, ResourceThreads};
 use profile_traits::mem::ProfilerChan as MemProfilerChan;
 use profile_traits::time::ProfilerChan;
-use servo_base::generic_channel;
-#[cfg(unix)]
-use servo_base::write_json_to_file;
+use servo_base::{generic_channel, try_write_json_to_file, write_json_to_file};
 use servo_url::ServoUrl;
 use tempfile::TempDir;
 
@@ -201,6 +199,116 @@ fn test_the_hsts_list_waits_for_the_end_after_all_cookies_are_cleared() {
     // Waits for a write that is under way, and clears again.
     threads.clear_session_cookies();
     assert!(!directory.path().join(HSTS).exists());
+}
+
+/// A folder where the file is written beside the old one stands for a full disk, or for a file
+/// that another program holds: the write fails, also for root.
+#[test]
+fn test_a_clearing_that_cannot_be_written_is_not_said_to_be_done() {
+    let directory = TempDir::new().unwrap();
+    let (public, _private) = threads_of(directory.path());
+    let threads = ResourceThreads::new(public.clone());
+    set(&public, "first.test", "stays-one", Some(1));
+    set(&public, "second.test", "stays-two", Some(1));
+    wait_for(&directory, COOKIES, |file| file.contains("stays-two"));
+
+    let in_the_way = directory.path().join(format!("{COOKIES}.new"));
+    fs::create_dir(&in_the_way).unwrap();
+    assert!(!threads.clear_cookies_for_sites(&["first.test"]));
+    assert!(!threads.clear_session_cookies());
+    assert!(!threads.clear_cookies());
+    // The old file is whole, and the pages have lost the cookies all the same.
+    assert!(read(&directory, COOKIES).contains("stays-one"));
+    assert_eq!(count(&public, "first.test"), 0);
+
+    // It is tried again, without another clearing.
+    fs::remove_dir(&in_the_way).unwrap();
+    wait_for(&directory, COOKIES, |file| !file.contains("stays-one"));
+    assert!(threads.clear_cookies());
+    assert!(threads.clear_cookies_for_sites(&["first.test"]));
+    assert!(threads.clear_session_cookies());
+}
+
+/// A pipe that nobody reads stands for a disk that does not answer: opening it to write waits.
+#[cfg(unix)]
+#[test]
+fn test_a_disk_that_does_not_answer_holds_up_the_clearing_and_not_the_pages() {
+    let directory = TempDir::new().unwrap();
+    let (public, _private) = threads_of(directory.path());
+    let pipe = directory.path().join(format!("{COOKIES}.new"));
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap();
+    assert!(made.success());
+
+    let clearing = {
+        let threads = ResourceThreads::new(public.clone());
+        thread::spawn(move || threads.clear_cookies())
+    };
+    // The write is waiting by now. The thread that loads the pages answers all the same.
+    thread::sleep(Duration::from_secs(1));
+    let asked = Instant::now();
+    set(&public, "first.test", "set-meanwhile", Some(1));
+    assert_eq!(count(&public, "first.test"), 1);
+    assert!(asked.elapsed() < Duration::from_secs(2));
+    assert!(!clearing.is_finished());
+
+    // The caller gives up, and is not told that it is done.
+    assert!(!clearing.join().unwrap());
+
+    // Let the write go, so that the thread is not left waiting.
+    let mut reader = fs::File::open(&pipe).unwrap();
+    fs::remove_file(&pipe).unwrap();
+    std::io::copy(&mut reader, &mut std::io::sink()).unwrap();
+}
+
+/// A file in a folder whose path is longer than Windows' old limit is still written and
+/// replaced.
+#[test]
+fn test_a_file_with_a_long_path_is_replaced() {
+    let directory = TempDir::new().unwrap();
+    let long = directory.path().join("a".repeat(150)).join("b".repeat(150));
+    fs::create_dir_all(&long).unwrap();
+    assert!(write_json_to_file(&"first", &long, "file.json"));
+    assert!(write_json_to_file(&"second", &long, "file.json"));
+    assert_eq!(
+        fs::read_to_string(long.join("file.json")).unwrap(),
+        "\"second\""
+    );
+}
+
+/// A scanner or an indexer may be reading the file just when it is to be replaced. The standard
+/// library opens a file so that others may still delete it, as those do. On Windows the file is
+/// then replaced in a way that is not known to be on the disk, so the write is not said as done.
+#[test]
+fn test_a_file_that_is_being_read_is_replaced() {
+    let directory = TempDir::new().unwrap();
+    assert!(write_json_to_file(&"first", directory.path(), "file.json"));
+    let reader = fs::File::open(directory.path().join("file.json")).unwrap();
+    let written = try_write_json_to_file(&"second", directory.path(), "file.json");
+    assert_eq!(written.is_err(), cfg!(windows), "{written:?}");
+    assert_eq!(read(&directory, "file.json"), "\"second\"");
+    drop(reader);
+    assert!(write_json_to_file(&"third", directory.path(), "file.json"));
+    assert_eq!(read(&directory, "file.json"), "\"third\"");
+}
+
+/// The same for the cookie file: while it is being read, a clearing is not said to be done.
+#[cfg(windows)]
+#[test]
+fn test_a_clearing_while_the_cookie_file_is_read_is_not_said_to_be_done() {
+    let directory = TempDir::new().unwrap();
+    let (public, _private) = threads_of(directory.path());
+    let threads = ResourceThreads::new(public.clone());
+    set(&public, "first.test", "stays-one", Some(1));
+    wait_for(&directory, COOKIES, |file| file.contains("stays-one"));
+
+    let reader = fs::File::open(directory.path().join(COOKIES)).unwrap();
+    assert!(!threads.clear_cookies_for_sites(&["first.test"]));
+    assert!(!read(&directory, COOKIES).contains("stays-one"));
+    drop(reader);
+    assert!(threads.clear_cookies_for_sites(&["first.test"]));
 }
 
 /// A folder that may not be read cannot be synced, but a file in it is still written and renamed.

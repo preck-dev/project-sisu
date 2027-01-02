@@ -10,7 +10,7 @@ use std::fmt::{self, Debug, Display};
 use std::net::SocketAddr;
 use std::sync::{LazyLock, OnceLock};
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use content_security_policy::{self as csp};
@@ -87,6 +87,10 @@ pub use resource_fetch_timing::{
 /// <https://fetch.spec.whatwg.org/#document-accept-header-value>
 pub const DOCUMENT_ACCEPT_HEADER_VALUE: HeaderValue =
     HeaderValue::from_static("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+
+/// How long a caller that clears cookies waits to hear that the file on the disk holds it. A
+/// disk that does not answer holds up the clearing, and not the caller for ever.
+pub const CLEARING_WAIT: Duration = Duration::from_secs(5);
 
 /// A loading context, for context-specific sniffing, as defined in
 /// <https://mimesniff.spec.whatwg.org/#context-specific-sniffing>
@@ -849,27 +853,31 @@ impl ResourceThreads {
 
     /// Clear the cookies of `sites`, and what else the network keeps for them
     /// ([`CoreResourceMsg::DeleteCookiesForSites`]).
-    pub fn clear_cookies_for_sites(&self, sites: &[&str]) {
+    ///
+    /// Returns whether the clearing is on the disk: false if the file could not be written, or
+    /// if there is no answer within [`CLEARING_WAIT`].
+    pub fn clear_cookies_for_sites(&self, sites: &[&str]) -> bool {
         let sites = sites.iter().map(|site| site.to_string()).collect();
         let Some((sender, receiver)) = generic_channel::channel() else {
             log::warn!("Cookies of sites are not cleared: no channel could be made");
-            return;
+            return false;
         };
         let _ = self
             .core_thread
             .send(CoreResourceMsg::DeleteCookiesForSites(sites, sender));
-        let _ = receiver.recv();
+        receiver.try_recv_timeout(CLEARING_WAIT).unwrap_or(false)
     }
 
-    pub fn clear_cookies(&self) {
+    /// Clear all cookies. Returns what [`Self::clear_cookies_for_sites`] does.
+    pub fn clear_cookies(&self) -> bool {
         let Some((sender, receiver)) = generic_channel::channel() else {
             log::warn!("Cookies are not cleared: no channel could be made");
-            return;
+            return false;
         };
         let _ = self
             .core_thread
             .send(CoreResourceMsg::DeleteCookies(None, Some(sender)));
-        let _ = receiver.recv();
+        receiver.try_recv_timeout(CLEARING_WAIT).unwrap_or(false)
     }
 
     pub fn cookies_for_url(&self, url: ServoUrl, source: CookieSource) -> Vec<Cookie<'static>> {
@@ -888,15 +896,16 @@ impl ResourceThreads {
             .collect()
     }
 
-    pub fn clear_session_cookies(&self) {
+    /// Clear the cookies with no expiry. Returns what [`Self::clear_cookies_for_sites`] does.
+    pub fn clear_session_cookies(&self) -> bool {
         let Some((sender, receiver)) = generic_channel::channel() else {
             log::warn!("Session cookies are not cleared: no channel could be made");
-            return;
+            return false;
         };
         let _ = self
             .core_thread
             .send(CoreResourceMsg::DeleteSessionCookies(sender));
-        let _ = receiver.recv();
+        receiver.try_recv_timeout(CLEARING_WAIT).unwrap_or(false)
     }
 
     pub fn set_cookie_for_url(&self, url: ServoUrl, cookie: Cookie<'static>, source: CookieSource) {
@@ -1155,12 +1164,12 @@ pub enum CoreResourceMsg {
     /// without a scheme), and all else that the network keeps for them: answers in the cache,
     /// preflights, idle connections, TLS sessions, what their hosts asked for by HSTS, and the
     /// passwords of their HTTP sign-ins.
-    DeleteCookiesForSites(Vec<String>, GenericSender<()>),
+    DeleteCookiesForSites(Vec<String>, GenericSender<bool>),
     /// This currently is used by unit tests and WebDriver only.
     /// When url is `None`, this clears cookies across all origins.
-    DeleteCookies(Option<ServoUrl>, Option<GenericSender<()>>),
+    DeleteCookies(Option<ServoUrl>, Option<GenericSender<bool>>),
     /// Delete all session cookies (cookies without an expiry or max-age).
-    DeleteSessionCookies(GenericSender<()>),
+    DeleteSessionCookies(GenericSender<bool>),
     DeleteCookie(ServoUrl, String),
     NewCookieListener(
         CookieStoreId,

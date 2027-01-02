@@ -24,13 +24,14 @@ impl Engine {
     /// Clears the cookies and the site data of every site (rule CL2): all the cookies, and the
     /// `localStorage`, `sessionStorage` and IndexedDB of every site that the engine lists. The
     /// engine does not say when any of it was made, so nothing is cleared for a time only.
-    /// Returns the number of sites whose storage was cleared.
+    /// Returns the number of sites whose storage was cleared, or `None` if the disk does not
+    /// hold the clearing of the cookies: the window must not say that it is done then.
     ///
     /// A page that is open keeps what it has read until it is loaded again (rule CL4). Its
     /// connections to IndexedDB are closed.
-    pub fn clear_cookies_and_site_data(&self) -> usize {
+    pub fn clear_cookies_and_site_data(&self) -> Option<usize> {
         let manager = self.servo.site_data_manager();
-        manager.clear_cookies(PageKind::Both, None);
+        let on_disk = manager.clear_cookies(PageKind::Both, None);
         let names: Vec<String> = manager
             .site_data(PageKind::Both, STORAGE)
             .iter()
@@ -43,7 +44,7 @@ impl Engine {
         if let Some(websites) = &self.websites {
             websites.clear();
         }
-        names.len()
+        on_disk.then_some(names.len())
     }
 
     /// Clears the cookies and data of one site, for the pages of ordinary or of private windows
@@ -53,7 +54,10 @@ impl Engine {
     ///
     /// A page that is open keeps what it has read until it is loaded again
     /// ([`Engine::reload_site`]).
-    pub fn clear_site(&self, site: &str, window: WindowKind) {
+    ///
+    /// Returns false if the disk does not hold the clearing of the cookies: the window must not
+    /// say that it is done then.
+    pub fn clear_site(&self, site: &str, window: WindowKind) -> bool {
         // The engine's stores name a host with a final dot apart from one without, and its
         // cookies an IPv6 address without brackets.
         let dotted = format!("{site}.");
@@ -68,7 +72,7 @@ impl Engine {
         };
         self.servo
             .site_data_manager()
-            .clear_site_data(kind, &names, StorageType::all());
+            .clear_site_data(kind, &names, StorageType::all())
     }
 
     /// The sites that have cookies or storage now, by name: what is left to clear.

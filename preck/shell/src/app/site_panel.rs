@@ -198,9 +198,13 @@ impl App {
         let Some(engine) = &self.engine else {
             return;
         };
-        engine.clear_site(&site, self.kind);
+        let on_disk = engine.clear_site(&site, self.kind);
         engine.reload_site(&site);
-        self.tabs.active_mut().notice = Some(strings::site_cleared(&site));
+        self.tabs.active_mut().notice = Some(if on_disk {
+            strings::site_cleared(&site)
+        } else {
+            strings::history::COOKIES_NOT_SAVED.to_owned()
+        });
         self.cleared_site = Some(site);
     }
 

@@ -110,6 +110,9 @@ pub const NOT_TICKED: &str = "not ticked";
 /// The sentence added to the line when pages could hold what was cleared (rule CL4).
 pub const PAGES_KEEP: &str = "Pages that are open keep what they have until they are loaded again.";
 
+/// The line when the cleared cookies could not be saved (issue #2931).
+pub const COOKIES_NOT_SAVED: &str = "Cookies may not be cleared on the disk yet: free some disk space or close other programs that are using the browser's files, then clear again.";
+
 /// The line after clearing (rule CL4): "Cleared: history, cookies and site data."
 pub fn cleared(what: &[&str], pages_keep: bool) -> String {
     let list = what

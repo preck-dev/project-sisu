@@ -224,7 +224,10 @@ fn a_site_no_longer_sees_its_cookie_or_its_storage_after_clearing_and_the_cache_
 
     // Clearing: the engine lists no data for the site, and the site sees nothing, in the page and
     // on the wire.
-    let cleared = run.engine.clear_cookies_and_site_data();
+    let cleared = run
+        .engine
+        .clear_cookies_and_site_data()
+        .expect("the cookie file could be written");
     assert!(cleared >= 1, "the storage of at least one site was cleared");
     assert!(
         run.engine
