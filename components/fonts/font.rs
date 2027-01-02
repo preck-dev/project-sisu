@@ -321,6 +321,8 @@ pub struct Font {
     /// Whether or not synthetic oblique is applied to this font.
     synthetic_oblique: bool,
 
+    /// Whether the platform font was made bolder than the face is.
+    synthetic_bold: bool,
     /// If this font does not support OpenType small caps, then this field holds a cached
     /// font which is used to render synthesized small caps.
     synthetic_small_caps_font: OnceLock<Option<FontRef>>,
@@ -408,12 +410,13 @@ impl Font {
 
         let template_descriptor = template.descriptor();
         let font_face_rule = template.font_face_rule();
-        if Font::should_apply_synthetic_bold(
+        let synthetic_bold = Font::should_apply_synthetic_bold(
             &descriptor,
             &template_descriptor,
             font_face_rule.as_deref(),
             &variation_axes,
-        ) {
+        );
+        if synthetic_bold {
             handle = handle.copy_with_synthetic_bold()?;
         }
         let synthetic_oblique = Font::should_apply_synthetic_oblique(
@@ -443,6 +446,7 @@ impl Font {
             has_color_bitmap_or_colr_table: OnceLock::new(),
             family_name: Default::default(),
             synthetic_oblique,
+            synthetic_bold,
             synthetic_small_caps_font: OnceLock::new(),
         })
     }
@@ -889,6 +893,17 @@ impl Font {
 
     pub fn synthetic_oblique(&self) -> bool {
         self.synthetic_oblique
+    }
+
+    pub fn synthetic_bold(&self) -> bool {
+        self.synthetic_bold
+    }
+
+    /// The tag and the value of each variation that is set on this font.
+    pub fn variations(&self) -> impl Iterator<Item = ([u8; 4], f32)> + '_ {
+        self.variations
+            .iter()
+            .map(|variation| (variation.tag.to_be_bytes(), variation.value))
     }
 
     pub(crate) fn needs_synthetic_small_caps(&self, script: Script) -> bool {

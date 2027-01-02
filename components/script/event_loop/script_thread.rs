@@ -69,7 +69,7 @@ use js::jsval::UndefinedValue;
 use js::rust::wrappers2::JS_GC;
 #[cfg(feature = "spidermonkey")]
 use js::rust::wrappers2::{JS_AddInterruptCallback, SetWindowProxyClass};
-use layout_api::{LayoutConfig, LayoutFactory, RestyleReason, ScriptThreadFactory};
+use layout_api::{LayoutConfig, LayoutFactory, QueryMsg, RestyleReason, ScriptThreadFactory};
 use media::WindowGLContext;
 use metrics::MAX_TASK_NS;
 use net_traits::blob_url_store::UrlWithBlobClaim;
@@ -2790,7 +2790,7 @@ impl ScriptThread {
                 self.handle_set_scroll_states(pipeline_id, scroll_states)
             },
             ScriptThreadMessage::SaveAsPdf(webview_id, pipeline_id, request, paper) => {
-                self.handle_save_as_pdf(webview_id, pipeline_id, request, paper);
+                self.handle_save_as_pdf(cx, webview_id, pipeline_id, request, paper);
             },
             ScriptThreadMessage::EvaluateJavaScript(
                 webview_id,
@@ -6017,6 +6017,7 @@ impl ScriptThread {
 
     fn handle_save_as_pdf(
         &self,
+        cx: &mut JSContext,
         webview_id: WebViewId,
         pipeline_id: PipelineId,
         request: PdfRequestId,
@@ -6030,6 +6031,8 @@ impl ScriptThread {
                     .GetDocumentElement()
                     .map(|root| root.get_string_attribute(&local_name!("lang")))
                     .unwrap_or_default();
+                // The PDF is painted from the fragments as they are after every change.
+                document.window().layout_reflow(cx, QueryMsg::WritePdf);
                 document
                     .window()
                     .layout()
