@@ -21,6 +21,9 @@ p { margin: 0; }
 .own { counter-increment: own; }
 .own::before { content: counter(own) " "; }
 .box { overflow: hidden; }
+/* The marker gets another counter after it was first counted. */
+#marked { counter-reset: extra 7; }
+#marked.other li::marker { content: counter(extra) "-" counter(list-item) " "; }
 </style>
 <body>
 <div class="box"><ol id="added"><li>one<li>three</ol></div>
@@ -34,6 +37,7 @@ p { margin: 0; }
 <div style="display: contents"><p class="own">b</p></div>
 <div style="display: contents"><p class="own">c</p></div>
 </div>
+<div class="box"><ol id="marked"><li>x<li>y</ol></div>
 <div class="box" id="heads"><div></div></div>
 <h2>after a heading that comes later</h2>
 <script>
@@ -51,6 +55,7 @@ const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAn
   const heading = document.createElement("h2");
   heading.textContent = "a new heading";
   heads.firstElementChild.append(heading);
+  marked.className = "other";
   await frame();
   document.documentElement.classList.remove("reftest-wait");
 })();

@@ -11,7 +11,7 @@
 //! after styling and before the box tree is made. Each element keeps the values that its own
 //! markers and generated content show. An element whose values change gets new boxes.
 
-use layout_api::{LayoutNode, PseudoElementChain};
+use layout_api::{LayoutElement, LayoutNode, PseudoElementChain};
 use rustc_hash::FxHashMap;
 use script::layout_dom::ServoLayoutNode;
 use smallvec::{SmallVec, smallvec};
@@ -72,6 +72,8 @@ struct Instance {
     depth: usize,
     value: i32,
     reversed: bool,
+    /// Whether the element that made this counter is not left yet.
+    open: bool,
 }
 
 struct CounterWalk<'a, 'b, 'dom> {
@@ -130,6 +132,7 @@ impl<'dom> CounterWalk<'_, '_, 'dom> {
         self.pseudo_element(&info, PseudoElement::After, child_depth, &mut shown);
         if child_depth > depth {
             self.leave(child_depth);
+            self.close_list_item(depth);
         }
 
         if node.set_shown_counters(shown) {
@@ -163,6 +166,7 @@ impl<'dom> CounterWalk<'_, '_, 'dom> {
         }
         self.content(&pseudo_info, depth, shown);
         self.leave(depth + 1);
+        self.close_list_item(depth);
     }
 
     fn marker(
@@ -171,9 +175,24 @@ impl<'dom> CounterWalk<'_, '_, 'dom> {
         depth: usize,
         shown: &mut SmallVec<[ShownCounters; 1]>,
     ) {
-        let Some(marker_info) = info.with_pseudo_element(self.context, PseudoElement::Marker)
+        let Some(marker) = info
+            .node
+            .as_element()
+            .and_then(|element| element.with_pseudo(PseudoElement::Marker))
         else {
             return;
+        };
+        // The style of `::marker` is computed anew at each call, so that of an element is
+        // kept until styling visits the element again.
+        let style = || marker.style(&self.context.style_context);
+        let style = if info.node.pseudo_element_chain().primary.is_none() {
+            info.node.kept_marker_style(style)
+        } else {
+            style()
+        };
+        let marker_info = NodeAndStyleInfo {
+            node: marker.as_node(),
+            style,
         };
         match marker_info.style.get_counters().content {
             Content::Items(_) => self.content(&marker_info, depth, shown),
@@ -251,6 +270,7 @@ impl<'dom> CounterWalk<'_, '_, 'dom> {
             depth,
             value,
             reversed,
+            open: true,
         };
         match instances.last_mut() {
             // A sibling made this counter: this one takes its place.
@@ -290,6 +310,33 @@ impl<'dom> CounterWalk<'_, '_, 'dom> {
             if let Some(instances) = self.counters.get_mut(&name) {
                 instances.pop();
             }
+        }
+    }
+
+    /// The element or pseudo-element at `depth` is left. A `list-item` counter that it made
+    /// does not reach its siblings where an ancestor has one, so that a list directly inside
+    /// a list leaves the numbers of the outer list alone, as in Firefox and Chromium.
+    fn close_list_item(&mut self, depth: usize) {
+        let Some(instances) = self.counters.get_mut(&self.list_item) else {
+            return;
+        };
+        let Some((last, outer)) = instances.split_last_mut() else {
+            return;
+        };
+        if last.depth != depth {
+            return;
+        }
+        last.open = false;
+        if !outer.iter().any(|instance| instance.open) {
+            return;
+        }
+        instances.pop();
+        if let Some(index) = self
+            .made
+            .iter()
+            .rposition(|(made, name)| *made == depth && *name == self.list_item)
+        {
+            self.made.remove(index);
         }
     }
 

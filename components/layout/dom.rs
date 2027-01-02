@@ -59,6 +59,9 @@ pub struct InnerDOMLayoutData {
     /// boxes: a change in them is what asks for new ones.
     #[ignore_malloc_size_of = "Small, and only on elements that show a counter"]
     shown_counters: Option<Box<SmallVec<[ShownCounters; 1]>>>,
+    /// The style of the `::marker` of this element, as the walk over the counters last saw it.
+    #[ignore_malloc_size_of = "Shared with the boxes"]
+    pub(super) marker_style: Option<ServoArc<ComputedValues>>,
 }
 
 impl InnerDOMLayoutData {
@@ -546,6 +549,12 @@ pub(crate) trait NodeExt<'dom> {
     /// The counter values that this element or pseudo-element shows.
     fn shown_counters(&self) -> Option<Vec<CounterInstances>>;
 
+    /// The kept style of this element's `::marker`, made by `make` if there is none.
+    fn kept_marker_style(
+        &self,
+        make: impl FnOnce() -> ServoArc<ComputedValues>,
+    ) -> ServoArc<ComputedValues>;
+
     /// Remove boxes for the element itself, and all of its pseudo-element boxes.
     fn unset_all_boxes(&self);
 
@@ -789,6 +798,14 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
             .iter()
             .find(|(shown_chain, _)| *shown_chain == chain)
             .map(|(_, values)| values.clone())
+    }
+
+    fn kept_marker_style(
+        &self,
+        make: impl FnOnce() -> ServoArc<ComputedValues>,
+    ) -> ServoArc<ComputedValues> {
+        let mut layout_data = self.ensure_inner_layout_data();
+        layout_data.marker_style.get_or_insert_with(make).clone()
     }
 
     fn unset_all_boxes(&self) {

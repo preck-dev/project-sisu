@@ -58,6 +58,11 @@ where
         layout_element.initialize_style_and_layout_data::<DOMLayoutData>();
         layout_element.ensure_presentational_hints();
 
+        // Styling visits the element, so its `::marker` may look different from now on.
+        if let Some(mut layout_data) = layout_element.as_node().inner_layout_data_mut() {
+            layout_data.marker_style = None;
+        }
+
         let mut element_data = dangerous_style_element.mutate_data().unwrap();
         if !had_style_data {
             element_data.damage = RestyleDamage::reconstruct();

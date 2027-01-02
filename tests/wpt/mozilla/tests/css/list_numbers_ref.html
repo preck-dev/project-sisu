@@ -15,6 +15,7 @@ ol, ul { margin: 0; }
 .named p::after { content: " [" attr(data-n) "]"; }
 li::marker { content: attr(data-n) " "; }
 .tree li::marker { content: none; }
+.disc::marker { content: normal; }
 </style>
 <body>
 <ol><li data-n="1.">one<li data-n="2.">two<li data-n="3.">three</ol>
@@ -25,4 +26,6 @@ li::marker { content: attr(data-n) " "; }
 <ul class="tree"><li data-n="1">a<ul><li data-n="1.1">b<li data-n="1.2">c</ul><li data-n="2">d</ul>
 <div class="named"><p data-n="i">first</p><p data-n="ii">second</p></div>
 <ol><li data-n="(A)">x<li data-n="(B)">y</ol>
+<ol><li data-n="1.">one<li data-n="2.">two</li><ol><li data-n="1.">a<li data-n="2.">b<li data-n="3.">c</ol><li data-n="3.">three</ol>
+<ol><li data-n="1.">one</li><ul><li class="disc">a<li class="disc">b</ul><li data-n="2.">two</ol>
 </body>
