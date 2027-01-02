@@ -10,6 +10,7 @@
 //! a more shared crate that has fewer dependents.
 
 pub mod cross_process_instant;
+pub mod endable;
 pub mod generic_channel;
 pub mod gpu_name;
 #[macro_use]

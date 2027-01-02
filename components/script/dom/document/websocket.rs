@@ -6,7 +6,6 @@ use std::cell::Cell;
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
@@ -24,10 +23,10 @@ use net_traits::request::{
 use net_traits::{
     CoreResourceMsg, FetchChannels, MessageData, WebSocketDomAction, WebSocketNetworkEvent,
 };
-use parking_lot::Mutex;
 use profile_traits::generic_callback::GenericCallback as ProfileGenericCallback;
 use script_bindings::cell::DomRefCell;
 use script_bindings::reflector::{DomObject, reflect_weak_referenceable_dom_object_with_proto};
+use servo_base::endable::Endable;
 use servo_base::generic_channel::{LazyCallback, lazy_callback};
 use servo_constellation_traits::BlobImpl;
 use servo_url::{ImmutableOrigin, ServoUrl};
@@ -108,36 +107,23 @@ fn fail_the_websocket_connection(address: Trusted<WebSocket>, task_source: &Send
 ///
 /// The object may live much longer than its connection, and a task of a document that was left
 /// may never run, so this waits for neither.
-struct ActionSender {
-    sender: Mutex<Option<LazyCallback<WebSocketDomAction>>>,
-    ended: AtomicBool,
-}
+struct ActionSender(Endable<LazyCallback<WebSocketDomAction>>);
 
 impl ActionSender {
     fn new(sender: LazyCallback<WebSocketDomAction>) -> Self {
-        ActionSender {
-            sender: Mutex::new(Some(sender)),
-            ended: AtomicBool::new(false),
-        }
+        ActionSender(Endable::new(sender))
     }
 
     fn send(&self, action: WebSocketDomAction) {
-        if let Some(sender) = self.sender.lock().as_ref() {
+        self.0.with(|sender| {
             let _ = sender.send(action);
-        }
-        // `end` came while the lock was held here, and left the sender to this.
-        if self.ended.load(Ordering::SeqCst) {
-            self.sender.lock().take();
-        }
+        });
     }
 
     /// Called where the network's events arrive, which must not wait here: with one process,
     /// `send` can wait for the network to have taken the receiver.
     fn end(&self) {
-        self.ended.store(true, Ordering::SeqCst);
-        if let Some(mut sender) = self.sender.try_lock() {
-            sender.take();
-        }
+        self.0.end();
     }
 }
 
