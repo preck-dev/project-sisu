@@ -62,7 +62,8 @@ mod windows {
     #[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
     struct Decoded {
         /// The sizes of the pictures, with how many of each came one after the other, and the
-        /// means of the three planes of the first of them.
+        /// means of the three planes of the last of them (the first green picture of the clip
+        /// with two sizes is black).
         pictures: Vec<(usize, usize, usize, [u32; 3])>,
         /// Whether the planes of every picture have the size that its width and height give.
         planes_fit: bool,
@@ -119,18 +120,18 @@ mod windows {
             decoded.planes_fit &= picture.planes[0].len() == width * height &&
                 picture.planes[1].len() == chroma &&
                 picture.planes[2].len() == chroma;
+            let mean = |plane: &Vec<u8>| {
+                let sum: u64 = plane.iter().map(|byte| u64::from(*byte)).sum();
+                (sum / plane.len().max(1) as u64) as u32
+            };
+            let [luma, blue, red] = &picture.planes;
+            let means = [mean(luma), mean(blue), mean(red)];
             match decoded.pictures.last_mut() {
-                Some(run) if (run.0, run.1) == (width, height) => run.2 += 1,
-                _ => {
-                    let mean = |plane: &Vec<u8>| {
-                        let sum: u64 = plane.iter().map(|byte| u64::from(*byte)).sum();
-                        (sum / plane.len().max(1) as u64) as u32
-                    };
-                    let [luma, blue, red] = &picture.planes;
-                    decoded
-                        .pictures
-                        .push((width, height, 1, [mean(luma), mean(blue), mean(red)]));
+                Some(run) if (run.0, run.1) == (width, height) => {
+                    run.2 += 1;
+                    run.3 = means;
                 },
+                _ => decoded.pictures.push((width, height, 1, means)),
             }
         }
     }
