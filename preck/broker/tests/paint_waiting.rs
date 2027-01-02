@@ -373,7 +373,7 @@ fn listed(message: &PaintMessage) {
         // Sent by `every_kind_arrives_as_itself_and_only_what_is_awaited_passes_a_full_queue`.
         PaintMessage::PipelineExited(..) |
         PaintMessage::SendInitialTransaction(..) |
-        PaintMessage::ScrollNodeByDelta(..) |
+        PaintMessage::ScrollNodeToOffset(..) |
         PaintMessage::ScrollNodeByKey(..) |
         PaintMessage::SmoothScrollNode(..) |
         PaintMessage::StopScrollGlide(..) |
@@ -422,7 +422,7 @@ impl Process {
         vec![
             (PaintMessage::SendInitialTransaction(view, numbered), false),
             (
-                PaintMessage::ScrollNodeByDelta(view, numbered, offset, node),
+                PaintMessage::ScrollNodeToOffset(view, numbered, offset, node),
                 false,
             ),
             (

@@ -30,8 +30,9 @@ thread lets go of the connection.
 
 ## What is not checked
 
-- `Persist` says whether the permission was granted, and the process writes it, as in the older
-  `ClientStorageThreadMessage::Persist` of a page's process. Neither is held to the window's answer.
+- `Persist` says whether the permission was granted, and the process writes it. It is not held to
+  the window's answer. (The older `ClientStorageThreadMessage::Persist` of a page's process is gone
+  since the merge of Servo of 2 January 2027.)
   **`dom_storage_manager_api_enabled` stays off until `permission_granted` is held to the window's
   "allow"** (as check 29 holds `Allowed`), and `Persist` is taken from a window only, not from a
   worker's manager (F54 of [the main page](../process-broker.md)).

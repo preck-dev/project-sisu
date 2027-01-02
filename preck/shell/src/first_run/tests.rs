@@ -508,3 +508,25 @@ fn a_screen_reader_is_given_the_engines_as_in_the_settings() {
     once.dedup();
     assert_eq!(once.len(), ids.len());
 }
+
+#[test]
+fn twenty_addresses_of_later_starts_are_kept_in_their_order() {
+    let mut kept = Vec::new();
+    keep(&mut kept, String::new());
+    assert!(kept.is_empty(), "a start with no address");
+    for number in 0..25 {
+        keep(&mut kept, format!("https://example.org/{number}"));
+    }
+    assert_eq!(kept.len(), 20);
+    assert_eq!(kept[0], "https://example.org/0");
+    assert_eq!(kept[19], "https://example.org/19");
+}
+
+#[test]
+fn the_kept_addresses_go_through_one_line() {
+    let kept = vec!["two\nwords \"and\" more".to_owned(), "data:,a".to_owned()];
+    let line = kept_line(&kept);
+    assert!(!line.contains('\n'));
+    assert_eq!(kept_of_line(&line), Some(kept));
+    assert_eq!(kept_of_line("preck-shell: first-run: finished"), None);
+}

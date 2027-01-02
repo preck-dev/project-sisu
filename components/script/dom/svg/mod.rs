@@ -33,4 +33,5 @@ pub(crate) mod svgtextelement;
 pub(crate) mod svgtextpositioningelement;
 pub(crate) mod svgtspanelement;
 pub(crate) mod svguseelement;
+pub(crate) mod text_shadow;
 pub(crate) mod used_copies;

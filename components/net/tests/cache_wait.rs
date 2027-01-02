@@ -27,10 +27,9 @@ use net_traits::response::{Response, ResponseBody};
 use net_traits::{FetchTaskTarget, NetworkError};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
-use servo_base::id::TEST_PIPELINE_ID;
 use servo_url::ServoUrl;
 
-use crate::new_fetch_context;
+use crate::{new_fetch_context, noted_page};
 
 /// The written time, from the end of the first load: long enough for a loaded machine.
 const WAIT: Duration = Duration::from_secs(10);
@@ -136,7 +135,7 @@ fn request(url: &ServoUrl) -> RequestBuilder {
         Referrer::NoReferrer,
     )
     .origin(url.origin())
-    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .pipeline_id(noted_page())
     .mode(RequestMode::SameOrigin)
     .policy_container(Default::default())
 }

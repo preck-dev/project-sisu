@@ -23,10 +23,9 @@ use net_traits::request::{Referrer, RequestBuilder};
 use net_traits::response::{Response, ResponseBody};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
-use servo_base::id::TEST_PIPELINE_ID;
 use servo_url::ServoUrl;
 
-use crate::{fetch_with_context, new_fetch_context};
+use crate::{fetch_with_context, new_fetch_context, noted_page};
 
 fn request(url: &str) -> net_traits::request::Request {
     let url = ServoUrl::parse(url).unwrap();
@@ -36,7 +35,7 @@ fn request(url: &str) -> net_traits::request::Request {
         Referrer::NoReferrer,
     )
     .origin(url.origin())
-    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .pipeline_id(noted_page())
     .policy_container(Default::default())
     .build()
 }

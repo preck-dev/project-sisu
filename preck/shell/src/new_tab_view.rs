@@ -13,11 +13,11 @@ use iced::widget::{
     stack, text, text_input,
 };
 use iced::{
-    Background, Border, Center, Color, ContentFit, Element, Fill, Length, Radians, Theme, gradient,
-    mouse,
+    Background, Border, Center, Color, Element, Fill, Length, Radians, Theme, gradient, mouse,
 };
 
 use crate::access::{self, Part};
+use crate::backdrop_view::BackdropPicture;
 use crate::icons::{Icon, Picture};
 use crate::paint::Paint;
 use crate::settings_view::switch;
@@ -87,7 +87,7 @@ pub struct NewTab<'a> {
     /// The names of the pages that were closed last, the last one first.
     pub closed: Vec<String>,
     /// The drawn background; `None` in high contrast and in a private window.
-    pub backdrop: Option<image::Handle>,
+    pub backdrop: Option<BackdropPicture>,
     /// What is open under the tiles.
     pub edit: &'a Edit,
     /// The stops of the page in the order of Tab (`start_page::stops`).
@@ -839,11 +839,7 @@ pub fn view<'a, M: Clone + 'static>(
             .into()
     });
     let ground: Element<'a, M> = match backdrop {
-        Some(picture) => image(picture)
-            .width(Fill)
-            .height(Fill)
-            .content_fit(ContentFit::Fill)
-            .into(),
+        Some(picture) => picture.view(),
         None => container(Space::new())
             .width(Fill)
             .height(Fill)

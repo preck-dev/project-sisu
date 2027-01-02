@@ -13,18 +13,19 @@ use servo_constellation_traits::{
     Job, JobType, ScriptToConstellationMessage, ServiceWorkerAlgorithm,
 };
 use servo_url::ServoUrl;
+use storage_traits::client_storage::StorageKey;
 
 /// `page` registers a service worker.
 pub fn registration() -> ScriptToConstellationMessage {
     let address = ServoUrl::parse("http://www.own.example/page.html").expect("an address");
     let job = Job::create_job(
         JobType::Register,
+        StorageKey::new(address.origin()).expect("a storage key"),
         address.clone(),
         address.clone(),
         GenericCallback::new(|_| {}).expect("a callback"),
-        address.clone(),
+        address,
         None,
-        address.origin(),
     );
     ScriptToConstellationMessage::ServiceWorkerAlgorithm(ServiceWorkerAlgorithm::StartRegister(job))
 }

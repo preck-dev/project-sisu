@@ -6,7 +6,7 @@
 
 # Storage, the HTTP cache and connections kept apart by site (#2391, with #2126)
 
-**State, 1 January 2027:** a design. Of [the steps](#the-steps), step 1 is built (#2737): each request has its partition, and nothing uses it yet, so nothing is kept apart by it. The code was read on `dev` at `0d0436f9f0`, not run. What is built, the refusal, is in [third-party.md](third-party.md).
+**State, 2 January 2027:** a design, built in part. Of [the steps](#the-steps), 1 (#2737: each request has its partition) and 2 to 4 (#2738: the HTTP cache, preflights, texts of `<style>` elements; connections and TLS sessions; HSTS) are built. Cookies, storage and workers are not kept apart by it yet. The code was read on `dev` at `0d0436f9f0`, not run. What is built, the refusal, is in [third-party.md](third-party.md).
 
 **In short.**
 
@@ -43,15 +43,15 @@ Ordinary and private pages have separate stores throughout (`HttpState`, `Storag
 
 | What | Where | Key today | On disk in the window |
 | --- | --- | --- | --- |
-| HTTP cache in memory | `http_cache.rs`, `CacheKey::new`, `CacheKey::from_url` | the address | no |
-| HTTP cache on disk | `disk_cache.rs`, `DiskCache::get`, `store` | the address as text | off (`network_http_disk_cache_enabled`) |
-| Preflights | `fetch/cors_cache.rs`, `match_headers` | origin, address, credentials, and the top-level site **as the page's process gives it**. Workers give none (`GlobalScope::request_client`, `dedicatedworkerglobalscope.rs`) | no |
-| Connections, also HTTP/2 | `connector.rs`, `create_http_client`: one client of `hyper-util` for each proxy configuration (`Road`), whose pool goes by scheme, host and port | scheme, host, port | no |
-| TLS sessions | the same client's `rustls::ClientConfig`, whose store goes by server name | server name | no |
+| HTTP cache in memory | `http_cache.rs`, `CacheKey::new`, `CacheKey::from_url` | **Built (#2738):** the partition and the address | no |
+| HTTP cache on disk | `disk_cache.rs`, `DiskCache::get`, `store`; `CacheKey::on_disk` | **Built (#2738):** both sites and the address as text | off (`network_http_disk_cache_enabled`) |
+| Preflights | `fetch/cors_cache.rs`, `match_headers` | **Built (#2738):** origin, address, credentials and the partition, also for workers | no |
+| Connections, also HTTP/2 | `connector.rs`, `Road::client_for`: a client of `hyper-util` for each partition, whose pool goes by scheme, host and port | **Built (#2738):** top-level site, whether embedded, scheme, host, port | no |
+| TLS sessions | the same client's `rustls::ClientConfig`, with a store of its own (`Resumption`) | **Built (#2738):** top-level site, whether embedded, server name | no |
 | TLS of WebSockets | `http_loader.rs`, `http_network_fetch`: a new configuration for each | shared with nothing | no |
-| Places for connections | `connections.rs`, `State::sites`, `State::shares` | destination site; tab | no |
+| Places for connections | `connections.rs`, `Target`, `State::shares` | **Built (#2738):** destination site and top-level site; tab | no |
 | DNS answers | `door.rs`, `DirectConnector`: asks the system each time. We keep none | the system's | no |
-| HSTS | `hsts.rs`, `HstsList::is_host_secure`, `apply_hsts_rules`; taken from answers in `http_network_fetch` and `process_ws_response` where `may_use_cookies` says yes: from embedded sites only with `allowed` or an exception | host | `hsts_list.json` |
+| HSTS | `hsts.rs`, `HstsList::is_secure_for`, `apply_hsts_rules`, `update_hsts_list_from_response`. **Built (#2738):** taken and followed only where the host's site is not embedded ([below](#each-store-and-what-it-becomes)) | host | `hsts_list.json` |
 | Cookies | `cookie_storage.rs`, `CookieStorage::cookies_map` | registered domain, then the cookie's own rules. Embedded sites are refused (`http_loader.rs`, `may_use_cookies`) | `cookie_jar.json` |
 | Passwords of HTTP sign-ins | `resource_thread.rs`, `AuthCache`; `http_loader.rs`, `auth_from_cache` | origin. Embedded sites are refused | deleted at each start and close |
 | Preloads | `fetch/preload_store.rs`, `PreloadStore` | the page | no |
@@ -66,7 +66,7 @@ Ordinary and private pages have separate stores throughout (`HttpState`, `Storag
 | `sessionStorage` | the same, `session_data` | tab, origin | no |
 | IndexedDB | `components/storage/indexeddb/mod.rs`, `IndexedDBDescription` | origin, name | the window does not turn it on |
 | What says where a database lies, and the quota | `components/storage/client_storage/mod.rs`; `StorageKey` in `components/shared/storage/client_storage/mod.rs`, "currently just a tuple origin"; the column `shelves.origin` in `components/vedro/vedro/registry.rs` | origin | the registry's file is there; no site has a database in it |
-| Cache API | `components/storage/cache_storage.rs`, `caches_by_origin` | origin | in memory only, and not turned on |
+| Cache API | `components/storage/cache_storage.rs`, `caches_by_storage_key` | `StorageKey`, which is the origin today | in memory only, and not turned on |
 | BroadcastChannel | `components/constellation/broadcastchannel.rs`, `ChannelsKey` | origin; for embedded documents also the tab's page | no |
 | `storage` events | `constellation.rs`, `handle_broadcast_storage_event` | origin; none to or from embedded documents | no |
 | Shared workers | `constellation.rs`, `shared_worker_managers`, `shared_worker_channels` | **origin**. Inside the manager `WorkerKey` has the top-level site, as the page's process gives it (`components/script/sharedworker_manager.rs`) | no |
@@ -80,7 +80,7 @@ Embedded documents are refused IndexedDB, the Cache API and both kinds of worker
 | --- | --- | --- |
 | Pictures, web fonts | one `ImageCache` and one `FontContext` for each document (`script_thread.rs`) | the document: nothing to do |
 | Compiled scripts | `components/script/boa/runtime/kept_scripts.rs`, `pair` | top-level site and own site: **apart already**. Workers share with nobody |
-| Texts of `<style>` elements | `components/script/dom/css/stylesheetcontentscache.rs`, `StylesheetContentsCacheKey` | text, base address and quirks mode, in one script thread, while an element uses it |
+| Texts of `<style>` elements | `components/script/dom/css/stylesheetcontentscache.rs`, `StylesheetContentsCacheKey` | **Built (#2738):** text, base address, quirks mode, top-level site and own site, in one script thread, while an element uses it |
 
 These two tables and the ones above are the list that #2126 asks for.
 
@@ -106,6 +106,7 @@ pub struct NetworkPartition {
 | A document in a frame, for anything | the top of `Above` | none if it is not embedded, else its own site |
 | A worker | as the page in whose name it asks | the same |
 | The browser itself, no page named | a partition of its own, shared with no page | none |
+| A content process that names no page | an opaque site of that process ([the stand-in](process-broker/1325-the-page-of-a-request.md)) | its own site |
 | A page that was never noted | an opaque site, so shared with nobody | none |
 
 - **The cache and the preflights use the whole key. Connections and TLS sessions use `top` and whether there is an `inner`.** Two embedded sites in one page cannot ask the cache about each other; a connection for each of them too would cost many handshakes. Chromium cuts at the same place.
@@ -147,7 +148,7 @@ pub enum Kept {
 **Connections and TLS sessions.** The pool of `hyper-util` cannot take a key of ours: its `PoolKey` is a private pair of scheme and authority. So `Road` holds **one client for each partition**, made when it is first asked for:
 
 - Each client gets a clone of the TLS configuration **with a new `Resumption`**. A clone alone would go on sharing the store of sessions. The verifier, the gate and the limits are shared as they are now.
-- At most 64 clients; the one that was used longest ago goes first. That closes its idle connections; requests that are under way keep theirs. A change of the proxy drops all of them, as it drops the one client now (XP10).
+- At most 64 clients; the one that was used longest ago goes first. That closes its idle connections; requests that are under way keep theirs. A request that shares with nobody gets a client that is not kept, as it would push out another. A change of the proxy drops all of them, as it drops the one client now (XP10). Each comes with a second one that keeps no connection, for the repeat of a request that a closed connection lost (#2786); the two share their store of sessions, and go together.
 - Also behind a proxy. Firefox leaves that out; we see no reason to.
 - `ConnectionLimits`: the quarter of the places that one destination site may have is counted for each destination **and `top`**. One tab can then no longer fill, or watch, the share that another tab's site has at the same destination. The bound on all connections, and the half for one tab, stay. This closes most of what [connections.md](connections.md#what-a-page-can-learn) has under "Left".
 
@@ -156,7 +157,7 @@ pub enum Kept {
 **HSTS.** The list that comes with the browser holds for every request, as now. What a host asks for itself is **taken and followed by one rule**: the partition has no `inner`, and the address is of the site `top`. That is a tab's navigation, or a request of a page that is not embedded to its own site. Requests of the browser itself count too, as now. Every place in `components/net` that asks the list or writes to it goes through one function that is given the partition and the address.
 
 - "No `inner`" alone is not enough: a picture of c in the page of a has none either, and could then leave a mark.
-- Today `may_use_cookies` decides what is taken, in `http_network_fetch` and for `process_ws_response` (`takes_cookies`). With `allowed` or an exception it says yes for embedded sites too, and `Kept::Below` must not become another yes. So both places stop asking it for HSTS, and neither the setting, an exception nor `Kept` has a say.
+- Today `may_use_cookies` decides what is taken, in `http_network_fetch` and for `process_ws_response` (`takes_cookies`). With `allowed` or an exception it says yes for embedded sites too, and `Kept::Below` must not become another yes. So both places stop asking it for HSTS, and neither the setting, an exception nor `Kept` has a say. (Built: `NetworkPartition::is_of_the_site_of` is the rule. With `network_apart_enabled` off, every request counts as the browser's own, and so for HSTS too.)
 - Why not a key, as in Firefox: it would need a new file format, and an embedded site could then still write a mark below each site. With this rule it can neither write nor read.
 - What is lost: a page that itself came without encryption, and embeds something by an `http:` address, no longer gets it over TLS because of an earlier visit. On an encrypted page such a request is upgraded or blocked as mixed content before that.
 
@@ -168,7 +169,7 @@ pub enum Kept {
 
 **Workers (#2126).** `shared_worker_managers`, `shared_worker_channels` and `ServiceWorkerManagerKey` get `worker_partition`. So do the places that look pages up by origin for a service worker (`handle_request_from_service_worker_manager`, `ForwardDOMMessage`, `serviceworker_updates.rs`), `RegistrantsKey` in `third_party.rs`, and the broker's record of a manager. `WorkerKey::top_level_site`, which the process gives, goes. An embedded document may start a worker where `Kept` is not `Refused`. Workers are apart even where the cookies are not, because a worker asks the network in the name of the page that started it: one worker for two top sites would carry answers from one partition into the other.
 
-**Texts of `<style>` elements.** The key gets the pair that `kept_scripts.rs` works out. A document without a pair shares with nobody.
+**Texts of `<style>` elements.** The key gets the pair that `kept_scripts.rs` works out (now `Document::sites_to_share_by`). A document without a pair shares with nobody.
 
 ## What stays shared, and can be learned
 
@@ -215,7 +216,21 @@ The window keeps three things of sites between runs ([data-folder.md](ux/data-fo
 - The list of embedded `localStorage` is a file of its own, `localstorage-embedded.json`. An older version stops with an error at a name in `localstorage.json` that is no address (`SiteDataManager::site_data`). It leaves the folders of embedded sites lying until the data is deleted at close or the newer version is back.
 - An older version takes the value `partitioned` for `blocked`: only `allowed` allows (`settings/window.rs`, `embedded`).
 
-**Clearing.** To clear a site means: what it keeps as its own, what it keeps below others, **and** what others keep below it. Chromium clears the last, not the middle one; a person who clears a site means both. "Cookies and site data" clears all partitions. The list of sites with data (`SiteDataManager::site_data`) names a pair under both its sites.
+**Clearing.** To clear a site means: what it keeps as its own, what it keeps below others, **and** what others keep below it. Chromium clears the last, not the middle one; a person who clears a site means both. "Cookies and site data" clears all partitions. That and "Cached files" also forget the preflights and the HTTP clients, with their idle connections and TLS sessions (built, #2738: `HttpState::forget_preflights_and_connections`); the HSTS list in memory stays until the browser closes. "Cookies and site data" also forgets the passwords of HTTP sign-ins, and "Cached files" leaves them (built, #2869). The list of sites with data (`SiteDataManager::site_data`) names a pair under both its sites.
+
+**What the network forgets of one site** (built, #2869: `SiteDataManager::clear_site_data` with cookies, `HttpState::forget_sites`; ordinary and private windows each for themselves). A site is named without its scheme, so `http` and `https` go together.
+
+| | Goes | Stays |
+| --- | --- | --- |
+| HTTP cache, in memory and on disk; preflights | every partition with the site as `top` or as `inner`, and in all others, the browser's own too, what came from the site's addresses: its server could know the browser again by a mark in such an answer (an `ETag`), as by a cookie, and its cookies go everywhere too | what other sites' pages asked of other sites |
+| Connections and TLS sessions | the two clients with the site as `top`: its pages, and all that they embed. And every other client that was used for a server of the site (`Clients::asked`), whoever asked. The pool cannot drop one host, so the other servers of such a client see one new connection and handshake | the clients that were never used for a server of the site |
+| Passwords of HTTP sign-ins (`AuthCache`) | those for every server of the site, at any port | those for the servers of other sites |
+| HSTS | what the site's own hosts asked for | the list that comes with the browser, which says nothing about the person, and what other sites asked for |
+
+- **Why HSTS goes for the site:** its pages can ask their own subdomains by `http:` and see which of them are remembered, and so read a mark that outlives the cookies. And nothing else would end it: the list is written to `hsts_list.json` at close. After everything is cleared, the window deletes that file, which is why the list may stay in memory until then.
+- **Why not all of it:** it protects the person. Without its entry, the next visit by an `http:` address can be read and changed on the way until the site has asked again. That price is paid for the site that the person cleared, and for no other.
+- **An open page goes on,** with new connections, and can keep things again. So can an answer that was asked for before and comes after. To reload such pages is for the window ([SD5](ux/site-button.md#57-the-sites-data)).
+- The window has no button for one site yet (#2876). It is to call `clear_site_data`.
 
 ## The steps
 

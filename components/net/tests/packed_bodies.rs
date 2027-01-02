@@ -29,11 +29,11 @@ use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{Referrer, Request, RequestBuilder};
 use net_traits::response::{ContentCoding, PackedBody, Response, ResponseBody};
 use net_traits::{ResourceFetchTiming, ResourceTimingType};
-use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
+use servo_base::id::TEST_WEBVIEW_ID;
 use servo_config::prefs::Preferences;
 use servo_url::ServoUrl;
 
-use crate::{fetch_with_context, new_fetch_context, new_fetch_context_with_cache};
+use crate::{fetch_with_context, new_fetch_context, new_fetch_context_with_cache, noted_page};
 
 const LINE: &[u8] = b"function answer() { return 'the same words again and again'; }\n";
 
@@ -105,7 +105,7 @@ fn script_server(
 fn request(url: &UrlWithBlobClaim) -> Request {
     RequestBuilder::new(None, url.clone(), Referrer::NoReferrer)
         .origin(url.origin())
-        .pipeline_id(Some(TEST_PIPELINE_ID))
+        .pipeline_id(noted_page())
         .policy_container(Default::default())
         .build()
 }
@@ -277,7 +277,7 @@ async fn the_bytes_are_taken_before_and_after_the_answer_is_stored() {
         UrlWithBlobClaim::new(url.clone(), None),
         Referrer::NoReferrer,
     )
-    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .pipeline_id(noted_page())
     .origin(url.origin())
     .build();
     for stored_first in [true, false] {
@@ -330,7 +330,7 @@ async fn the_limit_of_bytes_counts_what_is_kept() {
             UrlWithBlobClaim::new(url.clone(), None),
             Referrer::NoReferrer,
         )
-        .pipeline_id(Some(TEST_PIPELINE_ID))
+        .pipeline_id(noted_page())
         .origin(url.origin())
         .build()
     };

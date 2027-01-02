@@ -62,7 +62,7 @@ pub fn of_this_system() -> Option<Box<dyn WakeLockDelegate>> {
     }
     #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
     {
-        over(zbus::blocking::Connection::session().ok()?)
+        over(zbus::block_on(zbus::Connection::session()).ok()?)
     }
     #[cfg(not(any(
         target_os = "windows",
@@ -73,18 +73,19 @@ pub fn of_this_system() -> Option<Box<dyn WakeLockDelegate>> {
     }
 }
 
-/// The screen saver of the desktop that `connection` is the bus of, if it has one.
+/// The screen saver of the desktop that `connection` is the bus of, if it has one. Each call
+/// waits for its answer on the thread that asks; between the calls a thread of `zbus` reads what
+/// the bus sends.
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
-pub fn over(connection: zbus::blocking::Connection) -> Option<Box<dyn WakeLockDelegate>> {
-    let reply = connection
-        .call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            "NameHasOwner",
-            &(screen_saver::NAME,),
-        )
-        .ok()?;
+pub fn over(connection: zbus::Connection) -> Option<Box<dyn WakeLockDelegate>> {
+    let reply = zbus::block_on(connection.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "NameHasOwner",
+        &(screen_saver::NAME,),
+    ))
+    .ok()?;
     if !reply.body().deserialize::<bool>().ok()? {
         return None;
     }
@@ -104,7 +105,7 @@ mod screen_saver {
     const PATH: &str = "/org/freedesktop/ScreenSaver";
 
     pub(super) struct ScreenSaver {
-        pub(super) connection: zbus::blocking::Connection,
+        pub(super) connection: zbus::Connection,
         /// What names our request, while there is one. The desktop also drops the request when
         /// the connection ends.
         pub(super) cookie: Option<u32>,
@@ -114,22 +115,25 @@ mod screen_saver {
         fn keep_on(&mut self, on: bool) -> Result<(), String> {
             let call = |method: &str, error: zbus::Error| format!("{method}: {error}");
             if on && self.cookie.is_none() {
-                let reply = self
-                    .connection
-                    .call_method(
-                        Some(NAME),
-                        PATH,
-                        Some(NAME),
-                        "Inhibit",
-                        &(APP_NAME, KEEPS_SCREEN_ON),
-                    )
-                    .map_err(|error| call("Inhibit", error))?;
+                let reply = zbus::block_on(self.connection.call_method(
+                    Some(NAME),
+                    PATH,
+                    Some(NAME),
+                    "Inhibit",
+                    &(APP_NAME, KEEPS_SCREEN_ON),
+                ))
+                .map_err(|error| call("Inhibit", error))?;
                 let cookie = reply.body().deserialize::<u32>();
                 self.cookie = Some(cookie.map_err(|error| call("Inhibit", error))?);
             } else if !on && let Some(cookie) = self.cookie.take() {
-                self.connection
-                    .call_method(Some(NAME), PATH, Some(NAME), "UnInhibit", &(cookie,))
-                    .map_err(|error| call("UnInhibit", error))?;
+                zbus::block_on(self.connection.call_method(
+                    Some(NAME),
+                    PATH,
+                    Some(NAME),
+                    "UnInhibit",
+                    &(cookie,),
+                ))
+                .map_err(|error| call("UnInhibit", error))?;
             }
             Ok(())
         }

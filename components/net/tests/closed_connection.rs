@@ -23,10 +23,9 @@ use net_traits::response::{Response, ResponseBody};
 use parking_lot::{Mutex, RwLock};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use servo_base::id::TEST_PIPELINE_ID;
 use servo_url::ServoUrl;
 
-use crate::{fetch_with_context, new_fetch_context};
+use crate::{fetch_with_context, new_fetch_context, noted_page};
 
 const ANSWER: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nsome";
 
@@ -97,7 +96,7 @@ fn load(context: &mut FetchContext, method: Method, url: &str) -> Response {
     )
     .method(method)
     .origin(url.origin())
-    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .pipeline_id(noted_page())
     .policy_container(Default::default())
     .build();
     let response = fetch_with_context(request, context);

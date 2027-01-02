@@ -2558,6 +2558,7 @@ impl HTMLInputElement {
                 InputType::File(..) | InputType::Color(..)
             )
         {
+            self.changed_by_user_while_focused.set(false);
             document
                 .embedder_controls()
                 .hide_embedder_control_for_element(self.upcast());

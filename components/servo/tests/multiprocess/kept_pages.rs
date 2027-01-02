@@ -42,6 +42,7 @@ tests![
     test_a_page_left_before_it_has_loaded_again_keeps_its_place,
     test_the_saved_place_goes_before_the_fragment,
     test_the_tab_left_longest_ago_gives_up_its_page_first,
+    test_three_left_pages_are_kept_by_default,
     test_a_page_let_go_at_once_comes_back_where_it_was_in_one_process,
     test_a_page_let_go_at_once_comes_back_where_it_was_in_several_processes,
 ];
@@ -400,6 +401,33 @@ fn test_the_tab_left_longest_ago_gives_up_its_page_first() {
     first.go_back(1);
     assert!(wait_for_title(&servo_test, &first, "/first"));
     assert!(comes_true(&servo_test, &first, LOADED_AGAIN));
+}
+
+/// A browser whose preference nobody has set keeps the last three pages that were left, and
+/// loads the one before them again, where it was (issue #2638).
+fn test_three_left_pages_are_kept_by_default() {
+    let servo_test = engine(
+        false,
+        servo::Preferences::default().session_history_max_kept_pages,
+    );
+    let (_server, url) = server();
+    let tab = open(&servo_test, address(&url, "127.0.0.1", "/0"), "/0");
+    for path in ["/1", "/2", "/3", "/4"] {
+        mark(&servo_test, &tab);
+        tab.load(address(&url, "127.0.0.1", path));
+        assert!(wait_for_title(&servo_test, &tab, path));
+    }
+    for path in ["/3", "/2", "/1"] {
+        tab.go_back(1);
+        assert!(wait_for_title(&servo_test, &tab, path));
+        assert!(
+            comes_true(&servo_test, &tab, "window.old === 1 && scrollY == 500"),
+            "{path} was not kept"
+        );
+    }
+    tab.go_back(1);
+    assert!(wait_for_title(&servo_test, &tab, "/0"));
+    assert!(comes_true(&servo_test, &tab, LOADED_AGAIN));
 }
 
 /// With no page kept, the page is closed before it has said where it was left.

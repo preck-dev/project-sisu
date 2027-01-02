@@ -250,6 +250,7 @@ pub fn note_page(page: PipelineId, above: Above, private: bool) {
 
 /// [`note_page`] in a content process, which does not have the list of excepted sites:
 /// `excepted` is the first process's answer for this page ([`excepts`]).
+#[expect(clippy::fn_params_excessive_bools)]
 pub fn note_told_page(page: PipelineId, above: Above, private: bool, excepted: bool) {
     fn put(set: &mut FxHashSet<PipelineId>, page: PipelineId, is_in: bool) {
         if is_in {
@@ -443,6 +444,7 @@ pub struct NetworkPartition {
     top: Site,
     /// The asking document's own site, if it is embedded in another one.
     inner: Option<Site>,
+    of_nobody: bool,
 }
 
 impl NetworkPartition {
@@ -451,6 +453,7 @@ impl NetworkPartition {
         NetworkPartition {
             top: SITE_OF_THE_BROWSER.clone(),
             inner: None,
+            of_nobody: false,
         }
     }
 
@@ -459,6 +462,7 @@ impl NetworkPartition {
         NetworkPartition {
             top: site_of_nobody(),
             inner: None,
+            of_nobody: true,
         }
     }
 
@@ -475,12 +479,19 @@ impl NetworkPartition {
             None => NetworkPartition {
                 top: own,
                 inner: None,
+                of_nobody: false,
             },
             Some(top) => NetworkPartition {
                 top: top.clone(),
                 inner: (!above.allows_origin(&origin)).then_some(own),
+                of_nobody: false,
             },
         }
+    }
+
+    /// Whether this is [`NetworkPartition::of_nobody`]: no later request has it.
+    pub fn is_of_nobody(&self) -> bool {
+        self.of_nobody
     }
 
     /// The site in the address field.
@@ -488,9 +499,45 @@ impl NetworkPartition {
         &self.top
     }
 
+    /// Whether the site of `url` is asked here as a site of its own: for a tab, by its own page
+    /// that is embedded nowhere, or by the browser itself. Only then counts what its host asked
+    /// for itself (HSTS). A page of another site that asks for a picture there is not embedded
+    /// either, so that alone does not say it.
+    pub fn is_of_the_site_of(&self, url: &ServoUrl) -> bool {
+        self.inner.is_none() &&
+            (self.top == Site::from_origin(&url.origin()) || *self == Self::of_the_browser())
+    }
+
     /// The asking document's own site, if it is embedded in another one.
     pub fn inner(&self) -> Option<&Site> {
         self.inner.as_ref()
+    }
+
+    /// Whether what is kept here goes when the person clears the sites that are named `names`: what
+    /// such a site, and all that it embeds, keeps while it is in the address field, and what it
+    /// keeps embedded below another one.
+    pub fn is_of_sites(&self, names: &[String]) -> bool {
+        self.top.is_named(names) ||
+            self.inner
+                .as_ref()
+                .is_some_and(|inner| inner.is_named(names))
+    }
+
+    /// The two sites with a space between them, for a key on disk. No site has a space in it, and
+    /// nothing stands for the second one if there is none. `None` if a site is opaque, as the
+    /// browser's own is: it is none outside this run.
+    pub fn in_words(&self) -> Option<String> {
+        fn word(site: &Site) -> Option<String> {
+            match site {
+                Site::Opaque(_) => None,
+                Site::Tuple { scheme, host } => Some(format!("{}://{host}", scheme.as_str())),
+            }
+        }
+        let inner = match &self.inner {
+            Some(inner) => word(inner)?,
+            None => String::new(),
+        };
+        Some(format!("{} {inner}", word(&self.top)?))
     }
 }
 
@@ -885,6 +932,7 @@ mod tests {
         NetworkPartition {
             top: site(top),
             inner: inner.map(site),
+            of_nobody: false,
         }
     }
 
@@ -962,7 +1010,14 @@ mod tests {
         note_page(numbered(46), chain(&[A]), false);
         for (page, top, inner) in [(45, own.clone(), None), (46, site(A), Some(own.clone()))] {
             // The same for all that the one document asks.
-            assert_eq!(of(page, &sandboxed), NetworkPartition { top, inner });
+            assert_eq!(
+                of(page, &sandboxed),
+                NetworkPartition {
+                    top,
+                    inner,
+                    of_nobody: false
+                }
+            );
             assert_ne!(of(page, &sandboxed), of(page, &other));
         }
         // What it embeds is below no site that another page has.
@@ -972,6 +1027,7 @@ mod tests {
             NetworkPartition {
                 top: own,
                 inner: Some(site(A)),
+                of_nobody: false,
             }
         );
     }
@@ -982,6 +1038,7 @@ mod tests {
         for asks in [None, Some(&document)] {
             let of = || NetworkPartition::of_page(numbered(48), asks, &url(A));
             assert_ne!(of(), of());
+            assert!(of().is_of_nobody());
             assert_ne!(of(), partition(A, None));
             assert_ne!(of(), NetworkPartition::of_the_browser());
         }
@@ -996,6 +1053,60 @@ mod tests {
         assert_eq!(browser, NetworkPartition::of_the_browser());
         assert_ne!(browser, NetworkPartition::of_nobody());
         assert_ne!(NetworkPartition::of_nobody(), NetworkPartition::of_nobody());
+    }
+
+    #[test]
+    fn a_site_is_asked_as_its_own_only_where_nothing_else_is_around_it() {
+        let sub = url("https://sub.a.com:8443/x");
+        assert!(partition(A, None).is_of_the_site_of(&sub));
+        assert!(NetworkPartition::of_the_browser().is_of_the_site_of(&sub));
+        for other in [
+            partition(B, None),
+            partition("http://a.com/", None),
+            partition(B, Some(A)),
+            // Its own page inside another site's frame.
+            partition(A, Some(A)),
+            partition(A, Some(B)),
+            NetworkPartition::of_nobody(),
+        ] {
+            assert!(!other.is_of_the_site_of(&sub), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_partition_in_words_says_both_sites_and_none_that_is_opaque() {
+        let own = "http://127.0.0.1:8000/";
+        assert_eq!(
+            partition(A, None).in_words().as_deref(),
+            Some("https://a.com ")
+        );
+        assert_eq!(
+            partition(A, Some(own)).in_words().as_deref(),
+            Some("https://a.com http://127.0.0.1")
+        );
+        assert_eq!(partition("data:,x", None).in_words(), None);
+        assert_eq!(partition(A, Some("data:,x")).in_words(), None);
+        assert_eq!(NetworkPartition::of_the_browser().in_words(), None);
+    }
+
+    #[test]
+    fn a_partition_is_of_the_sites_that_it_names() {
+        let names = ["a.com".to_owned(), "127.0.0.1".to_owned()];
+        for (partition, is_of_them) in [
+            (partition(A, None), true),
+            (partition("http://www.a.com:8000/", None), true),
+            (partition(A, Some(B)), true),
+            (partition(B, Some(A)), true),
+            (partition("http://127.0.0.1:8000/", None), true),
+            (partition(B, None), false),
+            (partition(B, Some(C)), false),
+            (partition("https://nota.com/", None), false),
+            (partition("data:,x", None), false),
+            (NetworkPartition::of_the_browser(), false),
+        ] {
+            assert_eq!(partition.is_of_sites(&names), is_of_them, "{partition:?}");
+        }
+        assert!(!partition(A, None).is_of_sites(&[]));
     }
 
     #[test]

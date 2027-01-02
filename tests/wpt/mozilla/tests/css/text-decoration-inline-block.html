@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>An inline block with a line of its own does not take the line of the text around it</title>
+<link rel="help" href="https://drafts.csswg.org/css-text-decor/#line-decoration">
+<link rel="match" href="text-decoration-inline-block-ref.html">
+<style>
+  body { font: 40px/2 sans-serif; }
+  .struck { text-decoration: line-through; }
+  .own { display: inline-block; text-decoration: underline; }
+</style>
+<div class="struck">struck<span class="own">underlined</span></div>
+<div class="struck">struck<span class="own">underlined<b>bold</b></span></div>
