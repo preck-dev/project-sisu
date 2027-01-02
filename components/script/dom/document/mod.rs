@@ -17,6 +17,7 @@ pub(crate) mod domparser;
 pub(crate) mod editing;
 pub(crate) mod favicon;
 pub(crate) mod focus;
+pub(crate) mod idle_callbacks;
 mod iframe_collection;
 mod interactive_element_command;
 mod name_filter;
