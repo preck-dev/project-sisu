@@ -14,7 +14,7 @@
 //! that loads the pages never waits for the disk. Every file is written beside and renamed into
 //! place ([`servo_base::try_write_json_to_file`]). Private pages have none of this.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SendError, Sender, channel};
 use std::thread::{self, JoinHandle};
@@ -54,7 +54,7 @@ struct Files {
 }
 
 /// Write one file. A failure is logged once, not at every try until one succeeds.
-fn write<T: Serialize>(data: &T, directory: &PathBuf, file: &str, failing: &mut bool) -> bool {
+fn write<T: Serialize>(data: &T, directory: &Path, file: &str, failing: &mut bool) -> bool {
     let written = try_write_json_to_file(data, directory, file);
     if let Err(why) = &written &&
         !*failing
