@@ -30,8 +30,9 @@ use webrender_api::FontVariation;
 pub struct SvgFontResolver {
     #[conditional_malloc_size_of]
     context: Arc<FontContext>,
-    /// A small cache mapping [`resvg::usvg::Font`] to [`resvg::usvg::FontKey`]
-    font_cache: Mutex<FxHashMap<Font, FontKey>>,
+    /// A small cache mapping [`resvg::usvg::Font`] to [`resvg::usvg::FontKey`], with the
+    /// [`FontContext::web_font_generation`] that it was filled at.
+    font_cache: Mutex<(usize, FxHashMap<Font, FontKey>)>,
     /// A small cache for the Fallback
     fallback_cache: Mutex<FxHashMap<(char, Font), FxHashSet<FontKey>>>,
     /// The main database storing the FontData
@@ -43,7 +44,7 @@ impl SvgFontResolver {
         Self {
             context,
             database: Mutex::new(Vec::new()),
-            font_cache: Mutex::new(FxHashMap::default()),
+            font_cache: Mutex::default(),
             fallback_cache: Mutex::new(FxHashMap::default()),
         }
     }
@@ -140,8 +141,16 @@ fn fontfamily_to_singlefontfamily(family: &FontFamily) -> SingleFontFamily {
 
 impl resvg::usvg::FontResolver for SvgFontResolver {
     fn select_font(&self, font: &Font) -> Option<resvg::usvg::FontKey> {
-        if let Some(font_key) = self.font_cache.lock().get(font) {
-            return Some(*font_key);
+        // A web font that has come since can stand before what was found.
+        let generation = self.context.web_font_generation();
+        {
+            let (cached_generation, cache) = &mut *self.font_cache.lock();
+            if *cached_generation != generation {
+                *cached_generation = generation;
+                cache.clear();
+            } else if let Some(font_key) = cache.get(font) {
+                return Some(*font_key);
+            }
         }
 
         let font_descriptor = font_to_fontdescriptor(font);
@@ -173,7 +182,7 @@ impl resvg::usvg::FontResolver for SvgFontResolver {
             };
 
             let font_key = self.key_for(data_and_index);
-            self.font_cache.lock().insert(font.clone(), font_key);
+            self.font_cache.lock().1.insert(font.clone(), font_key);
             return Some(font_key);
         }
 

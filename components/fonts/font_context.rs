@@ -166,6 +166,9 @@ pub struct FontContext {
 
     have_removed_web_fonts: AtomicBool,
 
+    /// How often the web fonts that can be used have changed.
+    web_font_generation: AtomicUsize,
+
     /// Maps from a URL to all the `@font-face` rules that are currently waiting for the load to
     /// finish.
     currently_downloading_fonts: Mutex<HashMap<ServoUrl, Vec<WebFontDownloadState>>>,
@@ -268,6 +271,7 @@ impl FontContext {
             webrender_font_keys: RwLock::default(),
             webrender_font_instance_keys: RwLock::default(),
             have_removed_web_fonts: AtomicBool::new(false),
+            web_font_generation: Default::default(),
             font_data: RwLock::default(),
             skrifa_font_cache: SkrifaFontCache {
                 web_fonts: Default::default(),
@@ -608,6 +612,13 @@ impl FontContext {
 
     fn invalidate_font_groups_after_web_font_load(&self) {
         self.resolved_font_groups.write().clear();
+        self.web_font_generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A number that grows when a web font becomes usable or stops being so. Whoever keeps what
+    /// was found by a family name has to look again then.
+    pub fn web_font_generation(&self) -> usize {
+        self.web_font_generation.load(Ordering::SeqCst)
     }
 
     pub fn is_supported_web_font_source(source: &&Source) -> bool {
@@ -932,7 +943,7 @@ impl FontContextWebFontMethods for Arc<FontContext> {
         if !difference.removed_font_faces.is_empty() || difference.cascade_index_of_any_rule_changed
         {
             // Font matching may now yield different results, so invalidate resolved font groups.
-            self.resolved_font_groups.write().clear();
+            self.invalidate_font_groups_after_web_font_load();
         }
 
         if !difference.removed_font_faces.is_empty() {
