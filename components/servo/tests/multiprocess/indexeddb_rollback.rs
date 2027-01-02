@@ -215,7 +215,8 @@ window.leaveHalfWritten = async () => {
 async function pageGoesAway() {
     at('the frame');
     const frame = document.createElement('iframe');
-    frame.src = location.href;
+    // With a query of its own: a frame with the address of the page around it is not loaded.
+    frame.src = location.href + '?frame';
     await new Promise(resolve => {
         frame.onload = resolve;
         document.body.appendChild(frame);
