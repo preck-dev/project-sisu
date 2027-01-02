@@ -32,7 +32,9 @@ fn packets(file: &[u8]) -> Vec<Vec<u8>> {
 fn decode(decoder: &mut Decoder, packets: &[Vec<u8>]) -> Vec<Picture> {
     let mut pictures = Vec::new();
     for packet in packets {
-        decoder.decode(packet, &mut pictures).expect("not decoded");
+        decoder
+            .decode(packet, 0, &mut pictures)
+            .expect("not decoded");
     }
     decoder.finish(&mut pictures).expect("not finished");
     pictures
@@ -75,13 +77,15 @@ fn test_a_reset_decoder_starts_anew_at_a_key_frame() {
     let mut decoder = Decoder::new().expect("no decoder");
     let mut pictures = Vec::new();
     for packet in &packets[..6] {
-        decoder.decode(packet, &mut pictures).expect("not decoded");
+        decoder
+            .decode(packet, 0, &mut pictures)
+            .expect("not decoded");
     }
     decoder.reset();
     // The seventh picture is built on the ones before it, which are forgotten. An error and no
     // picture are both right.
     let mut without_key_frame = Vec::new();
-    let _ = decoder.decode(&packets[6], &mut without_key_frame);
+    let _ = decoder.decode(&packets[6], 0, &mut without_key_frame);
     // A picture may come only when asked for once more.
     let _ = decoder.finish(&mut without_key_frame);
     assert!(without_key_frame.is_empty(), "the decoder was not reset");
@@ -102,7 +106,7 @@ fn test_a_picture_with_too_many_pixels_is_refused() {
     let mut pictures = Vec::new();
     let refused = packets(WEBM)
         .iter()
-        .any(|packet| decoder.decode(packet, &mut pictures).is_err());
+        .any(|packet| decoder.decode(packet, 0, &mut pictures).is_err());
     assert!(refused && pictures.is_empty());
 }
 
@@ -112,12 +116,12 @@ fn test_broken_packets_end_in_an_error_or_nothing() {
         let mut decoder = Decoder::new().expect("no decoder");
         let mut pictures = Vec::new();
         for length in [0, 1, packet.len() / 2] {
-            let _ = decoder.decode(&packet[..length], &mut pictures);
+            let _ = decoder.decode(&packet[..length], 0, &mut pictures);
         }
         for at in 0..packet.len().min(24) {
             let mut lying = packet.clone();
             lying[at] = 0xff;
-            let _ = decoder.decode(&lying, &mut pictures);
+            let _ = decoder.decode(&lying, 0, &mut pictures);
         }
         let _ = decoder.finish(&mut pictures);
     }

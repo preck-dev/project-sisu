@@ -73,6 +73,8 @@ media-gstreamer = ["servo?/media-gstreamer"]
 # Sound through the engine's backend that is written in Rust (docs/design/media-rust.md). Off by
 # default: nothing changes in what is published until that is decided there.
 media-rust = ["servo?/media-rust"]
+# AV1 pictures, for development only, never in a release (docs/design/media-rust.md, "The gate").
+media-video-in-page-process = ["servo?/media-video-in-page-process"]
 
 [dependencies]
 # The tree the window describes itself with (`src/access.rs`). AccessKit is what Servo describes
@@ -418,6 +420,12 @@ required-features = ["window"]
 # asked for again after `Engine::clear_cache`.
 [[test]]
 name = "clear_page"
+required-features = ["window"]
+
+# The page test of clearing one site's cookies and data (issue #2876): two sites on the loopback
+# addresses, the panel's question, the reload of the site's tabs, and a second run.
+[[test]]
+name = "clear_site_page"
 required-features = ["window"]
 
 # The page test of what websites keep from one run to the next (issue #1126), and of clearing it.

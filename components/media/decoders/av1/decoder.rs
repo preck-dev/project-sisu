@@ -12,7 +12,7 @@ use std::mem::{self, MaybeUninit};
 use std::ptr::{self, NonNull};
 
 use rav1d::include::dav1d::data::Dav1dData;
-use rav1d::include::dav1d::dav1d::{Dav1dContext, Dav1dSettings};
+use rav1d::include::dav1d::dav1d::{Dav1dContext, Dav1dLogger, Dav1dSettings};
 use rav1d::include::dav1d::picture::Dav1dPicture;
 use rav1d::src::lib::{
     dav1d_close, dav1d_data_create, dav1d_data_unref, dav1d_default_settings, dav1d_flush,
@@ -21,6 +21,10 @@ use rav1d::src::lib::{
 
 /// The most pixels that a picture may have: 8192 by 4320.
 const PIXEL_LIMIT: u32 = 8192 * 4320;
+/// Threads of one decoder, and pictures that it works on at once. `rav1d` would take one thread
+/// for each processor, and hold more pictures for it.
+const THREADS: c_int = 4;
+const PICTURES_IN_WORK: c_int = 2;
 const AGAIN: c_int = -libc::EAGAIN;
 
 /// What `rav1d` answered.
@@ -45,6 +49,21 @@ impl Picture {
 
     pub fn height(&self) -> usize {
         self.0.p.h as usize
+    }
+
+    /// What [`Decoder::decode`] was told of the packet that holds this picture.
+    pub fn timestamp(&self) -> i64 {
+        self.0.m.timestamp
+    }
+
+    /// The matrix coefficients of the sequence header (ITU-T H.273), and whether the samples use
+    /// the full range.
+    pub fn colour(&self) -> (u32, bool) {
+        // SAFETY: the header of a decoded picture lives as long as the picture.
+        self.0.seq_hdr.map_or((2, false), |header| unsafe {
+            let header = header.as_ref();
+            (header.mtrx, header.color_range != 0)
+        })
     }
 
     /// 8, 10 or 12. A sample of more than 8 bits takes two bytes.
@@ -104,6 +123,14 @@ impl Decoder {
             settings.assume_init()
         };
         settings.frame_size_limit = pixels;
+        let processors = std::thread::available_parallelism().map_or(1, |count| count.get());
+        settings.n_threads = THREADS.min(processors as c_int);
+        settings.max_frame_delay = PICTURES_IN_WORK;
+        // One picture for a packet, also where a file has spatial layers.
+        settings.all_layers = 0;
+        // Else every broken packet is written to stderr.
+        // SAFETY: no callback and no cookie: nothing is called.
+        settings.logger = unsafe { Dav1dLogger::new(None, None) };
         let mut context: Option<Dav1dContext> = None;
         // SAFETY: valid places for the context and the settings.
         let opened = unsafe {
@@ -119,8 +146,14 @@ impl Decoder {
     }
 
     /// Takes one packet of the container, and appends the pictures that are ready. A picture
-    /// can come some packets later: [`Decoder::finish`] gives the last ones.
-    pub fn decode(&mut self, packet: &[u8], pictures: &mut Vec<Picture>) -> Result<(), Error> {
+    /// can come some packets later: [`Decoder::finish`] gives the last ones. Each picture says
+    /// the `timestamp` of its packet.
+    pub fn decode(
+        &mut self,
+        packet: &[u8],
+        timestamp: i64,
+        pictures: &mut Vec<Picture>,
+    ) -> Result<(), Error> {
         if packet.is_empty() {
             return Ok(());
         }
@@ -133,6 +166,7 @@ impl Decoder {
             }
             ptr::copy_nonoverlapping(packet.as_ptr(), room, packet.len());
         }
+        data.m.timestamp = timestamp;
         let result = self.send(&mut data, pictures);
         if data.sz > 0 {
             // SAFETY: data that the decoder did not take.
@@ -141,7 +175,10 @@ impl Decoder {
         result
     }
 
+    /// Asks for one picture after each send. To ask again without a send tells `rav1d` that no
+    /// more data comes, and it then waits for every picture in work.
     fn send(&mut self, data: &mut Dav1dData, pictures: &mut Vec<Picture>) -> Result<(), Error> {
+        let mut stuck = false;
         while data.sz > 0 {
             // SAFETY: an open context, and data from `dav1d_data_create`.
             let sent =
@@ -149,14 +186,14 @@ impl Decoder {
             if sent.0 != 0 && sent.0 != AGAIN {
                 return Err(Error(sent.0));
             }
-            let before = pictures.len();
-            while let Some(picture) = self.picture()? {
-                pictures.push(picture);
-            }
-            // It takes no data and gives no picture: do not ask for ever.
-            if sent.0 == AGAIN && pictures.len() == before {
+            let picture = self.picture()?;
+            // It takes no data and gives no picture, twice: do not ask for ever.
+            let nothing = sent.0 == AGAIN && picture.is_none();
+            if nothing && stuck {
                 return Err(Error(AGAIN));
             }
+            stuck = nothing;
+            pictures.extend(picture);
         }
         Ok(())
     }

@@ -58,6 +58,22 @@ pub(super) struct BackgroundPainter<'a> {
 }
 
 impl<'a> BackgroundPainter<'a> {
+    /// Whether the layer is only painted where the text of the element and of its
+    /// descendants is. Never the canvas background: `background-clip` has no effect on the
+    /// root element, nor on a `<body>` background that is propagated to it.
+    /// <https://drafts.csswg.org/css-backgrounds/#root-background>
+    pub(super) fn clips_to_text(&self, layer_index: usize) -> bool {
+        self.painting_area_override.is_none() &&
+            *get_cyclic(&self.style.get_background().background_clip.0, layer_index) ==
+                Clip::Text
+    }
+
+    /// Whether all layers, and so the colour too, are cut to the text: one mask does then.
+    pub(super) fn all_layers_clip_to_text(&self) -> bool {
+        (0..self.style.get_background().background_image.0.len())
+            .all(|layer_index| self.clips_to_text(layer_index))
+    }
+
     /// Get the painting area for this background, which is the actual rectangle in the
     /// current coordinate system that the background will be painted.
     pub(super) fn painting_area(
@@ -116,10 +132,11 @@ impl<'a> BackgroundPainter<'a> {
             Clip::PaddingBox => {
                 fragment_builder.padding_edge_clip(builder, state, force_clip_creation)
             },
-            Clip::BorderBox => {
+            // The text is cut out by a mask: see `begin_text_mask`.
+            Clip::BorderBox | Clip::Text => {
                 fragment_builder.border_edge_clip(builder, state, force_clip_creation)
             },
-            Clip::BorderArea | Clip::Text | Clip::BorderAreaText => {
+            Clip::BorderArea | Clip::BorderAreaText => {
                 unreachable!("Should be disabled behind a pref")
             },
         }

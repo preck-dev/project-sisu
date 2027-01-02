@@ -199,7 +199,11 @@ fn a_gate_passes_what_gives_something_back() {
         CoreResourceMsg::RemoveHistoryStates(vec![HistoryStateId::new()])
     ));
     assert!(!passes_though_decided_during_the_rule(
-        CoreResourceMsg::SetHistoryState(HistoryStateId::new(), Vec::new())
+        CoreResourceMsg::SetHistoryState(
+            HistoryStateId::new(),
+            Vec::new(),
+            channel().expect("a channel").0,
+        )
     ));
 
     assert!(passes_though_decided_during_the_rule(

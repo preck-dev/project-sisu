@@ -896,7 +896,9 @@ mod tests {
                 "function f(a) { /* kept */ return a + 1; } f.toString() === 'function f(a) { /* kept */ return a + 1; }' && f(1) === 2",
                 "(function () { let n = 1; function add() { n += 1; } add(); add(); return n; })() === 3",
                 "function r() { return r() + 1; } let kind; try { r(); } catch (e) { kind = e instanceof RangeError; } kind",
-                // `using` in the head of a `for` loop (issue #885), where the check has to tell it from a name.
+                // `using` in the head of a `for` loop (issue #885), where the check has to tell it from a name, and
+                // directly in the body of a function (issue #2916).
+                "function b() { const log = [], r = n => ({ [Symbol.dispose]() { log.push('-' + n); } }); (() => { using x = r(1), y = r(2); log.push('body'); })(); return log.join(' '); } b() === 'body -2 -1'",
                 "function u() { const log = [], r = n => ({ [Symbol.dispose]() { log.push('-' + n); } }); for (using x of [r(1), r(2)]) log.push('body'); for (using y = r(3); ; ) break; return log.join(' '); } u() === 'body -1 body -2 -3'",
                 "function o() { var using, n = 0; for (using of [1, 2]) n += using; return n; } o() === 3",
                 "function w() { const log = []; async function a() { for (await using x = { [Symbol.asyncDispose]() { log.push('-1'); } }; ; ) { log.push('body'); break; } } return a() instanceof Promise && log.join(' '); } w() === 'body -1'",

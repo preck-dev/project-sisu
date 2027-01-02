@@ -405,10 +405,13 @@ fn refuse_to_keep(msg: CoreResourceMsg) -> Option<CoreResourceMsg> {
             let _ = events.send(DatagramEvent::Closed(DatagramRefusal::PageGone));
             None
         },
+        CoreResourceMsg::SetHistoryState(_, _, stored) => {
+            stored.send_or_ignore(());
+            None
+        },
         CoreResourceMsg::SetCookiesForUrl(..) |
         CoreResourceMsg::SetCookieForUrlAsync(..) |
         CoreResourceMsg::NewCookieListener(..) |
-        CoreResourceMsg::SetHistoryState(..) |
         CoreResourceMsg::NetworkMediator(..) |
         CoreResourceMsg::ToFileManager(
             FileManagerThreadMsg::PromoteMemory(..) |
@@ -1131,14 +1134,14 @@ impl ResourceChannelManager {
                 let history_states = http_state.history_states.read();
                 consumer.send_or_ignore(history_states.get(&history_state_id).cloned().flatten());
             },
-            CoreResourceMsg::SetHistoryState(history_state_id, structured_data) => {
+            CoreResourceMsg::SetHistoryState(history_state_id, structured_data, stored) => {
                 let mut history_states = http_state.history_states.write();
-                // A deleted state stays deleted. With several processes a page's state can
-                // arrive after the constellation, which hears of it on another channel, has
-                // deleted it.
+                // A deleted state stays deleted: a process that does not wait for the answer
+                // can send a state after the constellation has deleted it.
                 if history_states.get(&history_state_id) != Some(&None) {
                     history_states.insert(history_state_id, Some(structured_data));
                 }
+                stored.send_or_ignore(());
             },
             CoreResourceMsg::RemoveHistoryStates(states_to_remove) => {
                 let mut history_states = http_state.history_states.write();

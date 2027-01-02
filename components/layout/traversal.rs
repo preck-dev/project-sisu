@@ -18,7 +18,8 @@ use style::values::computed::ContainerType;
 
 use crate::BoxTree;
 use crate::context::LayoutContext;
-use crate::dom::{DOMLayoutData, NodeExt};
+use crate::counters::may_show_counters;
+use crate::dom::{DOMLayoutData, NodeExt, forget_marker_style};
 use crate::layout_root::LayoutRoot;
 
 pub struct RecalcStyle<'a> {
@@ -57,6 +58,9 @@ where
         layout_element.initialize_style_and_layout_data::<DOMLayoutData>();
         layout_element.ensure_presentational_hints();
 
+        // Styling visits the element, so its `::marker` may look different from now on.
+        forget_marker_style(layout_element.as_node());
+
         let mut element_data = dangerous_style_element.mutate_data().unwrap();
         if !had_style_data {
             element_data.damage = RestyleDamage::reconstruct();
@@ -84,6 +88,14 @@ where
             &mut element_data,
             note_child,
         );
+        if LayoutDamage::from(element_data.damage).intersects(LayoutDamage::DescendantHasBoxDamage)
+        {
+            self.context.met_box_damage.store(true, Ordering::Relaxed);
+        }
+        if may_show_counters(&element_data.styles) {
+            self.context.met_counter_use.store(true, Ordering::Relaxed);
+        }
+
         if style_address(&element_data) != style_before {
             self.context
                 .styled_element_count

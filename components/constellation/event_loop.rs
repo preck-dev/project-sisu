@@ -156,16 +156,16 @@ impl EventLoop {
             let redirects = constellation.redirect_sender.clone();
             admitted
                 .record
-                .on_redirect_to_another_site(move |pipeline, redirect| {
-                    let _ = redirects.send((pipeline, Redirected::Away(Box::new(redirect))));
+                .on_redirect_to_another_site(move |pipeline, redirect, place| {
+                    let _ = redirects.send((pipeline, Redirected::Away(Box::new(redirect)), place));
                 });
             // Both go down one channel, so the constellation has heard of the earlier redirects
             // of a chain when it hears that the page leaves.
             let redirects = constellation.redirect_sender.clone();
             admitted
                 .record
-                .on_redirect_within_the_site(move |pipeline, status| {
-                    let _ = redirects.send((pipeline, Redirected::Within(status)));
+                .on_redirect_within_the_site(move |pipeline, status, place| {
+                    let _ = redirects.send((pipeline, Redirected::Within(status), place));
                 });
             let script_to_constellation_sender = preck_broker::admit_script_to_constellation(
                 &admitted.record,

@@ -197,10 +197,15 @@ enum DomMsg {
 
 /// Initialize a listener for DOM actions. These are routed from the IPC channel
 /// to a tokio channel that the main WS client task uses to receive them.
+///
+/// The listener keeps `counted`, a sender of the events, so that the WebSocket is counted as long
+/// as the listener is there. The page lets go of its actions at the last event (`Close` or
+/// `Fail`), so each end of a connection sends one.
 fn setup_dom_listener(
     dom_action_receiver: CallbackSetter<WebSocketDomAction>,
     initiated_close: Arc<AtomicBool>,
     unreadable_report: UnreadableReport,
+    counted: ProfileGenericCallback<WebSocketNetworkEvent>,
 ) -> UnboundedReceiver<DomMsg> {
     let (sender, receiver) = unbounded_channel();
 
@@ -208,6 +213,7 @@ fn setup_dom_listener(
 
     let group = unreadable_report.group();
     dom_action_receiver.set_callback_in_group(group, move |message| {
+        let _held = &counted;
         let _end = unreadable_report.end_at_panic();
         // The process writes these, and this runs on the router, which is one thread for every
         // process: an action that cannot be read ends this WebSocket only.
@@ -297,8 +303,7 @@ async fn run_ws_loop(
                     None => break,
                 };
                 match dom_msg {
-                    DomMsg::Abort => break,
-                    DomMsg::Fail => {
+                    DomMsg::Abort | DomMsg::Fail => {
                         let _ = resource_event_sender.send(WebSocketNetworkEvent::Fail);
                         break;
                     },
@@ -404,6 +409,7 @@ pub(crate) async fn start_websocket(
         dom_action_receiver,
         initiated_close.clone(),
         client.unreadable_report,
+        resource_event_sender.clone(),
     );
 
     let url = client.url();
@@ -492,6 +498,7 @@ pub(crate) async fn start_websocket(
         ));
     } else {
         trace!("client closed connection for {}, not running loop", url);
+        let _ = resource_event_sender.send(WebSocketNetworkEvent::Fail);
     }
     Ok(response)
 }

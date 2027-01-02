@@ -60,7 +60,6 @@ tests/wpt/meta/webrtc/RTCConfiguration-iceServers.html.ini | Servo's expectation
 tests/wpt/meta/webrtc/RTCConfiguration-validation.html.ini | Servo's expectations, which Servo has deleted since; kept because our GStreamer builds refuse WebRTC (issue #569)
 tests/wpt/meta/css/css-overflow/text-overflow-ellipsis-editable-div-with-caret.html.ini | expectations of a test of the web platform tests, in the form that `./mach update-wpt` writes, as the other files under tests/wpt/meta
 tests/wpt/meta/FileAPI/BlobURL/cross-partition-self-fetch.https.html.ini | expectations of a test of the web platform tests, in the form that `./mach update-wpt` writes, as the other files under tests/wpt/meta
-tests/wpt/meta/css/css-flexbox/flex-item-aspect-ratio-svg-use-symbol-001.html.ini | expectations of a test of the web platform tests, in the form that `./mach update-wpt` writes, as the other files under tests/wpt/meta
 tests/wpt/meta/web-animations/* | expectations of web platform tests, in the form that `./mach update-wpt` writes, as the other files under tests/wpt/meta (issue #1230)
 components/fonts/tests/support/*/OFL.txt | licence text of the font project, unchanged
 preck/headless/tests/pages/variable-font-OFL.txt | licence text of the font project, unchanged

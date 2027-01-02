@@ -13,6 +13,7 @@
 use servo::{PageKind, SiteData, StorageType};
 
 use super::Engine;
+use crate::window_kind::WindowKind;
 
 /// The storage that pages keep besides cookies: what the engine can list and clear.
 const STORAGE: StorageType = StorageType::Local
@@ -43,6 +44,31 @@ impl Engine {
             websites.clear();
         }
         names.len()
+    }
+
+    /// Clears the cookies and data of one site, for the pages of ordinary or of private windows
+    /// (rules SD1, SD2 and SD7 of `docs/design/ux/site-button.md`). `site` is the site name, as
+    /// [`crate::site::site_key`] gives it. Every kind of storage that the engine can clear goes,
+    /// also one that it gains later; what the network keeps for the site goes with the cookies.
+    ///
+    /// A page that is open keeps what it has read until it is loaded again
+    /// ([`Engine::reload_site`]).
+    pub fn clear_site(&self, site: &str, window: WindowKind) {
+        // The engine's stores name a host with a final dot apart from one without, and its
+        // cookies an IPv6 address without brackets.
+        let dotted = format!("{site}.");
+        let mut names = vec![site, dotted.as_str()];
+        if let Some(bare) = site.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            names.push(bare);
+        }
+        let kind = if window.is_private() {
+            PageKind::Private
+        } else {
+            PageKind::Ordinary
+        };
+        self.servo
+            .site_data_manager()
+            .clear_site_data(kind, &names, StorageType::all());
     }
 
     /// The sites that have cookies or storage now, by name: what is left to clear.

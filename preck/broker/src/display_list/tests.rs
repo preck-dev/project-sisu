@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 use dpi::PhysicalSize;
 use embedder_traits::ViewportDetails;
 use paint_api::display_list::{
-    AxesScrollSensitivity, MOST_PROPERTY_UPDATES, ScrollType, property_binding_key,
+    AxesScrollSensitivity, MOST_PROPERTY_UPDATES, ScrollType, UNSET_BINDING_KEY,
+    property_binding_key,
 };
 use paint_api::rendering_context::{RenderingContext, SoftwareRenderingContext};
 use paint_api::scene_work::{MOST_SCENE_WORK, MOST_SHADOWS_TOGETHER};
@@ -1871,6 +1872,45 @@ fn check_18_a_list_may_bind_what_its_own_page_animates() {
         assert_eq!(check(build), Ok(Vec::new()));
         draw(list(build));
     }
+}
+
+/// The one key that is no page's own: layout binds a transparent rectangle to it, which nothing
+/// ever colours. With any other colour, or on anything else, it is refused.
+#[test]
+fn check_18_a_list_may_bind_the_unset_key_to_a_transparent_rectangle_only() {
+    fn rect(builder: &mut DisplayListBuilder, color: ColorF) {
+        let key = PropertyBindingKey::new(UNSET_BINDING_KEY);
+        let color = PropertyBinding::Binding(key, color);
+        builder.push_rect_with_animation(&common(), bounds(), color);
+    }
+    let transparent = |builder: &mut DisplayListBuilder| rect(builder, ColorF::TRANSPARENT);
+    assert_eq!(check(transparent), Ok(Vec::new()));
+    draw(list(transparent));
+    refused(
+        "of another page",
+        vec![
+            (
+                "a colour that shows",
+                Box::new(|builder| rect(builder, ColorF::BLACK)),
+            ),
+            (
+                "a transform",
+                Box::new(|builder| {
+                    bound_transform(builder, PropertyBindingKey::new(UNSET_BINDING_KEY));
+                }),
+            ),
+            (
+                "an opacity",
+                Box::new(|builder| {
+                    bound_opacity(builder, PropertyBindingKey::new(UNSET_BINDING_KEY));
+                }),
+            ),
+        ],
+    );
+    let mut info = an_information();
+    let key = PropertyBindingKey::new(UNSET_BINDING_KEY);
+    info.caret_property_binding = Some((key, ColorF::TRANSPARENT));
+    assert!(information(&info).is_err());
 }
 
 /// The key of another page is refused: also one of another process, whose pipeline has the
