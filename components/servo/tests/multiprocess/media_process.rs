@@ -24,8 +24,8 @@ use url::Url;
 
 use crate::common::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
 use crate::{
-    CONTENT_PROCESS_LIST_VARIABLE, comes_true, content_processes, kill, spin_for_at_most,
-    wait_for_title,
+    CONTENT_PROCESS_LIST_VARIABLE, comes_true, content_processes, content_processes_since, kill,
+    spin_for_at_most, wait_for_title,
 };
 
 tests![
@@ -415,10 +415,7 @@ fn test_media_process() {
 
     let _ = evaluate_javascript(&servo_test, webview.clone(), "play()");
     assert!(comes_true(&servo_test, &webview, "video.currentTime > 0"));
-    let started: Vec<u32> = content_processes(&list)
-        .into_iter()
-        .filter(|process| !before.contains(process))
-        .collect();
+    let started = content_processes_since(&list, &before);
     assert_eq!(
         started.len(),
         1,
@@ -542,9 +539,8 @@ fn test_media_process_that_does_not_answer() {
 
     let _ = evaluate_javascript(&servo_test, webview.clone(), "play()");
     assert!(comes_true(&servo_test, &webview, "video.currentTime > 0.5"));
-    let media = *content_processes(&list)
-        .iter()
-        .find(|process| !before.contains(process))
+    let media = *content_processes_since(&list, &before)
+        .first()
         .expect("A media process should have been started");
 
     signal(media, "-STOP");
@@ -574,9 +570,8 @@ fn test_media_process_that_ends_by_itself() {
 
     let _ = evaluate_javascript(&servo_test, webview.clone(), "play()");
     assert!(comes_true(&servo_test, &webview, "video.currentTime > 0.5"));
-    let media = *content_processes(&list)
-        .iter()
-        .find(|process| !before.contains(process))
+    let media = *content_processes_since(&list, &before)
+        .first()
         .expect("A media process should have been started");
 
     for process in &before {
@@ -707,9 +702,8 @@ fn test_media_process_idle() {
          video.preload = 'auto'; video.src = 'clip.webm'",
     );
     assert!(comes_true(&servo_test, &webview, "video.readyState >= 2"));
-    let media = *content_processes(&list)
-        .iter()
-        .find(|process| !before.contains(process))
+    let media = *content_processes_since(&list, &before)
+        .first()
         .expect("A media process should have been started");
     // What the loading leaves to do.
     spin_for_at_most(&servo_test, Duration::from_secs(3), || true);
@@ -779,10 +773,7 @@ fn test_media_process_of_the_other_page() {
         let before = content_processes(&list);
         let _ = evaluate_javascript(&servo_test, webview.clone(), "play()");
         assert!(comes_true(&servo_test, webview, "video.currentTime > 0.5"));
-        let started: Vec<u32> = content_processes(&list)
-            .into_iter()
-            .filter(|process| !before.contains(process))
-            .collect();
+        let started = content_processes_since(&list, &before);
         assert_eq!(started.len(), 1, "Each page should get a media process");
         started[0]
     };

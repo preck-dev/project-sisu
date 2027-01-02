@@ -1590,6 +1590,11 @@ impl Servo {
             .send(EmbedderToConstellationMessage::WebDriverCommand(command));
     }
 
+    /// Draw the scroll bars of all pages as the system wishes. A change shows at once.
+    pub fn set_scroll_bar_style(&self, style: ScrollBarStyle) {
+        self.paint().set_scroll_bar_style(style);
+    }
+
     pub fn set_preference(&self, name: &str, value: PrefValue) {
         let mut preferences = prefs::get().clone();
         preferences.set_value(name, value);

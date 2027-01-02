@@ -2377,7 +2377,7 @@ impl WebGLImpl {
                     sender.send_or_warn((GenericSharedMemory::from_bytes(&[]), alpha_mode));
                     return;
                 };
-                let mut pixels = vec![0; len];
+                let mut pixels = GenericSharedMemory::from_byte(0, len);
                 let bound = Self::unbind_pixel_buffer(gl, gl::PIXEL_PACK_BUFFER);
                 unsafe {
                     // We don't want any alignment padding on pixel rows.
@@ -2390,11 +2390,11 @@ impl WebGLImpl {
                         rect.size.height as i32,
                         format,
                         pixel_type,
-                        glow::PixelPackData::Slice(Some(&mut pixels)),
+                        glow::PixelPackData::Slice(Some(pixels.deref_mut())),
                     )
                 };
                 Self::rebind_pixel_buffer(gl, gl::PIXEL_PACK_BUFFER, bound);
-                sender.send_or_warn((GenericSharedMemory::from_vec(pixels), alpha_mode));
+                sender.send_or_warn((pixels, alpha_mode));
             },
             WebGLCommand::ReadPixelsPP(rect, format, pixel_type, offset) => {
                 let Some(offset) =
@@ -4234,6 +4234,7 @@ impl WebGLImpl {
     /// whatever the page has set, and what it has set stays.
     ///
     /// Whether all of them are cleared now. If not, they may hold what was in the memory before.
+    #[expect(clippy::fn_params_excessive_bools)]
     fn initialize_framebuffer(
         gl: &Gl,
         state: &GLState,
@@ -4749,6 +4750,37 @@ fn prepare_pixels(
     Some(pixels)
 }
 
+/// Converts RGBA8 pixels to a smaller output format. Owned buffers are
+/// converted in place; borrowed buffers allocate only the exact output size.
+fn shrink_rgba8<'a, const OUT_BPP: usize>(
+    pixels: Cow<'a, [u8]>,
+    convert: impl Fn(&[u8; 4]) -> [u8; OUT_BPP],
+) -> Cow<'a, [u8]> {
+    let pixel_count = pixels.len() / 4;
+    match pixels {
+        Cow::Owned(mut pixels) => {
+            for i in 0..pixel_count {
+                let src = [
+                    pixels[i * 4],
+                    pixels[i * 4 + 1],
+                    pixels[i * 4 + 2],
+                    pixels[i * 4 + 3],
+                ];
+                pixels[i * OUT_BPP..(i + 1) * OUT_BPP].copy_from_slice(&convert(&src));
+            }
+            pixels.truncate(pixel_count * OUT_BPP);
+            Cow::Owned(pixels)
+        },
+        Cow::Borrowed(src) => {
+            let mut out = Vec::with_capacity(pixel_count * OUT_BPP);
+            for rgba in src.as_chunks::<4>().0 {
+                out.extend_from_slice(&convert(rgba));
+            }
+            Cow::Owned(out)
+        },
+    }
+}
+
 /// Translates an image in rgba8 (red in the first byte) format to
 /// the format that was requested of TexImage.
 fn image_to_tex_image_data<'a>(
@@ -4772,108 +4804,41 @@ fn image_to_tex_image_data<'a>(
         (TexFormat::RGBAInteger, TexDataType::UnsignedByte) => pixels,
         (TexFormat::RGB, TexDataType::UnsignedByte) |
         (TexFormat::RGBInteger, TexDataType::UnsignedByte) => {
-            let mut pixels = pixels.into_owned();
-            for i in 0..pixel_count {
-                let rgb = {
-                    let rgb = &pixels[i * 4..i * 4 + 3];
-                    [rgb[0], rgb[1], rgb[2]]
-                };
-                pixels[i * 3..i * 3 + 3].copy_from_slice(&rgb);
-            }
-            pixels.truncate(pixel_count * 3);
-            Cow::Owned(pixels)
+            shrink_rgba8(pixels, |rgba| [rgba[0], rgba[1], rgba[2]])
         },
-        (TexFormat::Alpha, TexDataType::UnsignedByte) => {
-            let mut pixels = pixels.into_owned();
-            for i in 0..pixel_count {
-                let p = pixels[i * 4 + 3];
-                pixels[i] = p;
-            }
-            pixels.truncate(pixel_count);
-            Cow::Owned(pixels)
-        },
+        (TexFormat::Alpha, TexDataType::UnsignedByte) => shrink_rgba8(pixels, |rgba| [rgba[3]]),
         (TexFormat::Luminance, TexDataType::UnsignedByte) |
         (TexFormat::Red, TexDataType::UnsignedByte) |
         (TexFormat::RedInteger, TexDataType::UnsignedByte) => {
-            let mut pixels = pixels.into_owned();
-            for i in 0..pixel_count {
-                let p = pixels[i * 4];
-                pixels[i] = p;
-            }
-            pixels.truncate(pixel_count);
-            Cow::Owned(pixels)
+            shrink_rgba8(pixels, |rgba| [rgba[0]])
         },
         (TexFormat::LuminanceAlpha, TexDataType::UnsignedByte) => {
-            let mut pixels = pixels.into_owned();
-            for i in 0..pixel_count {
-                let (lum, a) = {
-                    let rgba = &pixels[i * 4..i * 4 + 4];
-                    (rgba[0], rgba[3])
-                };
-                pixels[i * 2] = lum;
-                pixels[i * 2 + 1] = a;
-            }
-            pixels.truncate(pixel_count * 2);
-            Cow::Owned(pixels)
+            shrink_rgba8(pixels, |rgba| [rgba[0], rgba[3]])
         },
         (TexFormat::RG, TexDataType::UnsignedByte) |
         (TexFormat::RGInteger, TexDataType::UnsignedByte) => {
-            let mut pixels = pixels.into_owned();
-            for i in 0..pixel_count {
-                let (r, g) = {
-                    let rgba = &pixels[i * 4..i * 4 + 4];
-                    (rgba[0], rgba[1])
-                };
-                pixels[i * 2] = r;
-                pixels[i * 2 + 1] = g;
-            }
-            pixels.truncate(pixel_count * 2);
-            Cow::Owned(pixels)
+            shrink_rgba8(pixels, |rgba| [rgba[0], rgba[1]])
         },
-        (TexFormat::RGBA, TexDataType::UnsignedShort4444) => {
-            let mut pixels = pixels.into_owned();
-            for i in 0..pixel_count {
-                let p = {
-                    let rgba = &pixels[i * 4..i * 4 + 4];
-                    ((rgba[0] as u16 & 0xf0) << 8) |
-                        ((rgba[1] as u16 & 0xf0) << 4) |
-                        (rgba[2] as u16 & 0xf0) |
-                        ((rgba[3] as u16 & 0xf0) >> 4)
-                };
-                NativeEndian::write_u16(&mut pixels[i * 2..i * 2 + 2], p);
-            }
-            pixels.truncate(pixel_count * 2);
-            Cow::Owned(pixels)
-        },
-        (TexFormat::RGBA, TexDataType::UnsignedShort5551) => {
-            let mut pixels = pixels.into_owned();
-            for i in 0..pixel_count {
-                let p = {
-                    let rgba = &pixels[i * 4..i * 4 + 4];
-                    ((rgba[0] as u16 & 0xf8) << 8) |
-                        ((rgba[1] as u16 & 0xf8) << 3) |
-                        ((rgba[2] as u16 & 0xf8) >> 2) |
-                        ((rgba[3] as u16) >> 7)
-                };
-                NativeEndian::write_u16(&mut pixels[i * 2..i * 2 + 2], p);
-            }
-            pixels.truncate(pixel_count * 2);
-            Cow::Owned(pixels)
-        },
-        (TexFormat::RGB, TexDataType::UnsignedShort565) => {
-            let mut pixels = pixels.into_owned();
-            for i in 0..pixel_count {
-                let p = {
-                    let rgb = &pixels[i * 4..i * 4 + 3];
-                    ((rgb[0] as u16 & 0xf8) << 8) |
-                        ((rgb[1] as u16 & 0xfc) << 3) |
-                        ((rgb[2] as u16 & 0xf8) >> 3)
-                };
-                NativeEndian::write_u16(&mut pixels[i * 2..i * 2 + 2], p);
-            }
-            pixels.truncate(pixel_count * 2);
-            Cow::Owned(pixels)
-        },
+        (TexFormat::RGBA, TexDataType::UnsignedShort4444) => shrink_rgba8(pixels, |rgba| {
+            let p = ((rgba[0] as u16 & 0xf0) << 8) |
+                ((rgba[1] as u16 & 0xf0) << 4) |
+                (rgba[2] as u16 & 0xf0) |
+                ((rgba[3] as u16 & 0xf0) >> 4);
+            p.to_ne_bytes()
+        }),
+        (TexFormat::RGBA, TexDataType::UnsignedShort5551) => shrink_rgba8(pixels, |rgba| {
+            let p = ((rgba[0] as u16 & 0xf8) << 8) |
+                ((rgba[1] as u16 & 0xf8) << 3) |
+                ((rgba[2] as u16 & 0xf8) >> 2) |
+                ((rgba[3] as u16) >> 7);
+            p.to_ne_bytes()
+        }),
+        (TexFormat::RGB, TexDataType::UnsignedShort565) => shrink_rgba8(pixels, |rgba| {
+            let p = ((rgba[0] as u16 & 0xf8) << 8) |
+                ((rgba[1] as u16 & 0xfc) << 3) |
+                ((rgba[2] as u16 & 0xf8) >> 3);
+            p.to_ne_bytes()
+        }),
         // The packed `_REV` types hold the first component in the lowest bits.
         (TexFormat::RGBA, TexDataType::UnsignedInt2101010Rev) => {
             for rgba8 in pixels.to_mut().chunks_mut(4) {
@@ -5001,25 +4966,17 @@ fn image_to_tex_image_data<'a>(
             }
             Cow::Owned(rgbf16)
         },
-        (TexFormat::Alpha, TexDataType::HalfFloat) => {
-            let mut pixels = pixels.into_owned();
-            for i in 0..pixel_count {
-                let p = f16::from_f32(unorm8_to_float(pixels[i * 4 + 3])).to_bits();
-                NativeEndian::write_u16(&mut pixels[i * 2..i * 2 + 2], p);
-            }
-            pixels.truncate(pixel_count * 2);
-            Cow::Owned(pixels)
-        },
+        (TexFormat::Alpha, TexDataType::HalfFloat) => shrink_rgba8(pixels, |rgba| {
+            f16::from_f32(unorm8_to_float(rgba[3]))
+                .to_bits()
+                .to_ne_bytes()
+        }),
         (TexFormat::Luminance, TexDataType::HalfFloat) |
-        (TexFormat::Red, TexDataType::HalfFloat) => {
-            let mut pixels = pixels.into_owned();
-            for i in 0..pixel_count {
-                let p = f16::from_f32(unorm8_to_float(pixels[i * 4])).to_bits();
-                NativeEndian::write_u16(&mut pixels[i * 2..i * 2 + 2], p);
-            }
-            pixels.truncate(pixel_count * 2);
-            Cow::Owned(pixels)
-        },
+        (TexFormat::Red, TexDataType::HalfFloat) => shrink_rgba8(pixels, |rgba| {
+            f16::from_f32(unorm8_to_float(rgba[0]))
+                .to_bits()
+                .to_ne_bytes()
+        }),
         (TexFormat::LuminanceAlpha, TexDataType::HalfFloat) => {
             for rgba8 in pixels.to_mut().chunks_mut(4) {
                 let lum = f16::from_f32(unorm8_to_float(rgba8[0])).to_bits();

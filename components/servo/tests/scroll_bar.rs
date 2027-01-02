@@ -15,7 +15,8 @@ use dpi::PhysicalSize;
 use servo::{
     Code, Cursor, DeviceIntRect, InputEvent, JSValue, Key, KeyState, KeyboardEvent, Location,
     Modifiers, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, NamedKey,
-    Preferences, WebView, WebViewBuilder, WheelDelta, WheelEvent, WheelMode,
+    PrefValue, Preferences, ScrollBarColours, ScrollBarStyle, WebView, WebViewBuilder, WheelDelta,
+    WheelEvent, WheelMode,
 };
 use url::Url;
 use webrender_api::units::DevicePoint;
@@ -51,6 +52,14 @@ impl Page {
     }
 
     fn open_with(more: &str, bars: bool) -> Self {
+        Self::build(more, bars, Default::default())
+    }
+
+    fn open_styled(more: &str, style: ScrollBarStyle) -> Self {
+        Self::build(more, true, style)
+    }
+
+    fn build(more: &str, bars: bool, style: ScrollBarStyle) -> Self {
         let servo_test = ServoTest::new_with_builder(move |builder| {
             let mut preferences = Preferences::default();
             preferences.network_proxy_mode = "none".into();
@@ -59,6 +68,7 @@ impl Page {
             builder.preferences(preferences)
         });
         servo_test.set_deadline(Duration::from_secs(60));
+        servo_test.servo().set_scroll_bar_style(style);
         let delegate = Rc::new(WebViewDelegateImpl::default());
         let url = format!(
             "data:text/html,{}",
@@ -594,4 +604,110 @@ fn a_page_measures_the_same_without_the_bar() {
     let page = Page::open_with("", false);
     assert_eq!(page.run(WIDTHS), JSValue::String("500 500 500 true".into()));
     assert_eq!(page.pixel(495, 60), WHITE);
+}
+
+/// What a page can learn of colours, of its size and of the person's wishes.
+const ANSWERS: &str = r#"(() => {
+  const queries = ["(prefers-color-scheme: dark)", "(prefers-contrast: more)",
+    "(prefers-contrast: less)", "(prefers-contrast: custom)", "(forced-colors: active)",
+    "(prefers-reduced-motion: reduce)", "(width: 500px)", "(hover: hover)"];
+  const told = queries.map((query) => matchMedia(query).matches);
+  const probe = document.createElement("div");
+  document.body.append(probe);
+  for (const name of ["Canvas", "CanvasText", "ButtonFace", "ButtonText", "Highlight",
+      "HighlightText", "AccentColor", "LinkText", "GrayText"]) {
+    probe.style.color = name;
+    told.push(getComputedStyle(probe).color);
+  }
+  probe.remove();
+  const root = document.documentElement;
+  told.push(innerWidth, innerHeight, outerWidth, outerHeight, root.clientWidth,
+    root.clientHeight, document.body.clientWidth, visualViewport.width, screen.colorDepth);
+  return told.join();
+})()"#;
+
+const YELLOW: [u8; 3] = [255, 255, 0];
+const NAVY: [u8; 3] = [0, 0, 128];
+
+fn the_styles() -> [ScrollBarStyle; 3] {
+    [
+        ScrollBarStyle {
+            wide: true,
+            contrast: None,
+        },
+        ScrollBarStyle {
+            wide: false,
+            contrast: Some(ScrollBarColours {
+                thumb: YELLOW,
+                track: NAVY,
+            }),
+        },
+        ScrollBarStyle::default(),
+    ]
+}
+
+#[test]
+fn the_wishes_of_the_system_show_at_once_and_the_page_is_not_told() {
+    let page = Page::open(
+        "<div id=edge style='position:fixed;right:0;top:200px;width:100px;height:300px'></div>",
+    );
+    page.wait_for_pixel(495, 60, GREY);
+    let answers = page.run(ANSWERS);
+    let scenes = page.webview.scenes_built_for_testing();
+    let hovered = "document.getElementById('edge').matches(':hover')";
+    // The zone begins at x = 486, whatever the system wishes.
+    let zone = || {
+        page.move_to(485., 300.);
+        page.settle();
+        assert_eq!(page.run(hovered), JSValue::Boolean(true));
+        page.run("told.length = 0");
+        page.move_to(486., 300.);
+        page.button(MouseButtonAction::Down, MouseButton::Primary, 486., 300.);
+        page.button(MouseButtonAction::Up, MouseButton::Primary, 486., 300.);
+        page.settle();
+        assert_eq!(page.run(hovered), JSValue::Boolean(false));
+        assert_eq!(page.run("told.join()"), JSValue::String("".into()));
+        page.move_to(200., 200.);
+    };
+
+    let [always, contrast, none] = the_styles();
+    page.servo_test.servo().set_scroll_bar_style(always);
+    // Wide without the pointer.
+    page.wait_for_pixel(490, 60, GREY);
+    assert_eq!(page.pixel(487, 300), WHITE);
+    zone();
+    assert_eq!(page.run(ANSWERS), answers);
+
+    page.servo_test.servo().set_scroll_bar_style(contrast);
+    page.wait_for_pixel(490, 60, YELLOW);
+    page.wait_for_pixel(487, 300, NAVY);
+    assert_eq!(page.pixel(485, 300), WHITE);
+    zone();
+    assert_eq!(page.run(ANSWERS), answers);
+
+    page.servo_test.servo().set_scroll_bar_style(none);
+    page.wait_for_pixel(490, 60, WHITE);
+    page.wait_for_pixel(495, 60, GREY);
+    page.wait_for_pixel(487, 300, WHITE);
+    assert_eq!(
+        page.webview.scenes_built_for_testing(),
+        scenes,
+        "a wish of the system built a scene"
+    );
+
+    // No animations: the window switches the glide off (`Engine::set_system_less_motion`).
+    page.servo_test
+        .servo()
+        .set_preference("layout_scroll_glide_enabled", PrefValue::Bool(false));
+    zone();
+    assert_eq!(page.run(ANSWERS), answers);
+}
+
+#[test]
+fn a_page_that_opens_later_has_the_bar_as_the_system_wishes() {
+    // Set before there is a window to draw in.
+    let [_, contrast, _] = the_styles();
+    let page = Page::open_styled("", contrast);
+    page.wait_for_pixel(490, 60, YELLOW);
+    page.wait_for_pixel(487, 300, NAVY);
 }

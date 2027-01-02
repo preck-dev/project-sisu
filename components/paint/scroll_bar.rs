@@ -8,6 +8,10 @@
 //! over the page into its own display list, moves it with bound values, and takes the
 //! pointer in its zone from the page. No content process is told anything of it.
 //!
+//! The system's wishes (SB10) change colours alone ([`ScrollBarStyle`]). Nothing here fades or
+//! grows over time, thin becomes wide from one picture to the next, so there is nothing to stop
+//! for a system that asks for no animations.
+//!
 //! All lengths are in device pixels of the `WebView`, scroll offsets in pixels of the page.
 //!
 //! Zoomed in with two fingers, a person first moves what of the page they look at and then
@@ -15,7 +19,7 @@
 
 use std::time::{Duration, Instant};
 
-use embedder_traits::MouseButton;
+use embedder_traits::{MouseButton, ScrollBarStyle};
 use paint_api::display_list::{ScrollTree, ScrollType, SpatialTreeNodeInfo};
 use paint_api::page_scroll_distance;
 use servo_base::id::PipelineId;
@@ -744,11 +748,24 @@ fn grey(value: u8, alpha: f32) -> ColorF {
 }
 
 /// The colour of a part of the bar along `axis` now.
-fn colour(pointer: &BarPointer, axis: Axis, part: Part) -> ColorF {
-    let (wide, held) = pointer.look(axis);
+fn colour(pointer: &BarPointer, style: ScrollBarStyle, axis: Axis, part: Part) -> ColorF {
+    let (pointed_at, held) = pointer.look(axis);
+    let wide = pointed_at || style.wide;
     let shown = |yes: bool| if yes { 1. } else { 0. };
+    // A contrast theme: its two colours, always wide, and no line round the thumb.
+    if let Some(theme) = style.contrast {
+        let opaque = |[red, green, blue]: [u8; 3]| {
+            let part = |value: u8| f32::from(value) / 255.;
+            ColorF::new(part(red), part(green), part(blue), 1.)
+        };
+        return match part {
+            Part::Track => opaque(theme.track),
+            Part::WideThumb => opaque(theme.thumb),
+            Part::RestLine | Part::RestThumb | Part::WideLine => ColorF::TRANSPARENT,
+        };
+    }
     match part {
-        Part::Track => grey(TRACK, TRACK_ALPHA * shown(wide)),
+        Part::Track => grey(TRACK, TRACK_ALPHA * shown(pointed_at)),
         Part::RestLine => grey(0xff, shown(!wide)),
         Part::RestThumb => grey(THUMB, shown(!wide)),
         Part::WideLine => grey(0xff, shown(wide)),
@@ -780,6 +797,7 @@ pub(crate) fn values(
     bars: &PageBars,
     keys: BarKeys,
     pointer: &BarPointer,
+    style: ScrollBarStyle,
     tree: &ScrollTree,
     node: ExternalScrollId,
     zoomed: ZoomedView,
@@ -803,7 +821,7 @@ pub(crate) fn values(
         ] {
             colours.push(PropertyValue {
                 key: keys.colour(axis, part),
-                value: colour(pointer, axis, part),
+                value: colour(pointer, style, axis, part),
             });
         }
     }
@@ -819,6 +837,7 @@ pub(crate) fn build(
     bars: &PageBars,
     keys: BarKeys,
     pointer: &BarPointer,
+    style: ScrollBarStyle,
     tree: &ScrollTree,
     node: ExternalScrollId,
     zoomed: ZoomedView,
@@ -868,7 +887,7 @@ pub(crate) fn build(
             track,
             PropertyBinding::Binding(
                 keys.colour(axis, Part::Track),
-                colour(pointer, axis, Part::Track),
+                colour(pointer, style, axis, Part::Track),
             ),
         );
 
@@ -928,7 +947,10 @@ pub(crate) fn build(
                         },
                     ),
                     shape,
-                    PropertyBinding::Binding(keys.colour(axis, part), colour(pointer, axis, part)),
+                    PropertyBinding::Binding(
+                        keys.colour(axis, part),
+                        colour(pointer, style, axis, part),
+                    ),
                 );
             }
         }
@@ -939,6 +961,7 @@ pub(crate) fn build(
 
 #[cfg(test)]
 mod tests {
+    use embedder_traits::ScrollBarColours;
     use paint_api::display_list::{AxesScrollSensitivity, ScrollableNodeInfo, TouchAction};
     use servo_base::id::{PipelineNamespace, PipelineNamespaceId};
     use webrender_api::units::LayoutVector2D;
@@ -1355,6 +1378,55 @@ mod tests {
         near(&[by], &[236.5 * 1500. / 373.]);
         pointer.reset();
         assert!(pointer.shift);
+    }
+
+    #[test]
+    fn the_wishes_of_the_system_change_the_colours() {
+        let mut pointer = BarPointer::default();
+        let seen = |pointer: &BarPointer, style| {
+            [
+                Part::Track,
+                Part::RestLine,
+                Part::RestThumb,
+                Part::WideLine,
+                Part::WideThumb,
+            ]
+            .map(|part| colour(pointer, style, Axis::Vertical, part))
+        };
+        let clear = ColorF::TRANSPARENT;
+        let (white, thumb) = (grey(0xff, 1.), grey(THUMB, 1.));
+        let [track, rest_line, rest, wide_line, wide] = seen(&pointer, ScrollBarStyle::default());
+        assert_eq!((track.a, rest_line, rest), (0., white, thumb));
+        assert_eq!((wide_line.a, wide.a), (0., 0.));
+
+        // "Always show scrollbars": wide, and the track still only under the pointer.
+        let always = ScrollBarStyle {
+            wide: true,
+            contrast: None,
+        };
+        let [track, rest_line, rest, wide_line, wide] = seen(&pointer, always);
+        assert_eq!((track.a, rest_line.a, rest.a), (0., 0., 0.));
+        assert_eq!((wide_line, wide), (white, thumb));
+
+        let contrast = ScrollBarStyle {
+            wide: false,
+            contrast: Some(ScrollBarColours {
+                thumb: [255, 255, 0],
+                track: [0, 0, 128],
+            }),
+        };
+        let expected = [
+            ColorF::new(0., 0., 128. / 255., 1.),
+            clear,
+            clear,
+            clear,
+            ColorF::new(1., 1., 0., 1.),
+        ];
+        assert_eq!(seen(&pointer, contrast), expected);
+        // Under the pointer and held it is the same.
+        pointer.set_hover(Some(Axis::Vertical));
+        assert_eq!(seen(&pointer, contrast), expected);
+        assert_eq!(seen(&pointer, always)[0].a, TRACK_ALPHA);
     }
 
     #[test]
