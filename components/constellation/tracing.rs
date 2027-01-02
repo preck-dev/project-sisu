@@ -71,6 +71,7 @@ mod from_embedder {
                 Self::MediaSessionAction(_) => target!("MediaSessionAction"),
                 Self::SetWebViewHidden(_, _) => target!("SetWebViewHidden"),
                 Self::SetScrollStates(..) => target!("SetScrollStates"),
+                Self::SetScrollBarHeld(..) => target!("SetScrollBarHeld"),
                 Self::PaintMetric(..) => target!("PaintMetric"),
                 Self::WebGLContextsLost(..) => target!("WebGLContextsLost"),
                 Self::SaveAsPdf(..) => target!("SaveAsPdf"),

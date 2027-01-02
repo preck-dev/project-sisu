@@ -2910,6 +2910,11 @@ impl ScriptThread {
             },
             #[cfg(not(feature = "webgl"))]
             ScriptThreadMessage::LoseWebGLContexts(..) => {},
+            ScriptThreadMessage::SetScrollBarHeld(pipeline_id, held) => {
+                if let Some(window) = self.documents.borrow().find_window(pipeline_id) {
+                    window.layout_mut().set_scroll_bar_held(held);
+                }
+            },
             ScriptThreadMessage::SetScrollStates(pipeline_id, scroll_states) => {
                 self.handle_set_scroll_states(pipeline_id, scroll_states)
             },
