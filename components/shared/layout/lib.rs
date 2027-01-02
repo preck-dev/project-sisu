@@ -834,6 +834,7 @@ pub enum QueryMsg {
     PaddingQuery,
     FlushForUpdateTheRenderingQuery,
     AccessKitNodeQuery,
+    WritePdf,
 }
 
 /// The goal of a reflow request.

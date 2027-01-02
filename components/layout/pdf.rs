@@ -4,21 +4,36 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The page as a PDF (`docs/design/printing.md`). For now one empty sheet; the page's text, boxes
-//! and pictures come with the next steps.
+//! The page as a PDF (`docs/design/printing.md`). For now one sheet with the page's text, made
+//! smaller where the page is wider than the sheet; boxes and pictures come with the next steps,
+//! and more sheets when the page is cut into them.
 //!
 //! The file says of the person the page's title and language and nothing else: no address, no
 //! time, no name.
 
 use embedder_traits::{PaperSize, PdfError};
 use krilla::Document;
+use krilla::geom::Transform;
 use krilla::metadata::Metadata;
 use krilla::page::PageSettings;
+
+use crate::FragmentTree;
+use crate::display_list::{StackingContextTree, paint_pdf_page};
 
 /// The shortest and the longest side of a page that PDF readers must take, in points.
 const SIDES: std::ops::RangeInclusive<f32> = 3.0..=14_400.0;
 
-pub(crate) fn write(paper: PaperSize, title: &str, language: &str) -> Result<Vec<u8>, PdfError> {
+/// How many points of the PDF a CSS pixel is, and the fewest that it becomes when the page is
+/// made smaller to fit the sheet; what is still too wide is cut off.
+const POINTS_FOR_A_PIXEL: f32 = 0.75;
+const FEWEST_POINTS_FOR_A_PIXEL: f32 = POINTS_FOR_A_PIXEL / 2.;
+
+pub(crate) fn write(
+    paper: PaperSize,
+    title: &str,
+    language: &str,
+    page: Option<(&FragmentTree, &StackingContextTree)>,
+) -> Result<Vec<u8>, PdfError> {
     if !SIDES.contains(&paper.width) || !SIDES.contains(&paper.height) {
         return Err(PdfError::PaperSize);
     }
@@ -32,7 +47,23 @@ pub(crate) fn write(paper: PaperSize, title: &str, language: &str) -> Result<Vec
         metadata = metadata.language(language.to_owned());
     }
     document.set_metadata(metadata);
-    document.start_page_with(settings).finish();
+    let mut sheet = document.start_page_with(settings);
+    if let Some((fragment_tree, stacking_context_tree)) = page {
+        let width = fragment_tree
+            .initial_containing_block
+            .union(&fragment_tree.scrollable_overflow())
+            .max_x()
+            .to_f32_px();
+        let scale = (paper.width / width.max(1.))
+            .min(POINTS_FOR_A_PIXEL)
+            .max(FEWEST_POINTS_FOR_A_PIXEL);
+        let mut surface = sheet.surface();
+        surface.push_transform(&Transform::from_scale(scale, scale));
+        paint_pdf_page(&mut surface, stacking_context_tree);
+        surface.pop();
+        surface.finish();
+    }
+    sheet.finish();
     document.finish().map_err(|error| {
         log::warn!("The PDF could not be written: {error:?}");
         PdfError::Failed
@@ -62,7 +93,7 @@ mod tests {
     use super::*;
 
     fn text(paper: PaperSize, title: &str, language: &str) -> String {
-        String::from_utf8_lossy(&write(paper, title, language).expect("a PDF")).into_owned()
+        String::from_utf8_lossy(&write(paper, title, language, None).expect("a PDF")).into_owned()
     }
 
     #[test]
@@ -117,7 +148,7 @@ mod tests {
     fn a_sheet_that_a_pdf_cannot_hold_is_not_written() {
         for (width, height) in [(0., 800.), (600., f32::NAN), (600., 20_000.), (-600., 800.)] {
             assert_eq!(
-                write(PaperSize { width, height }, "", ""),
+                write(PaperSize { width, height }, "", "", None),
                 Err(PdfError::PaperSize)
             );
         }

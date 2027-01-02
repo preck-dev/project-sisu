@@ -359,7 +359,10 @@ impl Layout for LayoutThread {
         title: &str,
         language: &str,
     ) -> Result<Vec<u8>, PdfError> {
-        crate::pdf::write(paper, title, language)
+        let fragment_tree = self.fragment_tree.borrow();
+        let stacking_context_tree = self.stacking_context_tree.borrow();
+        let page = fragment_tree.as_deref().zip(stacking_context_tree.as_ref());
+        crate::pdf::write(paper, title, language, page)
     }
 
     fn set_theme(&mut self, theme: Theme) -> bool {
@@ -2709,7 +2712,8 @@ impl ReflowPhases {
                 QueryMsg::FlushForUpdateTheRenderingQuery |
                 QueryMsg::OffsetParentQuery |
                 QueryMsg::ScrollingAreaOrOffsetQuery |
-                QueryMsg::TextIndexOrSegmentQuery => Self::StackingContextTreeConstruction,
+                QueryMsg::TextIndexOrSegmentQuery |
+                QueryMsg::WritePdf => Self::StackingContextTreeConstruction,
                 QueryMsg::ClientRectQuery |
                 QueryMsg::CurrentCSSZoomQuery |
                 QueryMsg::EffectiveOverflow |

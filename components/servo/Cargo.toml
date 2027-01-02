@@ -259,6 +259,8 @@ base64 = { workspace = true }
 content-security-policy = { workspace = true }
 gleam = { workspace = true }
 glow = { workspace = true }
+# The tests of `save_as_pdf` read the text of the PDF back.
+hayro-interpret = { workspace = true }
 http = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }
