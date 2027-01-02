@@ -493,6 +493,11 @@ impl<T: DomObject> MaybeUnreflectedDom<T> {
     /// [`MaybeUnreflectedDom::reflect_in`] with the prototype of the wrapper given: Servo's
     /// `reflect_with_proto`, the object of `new.target.prototype` that `get_desired_proto` found, or `None` for
     /// the world's prototype of the interface.
+    ///
+    /// If an isolated world asks (the realm that is current at the call), the prototype is one of that world's, and
+    /// the page's wrapper must not have it: a page that is given the object (an event, by `dispatchEvent`) would
+    /// reach the other world's global object through it. So the page's wrapper has the page's prototype, and the
+    /// world that asks gets its own wrapper here, with `proto` (issue 2752, step A2).
     pub fn reflect_in_with_proto(
         self,
         cx: &mut JSContext,
@@ -505,6 +510,14 @@ impl<T: DomObject> MaybeUnreflectedDom<T> {
             // SAFETY: the handle holds an object that something keeps alive.
             unsafe { object_from_raw(pointer) }
         });
+        if proto.is_some() && world_number(cx).is_some_and(|number| number != PAGE_WORLD) {
+            let object = {
+                let mut realm = AutoRealm::new(cx, target);
+                self.reflect_in_realm_with_proto(&mut realm, None)
+            };
+            wrapper_in(cx.boa_context(), &*object, proto.as_ref());
+            return object;
+        }
         let mut realm = AutoRealm::new(cx, target);
         self.reflect_in_realm_with_proto(&mut realm, proto.as_ref())
     }

@@ -48,7 +48,7 @@ Two objects of different worlds must never meet: from any object, `x.constructor
 
 | # | Place | What happens | What Blink does | Size |
 | --- | --- | --- | --- | --- |
-| 1 | `new Event()`, and every constructor, in a content script | The object is first given its **page** wrapper, with the prototype of `new.target`, which is the content script's (`reflect_in_realm_with_proto`). `dispatchEvent` would then hand the page the content script's global. **Tested** with the function that the constructors call; the test itself put the event into the page | The wrapper is made in the world that asks | S |
+| 1 | `new Event()`, and every constructor, in a content script | **Mended with A2, and tested** with a real `dispatchEvent`: the page's wrapper has the page's prototype, and the world that asks gets a wrapper of its own with the prototype of `new.target`. Before, the page's wrapper had the content script's prototype, and with it a way to the content script's global. Not meant by this: `[HTMLConstructor]`, the constructor of a custom element, sets the prototype by itself (row 9) | The wrapper is made in the world that asks | S |
 | 2 | Script values that a DOM object keeps: `CustomEvent.detail`, `MessageEvent.data`, `ErrorEvent.error`, `history.state`, frozen arrays | Every world gets the same object. **Tested** only that a plain object of one world gives the other its global; that these attributes hand it over is from reading. 67 fields in 43 files are of this kind | A type that knows the value's world and gives another world a structured clone;[2] for an error, `null`[3] | M |
 | 3 | `window`, `self`, `parent`, `top`, `contentWindow`, `event.source`, and `location` | There is one window proxy for each browsing context, in the page's slot. In a second world `wrap` finds no prototype for it and **panics**, so the word `window` ends the content process. `location` cannot be read there. **Both tested** | One proxy per world | M |
 | 4 | Promises: `fetch()`, `document.fonts.ready`, `animation.finished` | Made in the page's realm (`Promise::new(global)`, 106 calls) and the same one for each world; 68 fields keep one. `await` reads the page's patched `then`. **The value has the same fault:** `response.json()`, `arrayBuffer()` and `bytes()` enter the realm of the response, the page's, and build the object there (`consume_body` and `run_json_data_algorithm` in `fetch/body.rs`); the error for bad JSON too. So a promise of the right world would still bring the content script an object of the page | One promise per world for a kept one[4] | M |
@@ -162,7 +162,7 @@ Sizes as in [milestone-6.md](boa-swap/milestone-6.md): S, M, L.
 | | Step | Size |
 | --- | --- | --- |
 | A1 | **Done** (`components/script/boa/isolated_world.rs`, for tests only). Milestone 9-1 as corrected here: a global that is a second wrapper of the page's `Window`, with principals and a policy of its own (row 8); a script runs in it on a real page, for tests | M |
-| A2 | What a constructor makes gets the world's prototype in the world that asked, and the ordinary one in the page's (row 1) | S |
+| A2 | **Done** (`reflect_in_with_proto`, `preck/js/src/boa/dom/wrap.rs`). What a constructor makes gets the world's prototype in the world that asked, and the ordinary one in the page's (row 1) | S |
 | A3 | One type for kept script values, which remembers its world and gives another one a clone or `null`. Used for `CustomEvent`, `MessageEvent` and `ErrorEvent` first (row 2) | M |
 | A4 | **The check:** in a debug build the glue stops when a wrapper or a function of one world is handed to another; and a step of Style that refuses a new bare `Heap<JSVal>` field in a DOM struct, with a list of the old ones that only shrinks | S |
 
@@ -203,7 +203,7 @@ It names 50 functions in 42 script files, where Bitwarden names 105 and its brow
 - What a world costs in time and memory on a real page.
 - Whether the desktop programs of KeePassXC, Bitwarden and Proton accept a browser they do not know. Each has a list of extensions or addresses that may call it.
 - What 1Password needs.
-- Rows 3 to 7 and 9 of section 2.3 each have a test that is expected to fail, in `tests/unit/script/isolated_worlds.rs`; not every name in a row has one. The last step of rows 1 and 2, from a real `dispatchEvent` to the page's listener, is from reading.
+- Rows 3 to 7 and 9 of section 2.3 each have a test that is expected to fail, in `tests/unit/script/isolated_worlds.rs`; not every name in a row has one. The last step of row 2, from a real `dispatchEvent` to the page's listener, is from reading.
 
 ## Sources
 

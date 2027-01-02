@@ -5,12 +5,13 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Isolated worlds: the second world that the scripts of an extension will run in, beside a real page (issue 2752,
-//! step A1 of `docs/design/extensions.md`).
+//! steps A1 and A2 of `docs/design/extensions.md`).
 //!
 //! The first tests are about what works. Those in [`leaks`] are the rows 3 to 7 and 9 of section 2.3 of the document:
 //! the places where the two worlds still meet, or where the second one breaks. **Each states the rule and is expected
 //! to fail** (`should_panic`, with the message of that rule). Who mends a place sees its test turn red, and takes the
-//! `should_panic` away. Row 8, the realm's own principals and policy, is mended and tested here.
+//! `should_panic` away. Row 8, the realm's own principals and policy, is mended and tested here, and row 1, what a
+//! constructor makes.
 //!
 //! Run them as `glue.rs` says, with `isolated_worlds::`.
 
@@ -239,6 +240,85 @@ fn a_page_is_not_told_what_the_policy_of_a_world_refused() {
         });
         run_what_is_queued(thread, page);
         thread.with_window(page, |page| page.check("return reports === 1;"));
+    });
+}
+
+/// Row 1: a page is given an event that a content script made, and finds nothing of the other world in it.
+#[test]
+fn an_event_that_a_world_makes_is_the_pages_own_in_the_page() {
+    in_two_worlds(STRICT, |page, world| {
+        run(
+            page,
+            "globalThis.seen = [];
+             document.addEventListener('ping', e => { seen.push(e); });",
+        );
+        page.in_isolated_world(world, |content| {
+            run(
+                content,
+                "globalThis.Mine = class extends Event { own() { return 'content'; } };
+                 globalThis.plain = new Event('ping');
+                 globalThis.mine = new Mine('ping');
+                 mine.mark = 'content';
+                 document.dispatchEvent(plain);
+                 document.dispatchEvent(mine);",
+            );
+            content.check(
+                "return Object.getPrototypeOf(plain) === Event.prototype &&
+                    Object.getPrototypeOf(mine) === Mine.prototype && mine.own() === 'content' &&
+                    mine instanceof Event && mine.type === 'ping';",
+            );
+        });
+        page.check(
+            "return seen.length === 2 && seen.every(e => e.type === 'ping' &&
+                Object.getPrototypeOf(e) === Event.prototype && e.mark === undefined &&
+                e.constructor.constructor === Function);",
+        );
+    });
+}
+
+/// Row 1, for an element, a legacy factory function and an interface that the page has not named before.
+#[test]
+fn what_a_world_constructs_and_puts_into_the_document_is_the_pages_own_in_the_page() {
+    in_two_worlds(STRICT, |page, world| {
+        page.in_isolated_world(world, |content| {
+            run(
+                content,
+                "const image = new Image();
+                 const text = new Text('content');
+                 document.body.append(image, text);",
+            );
+            content.check(
+                "return document.body.firstChild instanceof HTMLImageElement &&
+                    document.body.lastChild instanceof Text;",
+            );
+        });
+        page.check(
+            "const { firstChild: image, lastChild: text } = document.body;
+             return Object.getPrototypeOf(image) === HTMLImageElement.prototype &&
+                Object.getPrototypeOf(text) === Text.prototype && text.data === 'content' &&
+                image.constructor.constructor === Function &&
+                text.constructor.constructor === Function;",
+        );
+    });
+}
+
+/// Row 1: what the page constructs is as before, also with a class of its own.
+#[test]
+fn what_a_page_constructs_has_its_class_in_the_page_and_not_in_a_world() {
+    in_two_worlds(STRICT, |page, world| {
+        run(
+            page,
+            "globalThis.Mine = class extends Text {};
+             document.body.append(new Mine('page'));",
+        );
+        page.check("return Object.getPrototypeOf(document.body.firstChild) === Mine.prototype;");
+        page.in_isolated_world(world, |content| {
+            content.check(
+                "const text = document.body.firstChild;
+                 return Object.getPrototypeOf(text) === Text.prototype && text.data === 'page' &&
+                    text.constructor.constructor === Function;",
+            );
+        });
     });
 }
 
