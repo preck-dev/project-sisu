@@ -15,7 +15,7 @@
 //!   the socket sent to it;
 //! * nothing goes to an address of the local network unless a check has come from it;
 //! * sockets, addresses and bytes have limits, for one page and for all;
-//! * no address of this computer in the local network is told to a page;
+//! * no address of the local network is told to a page as one that this computer was seen at;
 //! * nothing at all with a proxy, and everything ends with its page.
 
 use std::collections::{HashMap, VecDeque};
@@ -35,7 +35,7 @@ use crate::async_runtime::spawn_task;
 use crate::door::{self, DatagramSocket, Gate};
 
 /// The sockets that one page, and all pages, have at once.
-pub const SOCKETS_OF_A_PAGE: usize = 8;
+pub const SOCKETS_OF_A_PAGE: usize = 4;
 pub const SOCKETS: usize = 64;
 /// The addresses that the sockets of one page, and of all pages, know at once.
 pub const ADDRESSES_OF_A_PAGE: usize = 64;
@@ -66,8 +66,8 @@ const FAILED_READS: usize = 100;
 pub struct Surroundings {
     /// Whether an address is one of the local network (or of this computer).
     pub is_local: fn(IpAddr) -> bool,
-    /// The address of this computer on the way that web pages take.
-    pub own: fn(bool) -> Option<IpAddr>,
+    /// The address of this computer that a datagram to this one leaves from.
+    pub own: fn(SocketAddr) -> Option<IpAddr>,
 }
 
 impl Default for Surroundings {
@@ -219,6 +219,16 @@ struct Peer {
     asked: Vec<[u8; 12]>,
     /// The checks that came from it and have not been answered, by their transaction.
     theirs: VecDeque<[u8; 12]>,
+    /// When the socket first knew it: the smaller, the longer ago.
+    since: u64,
+}
+
+impl Peer {
+    /// Nothing but its own checks says that it is there, and they can have any sender written
+    /// on them. It makes room for a new address.
+    fn only_heard(&self) -> bool {
+        !self.answered && self.asked.is_empty()
+    }
 }
 
 struct Socket {
@@ -286,6 +296,56 @@ struct Ledger {
     next: u64,
 }
 
+impl Ledger {
+    /// What has to be forgotten so that a socket of `page` may know one more address: nothing
+    /// while there is room, else the address that was only heard longest ago. `Err` if there is
+    /// none to forget.
+    fn room_for_an_address(&self, page: PipelineId) -> Result<Option<(u64, SocketAddr)>, ()> {
+        let (mut all, mut of_page) = (0, 0);
+        for socket in self.sockets.values() {
+            all += socket.peers.len();
+            if socket.page == page {
+                of_page += socket.peers.len();
+            }
+        }
+        let page_is_full = of_page >= ADDRESSES_OF_A_PAGE;
+        if !page_is_full && all < ADDRESSES {
+            return Ok(None);
+        }
+        self.sockets
+            .iter()
+            // Forgetting another page's address makes no room for a page that is full.
+            .filter(|(_, socket)| !page_is_full || socket.page == page)
+            .flat_map(|(id, socket)| socket.peers.iter().map(move |(to, peer)| (*id, *to, peer)))
+            .filter(|(.., peer)| peer.only_heard())
+            .min_by_key(|(.., peer)| peer.since)
+            .map(|(id, address, _)| Some((id, address)))
+            .ok_or(())
+    }
+
+    /// The entry of `address` for the socket `id`, made if there is none, for which `forgotten`
+    /// (of [`Self::room_for_an_address`]) goes.
+    fn peer(
+        &mut self,
+        id: u64,
+        address: SocketAddr,
+        forgotten: Option<(u64, SocketAddr)>,
+    ) -> Option<&mut Peer> {
+        if let Some((socket, address)) = forgotten &&
+            let Some(socket) = self.sockets.get_mut(&socket)
+        {
+            socket.peers.remove(&address);
+        }
+        self.next += 1;
+        let since = self.next;
+        let peers = &mut self.sockets.get_mut(&id)?.peers;
+        Some(peers.entry(address).or_insert_with(|| Peer {
+            since,
+            ..Peer::default()
+        }))
+    }
+}
+
 /// The rules and the counts of all datagram sockets. The browser has one ([`Datagrams::shared`]).
 pub struct Datagrams {
     ledger: Mutex<Ledger>,
@@ -347,18 +407,10 @@ impl Datagrams {
         Ok((id, gone))
     }
 
+    /// The socket is closed. What its page has sent and been given stays counted until the page
+    /// is gone, so that a new socket gives it nothing new.
     pub fn remove(&self, id: u64) {
-        let mut ledger = self.ledger.lock();
-        let Some(socket) = ledger.sockets.remove(&id) else {
-            return;
-        };
-        if !ledger
-            .sockets
-            .values()
-            .any(|other| other.page == socket.page)
-        {
-            ledger.pages.remove(&socket.page);
-        }
+        self.ledger.lock().sockets.remove(&id);
     }
 
     /// The page is gone, and with it its sockets.
@@ -389,15 +441,8 @@ impl Datagrams {
         }
         let mut ledger = self.ledger.lock();
         let ledger = &mut *ledger;
-        let addresses: usize = ledger.sockets.values().map(|s| s.peers.len()).sum();
-        let page = ledger.sockets.get(&id).ok_or(PageGone)?.page;
-        let of_page: usize = ledger
-            .sockets
-            .values()
-            .filter(|s| s.page == page)
-            .map(|s| s.peers.len())
-            .sum();
-        let socket = ledger.sockets.get_mut(&id).ok_or(PageGone)?;
+        let socket = ledger.sockets.get(&id).ok_or(PageGone)?;
+        let page = socket.page;
         if is_no_computer(to) ||
             to.is_ipv6() != socket.ipv6 ||
             matches!(to.ip(), IpAddr::V6(ip) if ip.to_ipv4_mapped().is_some())
@@ -408,9 +453,12 @@ impl Datagrams {
         if (self.around.is_local)(to.ip()) && !peer.is_some_and(|peer| peer.heard) {
             return Err(LocalAddress);
         }
-        if peer.is_none() && (of_page >= ADDRESSES_OF_A_PAGE || addresses >= ADDRESSES) {
-            return Err(TooManyAddresses);
-        }
+        let forgotten = match peer {
+            Some(_) => None,
+            None => ledger
+                .room_for_an_address(page)
+                .map_err(|()| TooManyAddresses)?,
+        };
 
         // What is to be noted once nothing else is against it.
         let mut answers = None;
@@ -458,7 +506,7 @@ impl Datagrams {
         }
         of_page.take(data.len());
         ledger.traffic.sent.take(data.len());
-        let peer = socket.peers.entry(to).or_default();
+        let peer = ledger.peer(id, to, forgotten).ok_or(PageGone)?;
         if let Some(transaction) = answers {
             peer.theirs.retain(|other| *other != transaction);
         }
@@ -475,41 +523,38 @@ impl Datagrams {
             return false;
         }
         let stun = Stun::read(data);
-        // No address of this computer in the local network is told to a page: not as the
-        // sender (a router may send a page's own datagram back so), and not as what the other
-        // side saw.
-        let own = |address: IpAddr| {
-            (self.around.is_local)(address) && (self.around.own)(address.is_ipv6()) == Some(address)
-        };
-        if own(from.ip()) ||
-            stun.as_ref()
-                .is_some_and(|s| s.mapped().into_iter().any(own))
+        // No address of this computer in the local network is told to a page. Where the other
+        // side saw this computer may be any of its addresses (of a VPN, of a second network),
+        // so no local one is passed on.
+        if stun
+            .as_ref()
+            .is_some_and(|s| s.mapped().into_iter().any(self.around.is_local))
         {
+            return false;
+        }
+        // Nor is one told as the sender: a router may send a page's own datagram back so. Each
+        // network has its own way there, so the system is asked about this one.
+        if (self.around.is_local)(from.ip()) && (self.around.own)(from) == Some(from.ip()) {
             return false;
         }
 
         let mut ledger = self.ledger.lock();
         let ledger = &mut *ledger;
-        let addresses: usize = ledger.sockets.values().map(|s| s.peers.len()).sum();
-        let Some(page) = ledger.sockets.get(&id).map(|s| s.page) else {
+        let Some(socket) = ledger.sockets.get(&id) else {
             return false;
         };
-        let of_page: usize = ledger
-            .sockets
-            .values()
-            .filter(|s| s.page == page)
-            .map(|s| s.peers.len())
-            .sum();
-        let Some(socket) = ledger.sockets.get_mut(&id) else {
-            return false;
-        };
+        let page = socket.page;
         if from.is_ipv6() != socket.ipv6 {
             return false;
         }
         let peer = socket.peers.get(&from);
-        if peer.is_none() && (of_page >= ADDRESSES_OF_A_PAGE || addresses >= ADDRESSES) {
-            return false;
-        }
+        let forgotten = match peer {
+            Some(_) => None,
+            None => match ledger.room_for_an_address(page) {
+                Ok(forgotten) => forgotten,
+                Err(()) => return false,
+            },
+        };
         let answered = peer.is_some_and(|peer| peer.answered);
         let check = stun
             .as_ref()
@@ -530,9 +575,16 @@ impl Datagrams {
         of_page.take(data.len());
         ledger.traffic.received.take(data.len());
 
-        let peer = socket.peers.entry(from).or_default();
+        let Some(peer) = ledger.peer(id, from, forgotten) else {
+            return false;
+        };
         if let Some(check) = check {
             peer.heard = true;
+            // It is there, later than it was asked, or it has begun anew (an ICE restart): a
+            // socket that has used up its checks may ask again. The limits of a minute hold.
+            if peer.asked.len() >= CHECKS_OF_A_SOCKET {
+                peer.asked.clear();
+            }
             if !peer.theirs.contains(&check.transaction) {
                 if peer.theirs.len() >= CHECKS_HEARD {
                     peer.theirs.pop_front();
@@ -573,12 +625,20 @@ pub fn open(
     let closed = CancellationToken::new();
     // Dropped when the page says so, and with the callback when its process is gone.
     let mut close = Some(closed.clone().drop_guard());
+    // This route lasts as long as the page's process keeps its sender, also after the socket is
+    // closed, and so does its descriptor here. What `events` holds for the process (in the
+    // broker, the socket's place and its descriptors) is counted as long.
+    let held = events.clone();
     // The page's process writes these, and they are read on the router, which is one thread for
     // every process: an action that cannot be read ends this socket only.
     actions.set_callback_in_group(unreadable_report.group(), move |action| {
         let _end = unreadable_report.end_at_panic();
+        let _held = &held;
         match action {
-            Ok(DatagramAction::Send(to, data)) => {
+            Ok(DatagramAction::Send(to, mut data)) => {
+                // What waits is small. One byte more stays, so that it is still refused.
+                data.truncate(LARGEST_DATAGRAM + 1);
+                data.shrink_to_fit();
                 let _ = sender.try_send((to, data));
             },
             Ok(DatagramAction::Close) => drop(close.take()),

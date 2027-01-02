@@ -659,7 +659,7 @@ impl Gate {
     /// written before and is still waiting in the system is thrown away when the connection's
     /// [`Guarded`] is dropped, which closing the gate wakes its task to do. Until then the
     /// system may go on sending it.
-    pub(crate) fn close(&self) {
+    pub fn close(&self) {
         let mut sockets = self.0.sockets.lock();
         // Before the sockets, so that the end of a stream is never taken for the end of an answer.
         self.0.closed.cancel();
@@ -750,23 +750,16 @@ impl DatagramSocket {
     }
 }
 
-/// The address of this computer that datagrams to the internet leave from. Asking for it sends
+/// The address of this computer that a datagram to `to` leaves from. Asking for it sends
 /// nothing: connecting a UDP socket only chooses the way. It is never told to a page.
-pub(crate) fn own_address(ipv6: bool) -> Option<IpAddr> {
-    // Addresses that are set apart for documentation, so they are no one's.
-    let (any, elsewhere): (IpAddr, IpAddr) = if ipv6 {
-        (
-            Ipv6Addr::UNSPECIFIED.into(),
-            Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1).into(),
-        )
+pub(crate) fn own_address(to: SocketAddr) -> Option<IpAddr> {
+    let any: IpAddr = if to.is_ipv6() {
+        Ipv6Addr::UNSPECIFIED.into()
     } else {
-        (
-            Ipv4Addr::UNSPECIFIED.into(),
-            Ipv4Addr::new(192, 0, 2, 1).into(),
-        )
+        Ipv4Addr::UNSPECIFIED.into()
     };
     let socket = std::net::UdpSocket::bind((any, 0)).ok()?;
-    socket.connect((elsewhere, 9)).ok()?;
+    socket.connect(to).ok()?;
     Some(socket.local_addr().ok()?.ip())
 }
 

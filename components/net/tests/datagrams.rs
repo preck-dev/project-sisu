@@ -41,15 +41,32 @@ impl EventLoopWaker for NoWaker {
     }
 }
 
-/// The network of public pages. A program starts it once; what has to be kept while it is used
-/// is never let go.
-fn network() -> GenericSender<CoreResourceMsg> {
-    static NETWORK: OnceLock<Mutex<GenericSender<CoreResourceMsg>>> = OnceLock::new();
-    let network = NETWORK.get_or_init(|| Mutex::new(start_network()));
-    network.lock().expect("the network").clone()
+/// The network of public and of private pages. A program starts it once; what has to be kept
+/// while it is used is never let go.
+fn networks() -> (
+    GenericSender<CoreResourceMsg>,
+    GenericSender<CoreResourceMsg>,
+) {
+    static NETWORKS: OnceLock<
+        Mutex<(
+            GenericSender<CoreResourceMsg>,
+            GenericSender<CoreResourceMsg>,
+        )>,
+    > = OnceLock::new();
+    let networks = NETWORKS.get_or_init(|| Mutex::new(start_network()));
+    networks.lock().expect("the network").clone()
 }
 
-fn start_network() -> GenericSender<CoreResourceMsg> {
+/// The network of public pages.
+fn network() -> GenericSender<CoreResourceMsg> {
+    networks().0
+}
+
+/// The threads of public and of private pages.
+fn start_network() -> (
+    GenericSender<CoreResourceMsg>,
+    GenericSender<CoreResourceMsg>,
+) {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (profiler, profiler_port) = generic_channel::channel().unwrap();
     let (memory, memory_port) = generic_channel::channel().unwrap();
@@ -69,7 +86,10 @@ fn start_network() -> GenericSender<CoreResourceMsg> {
         false, /* ignore_certificate_errors */
         Arc::new(ProtocolRegistry::default()),
     );
-    let network = threads.core_thread.clone();
+    let networks = (
+        threads.core_thread.clone(),
+        private_threads.core_thread.clone(),
+    );
     std::mem::forget((
         threads,
         private_threads,
@@ -79,14 +99,19 @@ fn start_network() -> GenericSender<CoreResourceMsg> {
         memory_port,
         directory,
     ));
-    network
+    networks
 }
 
 /// A local network of 10.0.0.0/8, in which this computer is 10.0.0.1.
 fn rules() -> Arc<Datagrams> {
     Datagrams::new(Surroundings {
         is_local: |address| matches!(address, IpAddr::V4(a) if a.octets()[0] == 10),
-        own: |_| Some(Ipv4Addr::new(10, 0, 0, 1).into()),
+        // This computer has two networks: 10.0.0.1 is its address towards 10.0.0.x, and
+        // 10.1.0.1 towards the others.
+        own: |to| match to.ip() {
+            IpAddr::V4(to) => Some(Ipv4Addr::new(10, to.octets()[1], 0, 1).into()),
+            IpAddr::V6(_) => None,
+        },
     })
 }
 
@@ -315,15 +340,20 @@ fn test_datagrams_local_addresses_only_when_the_other_side_is_there() {
 fn test_datagrams_no_address_of_this_computer_is_told() {
     let (rules, now) = (rules(), Instant::now());
     let id = socket(&rules, pages::<1>()[0], now);
-    let own = address("10.0.0.1:5000");
-    assert!(!rules.received(id, own, &check(1), now));
-    assert_eq!(rules.may_send(id, own, &check(1), now), Err(LocalAddress));
+    // As the sender, on either network.
+    for own in [address("10.0.0.1:5000"), address("10.1.0.1:5000")] {
+        assert!(!rules.received(id, own, &check(1), now));
+        assert_eq!(rules.may_send(id, own, &check(1), now), Err(LocalAddress));
+    }
     // The other side says where it saw this computer.
     let peer = server(1);
     for (number, kind) in [(1, 0x0001), (2, 0x0020)] {
         assert_eq!(rules.may_send(id, peer, &check(number), now), Ok(()));
-        let told = stun(ANSWER, number, &mapped(kind, [10, 0, 0, 1]));
-        assert!(!rules.received(id, peer, &told, now));
+        // Any local address: a second network's is not the one on the way to the peer.
+        for local in [[10, 0, 0, 1], [10, 9, 0, 7]] {
+            let told = stun(ANSWER, number, &mapped(kind, local));
+            assert!(!rules.received(id, peer, &told, now));
+        }
         // The public one is what a STUN server is asked for.
         let public = stun(ANSWER, number, &mapped(kind, [93, 0, 0, 1]));
         assert!(rules.received(id, peer, &public, now));
@@ -432,8 +462,12 @@ fn test_datagrams_addresses_are_limited() {
     for (p, page) in pages[..pages.len() - 1].iter().enumerate() {
         // The addresses of a page are counted over its sockets.
         let two = [socket(&rules, *page, now), socket(&rules, *page, now)];
+        // Addresses that were asked: none of them makes room.
         for n in 0..ADDRESSES_OF_A_PAGE {
-            assert!(rules.received(two[n % 2], peer(p, n), &check(1), now));
+            assert_eq!(
+                rules.may_send(two[n % 2], peer(p, n), &check(1), now),
+                Ok(())
+            );
         }
         let over = peer(p, ADDRESSES_OF_A_PAGE);
         assert!(!rules.received(two[0], over, &check(1), now));
@@ -453,6 +487,70 @@ fn test_datagrams_addresses_are_limited() {
     assert!(!rules.received(last, server(1), &check(1), now));
     rules.remove(ids[0]);
     assert_eq!(rules.may_send(last, server(1), &check(1), now), Ok(()));
+}
+
+/// Checks can have any sender written on them: they cannot keep the places for good.
+#[test]
+fn test_datagrams_the_oldest_address_that_was_only_heard_makes_room() {
+    let (rules, now) = (rules(), Instant::now());
+    let id = socket(&rules, pages::<1>()[0], now);
+    let peer = |number: usize| SocketAddr::from(([93, 0, number as u8, 1], 3478));
+    for n in 0..ADDRESSES_OF_A_PAGE {
+        assert!(rules.received(id, peer(n), &check(n as u16), now));
+    }
+    let answer = |n: usize| rules.may_send(id, peer(n), &stun(ANSWER, n as u16, &[]), now);
+    // A new one that sends a check takes the place of the first.
+    let new = ADDRESSES_OF_A_PAGE;
+    assert!(rules.received(id, peer(new), &check(new as u16), now));
+    assert_eq!(answer(0), Err(NotAnswered));
+    assert_eq!(answer(1), Ok(()));
+    assert_eq!(answer(new), Ok(()));
+    // So does one that the page asks: the second, which is now the oldest.
+    assert_eq!(rules.may_send(id, peer(new + 1), &check(1), now), Ok(()));
+    assert!(!rules.received(id, peer(1), &stun(ANSWER, 1, &[]), now));
+    assert_eq!(answer(1), Err(NotAnswered));
+    assert_eq!(answer(2), Ok(()));
+}
+
+#[test]
+fn test_datagrams_a_check_from_there_gives_the_checks_again() {
+    let (rules, now) = (rules(), Instant::now());
+    let id = socket(&rules, pages::<1>()[0], now);
+    let to = server(1);
+    for number in 0..CHECKS_OF_A_SOCKET as u16 {
+        assert_eq!(rules.may_send(id, to, &check(number), now), Ok(()));
+    }
+    assert_eq!(rules.may_send(id, to, &check(100), now), Err(TooManyChecks));
+    assert!(rules.received(id, to, &check(7), now));
+    assert_eq!(rules.may_send(id, to, &check(100), now), Ok(()));
+}
+
+/// A new socket gives a page no new bytes.
+#[test]
+fn test_datagrams_bytes_stay_counted_when_a_socket_closes() {
+    let (rules, now) = (rules(), Instant::now());
+    let [page] = pages();
+    let peer = server(1);
+    let data = [0; 1024];
+    let open = |number: u16| {
+        let id = socket(&rules, page, now);
+        assert_eq!(rules.may_send(id, peer, &check(number), now), Ok(()));
+        assert!(rules.received(id, peer, &stun(ANSWER, number, &[]), now));
+        id
+    };
+    let first = open(1);
+    while rules.may_send(first, peer, &data, now).is_ok() {}
+    while rules.received(first, peer, &data, now) {}
+    rules.remove(first);
+    let second = socket(&rules, page, now);
+    assert_eq!(
+        rules.may_send(second, peer, &check(2), now),
+        Ok(()),
+        "a check still fits in what is left"
+    );
+    assert!(rules.received(second, peer, &stun(ANSWER, 2, &[]), now));
+    assert_eq!(rules.may_send(second, peer, &data, now), Err(TooManyBytes));
+    assert!(!rules.received(second, peer, &data, now));
 }
 
 #[test]
@@ -586,6 +684,9 @@ fn test_datagrams_go_and_come() {
     open.send(peer, b"now".to_vec());
     let (length, _) = other.recv_from(&mut buffer).unwrap();
     assert_eq!(&buffer[..length], b"now");
+    // What is cut before it waits is still refused, and not sent cut.
+    open.send(peer, vec![0; 100 * LARGEST_DATAGRAM]);
+    assert_eq!(open.next(), DatagramEvent::NotSent(peer, TooLarge));
 
     open.actions.send(DatagramAction::Close).unwrap();
     assert_eq!(open.next(), DatagramEvent::Closed(Asked));
@@ -615,6 +716,69 @@ fn test_datagrams_go_and_come() {
         DatagramEvent::Closed(TooManySockets)
     );
     assert_eq!(held[0].next(), DatagramEvent::Opened);
+}
+
+/// What the first process holds for a socket, which its events carry, is kept as long as the
+/// page's process keeps its sender: the route for that sender is still there.
+#[test]
+fn test_datagrams_a_closed_socket_is_held_until_its_sender_goes() {
+    network();
+    let rules = Datagrams::new(Surroundings::default());
+    let held = Arc::new(());
+    let (sender, events) = crossbeam_channel::unbounded();
+    let callback = GenericCallback::new({
+        let held = held.clone();
+        move |event| {
+            let _held = &held;
+            let _ = sender.send(event.expect("an event"));
+        }
+    })
+    .unwrap();
+    let (actions, setter) = lazy_callback::<DatagramAction>();
+    datagrams::open(
+        &rules,
+        pages::<1>()[0],
+        false,
+        callback,
+        setter,
+        Gate::default(),
+        Default::default(),
+    );
+    let open = Open { events, actions };
+    assert_eq!(open.next(), DatagramEvent::Opened);
+    open.actions.send(DatagramAction::Close).unwrap();
+    assert_eq!(open.next(), DatagramEvent::Closed(Asked));
+    // Time for the socket's task to end.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(Arc::strong_count(&held), 2, "let go with the sender kept");
+    drop(open.actions);
+    let start = Instant::now();
+    while Arc::strong_count(&held) > 1 {
+        assert!(start.elapsed() < WAIT, "held without the sender");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn test_datagrams_no_socket_behind_a_closed_gate() {
+    network();
+    let rules = Datagrams::new(Surroundings::default());
+    let gate = Gate::default();
+    gate.close();
+    let open = open_on(&rules, pages::<1>()[0], &gate);
+    assert_eq!(open.next(), DatagramEvent::Closed(Proxy));
+    assert_eq!(rules.sockets(), 0);
+}
+
+/// The thread of private pages opens no socket once their session is over.
+#[test]
+fn test_datagrams_none_after_the_end_of_the_private_session() {
+    let (_public, private) = networks();
+    private.send(CoreResourceMsg::EndPrivateSession).unwrap();
+    assert_eq!(
+        open_through(&private, TEST_PIPELINE_ID).next(),
+        DatagramEvent::Closed(PageGone)
+    );
 }
 
 fn open_through(network: &GenericSender<CoreResourceMsg>, page: PipelineId) -> Open {

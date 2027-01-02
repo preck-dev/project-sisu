@@ -1515,13 +1515,13 @@ fn check_using(
         CoreResourceMsg::FileManagerForProcess(..) => first_process_only("FileManagerForProcess"),
         CoreResourceMsg::ProcessFilesEnded(_) => first_process_only("ProcessFilesEnded"),
 
-        // The identifiers that a process made (F1): the requests, the history states and the pages'
-        // keep-alive records. The cookie listeners are with the cookies, above.
         // **Check 76.** A datagram socket is for a page that the process holds: it ends with
         // that page, and the network counts its limits for that page.
         CoreResourceMsg::OpenDatagrams { page, .. } => {
             pipeline_of_the_process(record, "OpenDatagrams", *page)
         },
+        // The identifiers that a process made (F1): the requests, the history states and the pages'
+        // keep-alive records. The cookie listeners are with the cookies, above.
         CoreResourceMsg::Cancel(ids) => requests_of_the_process(record, "Cancel", ids),
         CoreResourceMsg::SetResponseBackpressure(id, _) => {
             requests_of_the_process(record, "SetResponseBackpressure", std::slice::from_ref(id))

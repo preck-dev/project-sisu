@@ -15,7 +15,7 @@ The library that speaks ICE runs in the page's process, which may not open a soc
 | Rule | Where |
 | --- | --- |
 | The page that the socket is for is one that the process holds or made | `resource::check` |
-| A process has at most 8 sockets at once (`MOST_DATAGRAM_SOCKETS`), each with its descriptors in the budget | `resource::watch` |
+| A process has at most 4 sockets at once (`MOST_DATAGRAM_SOCKETS`), each with its descriptors in the budget. They count until the process has let go of its sender too, not only until the socket is closed | `resource::watch` |
 | A process whose record is closed gets no socket | `resource::may_be_passed_on` |
 
 A refused request is answered with `Closed`.
@@ -29,23 +29,27 @@ These are in `components/net/datagrams.rs`, for the first process is the one tha
 | `dom_webrtc_enabled` is on | `Off` |
 | No proxy is set. A change of the setting closes the sockets that are open (XP10, XP12) | `Proxy` |
 | The page is there. When it goes, its sockets close; so they do when its process goes | `PageGone` |
-| A page has 8 sockets, all pages 64 | `TooManySockets` |
-| The sockets of a page know 64 addresses, all 256 | `TooManyAddresses` |
-| A page sends 2 MiB in a second and is given 2 MiB; all pages 8 MiB | `TooManyBytes` |
+| A page has 4 sockets, all pages 64 | `TooManySockets` |
+| The sockets of a page know 64 addresses, all 256. When that is full, the address that was only heard longest ago is forgotten for a new one | `TooManyAddresses` |
+| A page sends 2 MiB in a second and is given 2 MiB, however often it opens a socket anew; all pages 8 MiB | `TooManyBytes` |
 | A datagram has at most 1,500 bytes | `TooLarge` |
 | The address can be one computer's and is of the socket's family | `NoSuchAddress` |
 | To an address of the local network nothing goes until a connection check has come from it | `LocalAddress` |
 | To an address that has not answered only connection checks go: STUN Binding and Allocate requests of at most 576 bytes, and one Binding answer for each check that came from it | `NotAnswered` |
-| A socket sends 16 checks to an address that does not answer. In a minute, 64 without an answer go to one computer and 1,200 to all | `TooManyChecks` |
+| A socket sends 16 checks to an address that does not answer, and 16 more after a check from it. In a minute, 64 without an answer go to one computer and 1,200 to all | `TooManyChecks` |
 
 An address has **answered** a socket when a STUN response came from it with the transaction of a check that the socket sent to it. A check from the address is not that. Until then the page is given nothing from it but checks and such answers.
 
-**No local address of this computer is told to a page.** The socket's own address is in no event. A datagram whose sender is this computer in the local network is dropped (a router may send a page's own datagram back so), and so is a STUN message whose `MAPPED-ADDRESS` or `XOR-MAPPED-ADDRESS` says such an address. A public address is told, as a STUN server's answer has to.
+**No local address of this computer is told to a page.** The socket's own address is in no event. A STUN message whose `MAPPED-ADDRESS` or `XOR-MAPPED-ADDRESS` says an address of the local network is dropped, whichever of this computer's networks it is of. So is a datagram whose sender is an address of the local network that the system would also send from, on the way to it (a router may send a page's own datagram back so). A public address is told, as a STUN server's answer has to.
 
 ## What this does not do
 
-- "This computer" is its address on the way that web pages take, and "the local network" is read from the address alone. A computer of the local network that has a public address (usual with IPv6) counts as one of the internet.
+- **A direct call to a computer of the same local network never connects:** its answer says the local address at which it saw this computer, and is dropped. [Calls](../calls.md), section 4, accepts that.
+- "The local network" is read from the address alone. A computer of the local network that has a public address (usual with IPv6) counts as one of the internet.
 - An answer is not lost with time: an address that answered once stays open as long as the socket. Consent to go on sending ([RFC 7675](https://www.rfc-editor.org/rfc/rfc7675)) is the library's.
+- A datagram that was already chosen may still leave just after a proxy is set.
+- One page can use up the 1,200 checks of all, and the limits for all pages let pages, private ones too, notice each other.
+- Nothing is dropped for a page that reads slowly: one that hangs for about 16 s at full rate fills what may wait for its process (32 MiB), which cuts its other answers too. Step 2 has to drop datagrams there instead.
 - Names are not looked up. Step 2 needs that for STUN and TURN servers.
 - Who can send from another computer's address can make it look as if that one had answered, if they also know the transaction.
 - The leak test (XT1) has a row for it that cannot fail yet, since no page can ask. Step 2 turns it on.

@@ -52,7 +52,8 @@ pub const QUEUED_REGIONS_OF_A_PROCESS: usize = 16;
 /// at most 100 fetches under way and 16 ahead of them (`net_traits::MOST_FETCHES_AT_ONCE`,
 /// `MOST_FETCHES_AHEAD`), of 6 descriptors at the most, [`MOST_PREFETCHES`] prefetches of 4,
 /// [`MOST_WEBSOCKETS`] WebSockets of 7 and [`MOST_DATAGRAM_SOCKETS`] datagram sockets of 8.
-pub const GUARANTEED_DESCRIPTORS: usize = 1048;
+/// No more than 1,024, so that of 8,192 three processes in a row can have all of it.
+pub const GUARANTEED_DESCRIPTORS: usize = 1016;
 
 /// What a process may hold above the shared half even when the others have left little.
 pub const LEAST_DESCRIPTORS: usize = 96;
@@ -68,7 +69,7 @@ pub const MOST_PREFETCHES: usize = 16;
 pub const MOST_WEBSOCKETS: usize = 32;
 
 /// How many datagram sockets one process has at once.
-pub const MOST_DATAGRAM_SOCKETS: usize = 8;
+pub const MOST_DATAGRAM_SOCKETS: usize = 4;
 
 /// One of a bounded number of things that a process has at once, given back when dropped.
 #[derive(Debug)]
