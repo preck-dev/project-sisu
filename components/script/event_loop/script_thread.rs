@@ -510,8 +510,8 @@ pub struct ScriptThread {
     /// Set by a timer: it is time to look whether they can be collected.
     pages_to_collect_due: Arc<AtomicBool>,
 
-    /// When the last input reached a page of this thread.
-    last_input: Cell<Option<Instant>>,
+    /// When input last reached a page of this thread, or a tab's page was last discarded in it.
+    last_use: Cell<Option<Instant>>,
 
     #[cfg(feature = "devtools")]
     debugger_global: Option<Dom<DebuggerGlobalScope>>,
@@ -1229,7 +1229,7 @@ impl ScriptThread {
                     needs_rendering_update: Arc::new(AtomicBool::new(false)),
                     pages_to_collect: Default::default(),
                     pages_to_collect_due: Default::default(),
-                    last_input: Default::default(),
+                    last_use: Default::default(),
                     #[cfg(feature = "devtools")]
                     debugger_global: debugger_global
                         .map(|debugger_global| debugger_global.as_traced()),
@@ -1339,6 +1339,7 @@ impl ScriptThread {
     /// does so by itself soon: much of what a document holds is outside its heap, which alone
     /// says when it is time. Without this, pages stay that nothing can show again.
     fn collect_garbage_of_a_page_later(&self) {
+        self.last_use.set(Some(Instant::now()));
         let waiting = self.pages_to_collect.get();
         self.pages_to_collect.set(waiting + 1);
         if waiting == 0 {
@@ -1355,21 +1356,26 @@ impl ScriptThread {
     }
 
     /// A collection stops every page of this thread, for some hundred milliseconds with large
-    /// pages. So it waits until nobody scrolls, types or points at one of them, and then one
-    /// does for all the pages left since. The bound keeps input without an end from keeping
-    /// them all.
+    /// pages. A thread that shows nothing (hidden tabs, kept pages) is collected at once: nobody
+    /// waits for it. One with a page on view waits until that has been at rest for a while, and
+    /// then one collection does for all the pages left since. The bound keeps a page in use
+    /// without an end from keeping them all.
     fn collect_garbage_of_a_page_if_due(&self, cx: &mut JSContext) {
-        const QUIET: Duration = Duration::from_secs(2);
+        const REST: Duration = Duration::from_secs(30);
         const MOST_PAGES_WAITING: usize = 10;
 
         if !self.pages_to_collect_due.swap(false, Ordering::Relaxed) {
             return;
         }
-        let in_use = self
-            .last_input
+        let on_view =
+            self.documents.borrow().iter().any(|(_, document)| {
+                document.is_fully_active() && !document.window().webview_hidden()
+            });
+        let at_rest = self
+            .last_use
             .get()
-            .is_some_and(|last_input| last_input.elapsed() < QUIET);
-        if in_use && self.pages_to_collect.get() < MOST_PAGES_WAITING {
+            .is_none_or(|last_use| last_use.elapsed() >= REST);
+        if on_view && !at_rest && self.pages_to_collect.get() < MOST_PAGES_WAITING {
             self.look_at_pages_to_collect_later();
             return;
         }
@@ -2604,7 +2610,7 @@ impl ScriptThread {
                 self.handle_media_session_action(cx, pipeline_id, action)
             },
             ScriptThreadMessage::SendInputEvent(webview_id, id, event) => {
-                self.last_input.set(Some(Instant::now()));
+                self.last_use.set(Some(Instant::now()));
                 self.handle_input_event(webview_id, id, event)
             },
             #[cfg(feature = "webgpu")]
