@@ -420,8 +420,8 @@ impl SiteState {
     }
 
     /// Escape in the panel: from the list or the question about the site's data to the first
-    /// view, and from the first view out of the panel (section 9.1). Returns the control that gets the keyboard back, if the panel
-    /// stayed open.
+    /// view, and from the first view out of the panel (section 9.1). Returns the control that
+    /// gets the keyboard back, if the panel stayed open.
     pub fn escape(&mut self) -> Option<Control> {
         match self.page.panel.as_mut() {
             Some(open) if open.view == View::List => {
