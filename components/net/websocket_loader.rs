@@ -13,6 +13,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use async_tungstenite::WebSocketStream;
 use async_tungstenite::tokio::{ClientStream, client_async_tls_with_connector_and_config};
@@ -30,6 +31,7 @@ use net_traits::third_party::NetworkPartition;
 use net_traits::{CookieSource, MessageData, WebSocketDomAction, WebSocketNetworkEvent};
 use profile_traits::generic_callback::GenericCallback as ProfileGenericCallback;
 use servo_base::generic_channel::CallbackSetter;
+use servo_config::pref;
 use servo_url::ServoUrl;
 use tokio::select;
 use tokio::sync::Notify;
@@ -195,6 +197,29 @@ enum DomMsg {
     Fail,
 }
 
+/// Sends the page its last event, `Fail`, if this is dropped while still armed: the task that
+/// serves a connection ended without having sent one, by a panic.
+pub(crate) struct FailIfDropped(Option<ProfileGenericCallback<WebSocketNetworkEvent>>);
+
+impl FailIfDropped {
+    pub(crate) fn new(sender: ProfileGenericCallback<WebSocketNetworkEvent>) -> Self {
+        FailIfDropped(Some(sender))
+    }
+
+    /// The task has come to its own end.
+    pub(crate) fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for FailIfDropped {
+    fn drop(&mut self) {
+        if let Some(sender) = self.0.take() {
+            let _ = sender.send(WebSocketNetworkEvent::Fail);
+        }
+    }
+}
+
 /// Initialize a listener for DOM actions. These are routed from the IPC channel
 /// to a tokio channel that the main WS client task uses to receive them.
 ///
@@ -206,6 +231,7 @@ fn setup_dom_listener(
     initiated_close: Arc<AtomicBool>,
     unreadable_report: UnreadableReport,
     counted: ProfileGenericCallback<WebSocketNetworkEvent>,
+    closing: Arc<Notify>,
 ) -> UnboundedReceiver<DomMsg> {
     let (sender, receiver) = unbounded_channel();
 
@@ -251,6 +277,9 @@ fn setup_dom_listener(
                 if initiated_close.fetch_or(true, Ordering::SeqCst) {
                     return;
                 }
+                // From here on, not from when the close frame is written: a server that reads
+                // nothing any more holds up that write for ever.
+                closing.notify_one();
                 let frame = code.map(move |c| (c, reason.unwrap_or_default()));
                 if let Err(e) = sender.send(DomMsg::Close(frame)) {
                     warn!("Error closing websocket: {:?}", e);
@@ -262,15 +291,45 @@ fn setup_dom_listener(
     receiver
 }
 
-/// Listen for WS events from the DOM and the network until one side
-/// closes the connection or an error occurs. Since this is an async
-/// function that uses the select operation, it will run as a task
-/// on the WS tokio runtime.
+/// Serve an open connection until it ends, as a task on the WS tokio runtime. A server that has
+/// not answered the page's closing after `network_websocket_closing_timeout` is left.
 ///
-/// The loop holds the state that its connection was made with. A change of the proxy closes the
+/// The task holds the state that its connection was made with. A change of the proxy closes the
 /// connections of the states that are still held (XP10), also those of an ended private session.
 async fn run_ws_loop(
     _http_state: Arc<HttpState>,
+    dom_receiver: UnboundedReceiver<DomMsg>,
+    resource_event_sender: ProfileGenericCallback<WebSocketNetworkEvent>,
+    stream: WebSocketStream<ClientStream<Counted<Guarded>>>,
+    cancellation_listener: Arc<CancellationListener>,
+    closing: Arc<Notify>,
+) {
+    let last_event = FailIfDropped::new(resource_event_sender.clone());
+    let limit = Duration::from_secs(pref!(network_websocket_closing_timeout));
+    let unanswered = async {
+        closing.notified().await;
+        tokio::time::sleep(limit).await;
+    };
+    select! {
+        // The time limit goes first: a server that sends without a pause must not hide it.
+        biased;
+        _ = unanswered => {
+            debug!("A WebSocket server has not answered the closing");
+            let _ = resource_event_sender.send(WebSocketNetworkEvent::Fail);
+        },
+        _ = serve_connection(
+            dom_receiver,
+            resource_event_sender.clone(),
+            stream,
+            cancellation_listener,
+        ) => {},
+    }
+    last_event.disarm();
+}
+
+/// Listen for WS events from the DOM and the network until one side
+/// closes the connection or an error occurs.
+async fn serve_connection(
     mut dom_receiver: UnboundedReceiver<DomMsg>,
     resource_event_sender: ProfileGenericCallback<WebSocketNetworkEvent>,
     mut stream: WebSocketStream<ClientStream<Counted<Guarded>>>,
@@ -308,6 +367,8 @@ async fn run_ws_loop(
                         break;
                     },
                     DomMsg::Send(m) => {
+                        #[cfg(feature = "test-util")]
+                        crate::test_util::panic_if_asked(m.to_text().ok());
                         if let Err(e) = stream.send(m).await {
                             warn!("error sending websocket message: {:?}", e);
                         }
@@ -405,12 +466,16 @@ pub(crate) async fn start_websocket(
     trace!("starting WS connection to {}", client.url());
 
     let initiated_close = Arc::new(AtomicBool::new(false));
+    let closing = Arc::new(Notify::new());
     let mut dom_receiver = setup_dom_listener(
         dom_action_receiver,
         initiated_close.clone(),
         client.unreadable_report,
         resource_event_sender.clone(),
+        closing.clone(),
     );
+    #[cfg(feature = "test-util")]
+    crate::test_util::panic_if_asked(protocols.first().map(String::as_str));
 
     let url = client.url();
     let host = url
@@ -495,6 +560,7 @@ pub(crate) async fn start_websocket(
             resource_event_sender,
             stream,
             cancellation_listener,
+            closing,
         ));
     } else {
         trace!("client closed connection for {}, not running loop", url);

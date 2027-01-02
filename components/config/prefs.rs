@@ -554,6 +554,9 @@ pub struct Preferences {
     /// associated with multiple IP addresses, this timeout will be divided equally among
     /// each IP address.
     pub network_connection_timeout: u64,
+    /// How many seconds a WebSocket server has to answer after the page has closed the
+    /// connection. Then the browser ends it, and the page is told that it failed.
+    pub network_websocket_closing_timeout: u64,
     /// A site that is embedded in another one gets and sets no cookies, and keeps no storage
     /// (`docs/design/third-party.md`).
     pub network_cookies_third_party_blocked: bool,
@@ -841,6 +844,7 @@ impl Preferences {
             media_testing_enabled: false,
             network_apart_enabled: true,
             network_connection_timeout: 15,
+            network_websocket_closing_timeout: 60,
             network_cookies_third_party_blocked: true,
             network_cookies_third_party_allowed_sites: Vec::new(),
             // As Firefox's `network.http.response.timeout`.

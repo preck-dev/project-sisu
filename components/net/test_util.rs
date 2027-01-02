@@ -497,3 +497,13 @@ fn slow_upload_service(
         }
     })
 }
+
+/// A WebSocket that sends this as text, or asks for it as its first protocol, makes the task that
+/// serves it panic. Nothing else makes that task end unexpectedly, and tests need it to.
+pub const WEBSOCKET_PANIC_WORDS: &str = "servo-test-websocket-panic";
+
+pub(crate) fn panic_if_asked(words: Option<&str>) {
+    if words == Some(WEBSOCKET_PANIC_WORDS) {
+        panic!("a test asked this WebSocket's task to panic");
+    }
+}

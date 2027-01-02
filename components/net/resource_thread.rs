@@ -76,7 +76,7 @@ use crate::http_loader::{HttpState, change_proxy, http_redirect_fetch, wait_for_
 use crate::profile_saver::ProfileSaver;
 use crate::protocols::ProtocolRegistry;
 use crate::request_interceptor::RequestInterceptor;
-use crate::websocket_loader::create_handshake_request;
+use crate::websocket_loader::{FailIfDropped, create_handshake_request};
 
 /// Load a file with CA certificate and produce a RootCertStore with the results.
 fn load_root_cert_store_from_file(file_path: String) -> io::Result<Vec<CertificateDer<'static>>> {
@@ -1520,6 +1520,8 @@ impl CoreResourceManager {
 
         spawn_task(async move {
             let mut event_sender = event_sender;
+            // For a panic before the connection is served; the task that serves it has its own.
+            let last_event = FailIfDropped::new(event_sender.clone());
 
             // Let requestURL be a copy of url, with its scheme set to "http", if url’s scheme is
             // "ws"; otherwise to "https"
@@ -1564,6 +1566,7 @@ impl CoreResourceManager {
                     let _ = event_sender.send(WebSocketNetworkEvent::Fail);
                 },
             }
+            last_event.disarm();
         });
     }
 }
