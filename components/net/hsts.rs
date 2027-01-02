@@ -47,7 +47,10 @@ impl HstsEntry {
         max_age: Option<Duration>,
     ) -> Option<HstsEntry> {
         let expires_at = max_age.map(|duration| {
-            unix_timestamp_to_nonzerou64((UtcDateTime::now() + duration).unix_timestamp())
+            let seconds = i64::try_from(duration.as_secs()).unwrap_or(i64::MAX);
+            unix_timestamp_to_nonzerou64(
+                UtcDateTime::now().unix_timestamp().saturating_add(seconds),
+            )
         });
         if host.parse::<Ipv4Addr>().is_ok() || host.parse::<Ipv6Addr>().is_ok() {
             None

@@ -36,6 +36,18 @@ fn test_hsts_entry_is_expired_when_it_has_reached_its_max_age() {
 }
 
 #[test]
+fn test_hsts_entry_with_the_largest_max_age_is_not_expired() {
+    let entry = HstsEntry::new(
+        "example.com".to_owned(),
+        IncludeSubdomains::NotIncluded,
+        Some(StdDuration::from_secs(u64::MAX)),
+    )
+    .unwrap();
+
+    assert!(!entry.is_expired());
+}
+
+#[test]
 fn test_hsts_entry_cant_be_created_with_ipv6_address_as_host() {
     let entry = HstsEntry::new(
         "2001:0db8:0000:0000:0000:ff00:0042:8329".to_owned(),
