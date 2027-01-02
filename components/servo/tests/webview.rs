@@ -1379,6 +1379,38 @@ fn test_visual_viewport_of_a_frame_of_another_origin() {
     wait_for_string(&servo_test, &webview, "String(window.got)", "200");
 }
 
+/// A handler of `resize` that changes the size of its own frame gets a second `resize`.
+#[test]
+fn test_visual_viewport_resize_caused_by_its_own_handler() {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(
+            Url::parse(
+                "data:text/html,<!DOCTYPE html><iframe style='width: 300px; border: 0'></iframe>",
+            )
+            .unwrap(),
+        )
+        .build();
+
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    let _ = evaluate_javascript(
+        &servo_test,
+        webview.clone(),
+        "const frame = document.querySelector('iframe'); \
+         const viewport = frame.contentWindow.visualViewport; \
+         window.seen = []; \
+         viewport.onresize = event => { \
+             seen.push(viewport.width + ' ' + event.constructor.name); \
+             if (seen.length == 1) { frame.style.width = '100px'; frame.offsetWidth; } \
+         }; \
+         frame.style.width = '200px';",
+    );
+    // A plain `Event`: only the `resize` of the window is a `UIEvent`.
+    wait_for_string(&servo_test, &webview, "seen.join()", "200 Event,100 Event");
+}
+
 #[test]
 fn test_webview_load_with_headers() {
     let servo_test = ServoTest::new();

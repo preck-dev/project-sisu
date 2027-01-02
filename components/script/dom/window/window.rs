@@ -4392,22 +4392,13 @@ impl Window {
     pub(crate) fn run_the_resize_steps(&self, cx: &mut JSContext) -> bool {
         let layout_viewport_resized = self.run_resize_steps_for_layout_viewport(cx);
 
-        if self.has_changed_visual_viewport_dimension.get() {
+        // Cleared before the event: a handler can change the size again, which gets its own
+        // `resize`.
+        if self.has_changed_visual_viewport_dimension.replace(false) {
             let visual_viewport = self.get_or_init_visual_viewport(cx);
-
-            let uievent = UIEvent::new(
-                cx,
-                self,
-                atom!("resize"),
-                EventBubbles::DoesNotBubble,
-                EventCancelable::NotCancelable,
-                Some(self),
-                0i32,
-                0u32,
-            );
-            uievent.upcast::<Event>().fire(cx, visual_viewport.upcast());
-
-            self.has_changed_visual_viewport_dimension.set(false);
+            visual_viewport
+                .upcast::<EventTarget>()
+                .fire_event(cx, atom!("resize"));
         }
 
         layout_viewport_resized
