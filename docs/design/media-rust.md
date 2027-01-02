@@ -56,7 +56,7 @@ The `unsafe` column counts lines that hold the word in `src`, in the version nam
 - **The clock** (`currentTime`) follows what the pipe has taken, as in the media process.
 - Until the pipe is built, the Rust stack in a content process plays **without sound**: the samples are taken at the device's pace and dropped.
 
-**No device, or one that is taken away:** the samples are taken at 48,000 a second and dropped, and a device is looked for every second, as `sound::play` does today. A device that takes nothing for half a second counts as taken away, and one that does not open holds up nothing: it is opened on a thread of its own. The page sees nothing of it.
+**No device, or one that is taken away:** the samples are taken at 48,000 a second and dropped, and a device is looked for every second, as `sound::play` does today. While a device takes nothing (one that has just been opened, a sound server that stands still) the samples are taken at their own pace too, and what does not fit is dropped; after 5 seconds of that it counts as taken away. A device is opened and closed on threads of their own, so one that does not answer holds up nothing. The page sees nothing of it.
 
 ## The player
 

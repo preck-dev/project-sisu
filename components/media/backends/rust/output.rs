@@ -10,10 +10,10 @@
 //! a content process never does.
 //!
 //! One thread takes a period from the players and gives it to the device. While there is no device,
-//! because there is none to open, it was taken away or it stopped taking sound, the samples are
-//! taken at their own pace and dropped, so that the players' clocks go on. A device is looked for
-//! again every second. It is opened on a thread of its own: a sound server that does not answer
-//! holds up nothing.
+//! because there is none to open or it was taken away, and while the device takes nothing, the
+//! samples are taken at their own pace and dropped, so that the players' clocks go on. A device is
+//! looked for again every second. It is opened and closed on threads of their own: a sound server
+//! that does not answer holds up nothing.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{self, Receiver};
@@ -41,8 +41,9 @@ const OPEN_WAIT: Duration = Duration::from_millis(500);
 
 /// A sound device. Its format is interleaved stereo at [`RATE`].
 pub trait Device: Send {
-    /// Waits until the device wants the next period. An error: the device is gone.
-    fn wait(&mut self) -> Result<(), String>;
+    /// Waits until the device wants the next period: `true`. `false`: it takes nothing at the
+    /// moment, and does not hold up the caller. An error: the device is gone.
+    fn wait(&mut self) -> Result<bool, String>;
     /// Gives it the period that it wanted.
     fn play(&mut self, period: &[f32]) -> Result<(), String>;
 }
@@ -197,22 +198,29 @@ impl Mixer {
                         }
                     }
                 }
-                if let Some(Err(error)) = device.as_mut().map(|device| device.wait()) {
-                    log::warn!("The sound device is gone: {error}");
-                    device = None;
+                let wanted = match device.as_mut().map(|device| device.wait()) {
+                    Some(Ok(wanted)) => wanted,
+                    Some(Err(error)) => {
+                        log::warn!("The sound device is gone: {error}");
+                        device = None;
+                        false
+                    },
+                    None => false,
+                };
+                if wanted {
                     due = Instant::now();
-                }
-                if device.is_none() {
+                } else {
                     thread::sleep(due.saturating_duration_since(Instant::now()));
                     // What is missed by more than a few periods is not caught up with.
                     let behind = Instant::now().checked_sub(5 * PERIOD).unwrap_or(due);
                     due = due.max(behind) + PERIOD;
                 }
                 quiet = if self.take(&mut period) { 0 } else { quiet + 1 };
-                if let Some(Err(error)) = device.as_mut().map(|device| device.play(&period)) {
+                if wanted &&
+                    let Some(Err(error)) = device.as_mut().map(|device| device.play(&period))
+                {
                     log::warn!("The sound device is gone: {error}");
                     device = None;
-                    due = Instant::now();
                 }
             }
         }
@@ -225,11 +233,37 @@ fn open_aside(open: Arc<Open>) -> Option<Receiver<Result<Box<dyn Device>, String
     thread::Builder::new()
         .name("MediaDevice".to_owned())
         .spawn(move || {
+            let opened = open().map(|device| Box::new(Aside(Some(device))) as Box<dyn Device>);
             // The mixer may be gone.
-            let _ = sender.send(open());
+            let _ = sender.send(opened);
         })
         .ok()?;
     Some(receiver)
+}
+
+/// A device that is closed on a thread of its own: closing may wait for a sound server that does
+/// not answer.
+struct Aside(Option<Box<dyn Device>>);
+
+impl Device for Aside {
+    fn wait(&mut self) -> Result<bool, String> {
+        self.0.as_mut().map_or(Ok(false), |device| device.wait())
+    }
+
+    fn play(&mut self, period: &[f32]) -> Result<(), String> {
+        self.0.as_mut().map_or(Ok(()), |device| device.play(period))
+    }
+}
+
+impl Drop for Aside {
+    fn drop(&mut self) {
+        if let Some(device) = self.0.take() {
+            // Without a thread it is closed here.
+            let _ = thread::Builder::new()
+                .name("MediaDevice".to_owned())
+                .spawn(move || drop(device));
+        }
+    }
 }
 
 /// See [`Mixer::stream`]. Dropping it takes what waits out of the mix.
