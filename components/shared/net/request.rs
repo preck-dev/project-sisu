@@ -486,8 +486,9 @@ pub enum BodyChunkRequest {
     Extract(IpcReceiver<BodyChunkRequest>),
     /// Ask for another chunk.
     Chunk,
-    /// The request has ended: nothing more is asked for, and the sender that
-    /// [`BodyChunkRequest::Connect`] brought is to be let go of.
+    /// The request has ended: the sender that [`BodyChunkRequest::Connect`] brought is to be
+    /// let go of. A [`BodyChunkRequest::Chunk`] that was on its way may still come after this,
+    /// and gets no answer.
     End,
 }
 

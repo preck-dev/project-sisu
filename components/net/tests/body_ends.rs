@@ -86,6 +86,20 @@ fn write_body(asked: &IpcReceiver<BodyChunkRequest>) -> IpcSender<BodyChunkRespo
     }
 }
 
+/// The next thing on the stream within `wait`, apart from requests for a piece: one that was on
+/// its way when the request ended may come after its end.
+fn after_the_end(
+    asked: &IpcReceiver<BodyChunkRequest>,
+    wait: Duration,
+) -> Result<BodyChunkRequest, TryRecvError> {
+    loop {
+        match asked.try_recv_timeout(wait) {
+            Ok(BodyChunkRequest::Chunk) => {},
+            other => return other,
+        }
+    }
+}
+
 fn ends_and_is_held(source: BodySource, answers: bool) {
     let url = server(answers);
     for number in 0..20 {
@@ -110,13 +124,13 @@ fn ends_and_is_held(source: BodySource, answers: bool) {
             "request {number}"
         );
         assert!(
-            matches!(asked.try_recv_timeout(SETTLE), Err(TryRecvError::Empty)),
+            matches!(after_the_end(&asked, SETTLE), Err(TryRecvError::Empty)),
             "request {number}: the stream is let go of while its sender is held"
         );
         drop(sender);
         assert!(
             matches!(
-                asked.try_recv_timeout(WAIT),
+                after_the_end(&asked, WAIT),
                 Err(TryRecvError::IpcError(IpcError::Disconnected))
             ),
             "request {number}: the stream is kept after its sender is gone"
