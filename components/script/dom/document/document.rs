@@ -99,6 +99,7 @@ use url::{Host, Position};
 use crate::css::stylesheet_loader::StylesheetContextId;
 use crate::css::stylesheet_set::StylesheetSetRef;
 use crate::dom::animation::Animation;
+use crate::dom::animations::eventorder::send_animation_events;
 use crate::dom::animationtimeline::AnimationTimeline;
 use crate::dom::attr::Attr;
 use crate::dom::audio::baseaudiocontext::BaseAudioContext;
@@ -158,6 +159,7 @@ use crate::dom::customevent::CustomEvent;
 use crate::dom::document::accessibility_data::AccessibilityData;
 use crate::dom::document::animation_manager::AnimationManager;
 use crate::dom::document::focus::{DocumentFocusHandler, FocusableArea};
+use crate::dom::document::idle_callbacks::IdleCallbacks;
 use crate::dom::document::iframe_collection::IFrameCollection;
 use crate::dom::document::name_filter::NameFilter;
 #[cfg(feature = "spidermonkey")]
@@ -238,6 +240,7 @@ use crate::dom::trustedtypes::trustedhtml::TrustedHTML;
 use crate::dom::trustedtypes::trustedtypepolicyfactory::TrustedTypePolicyFactory;
 use crate::dom::types::{HTMLCanvasElement, VisibilityStateEntry};
 use crate::dom::uievent::UIEvent;
+use crate::dom::visualviewport::VisualViewport;
 use crate::dom::wakelock::wakelocksentinel::WakeLockSentinel;
 use crate::dom::window::scrolling_box::{ScrollAxisState, ScrollingBox};
 use crate::dom::window::{PerformReflow, Window};
@@ -555,6 +558,8 @@ pub(crate) struct Document {
     /// <https://html.spec.whatwg.org/multipage/#set-of-scripts-that-will-execute-as-soon-as-possible>
     asap_scripts_set: DomRefCell<Vec<PendingScript>>,
     pending_script_execution_task: Cell<bool>,
+    /// <https://w3c.github.io/requestidlecallback/>
+    idle_callbacks: IdleCallbacks,
     /// <https://html.spec.whatwg.org/multipage/#animation-frame-callback-identifier>
     /// Current identifier of animation frame callback
     animation_frame_ident: Cell<u32>,
@@ -631,6 +636,9 @@ pub(crate) struct Document {
     salvageable: Cell<bool>,
     /// Whether the document was aborted with an active parser
     active_parser_was_aborted: Cell<bool>,
+    /// How often `document.open()` has stopped the navigation of this document's browsing
+    /// context. A navigation compares it to know whether it was stopped (issue #2771).
+    navigations_stopped_by_open: Cell<u32>,
     /// Whether the unload event has already been fired.
     fired_unload: Cell<bool>,
     /// List of responsive images
@@ -964,6 +972,7 @@ impl Document {
 
             // Step 4.2. Clear window's map of active timers.
             self.timers.clear();
+            self.idle_callbacks.clear();
 
             // Ensure the constellation discards all bfcache information for this document.
             let msg = ScriptToConstellationMessage::DiscardDocument { left };
@@ -1935,10 +1944,14 @@ impl Document {
             // let doc be the VisualViewport’s associated document and target be the
             // VisualViewport. Otherwise, box belongs to an element and let doc be the
             // element’s node document and target be the element.
-            let Some(element) = target.downcast::<Element>() else {
+            // TODO: The document's own viewport gets no `scrollend` yet.
+            let document = if target.is::<VisualViewport>() {
+                DomRoot::from_ref(self)
+            } else if let Some(element) = target.downcast::<Element>() {
+                element.owner_document()
+            } else {
                 continue;
             };
-            let document = element.owner_document();
 
             // Step 1.2: If box belongs to a snap container, snapcontainer, run the
             // update scrollsnapchange targets steps for snapcontainer.
@@ -2181,6 +2194,10 @@ impl Document {
         if let Some(element) = self.GetDocumentElement() {
             element.upcast::<Node>().dirty(no_gc, NodeDamage::Style);
         }
+    }
+
+    pub(crate) fn idle_callbacks(&self) -> &IdleCallbacks {
+        &self.idle_callbacks
     }
 
     /// Whether or not this `Document` has any active requestAnimationFrame callbacks
@@ -3456,6 +3473,10 @@ impl Document {
             .allow_layout_if_necessary(cx, PerformReflow::No);
     }
 
+    pub(crate) fn navigations_stopped_by_open(&self) -> u32 {
+        self.navigations_stopped_by_open.get()
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#abort-a-document-and-its-descendants>
     pub(crate) fn abort_a_document_and_its_descendants(
         &self,
@@ -3813,6 +3834,9 @@ impl Document {
             return true;
         }
         if self.window().has_unhandled_resize_event() {
+            return true;
+        }
+        if self.window().has_pending_visual_viewport_resize() {
             return true;
         }
         if self.has_pending_animated_image_update.get() || !self.dirty_canvases.borrow().is_empty()
@@ -5072,6 +5096,7 @@ impl Document {
             asap_in_order_scripts_list: Default::default(),
             asap_scripts_set: Default::default(),
             pending_script_execution_task: Default::default(),
+            idle_callbacks: Default::default(),
             animation_frame_ident: Cell::new(0),
             animation_frame_list: DomRefCell::new(VecDeque::new()),
             running_animation_callbacks: Cell::new(false),
@@ -5101,6 +5126,7 @@ impl Document {
             page_showing: Cell::new(false),
             salvageable: Cell::new(true),
             active_parser_was_aborted: Cell::new(false),
+            navigations_stopped_by_open: Cell::new(0),
             fired_unload: Cell::new(false),
             responsive_images: Default::default(),
             navigation_timing: Default::default(),
@@ -5478,22 +5504,42 @@ impl Document {
             "domContentLoadedEventEnd" => {
                 self.navigation_timing().dom_content_loaded_event_end.get()
             },
+            "domLoading" => self.navigation_timing().dom_loading.get(),
             "domComplete" => self.navigation_timing().dom_complete.get(),
             "loadEventStart" => self.navigation_timing().load_event_start.get(),
             "loadEventEnd" => self.navigation_timing().load_event_end.get(),
-            "redirectStart" | "redirectEnd" | "secureConnectionStart" | "responseEnd" => self
-                .resource_fetch_timing()
-                .as_ref()
-                .and_then(|resource_fetch_timing| match name {
-                    "redirectStart" => resource_fetch_timing.redirect_start,
-                    "redirectEnd" => resource_fetch_timing.redirect_end,
-                    "secureConnectionStart" => resource_fetch_timing
-                        .final_connection_timing_info
-                        .as_ref()
-                        .and_then(|info| info.secure_connection_start_time),
-                    "responseEnd" => resource_fetch_timing.response_end,
+            // The times of the request, each as `PerformanceTiming` gives it.
+            "redirectStart" |
+            "redirectEnd" |
+            "fetchStart" |
+            "domainLookupStart" |
+            "domainLookupEnd" |
+            "connectStart" |
+            "connectEnd" |
+            "secureConnectionStart" |
+            "requestStart" |
+            "responseStart" |
+            "responseEnd" => self.resource_fetch_timing().as_ref().and_then(|timing| {
+                let connection = timing.final_connection_timing_info.as_ref();
+                match name {
+                    "redirectStart" => timing.redirect_start,
+                    "redirectEnd" => timing.redirect_end,
+                    "fetchStart" => timing.fetch_start,
+                    // `domainLookupEnd` too: the end of the lookup is not recorded.
+                    "domainLookupStart" | "domainLookupEnd" => {
+                        connection.and_then(|info| info.domain_lookup_start_time)
+                    },
+                    "connectStart" => connection.and_then(|info| info.connection_start_time),
+                    "connectEnd" => connection.and_then(|info| info.connection_end_time),
+                    "secureConnectionStart" => {
+                        connection.and_then(|info| info.secure_connection_start_time)
+                    },
+                    "requestStart" => timing.request_start,
+                    "responseStart" => timing.response_start,
+                    "responseEnd" => timing.response_end,
                     _ => None,
-                }),
+                }
+            }),
             _ => {
                 return Err(Error::Operation(Some(format!(
                     "{name} hasn't been implemented."
@@ -6060,10 +6106,8 @@ impl Document {
         // > 3. Perform a microtask checkpoint.
         self.window().perform_a_microtask_checkpoint(cx);
 
-        // Steps 4 through 7 occur inside `send_pending_events().`
-        self.animation_manager()
-            .send_pending_events(self.window(), cx);
-        self.script_animations.send_events(cx, self);
+        // Steps 4 through 7.
+        send_animation_events(cx, self);
     }
 
     pub(crate) fn script_animations(&self) -> &ScriptAnimations {
@@ -8139,6 +8183,8 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
         }
         // The navigation is the constellation's to stop: it holds the page that is on its way.
         if self.is_fully_active() {
+            self.navigations_stopped_by_open
+                .set(self.navigations_stopped_by_open.get().wrapping_add(1));
             self.window()
                 .send_to_constellation(ScriptToConstellationMessage::StopNavigationForDocumentOpen);
         }

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
@@ -81,6 +81,14 @@ pub struct IDBTransaction {
     next_unhandled_request_id: Cell<u64>,
     handled_pending: DomRefCell<HashSet<u64>>,
 
+    /// While a new index is being filled, what is asked of the storage thread waits here, so
+    /// that it finds the index full.
+    filling_index: Cell<bool>,
+    /// The messages that wait, each with whether it starts the next filling.
+    #[no_trace]
+    #[ignore_malloc_size_of = "messages that wait for a moment"]
+    held_messages: DomRefCell<VecDeque<(IndexedDBThreadMsg, bool)>>,
+
     // An unique identifier, used to commit and revert this transaction
     // FIXME:(rasviitanen) Replace this with a channel
     serial_number: u64,
@@ -125,6 +133,8 @@ impl IDBTransaction {
             next_request_id: Cell::new(0),
             next_unhandled_request_id: Cell::new(0),
             handled_pending: Default::default(),
+            filling_index: Cell::new(false),
+            held_messages: Default::default(),
             serial_number,
         }
     }
@@ -475,6 +485,55 @@ impl IDBTransaction {
         self.pending_request_count.set(remaining);
     }
 
+    /// Sends a request or a change of the schema to the storage thread, which runs them in the
+    /// order in which they arrive. With `fills_index`, what follows waits until
+    /// [`Self::index_filled`].
+    pub(crate) fn send_in_order(
+        &self,
+        message: IndexedDBThreadMsg,
+        fills_index: bool,
+    ) -> Result<(), ()> {
+        if self.filling_index.get() {
+            self.held_messages
+                .borrow_mut()
+                .push_back((message, fills_index));
+            return Ok(());
+        }
+        self.filling_index.set(fills_index);
+        self.get_idb_thread().send(message).map_err(|_| ())
+    }
+
+    /// Sends a message that is part of filling an index, before those that wait.
+    pub(crate) fn send_to_fill_index(&self, message: IndexedDBThreadMsg) {
+        if self.get_idb_thread().send(message).is_err() {
+            error!("Could not send the entries of a new index");
+        }
+    }
+
+    pub(crate) fn index_filled(&self) {
+        self.filling_index.set(false);
+        while !self.filling_index.get() {
+            let Some((message, fills_index)) = self.held_messages.borrow_mut().pop_front() else {
+                break;
+            };
+            if self.send_in_order(message, fills_index).is_err() {
+                error!("Could not send a waiting IndexedDB request");
+            }
+        }
+    }
+
+    /// Answers the requests that were never sent, as the storage thread answers those that it
+    /// has not run when their transaction is aborted.
+    fn abort_held_messages(&self) {
+        self.filling_index.set(false);
+        let held = std::mem::take(&mut *self.held_messages.borrow_mut());
+        for (message, _) in held {
+            if let IndexedDBThreadMsg::Async(.., operation) = message {
+                operation.notify_error(BackendError::Abort);
+            }
+        }
+    }
+
     pub(crate) fn initiate_abort(&self, cx: &mut JSContext, error: Error) {
         // https://w3c.github.io/IndexedDB/#transaction-lifetime
         // Step 4: An abort will also be initiated following a failed request that is not handled by script.
@@ -519,6 +578,7 @@ impl IDBTransaction {
             return;
         }
         self.abort_requested.set(true);
+        self.abort_held_messages();
         let this = Trusted::new(self);
         let global = self.global();
         let task_source = global

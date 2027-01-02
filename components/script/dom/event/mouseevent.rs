@@ -6,12 +6,14 @@ use std::cell::Cell;
 use std::default::Default;
 use std::f64::consts::PI;
 
+use app_units::Au;
 use dom_struct::dom_struct;
 use embedder_traits::MouseButton;
-use euclid::Point2D;
+use euclid::{Point2D, Rect, Size2D, Vector2D};
 use js::context::JSContext;
 use js::rust::HandleObject;
 use keyboard_types::Modifiers;
+use layout_api::ContentBoxMapping;
 use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use script_bindings::match_domstring_ascii;
 use script_bindings::reflector::reflect_dom_object_with_proto;
@@ -22,9 +24,11 @@ use style_traits::CSSPixel;
 use crate::dom::bindings::codegen::Bindings::EventBinding::Event_Binding::EventMethods;
 use crate::dom::bindings::codegen::Bindings::MouseEventBinding;
 use crate::dom::bindings::codegen::Bindings::MouseEventBinding::MouseEventMethods;
+use crate::dom::bindings::codegen::Bindings::NodeBinding::Node_Binding::NodeMethods;
 use crate::dom::bindings::codegen::Bindings::UIEventBinding::UIEventMethods;
 use crate::dom::bindings::error::Fallible;
 use crate::dom::bindings::inheritance::Castable;
+use crate::dom::bindings::num::Finite;
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::DomRoot;
 use crate::dom::bindings::str::DOMString;
@@ -32,8 +36,9 @@ use crate::dom::document::FireMouseEventType;
 use crate::dom::event::{Event, EventBubbles, EventCancelable};
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::inputevent::HitTestResult;
-use crate::dom::node::Node;
+use crate::dom::node::{Node, NodeTraits};
 use crate::dom::pointerevent::{PointerEvent, PointerId};
+use crate::dom::svg::svgelement::SVGElement;
 use crate::dom::uievent::UIEvent;
 use crate::dom::window::Window;
 
@@ -83,6 +88,19 @@ pub(crate) struct MouseEvent {
 
     #[no_trace]
     point_in_target: Cell<Option<Point2D<f32, CSSPixel>>>,
+
+    /// <https://w3c.github.io/pointerlock/#extensions-to-the-mouseevent-interface>
+    #[no_trace]
+    movement: Cell<Vector2D<f64, CSSPixel>>,
+
+    /// The engine made the event with no place on the screen, as for `element.click()` or an
+    /// access key: `offsetX`/`offsetY` are 0 on every target.
+    without_position: Cell<bool>,
+
+    /// What `offsetX` and `offsetY` last said during a dispatch. A script that keeps the
+    /// event reads the same afterwards, as in Edge.
+    offset_x_read: Cell<Option<i32>>,
+    offset_y_read: Cell<Option<i32>>,
 }
 
 impl MouseEvent {
@@ -96,6 +114,10 @@ impl MouseEvent {
             button: Cell::new(MouseButton::Primary),
             buttons: Cell::new(MouseButtons::empty()),
             point_in_target: Cell::new(None),
+            movement: Cell::new(Vector2D::zero()),
+            without_position: Cell::new(false),
+            offset_x_read: Cell::new(None),
+            offset_y_read: Cell::new(None),
         }
     }
 
@@ -221,6 +243,10 @@ impl MouseEvent {
         self.buttons.set(buttons);
         self.upcast::<Event>().set_related_target(related_target);
         self.point_in_target.set(point_in_target);
+        self.movement.set(Vector2D::zero());
+        self.without_position.set(false);
+        self.offset_x_read.set(None);
+        self.offset_y_read.set(None);
 
         // From <https://w3c.github.io/uievents/#dom-uievent-which>:
         // > For MouseEvents, this contains a value equal to the value stored in button+1.
@@ -432,6 +458,9 @@ impl MouseEvent {
         );
 
         pointer_event.upcast::<Event>().set_composed(composed);
+        pointer_event
+            .upcast::<MouseEvent>()
+            .set_movement(self.movement.get());
 
         pointer_event
     }
@@ -504,6 +533,54 @@ impl MouseEvent {
         pointer_event
     }
 
+    /// To be called after the event is initialized, which sets no movement.
+    pub(crate) fn set_movement(&self, movement: Vector2D<f64, CSSPixel>) {
+        self.movement.set(movement);
+    }
+
+    /// To be called after the event is initialized, as `set_movement`.
+    pub(crate) fn set_without_position(&self) {
+        self.without_position.set(true);
+    }
+
+    /// While the event is dispatched: where it occurred, from the padding edge of its target,
+    /// as if no transform applied to the target.
+    /// <https://drafts.csswg.org/cssom-view/#dom-mouseevent-offsetx>
+    fn offset_in_target(&self, cx: &mut JSContext) -> Point2D<i32, CSSPixel> {
+        let Some(target) = self.upcast::<Event>().GetTarget() else {
+            return Point2D::zero();
+        };
+        let Some(node) = target.downcast::<Node>() else {
+            return Point2D::zero();
+        };
+        if self.without_position.get() {
+            return Point2D::zero();
+        }
+        let client = self.client_point.get();
+
+        // What has no box of its own, such as a shape in an `svg`, is measured from the
+        // nearest ancestor that has one.
+        let mut node = Some(DomRoot::from_ref(node));
+        while let Some(current) = node {
+            let offset = current.owner_window().content_box_mapping_query(
+                cx,
+                &current,
+                Rect::new(client.map(Au::from_px), Size2D::zero()),
+                ContentBoxMapping::FromDocumentToPaddingEdge,
+            );
+            if let Some(offset) = offset {
+                return offset
+                    .origin
+                    .map(|length| length.to_f32_px().round() as i32);
+            }
+            if !current.is::<SVGElement>() {
+                break;
+            }
+            node = current.GetParentNode();
+        }
+        client
+    }
+
     pub(crate) fn button(&self) -> MouseButton {
         self.button.get()
     }
@@ -551,6 +628,7 @@ impl MouseEventMethods<crate::DomTypeHolder> for MouseEvent {
             init.relatedTarget.as_deref(),
             None,
         );
+        event.set_movement(Vector2D::new(*init.movementX, *init.movementY));
         event
             .upcast::<Event>()
             .set_composed(init.parent.parent.parent.composed);
@@ -621,46 +699,36 @@ impl MouseEventMethods<crate::DomTypeHolder> for MouseEvent {
 
     /// <https://drafts.csswg.org/cssom-view/#dom-mouseevent-offsetx>
     fn OffsetX(&self, cx: &mut JSContext) -> i32 {
-        // > The offsetX attribute must follow these steps:
-        // > 1. If the event’s dispatch flag is set, return the x-coordinate of the position
-        // >    where the event occurred relative to the origin of the padding edge of the
-        // >    target node, ignoring the transforms that apply to the element and its
-        // >    ancestors, and terminate these steps.
-        let event = self.upcast::<Event>();
-        if event.dispatching() {
-            let Some(target) = event.GetTarget() else {
-                return 0;
-            };
-            let Some(node) = target.downcast::<Node>() else {
-                return 0;
-            };
-            return self.ClientX() - node.client_rect(cx).origin.x;
+        if self.upcast::<Event>().dispatching() {
+            let offset = self.offset_in_target(cx).x;
+            self.offset_x_read.set(Some(offset));
+            return offset;
         }
-
         // > 2. Return the value of the event’s pageX attribute.
-        self.PageX(cx)
+        // Not for a value that was read during the dispatch: see `offset_x_read`.
+        self.offset_x_read.get().unwrap_or_else(|| self.PageX(cx))
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-mouseevent-offsety>
     fn OffsetY(&self, cx: &mut JSContext) -> i32 {
-        // > The offsetY attribute must follow these steps:
-        // > 1. If the event’s dispatch flag is set, return the y-coordinate of the
-        // >    position where the event occurred relative to the origin of the padding edge of
-        // >    the target node, ignoring the transforms that apply to the element and its
-        // >    ancestors, and terminate these steps.
-        let event = self.upcast::<Event>();
-        if event.dispatching() {
-            let Some(target) = event.GetTarget() else {
-                return 0;
-            };
-            let Some(node) = target.downcast::<Node>() else {
-                return 0;
-            };
-            return self.ClientY() - node.client_rect(cx).origin.y;
+        if self.upcast::<Event>().dispatching() {
+            let offset = self.offset_in_target(cx).y;
+            self.offset_y_read.set(Some(offset));
+            return offset;
         }
+        // > 2. Return the value of the event’s pageY attribute.
+        // Not for a value that was read during the dispatch: see `offset_y_read`.
+        self.offset_y_read.get().unwrap_or_else(|| self.PageY(cx))
+    }
 
-        // 2. Return the value of the event’s pageY attribute.
-        self.PageY(cx)
+    /// <https://w3c.github.io/pointerlock/#extensions-to-the-mouseevent-interface>
+    fn MovementX(&self) -> Finite<f64> {
+        Finite::wrap(self.movement.get().x)
+    }
+
+    /// <https://w3c.github.io/pointerlock/#extensions-to-the-mouseevent-interface>
+    fn MovementY(&self) -> Finite<f64> {
+        Finite::wrap(self.movement.get().y)
     }
 
     /// <https://w3c.github.io/pointerevents/#dom-mouseevent-ctrlkey>
@@ -721,6 +789,10 @@ impl MouseEventMethods<crate::DomTypeHolder> for MouseEvent {
         if self.upcast::<Event>().dispatching() {
             return;
         }
+
+        self.without_position.set(false);
+        self.offset_x_read.set(None);
+        self.offset_y_read.set(None);
 
         self.upcast::<UIEvent>().InitUIEvent(
             type_arg,

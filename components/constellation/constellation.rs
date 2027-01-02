@@ -186,9 +186,9 @@ use servo_config::{opts, pref};
 use servo_constellation_traits::{
     AuxiliaryWebViewCreationRequest, AuxiliaryWebViewCreationResponse, ConstellationInterest,
     EmbedderToConstellationMessage, HistoryEntryKey, HistoryTraversalSource, IFrameLoadInfo,
-    IFrameLoadInfoWithData, IFrameSizeMsg, IFrameVisiblePart, LoadData, LoadOrigin, LogEntry,
-    MessagePortMsg, NavigationHistoryBehavior, NavigationRequestNumber, PaintMetricEvent,
-    PortMessageTask, PortTransferInfo, RemoteFocusOperation, SWManagerSenders,
+    IFrameLoadInfoWithData, IFrameSizeMsg, IFrameVisiblePart, KeptEntryScroll, LoadData,
+    LoadOrigin, LogEntry, MessagePortMsg, NavigationHistoryBehavior, NavigationRequestNumber,
+    PaintMetricEvent, PortMessageTask, PortTransferInfo, RemoteFocusOperation, SWManagerSenders,
     ScreenshotReadinessResponse, ScriptToConstellationMessage, ScriptToConstellationSender,
     ScrollStateUpdate, ServiceWorkerAlgorithm, ServiceWorkerManagerFactory,
     ServiceWorkerManagerMsg, ServiceWorkerMsg, SessionHistoryTraversalRequest,
@@ -493,6 +493,10 @@ pub struct Constellation<STF, SWF> {
     /// via a per-process installer.
     namespace_receiver: RoutedReceiver<PipelineNamespaceRequest>,
     pub(crate) namespace_ipc_sender: GenericSender<PipelineNamespaceRequest>,
+
+    /// The page that is being made next, if its history entry has
+    /// `history.scrollRestoration` set to `manual`.
+    new_page_with_manual_scroll: Option<PipelineId>,
 
     /// The navigations of content processes that were redirected to another site, from the
     /// gates of their network channels (#941).
@@ -1068,6 +1072,7 @@ where
                     service_workers_pending_update: Default::default(),
                     namespace_receiver,
                     namespace_ipc_sender,
+                    new_page_with_manual_scroll: None,
                     #[cfg(feature = "multiprocess")]
                     redirect_receiver,
                     #[cfg(feature = "multiprocess")]
@@ -1667,6 +1672,8 @@ where
             target_snapshot_params,
             frame_name: name,
             history_state,
+            manual_scroll_restoration: self.new_page_with_manual_scroll.take() ==
+                Some(new_pipeline_id),
             redirect: redirect.map(Box::new),
         };
         let is_in_its_tab = self.a_new_page_belongs_to_its_tab(parent_pipeline_id);
@@ -2934,6 +2941,9 @@ where
                     url_before,
                     entry_key,
                 );
+            },
+            ScriptToConstellationMessage::KeepEntryScroll(kept) => {
+                self.handle_keep_entry_scroll(source_pipeline_id, kept);
             },
             // Handle a forward or back request
             ScriptToConstellationMessage::TraverseHistory(request) => {
@@ -7025,6 +7035,12 @@ where
         debug_assert_eq!(browsing_context_size, load_info.viewport_details);
 
         // Create the new pipeline, attached to the parent and push to pending changes
+        self.note_scroll_restoration_of_reload(
+            webview_id,
+            browsing_context_id,
+            &load_data,
+            new_pipeline_id,
+        );
         let history_state_id = self.history_state_of_reload(browsing_context_id, &load_data);
         let history_state = history_state_id.and_then(|id| {
             let flags =
@@ -8648,6 +8664,12 @@ where
                 }
 
                 let new_pipeline_id = PipelineId::new();
+                self.note_scroll_restoration_of_reload(
+                    webview_id,
+                    browsing_context_id,
+                    &load_data,
+                    new_pipeline_id,
+                );
                 let history_state_id =
                     self.history_state_of_reload(browsing_context_id, &load_data);
                 let history_state = history_state_id.and_then(|id| {
@@ -9129,6 +9151,10 @@ where
         let Some(webview) = self.webviews.get_mut(&webview_id) else {
             return warn!("Ignoring navigation in non-existent WebView ({webview_id:?}).");
         };
+
+        webview
+            .kept_entry_scrolls
+            .new_entry(pipeline_id, old_key, entry_key);
 
         let diff = SessionHistoryDiff::Hash {
             pipeline_reloader: NeedsToReload::No(pipeline_id),
@@ -9894,6 +9920,7 @@ where
                     target_snapshot_params.sandboxing_flags;
                 let history_state = history_state_id
                     .and_then(|id| self.history_state_to_send(webview_id, flags, is_private, id));
+                self.note_scroll_restoration_for(webview_id, pipeline_id, new_pipeline_id);
                 self.new_pipeline(
                     new_pipeline_id,
                     browsing_context_id,
@@ -10185,6 +10212,74 @@ where
         let _ = response_sender.send(length as u32);
     }
 
+    /// The document of `pipeline_id` says what to keep of one of its entries.
+    fn handle_keep_entry_scroll(&mut self, pipeline_id: PipelineId, mut kept: KeptEntryScroll) {
+        let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
+            return;
+        };
+        let Some(webview) = self.webviews.get_mut(&pipeline.webview_id) else {
+            return;
+        };
+        // No more is kept than the history has entries, whatever the process says.
+        if let Some(entry_key) = kept.entry_key &&
+            pipeline.history_entry_key != kept.entry_key &&
+            !webview
+                .session_history
+                .entry_keys_of(pipeline_id)
+                .contains(&entry_key)
+        {
+            return;
+        }
+        // Left before it was put back where the one before it was: the top that it says it is
+        // at is not where the person left it.
+        if webview.unrestored_scroll.contains(&pipeline_id) && kept.place == Some((0., 0.)) {
+            kept.place = None;
+        }
+        webview.kept_entry_scrolls.keep(pipeline_id, kept);
+    }
+
+    /// The page `new_pipeline_id`, which is not made yet, is for the entry of `replaced` that
+    /// the history is at: note whether that one restores its scroll position itself.
+    fn note_scroll_restoration_for(
+        &mut self,
+        webview_id: WebViewId,
+        replaced: PipelineId,
+        new_pipeline_id: PipelineId,
+    ) {
+        let of_pipeline = self
+            .pipelines
+            .get(&replaced)
+            .map(|pipeline| pipeline.history_entry_key);
+        let manual = self.webviews.get(&webview_id).is_some_and(|webview| {
+            let entry_key = webview
+                .session_history
+                .entry_key_of(replaced)
+                .unwrap_or_else(|| webview.kept_entry_scrolls.left_on(replaced, of_pipeline));
+            webview.kept_entry_scrolls.is_manual(replaced, entry_key)
+        });
+        self.new_page_with_manual_scroll = manual.then_some(new_pipeline_id);
+    }
+
+    /// [`Self::note_scroll_restoration_for`] the page that a reload makes.
+    fn note_scroll_restoration_of_reload(
+        &mut self,
+        webview_id: WebViewId,
+        browsing_context_id: BrowsingContextId,
+        load_data: &LoadData,
+        new_pipeline_id: PipelineId,
+    ) {
+        if !load_data.reload_navigation || load_data.crash.is_some() {
+            return;
+        }
+        if let Some(shown) = self
+            .browsing_contexts
+            .get(&browsing_context_id)
+            .map(|context| context.pipeline_id)
+        {
+            self.note_scroll_restoration_for(webview_id, shown, new_pipeline_id);
+        }
+    }
+
     #[servo_tracing::instrument(skip_all)]
     fn handle_push_history_state_msg(
         &mut self,
@@ -10225,6 +10320,10 @@ where
         let Some(webview) = self.webviews.get_mut(&webview_id) else {
             return warn!("Ignoring history change in non-existent WebView ({webview_id:?}).");
         };
+
+        webview
+            .kept_entry_scrolls
+            .new_entry(pipeline_id, old_key, Some(entry_key));
 
         let diff = SessionHistoryDiff::Pipeline {
             pipeline_reloader: NeedsToReload::No(pipeline_id),
@@ -10477,6 +10576,18 @@ where
             .left_scroll_positions
             .retain(|pipeline_id, _| is_there(pipeline_id));
         webview.unrestored_scroll.retain(is_there);
+        let history = &webview.session_history;
+        webview.kept_entry_scrolls.retain(|page| {
+            is_there(&page).then(|| {
+                let mut keys = history.entry_keys_of(page);
+                keys.extend(
+                    self.pipelines
+                        .get(&page)
+                        .and_then(|pipeline| pipeline.history_entry_key),
+                );
+                keys
+            })
+        });
         let is_private = webview.is_private;
         self.delete_history_states(is_private, gone);
     }
@@ -11577,9 +11688,41 @@ where
                         replace_reloader.clone(),
                         NeedsToReload::No(change.new_pipeline_id),
                     );
-                    webview
+                    let names = webview
                         .session_history
                         .name_entries_of_new_document(change.new_pipeline_id);
+
+                    // What is kept of the entries goes to the new document of the same page,
+                    // and to no other.
+                    if same_page {
+                        let (NeedsToReload::No(replaced) | NeedsToReload::Yes(replaced, _)) =
+                            replace_reloader;
+                        let kept = &mut webview.kept_entry_scrolls;
+                        let of_pipeline = self
+                            .pipelines
+                            .get(&replaced)
+                            .map(|pipeline| pipeline.history_entry_key);
+                        let left_on = kept.left_on(replaced, of_pipeline);
+                        kept.move_to_new_document(replaced, change.new_pipeline_id, names, left_on);
+                        if let Some(pipeline) = self.pipelines.get_mut(&change.new_pipeline_id) {
+                            // A page that history loads again may be for another entry than
+                            // the one that the page before was left at. Only the tab's page
+                            // says where it was when it was left; a frame's place may be old.
+                            if matches!(replace_reloader, NeedsToReload::Yes(..)) &&
+                                change.browsing_context_id ==
+                                    BrowsingContextId::from(change.webview_id) &&
+                                let Some(place) = kept.place(change.new_pipeline_id, None)
+                            {
+                                pipeline.scroll_to_restore = Some(place);
+                            }
+                            let others = kept.of_other_entries(change.new_pipeline_id);
+                            if !others.is_empty() {
+                                let _ = pipeline.event_loop.send(
+                                    ScriptThreadMessage::RestoreEntryScrolls(pipeline.id, others),
+                                );
+                            }
+                        }
+                    }
 
                     // A reload: the entries name the states of the documents before this
                     // one, which has stored none of them.
@@ -12485,14 +12628,18 @@ where
     }
 
     /// History may load the page `pipeline_id`, which is let go, again: with the state that
-    /// it has now.
+    /// it has now, and on the entry that it is on now.
     fn keep_state_of_let_go(&mut self, webview_id: WebViewId, pipeline_id: PipelineId) {
-        if let Some(state) = self
-            .pipelines
-            .get(&pipeline_id)
-            .and_then(|pipeline| pipeline.history_state_id) &&
-            let Some(webview) = self.webviews.get_mut(&webview_id)
-        {
+        let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
+            return;
+        };
+        let Some(webview) = self.webviews.get_mut(&webview_id) else {
+            return;
+        };
+        webview
+            .kept_entry_scrolls
+            .let_go(pipeline_id, pipeline.history_entry_key);
+        if let Some(state) = pipeline.history_state_id {
             webview.kept_history_states.let_go(pipeline_id, state);
         }
     }

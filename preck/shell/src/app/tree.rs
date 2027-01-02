@@ -8,6 +8,7 @@
 //! parts, the tree made from it, and what a screen reader asks the window to do.
 
 use super::*;
+use crate::start_page::PanelItem;
 
 #[cfg(test)]
 mod expand_tests;
@@ -15,15 +16,17 @@ mod expand_tests;
 mod tests;
 
 impl App {
-    /// The new tab page for the tree. `None` where it has nothing to press or to read but the
-    /// words of a private window, which have nodes of their own.
+    /// The new tab page for the tree. `None` for another page, and for a private window's, whose
+    /// words have nodes of their own.
     fn start_for_tree(&self) -> Option<access::StartTree> {
         if self.kind.is_private() || self.tabs.active().content != Content::Start(StartPage::NewTab)
         {
             return None;
         }
         let controls = self.tile_controls();
-        let page = access::StartTree {
+        let shows = self.new_tab_shows();
+        let customising = self.customising();
+        Some(access::StartTree {
             stops: controls
                 .iter()
                 .map(|control| {
@@ -38,9 +41,23 @@ impl App {
             note: new_tab_view::note(&self.tile_edit),
             blocked: self.blocked_card(),
             closed: self.closed_names(),
-        };
-        (!page.stops.is_empty() || !page.closed.is_empty() || page.blocked.is_some())
-            .then_some(page)
+            search: shows.search.then(|| {
+                (
+                    strings::search_placeholder(self.search_engine().name),
+                    self.tabs.active().address.clone(),
+                )
+            }),
+            customising,
+            panel: PanelItem::ALL
+                .into_iter()
+                .filter(|_| customising)
+                .map(|item| access::StartChoice {
+                    name: item.words().to_owned(),
+                    on: item.is_on(shows),
+                    one_of: matches!(item, PanelItem::Background(_)),
+                })
+                .collect(),
+        })
     }
 
     /// What the window shows, as far as a screen reader is concerned. The window is drawn from
@@ -800,6 +817,9 @@ impl App {
                         note!("preck-shell: an assistive tool pressed stop {index} of the page");
                         self.activate(index)
                     },
+                    (_, Some(ActionData::Value(value))) if self.in_search(Focus::Stop(index)) => {
+                        self.type_search(value.to_string())
+                    },
                     (_, Some(ActionData::Value(value))) => {
                         if let Some(field) = self.tile_controls().get(index).copied() {
                             self.write_in_tile_field(field, value.to_string());
@@ -808,6 +828,18 @@ impl App {
                     },
                     _ => Task::none(),
                 }
+            },
+            // "Customise this page" keeps a state: a request that it be as it is does nothing.
+            AccessAction::Expand | AccessAction::Collapse
+                if self.shows_new_tab() &&
+                    access::ours_button_of(request.target_node).is_some_and(|index| {
+                        self.page_stops().get(index) == Some(&crate::start_page::Stop::Customise)
+                    }) =>
+            {
+                if (request.action == AccessAction::Expand) == self.customising() {
+                    return Task::none();
+                }
+                self.toggle_customise()
             },
             // The buttons of a page of ours: "Details" and "More" keep a state, so that
             // UI Automation gives them Expand and Collapse as well as Invoke.

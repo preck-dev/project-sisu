@@ -97,7 +97,7 @@ impl App {
     /// Takes note of what is up, after a message.
     pub(super) fn follow_surfaces(&mut self) {
         let state = self.access_state();
-        let up = surfaces::up(&state, self.suggestions.as_ref());
+        let up = surfaces::up(&state, self.hung_suggestions());
         let side = if self.is_narrow() {
             Side::Rows
         } else if self.tabs.active().content == Content::Settings {
@@ -195,14 +195,7 @@ impl App {
             // The panel hangs under the address field and does not stop the page (rules G3 and
             // BK11); a click on a line does what Enter would do with it.
             Surface::Suggestions(panel) => {
-                let icons: Vec<_> = panel
-                    .rows
-                    .iter()
-                    .map(|row| {
-                        let place = self.tabs.place_of(row.tab?)?;
-                        self.tabs.get(place)?.site_icon().cloned()
-                    })
-                    .collect();
+                let icons = self.suggestion_icons(panel);
                 container(self.risen(
                     way,
                     kind,

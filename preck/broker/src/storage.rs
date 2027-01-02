@@ -320,7 +320,8 @@ pub fn answer_indexed_db_turned_away(message: IndexedDBThreadMsg, _: &str) -> Op
     match message {
         IndexedDBThreadMsg::Sync(operation) => answer_sync_turned_away(operation, error),
         IndexedDBThreadMsg::Async(.., operation) => match operation {
-            AsyncOperation::ReadOnly(operation) => Some(match operation {
+            AsyncOperation::ReadOnly(operation) |
+            AsyncOperation::ReadOnlyIndex { operation, .. } => Some(match operation {
                 AsyncReadOnlyOperation::GetKey { callback, .. } => {
                     Owed::new(callback, [Err(error)])
                 },
@@ -343,6 +344,9 @@ pub fn answer_indexed_db_turned_away(message: IndexedDBThreadMsg, _: &str) -> Op
                     Owed::new(callback, [Err(error)])
                 },
                 AsyncReadWriteOperation::RemoveItem { callback, .. } => {
+                    Owed::new(callback, [Err(error)])
+                },
+                AsyncReadWriteOperation::FillIndex { callback, .. } => {
                     Owed::new(callback, [Err(error)])
                 },
                 AsyncReadWriteOperation::Clear(callback) => Owed::new(callback, [Err(error)]),

@@ -100,7 +100,7 @@ pub use self::notice::{line_button_node, line_button_of, ours_button_node, ours_
 use self::page_message::page_message_nodes;
 pub use self::page_message::{page_message_node, page_message_stop_of};
 pub use self::pages::{
-    BookmarksTree, HistoryTree, Star, StartTree, bookmarks_item_of, bookmarks_node,
+    BookmarksTree, HistoryTree, Star, StartChoice, StartTree, bookmarks_item_of, bookmarks_node,
     history_item_of, history_node,
 };
 use self::pages::{bookmarks_nodes, page_nodes, start_nodes};
@@ -214,8 +214,13 @@ pub const LINE_COPIED: NodeId = NodeId(62);
 pub const OURS: NodeId = NodeId(70);
 /// The buttons of the line, `LINE_BUTTON + the number of the button`.
 const LINE_BUTTON: u64 = 100_000;
-/// The buttons of the page of ours, `OURS_BUTTON + the number of the button`.
-const OURS_BUTTON: u64 = 200_000;
+/// How many numbers a range has whose list has no upper end: more than a list can hold, so that
+/// its numbers never run out and never meet another's (issue #2783). These ranges lie above all
+/// the others; each starts at a whole number of spans.
+const LIST_SPAN: u64 = 1 << 32;
+/// The buttons of the page of ours, `OURS_BUTTON + the number of the button`. The page of
+/// downloads has some for each of its rows, and its list has no upper end.
+const OURS_BUTTON: u64 = 5 * LIST_SPAN;
 /// The sentences of the page of ours and what stands under its buttons, in the order they are
 /// drawn: `OURS_TEXT + the number of the text`.
 const OURS_TEXT: u64 = 300_000;
@@ -323,8 +328,8 @@ const DOWNLOAD_PAGE_LIST: u64 = 880_000;
 const DOWNLOAD_PANEL_ROW: u64 = 800_000;
 const DOWNLOAD_PANEL_TEXT: u64 = 810_000;
 const DOWNLOAD_PANEL_STOP: u64 = 820_000;
-const DOWNLOAD_PAGE_ROW: u64 = 830_000;
-const DOWNLOAD_PAGE_TEXT: u64 = 840_000;
+const DOWNLOAD_PAGE_ROW: u64 = 3 * LIST_SPAN;
+const DOWNLOAD_PAGE_TEXT: u64 = 4 * LIST_SPAN;
 /// The three answers, `QUESTION_ANSWER + the number of the answer`, and the lines under the
 /// sentence, `QUESTION_TEXT + the number of the line`.
 const QUESTION_ANSWER: u64 = 400_000;
@@ -341,8 +346,9 @@ const PANEL_OTHER: u64 = 5000;
 /// the item in the list that `settings/describe.rs` makes`.
 pub const SETTINGS_FIRST: u64 = 20_000;
 /// The items of the bookmarks page are the nodes from this one on: `BOOKMARKS_FIRST + the place
-/// of the item in the list that `bookmarks/describe.rs` makes`.
-pub const BOOKMARKS_FIRST: u64 = 50_000;
+/// of the item in the list that `bookmarks/describe.rs` makes`. A person's bookmarks have no
+/// upper end.
+pub const BOOKMARKS_FIRST: u64 = 2 * LIST_SPAN;
 /// The items of the history page are the nodes from this one on: `HISTORY_FIRST + the place of
 /// the item in the list that `history/describe.rs` makes`.
 pub const HISTORY_FIRST: u64 = 900_000;
@@ -1440,7 +1446,7 @@ fn keyboard_node(state: &State) -> NodeId {
         (state
             .start
             .as_ref()
-            .is_some_and(|page| index < page.stops.len() + page.closed.len()) ||
+            .is_some_and(|page| index < page.count()) ||
             state
                 .ours
                 .as_ref()

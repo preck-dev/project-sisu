@@ -864,6 +864,11 @@ fn a_window_proxy_is_not_cloned() {
     });
 }
 
+#[test]
+fn a_port_that_is_gone_is_started_and_posted_to_without_a_panic() {
+    in_a_window(|page| page.use_ports_that_are_gone());
+}
+
 /// A transferred buffer and port arrive, and the sender's are detached (issue #916).
 #[test]
 fn an_object_is_transferred() {
@@ -906,6 +911,31 @@ fn an_object_is_transferred() {
                 canvas.width === 0 && canvas.height === 0;
             ",
         );
+    });
+}
+
+/// Sending on a port of a page that is gone gives an error (issue #2836).
+#[test]
+fn a_port_of_a_page_that_is_gone_is_not_sent_on() {
+    in_a_thread(|thread| {
+        let stays = thread.load_about_blank();
+        let goes = thread.load_about_blank();
+        thread.with_window(goes, |window| {
+            window.check("globalThis.port = new MessageChannel().port1; return true;");
+        });
+        thread.share("port", goes, stays);
+        thread.exit(goes);
+        thread.with_window(stays, |window| {
+            // Twice: a refused port is not changed by the refusal.
+            window.check(
+                "
+                return [1, 2].every(() => {
+                    try { structuredClone(null, { transfer: [port] }); }
+                    catch (error) { return error.name === 'DataCloneError'; }
+                });
+                ",
+            );
+        });
     });
 }
 
@@ -1441,5 +1471,42 @@ fn a_stop_during_json_ends_quietly() {
     in_a_window(|page| {
         assert!(page.a_stopped_json_body_ends_quietly());
         page.check("return JSON.parse('[1]')[0] === 1;");
+    });
+}
+
+/// A `DOMException` has a `stack`, and its copy has the same one (issue 1905), also with a name that is in no
+/// table and for an interface that inherits from it.
+#[test]
+fn a_dom_exception_keeps_its_stack_in_a_copy() {
+    in_a_window(|page| {
+        page.check(
+            "
+            function thrower() {
+                try { document.createElement(''); } catch (e) { return e; }
+            }
+            const thrown = thrower();
+            const copy = structuredClone(thrown);
+            return thrown.stack.startsWith('    at thrower (') && copy.stack === thrown.stack &&
+                !Object.hasOwn(thrown, 'stack') && !Object.hasOwn(copy, 'stack');
+            ",
+        );
+        page.check(
+            "
+            function make() { return new DOMException('m', 'mine'); }
+            const made = make();
+            const copy = structuredClone(made);
+            return copy.name === 'mine' && copy.message === 'm' && copy.code === 0 &&
+                made.stack.startsWith('    at make (') && copy.stack === made.stack;
+            ",
+        );
+        page.check(
+            "
+            function over() { return new QuotaExceededError('full'); }
+            const original = over();
+            const copy = structuredClone(original);
+            return copy instanceof QuotaExceededError && original.stack.startsWith('    at over (') &&
+                copy.stack === original.stack;
+            ",
+        );
     });
 }
