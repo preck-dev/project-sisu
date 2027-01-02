@@ -41,7 +41,6 @@ const PAGE: &str = r#"<!DOCTYPE html>
 
 struct Page {
     servo_test: ServoTest,
-    delegate: Rc<WebViewDelegateImpl>,
     webview: WebView,
 }
 
@@ -74,7 +73,6 @@ impl Page {
         wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
         Self {
             servo_test,
-            delegate,
             webview,
         }
     }
@@ -346,5 +344,5 @@ fn a_page_measures_the_same_with_the_bar() {
 fn a_page_measures_the_same_without_the_bar() {
     let page = Page::open_with("", false);
     assert_eq!(page.run(WIDTHS), JSValue::String("500 500 500 true".into()));
-    assert_eq!(page.pixel(495, 60), [255, 0, 0].map(|_| 255));
+    assert_eq!(page.pixel(495, 60), WHITE);
 }

@@ -10,7 +10,6 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use anyhow::ensure;
 use dpi::PhysicalSize;
 use servo::{
     DeviceIntRect, InputEvent, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
@@ -25,12 +24,6 @@ use crate::{spin_for_at_most, wait_for_title};
 
 tests![test_the_scroll_bar_is_dragged_while_a_content_process_is_busy];
 
-fn test_the_scroll_bar_is_dragged_while_a_content_process_is_busy() {
-    if let Err(error) = drag_while_busy() {
-        panic!("{error}");
-    }
-}
-
 /// Whether the thumb's colour is there in time.
 fn shows(servo_test: &ServoTest, x: u32, y: u32, grey: u8) -> bool {
     !spin_for_at_most(servo_test, Duration::from_secs(8), || {
@@ -41,7 +34,7 @@ fn shows(servo_test: &ServoTest, x: u32, y: u32, grey: u8) -> bool {
     })
 }
 
-fn drag_while_busy() -> anyhow::Result<()> {
+fn test_the_scroll_bar_is_dragged_while_a_content_process_is_busy() {
     let servo_test = ServoTest::new_with_builder(|builder| {
         let mut opts = opts::Opts::default();
         opts.multiprocess = true;
@@ -54,13 +47,13 @@ fn drag_while_busy() -> anyhow::Result<()> {
         <body style='margin:0;height:2000px;background:white'>";
     let webview: WebView =
         WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
-            .url(Url::parse(url)?)
+            .url(Url::parse(url).unwrap())
             .delegate(Rc::new(WebViewDelegateImpl::default()))
             .build();
     webview.show();
     webview.resize(PhysicalSize::new(500, 500));
-    ensure!(wait_for_title(&servo_test, &webview, "here"), "no page");
-    ensure!(shows(&servo_test, 495, 60, 0x76), "no bar");
+    assert!(wait_for_title(&servo_test, &webview, "here"), "no page");
+    assert!(shows(&servo_test, 495, 60, 0x76), "no bar");
 
     webview.evaluate_javascript(
         "{ const end = Date.now() + 12000; while (Date.now() < end) {} }",
@@ -79,11 +72,10 @@ fn drag_while_busy() -> anyhow::Result<()> {
     webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(
         DevicePoint::new(495., 360.).into(),
     )));
-    ensure!(shows(&servo_test, 490, 400, 0x5e), "the drag moved nothing");
+    assert!(shows(&servo_test, 490, 400, 0x5e), "the drag moved nothing");
     button(MouseButtonAction::Up, 360.);
-    ensure!(
+    assert!(
         busy_since.elapsed() < Duration::from_secs(10),
         "the script was waited for"
     );
-    Ok(())
 }
