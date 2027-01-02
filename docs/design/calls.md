@@ -140,8 +140,8 @@ One call of the first run (b), offered by Chrome at 10 % lost and 10 % late, sho
 | Our first 60 ms lost on purpose, else a good line | 0 of 40 | 45, 45 |
 | The same on a bad line, other dice | 1 of 120 | 196, 155 |
 | The same, 90 of these dice, with a key picture of our own | 0 of 90 | 63, 62 |
-| The dice of that call, requests read by our interceptor (`rtc-taken`) | TAKEN-SAME |
-| The other dice, requests read by our interceptor | TAKEN-NEW |
+| The dice of that call, requests read by our interceptor (`rtc-taken`) | 0 of 260 | 412, 412 |
+| The other dice, requests read by our interceptor | 0 of 260 | 136, 136 |
 
 So at 10 % lost and 10 % late about one call in 24 began without a picture. That call's own dice are worse than most: one in 7. The same dice do not make the same call, because the moment of each datagram differs.
 
@@ -156,7 +156,7 @@ The start of a call is only where it shows most. By the same rule every later re
 
 **A key picture of our own mends the start, not the cause.** It is sent when the first sound, picture or report of the other side arrives, for then its handshake is surely done. No call of 350 failed with it. But in 36 of them a later request still did not reach our program, and by the same rule the picture would stand still again when a later one is needed (not tried).
 
-**What we do:** our own interceptor reads the requests, before the library sorts the reports (`rtc-taken` in `with_rtc.rs`). The library mended its side on 25 December 2026 ([pull request 484](https://github.com/webrtc-rs/rtc/pull/484)), after the version tried here, and no release has it yet. We keep our interceptor then too: it does not depend on how the library sorts.
+**What we do:** our own interceptor reads the requests, before the library sorts the reports (`rtc-taken` in `with_rtc.rs`). In 520 calls every request that reached the library then reached our program, and no call was without a picture. The library mended its side on 25 December 2026 (pull request 484 of `webrtc-rs/rtc`), after the version tried here, and no release has it yet. We keep our interceptor then too: it does not depend on how the library sorts.
 
 ### What we have to add to `rtc`
 
