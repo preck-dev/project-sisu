@@ -81,7 +81,10 @@ def one_round(recording: str, number: int, programs: list[str]) -> None:
             url = json.loads(sorted(copy.glob("*.json"))[0].read_text())["url"]
             out = Path(scratch) / "out.json"
             command = [sys.executable, str(VISIT), "replay", str(copy), url, str(out), path]
-            visit = subprocess.Popen(command + shlex.split(os.environ.get("ARGUMENTS", "")), stdout=sys.stderr)
+            command += shlex.split(os.environ.get("ARGUMENTS", ""))
+            # A session of its own: a break-off must reach only this process, which then ends the visit and its browser.
+            env = dict(os.environ, TMPDIR=scratch)
+            visit = subprocess.Popen(command, stdout=sys.stderr, env=env, start_new_session=True)
             try:
                 if visit.wait():
                     sys.exit(f"{name}: the visit failed")

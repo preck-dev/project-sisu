@@ -23,7 +23,7 @@ Of the boxes at ten tabs 97 % hold one entry. Of the entries 73 % are for an own
 
 ## Position 89
 
-Two pairs of builds with a recorded profile (the second with code moved that changes nothing), counted over the whole visit with [`whole_visits.py`](replay/whole_visits.py), five rounds in turns at load 3 to 6. Every run is in [`smaller-cache-entries.tsv`](smaller-cache-entries.tsv). New against base:
+Two pairs of builds with a recorded profile (the second with code moved that changes nothing), counted over the whole visit, five rounds in turns at load 3 to 6. The runs were made with `cycles89.py`, from which [`whole_visits.py`](replay/whole_visits.py) was made, and with the preferences `dom_intersection_observer_enabled`, `dom_web_animations_enabled` and `dom_fontface_enabled`. Every run is in [`smaller-cache-entries.tsv`](smaller-cache-entries.tsv). New against base:
 
 | Pair | Cycles, per round | Median | Instructions, median |
 | --- | --- | ---: | ---: |
@@ -38,9 +38,10 @@ Cycles do not rise in both pairs, and a cost of 1 to 2 % cannot be ruled out. In
 
 ## Count the whole visit
 
-The page at position 89 keeps its script thread busy for 45 to 50 s. A script that stops the count 10 s after the load counts about a tenth of the instructions, whatever the program does in the rest, so its cycles there say nothing. `counted_visit.py` ends a visit when the browser is idle; `whole_visits.py` runs it for pairs of programs in turns:
+The page at position 89 keeps its script thread busy for 45 to 50 s. A script that stops the count 10 s after the load counts only a part: about a third of the cycles on a quiet machine, a tenth to a quarter of the instructions on a busy one. Whatever the program does in the rest is not seen, so such a count says nothing about the visit. `counted_visit.py` ends a visit when the browser is idle; `whole_visits.py` runs it for pairs of programs in turns:
 
 ```sh
 cd docs/measurements/boa-speed/replay
-python3 whole_visits.py RECORDING runs.jsonl base=.../base/servoshell new=.../new/servoshell
+ARGUMENTS="--pref=dom_intersection_observer_enabled --pref=dom_web_animations_enabled --pref=dom_fontface_enabled" \
+    python3 whole_visits.py RECORDING runs.jsonl base=.../base/servoshell new=.../new/servoshell
 ```
