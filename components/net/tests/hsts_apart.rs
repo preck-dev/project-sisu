@@ -124,7 +124,7 @@ impl Asker {
         let mut original_url = url.clone();
         original_url.as_mut_url().set_scheme("wss").unwrap();
         let request = request
-            .destination(Destination::WebSocket)
+            .destination(Destination::None)
             .mode(RequestMode::WebSocket {
                 protocols: Vec::new(),
                 original_url,
