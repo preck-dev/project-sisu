@@ -9,6 +9,9 @@
 # Tries the Linux archive in a container of each system that its README.txt names (issue #2498).
 # The displays (a virtual X server, and a Wayland compositor without a screen) are in a container
 # of their own, so that the container of a system holds only what the README says to install.
+# Each Wayland trial has a compositor of its own, which never goes idle: Weston goes to sleep after
+# 300 s without input, then shows no more pictures, and the window waits for it (issue #2859). Its
+# log is kept in OUT/tests; a compositor that does not answer is named and fails the trial.
 #
 #   test.sh OUT ASSET VERSION
 
@@ -27,17 +30,36 @@ mkdir -p "${results}"
 docker rm --force display app > /dev/null 2>&1 || true
 docker run --detach --name display --ipc shareable --volume x11:/tmp/.X11-unix --volume wayland:/run/wayland \
     ubuntu:24.04 sleep infinity > /dev/null
-docker exec display bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb weston > /dev/null'
+docker exec display bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb weston wayland-utils procps > /dev/null'
 docker exec --detach display Xvfb :99 -screen 0 1280x960x24 -ac -nolisten tcp
-docker exec --detach --env XDG_RUNTIME_DIR=/run/wayland display bash -c \
-    'chmod 700 /run/wayland && weston --backend=headless --socket=wayland-test --width=1280 --height=960 > /run/weston.log 2>&1'
+docker exec display chmod 700 /run/wayland
 sleep 5
 docker exec display test -S /tmp/.X11-unix/X99
-docker exec display test -S /run/wayland/wayland-test
 
 failed=0
 x11=(--env DISPLAY=:99)
-wayland=(--env XDG_RUNTIME_DIR=/run/wayland --env WAYLAND_DISPLAY=wayland-test)
+
+# Whether the compositor of "socket" answers a question.
+compositor_answers() {
+    docker exec --env XDG_RUNTIME_DIR=/run/wayland --env WAYLAND_DISPLAY="${socket}" display \
+        timeout 10 wayland-info > /dev/null 2>&1
+}
+
+# compositor NAME: ends the one before and starts a new one; sets "socket" and "wayland".
+compositor() {
+    docker exec display pkill -KILL -x weston || true
+    socket="wayland-${1}"
+    wayland=(--env XDG_RUNTIME_DIR=/run/wayland --env "WAYLAND_DISPLAY=${socket}")
+    # --debug lets "weston-debug" ask for the state of a compositor after a failed trial.
+    docker exec --detach --env XDG_RUNTIME_DIR=/run/wayland display bash -c \
+        "weston --backend=headless --socket=${socket} --width=1280 --height=960 --idle-time=0 --debug > /run/wayland/${socket}.log 2>&1"
+    local _
+    for _ in $(seq 50); do
+        compositor_answers && return 0
+        sleep 0.2
+    done
+    return 1
+}
 
 # step NAME EXPECTED(pass|any) [docker exec options] -- COMMAND
 step() {
@@ -56,6 +78,36 @@ step() {
     if [[ "${expected}" == "pass" && "${status}" != 0 ]]; then
         failed=1
         echo "FAILED: ${system}: ${name} (exit ${status})" | tee -a "${results}/failures.txt"
+    fi
+}
+
+# wayland_step NAME -- COMMAND: a step that has to pass, with a compositor of its own.
+wayland_step() {
+    local name="${1}" answered=yes before="${failed}"
+    local log
+    shift 2
+    failed=0
+    if compositor "${system//[:\/]/-}-${name}"; then
+        step "${name}" pass "${wayland[@]}" -- "${@}"
+        compositor_answers || answered=no
+    else
+        answered=no
+    fi
+    if [[ "${answered}" == no ]]; then
+        failed=1
+        echo "FAILED: ${system}: ${name}: the Wayland compositor does not answer" | tee -a "${results}/failures.txt"
+    fi
+    log="${results}/weston-${socket#wayland-}.log"
+    docker exec display cat "/run/wayland/${socket}.log" > "${log}" || true
+    if [[ "${failed}" != 0 ]]; then
+        echo "--- the compositor's log"
+        tail -n 30 "${log}"
+        echo "--- the compositor's state"
+        docker exec display ps -o pid,stat,time,wchan:30,args -C weston || true
+        docker exec --env XDG_RUNTIME_DIR=/run/wayland --env WAYLAND_DISPLAY="${socket}" display \
+            timeout 10 weston-debug scene-graph || true
+    else
+        failed="${before}"
     fi
 }
 
@@ -94,9 +146,9 @@ try_system() {
     # What drew the window is said at the start, above the end that "step" prints.
     grep -E 'iced_wgpu|the window is drawn' /tmp/step.txt || echo "Nothing says what drew the window."
     step "x11-https" pass "${x11[@]}" -- ./preck-shell --no-profile --screenshot "/results/${name}-x11.png" https://example.org/
-    step "wayland-check" pass "${wayland[@]}" -- ./preck-shell --check
-    step "wayland-check-software" pass "${wayland[@]}" -- ./preck-shell --check --software
-    step "wayland-https" pass "${wayland[@]}" -- ./preck-shell --no-profile --screenshot "/results/${name}-wayland.png" https://example.org/
+    wayland_step "wayland-check" -- ./preck-shell --check
+    wayland_step "wayland-check-software" -- ./preck-shell --check --software
+    wayland_step "wayland-https" -- ./preck-shell --no-profile --screenshot "/results/${name}-wayland.png" https://example.org/
 
     # A library that is taken away: what the script says, and what the program itself says.
     local display library path

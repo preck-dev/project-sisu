@@ -54,6 +54,13 @@ if [[ -e "${unpacked}/${asset}/resources" ]]; then
     echo "The archive holds the folder resources"
     exit 1
 fi
+# The notices of the Wayland protocol files and the text of their licence (issue #2734).
+for file in licences/wayland/blur.xml licences/LGPL-2.1.txt; do
+    if [[ ! -s "${unpacked}/${asset}/${file}" ]]; then
+        echo "The archive does not hold ${file}"
+        exit 1
+    fi
+done
 rm -rf "${unpacked}"
 
 bash "${tools_dir}/test.sh" "${out_dir}" "${asset}" "${tag#v}"
