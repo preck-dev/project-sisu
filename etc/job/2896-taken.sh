@@ -13,6 +13,7 @@ set -o errexit
 set -o nounset
 set -o pipefail
 
+part=${JOB_PART}
 all=${JOB_RESULTS}
 export JOB_PART=1 TRIAL_CASES=begin TRIAL_OFFERS=browser TRIAL_SECONDS=8 TRIAL_KEEP=3 TRIAL_VERBOSE=1
 export TRIAL_LIBRARIES=rtc-taken TRIAL_BAD=100 TRIAL_BLIND=0
@@ -28,5 +29,8 @@ series() {
         tee -a "${all}/summary.md"
 }
 
-series same-dice-taken 1 260 1
-series new-dice-taken 1001 260
+if [[ "${part}" == 1 ]]; then
+    series same-dice-taken 1 260 1
+else
+    series new-dice-taken 1001 260
+fi
