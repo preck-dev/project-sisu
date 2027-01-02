@@ -54,9 +54,8 @@ pub(crate) fn write(
             .union(&fragment_tree.scrollable_overflow())
             .max_x()
             .to_f32_px();
-        let scale = (paper.width / width.max(1.))
-            .min(POINTS_FOR_A_PIXEL)
-            .max(FEWEST_POINTS_FOR_A_PIXEL);
+        let scale =
+            (paper.width / width.max(1.)).clamp(FEWEST_POINTS_FOR_A_PIXEL, POINTS_FOR_A_PIXEL);
         let mut surface = sheet.surface();
         surface.push_transform(&Transform::from_scale(scale, scale));
         paint_pdf_page(&mut surface, stacking_context_tree);

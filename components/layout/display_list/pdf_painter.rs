@@ -73,7 +73,6 @@ struct PlacedGlyph {
     glyph: KrillaGlyph,
     start: Au,
     advance: Au,
-    offset: euclid::default::Point2D<Au>,
     /// Whether it shares its characters with no other glyph.
     alone: bool,
 }
@@ -218,7 +217,6 @@ impl PdfPainter<'_, '_> {
                     ),
                     start,
                     advance,
-                    offset,
                     alone: end - next == 1,
                 });
                 start += advance;
@@ -305,28 +303,13 @@ impl PdfPainter<'_, '_> {
                 );
             }
         } else {
-            // The PDF library writes right-to-left text as such only where each glyph of what
-            // it is given has characters of its own, so the other clusters go one by one.
             let right_to_left = fragment
                 .shaped_text_slice
                 .as_ref()
                 .is_some_and(|slice| slice.is_rtl());
             let mut first = 0;
             while first < glyphs.len() {
-                let mut end = glyphs.len();
-                if right_to_left {
-                    let range = glyphs[first].glyph.text_range.clone();
-                    let alone = glyphs[first].alone;
-                    end = (first + 1..glyphs.len())
-                        .find(|&index| {
-                            if alone {
-                                !glyphs[index].alone
-                            } else {
-                                glyphs[index].glyph.text_range != range
-                            }
-                        })
-                        .unwrap_or(glyphs.len());
-                }
+                let end = run_end(&glyphs, first, right_to_left);
                 let run: Vec<KrillaGlyph> = glyphs[first..end]
                     .iter()
                     .map(|placed| placed.glyph.clone())
@@ -461,6 +444,25 @@ impl PdfPainter<'_, '_> {
     }
 }
 
+/// Where the run of glyphs that begins at `first` ends. The PDF library writes right-to-left
+/// text as such only where each glyph of what it is given has characters of its own, so there
+/// the glyphs of a cluster with several are given to it apart from the others.
+fn run_end(glyphs: &[PlacedGlyph], first: usize, right_to_left: bool) -> usize {
+    if !right_to_left {
+        return glyphs.len();
+    }
+    let start = &glyphs[first];
+    (first + 1..glyphs.len())
+        .find(|&index| {
+            if start.alone {
+                !glyphs[index].alone
+            } else {
+                glyphs[index].glyph.text_range != start.glyph.text_range
+            }
+        })
+        .unwrap_or(glyphs.len())
+}
+
 fn paint_of(color: webrender_api::ColorF) -> (rgb::Color, NormalizedF32) {
     let byte = |channel: f32| (channel * 255.).round() as u8;
     (
@@ -519,5 +521,46 @@ impl PaintTraversalHandler for PdfPainter<'_, '_> {
         self.draw_decorations(fragment, state, &baseline, TextDecorationLine::LINE_THROUGH);
 
         self.surface.pop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glyph(text_range: Range<usize>, alone: bool) -> PlacedGlyph {
+        PlacedGlyph {
+            glyph: KrillaGlyph::new(GlyphId::new(1), 0., 0., 0., 0., text_range, None),
+            start: Au::zero(),
+            advance: Au::zero(),
+            alone,
+        }
+    }
+
+    fn runs(glyphs: &[PlacedGlyph], right_to_left: bool) -> Vec<Range<usize>> {
+        let mut runs = Vec::new();
+        let mut first = 0;
+        while first < glyphs.len() {
+            let end = run_end(glyphs, first, right_to_left);
+            runs.push(first..end);
+            first = end;
+        }
+        runs
+    }
+
+    #[test]
+    fn a_cluster_of_several_glyphs_is_apart_only_from_right_to_left() {
+        // From the left: a letter, two with their marks, and two letters.
+        let glyphs = [
+            glyph(10..12, true),
+            glyph(6..10, false),
+            glyph(6..10, false),
+            glyph(4..6, false),
+            glyph(4..6, false),
+            glyph(2..4, true),
+            glyph(0..2, true),
+        ];
+        assert_eq!(runs(&glyphs, true), [0..1, 1..3, 3..5, 5..7]);
+        assert_eq!(runs(&glyphs, false), [0..7]);
     }
 }
