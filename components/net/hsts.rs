@@ -23,7 +23,7 @@ use servo_config::pref;
 use servo_url::{Host, ServoUrl};
 use time::UtcDateTime;
 
-#[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
+#[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize, PartialEq)]
 pub struct HstsEntry {
     pub host: String,
     pub include_subdomains: bool,
