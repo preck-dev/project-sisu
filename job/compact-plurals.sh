@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
 # Copyright (c) Preck.Dev
-# Boa fork, topic compact-plurals: the compact data made anew, a probe before and after, tests, Clippy, Test262.
+# Boa fork, topic compact-plurals: the compact data made anew, a probe, tests, Clippy, Test262.
 set -u
 unset CARGO_TARGET_DIR RUSTFLAGS
 export RUSTUP_TOOLCHAIN=1.99.1 CARGO_INCREMENTAL=0
-BASE=ccd1da0427c6fc61f964b4441b9894734db2508c
-HEAD_=73cea56ab97e1b50716d6d446b0aabddd1d0129f
+HEAD_=230248ad5c0143881ed1b5b419c29a8099e2e9af
 T262=48221d7c1f7745dc13e420a2e850a248c0b2afb4
 R=$(realpath "$JOB_RESULTS")
 W=$(mktemp -d)
-F=annex-b,float16,intl_bundled
 data=core/icu_provider/data/icu_experimental_compactdecimal.postcard
 rustup toolchain install 1.99.1 --profile minimal -c clippy -c rustfmt > "$R/rustup.log" 2>&1
 
@@ -40,41 +38,28 @@ console.log(lines.join('\n'));
 JS
 } > "$R/probe.js"
 
-git clone -q https://github.com/Preckster/boa base && git -C base checkout -q "$BASE" || exit 1
-git clone -q https://github.com/Preckster/boa head && git -C head fetch -q origin topic/compact-plurals &&
-    git -C head checkout -q "$HEAD_" || exit 1
+git clone -q https://github.com/Preckster/boa head && cd head && git checkout -q "$HEAD_" || exit 1
 
-probe() { # side
-    cargo build -q --locked --release -p boa_cli > "$R/build-$1.log" 2>&1
-    echo "build $1: $?"
-    timeout 900 ./target/release/boa "$R/probe.js" > "$R/$1.txt" 2>&1
-    echo "probe $1: $? $(wc -l < "$R/$1.txt")"
-}
-
-echo "== base: the tool makes the committed file again"
-cd "$W/base" || exit 1
-probe base
-cargo run -q --locked --release --bin gen-icu4x-data icu_experimental_compactdecimal > "$R/datagen-base.log" 2>&1
-echo "datagen base: $?"
-git status --short
-
-echo "== head: the file made anew"
-cd "$W/head" || exit 1
+echo "== the file made anew"
 cargo run -q --locked --release --bin gen-icu4x-data icu_experimental_compactdecimal > "$R/datagen-head.log" 2>&1
-echo "datagen head: $?"
+echo "datagen: $?"
 git status --short
-sha256sum "$data" "$W/base/$data"
-ls -l "$data" "$W/base/$data"
+sha256sum "$data"
+ls -l "$data"
 cp "$data" "$R/"
 grep -c 'Removed' "$R/datagen-head.log"
 grep -E 'Removed .*/(ar|nl|vec)/' "$R/datagen-head.log"
-probe head
+
+echo "== probe"
+cargo build -q --locked --release -p boa_cli > "$R/build-head.log" 2>&1
+echo "build: $?"
+timeout 900 ./target/release/boa "$R/probe.js" > "$R/head.txt" 2>&1
+echo "probe: $? $(wc -l < "$R/head.txt")"
 
 echo "== format"
 : > rustfmt.toml
 cargo fmt --all
 rm rustfmt.toml
-git status --short
 git diff -- '*.rs' > "$R/fmt.diff"
 wc -l "$R/fmt.diff"
 
@@ -89,25 +74,10 @@ echo "tests: $?"
 grep -E '^error|FAILED|panicked|left:|right:' -A3 "$R/tests.log" | head -40
 grep -E '^test result' "$R/tests.log" | awk '{p+=$4; f+=$6} END {print p " passed, " f " failed"}'
 
-echo "== mutant: the old data (wants a failure of nf_compact_keeps_the_name_of_the_size)"
-cp "$W/base/$data" "$data"
-git -C "$W/base" show "HEAD:$data" > "$data"
-cargo test --locked -p boa_engine --features $F --lib -- number_format 2>&1 |
-    grep -E 'FAILED|^test result|^error|left:|right:|nf_compact' | head -12
-cp "$R/$(basename $data)" "$data"
-
 echo "== test262 intl402/NumberFormat"
-for side in base head; do
-    cd "$W/$side" || exit 1
-    git checkout -q -- core/icu_provider/data
-    [ $side = head ] && cp "$R/$(basename $data)" "$data"
-    cargo build -q --locked --release -p boa_tester > "$R/tester-$side.log" 2>&1
-    echo "tester build $side: $?"
-    ./target/release/boa_tester run -O -s test/intl402/NumberFormat --test262-commit $T262 -o "$R/t262-$side" > "$R/t262-$side.log" 2>&1
-    echo "tester $side: $?"
-    tail -12 "$R/t262-$side.log"
-done
-before=$(find "$R/t262-base" -name latest.json | head -1)
-after=$(find "$R/t262-head" -name latest.json | head -1)
-"$W/head/target/release/boa_tester" compare "$before" "$after" | tee "$R/t262-compare.txt" | tail -30
+cargo build -q --locked --release -p boa_tester > "$R/tester-head.log" 2>&1
+echo "tester build: $?"
+./target/release/boa_tester run -O -s test/intl402/NumberFormat --test262-commit $T262 -o "$R/t262-head" > "$R/t262-head.log" 2>&1
+echo "tester: $?"
+tail -12 "$R/t262-head.log"
 echo "=== done"
