@@ -2070,6 +2070,8 @@ impl Engine {
             // `FontFace` and `document.fonts.load`: a site's application stops while it builds
             // its page and leaves it empty (issue #2078). `preck-headless` switches it on too.
             "dom_fontface_enabled",
+            // The page's scroll bar, which can be dragged (issue #2854).
+            "gfx_scroll_bars_enabled",
         ] {
             servo.set_preference(name, PrefValue::Bool(true));
         }

@@ -372,6 +372,10 @@ pub struct Preferences {
     /// useful when modifying the shaders, to ensure they all compile after each change is
     /// made.
     pub gfx_precache_shaders: bool,
+    /// Whether a page that can be scrolled has a scroll bar that lies over it. Off in the
+    /// engine, as tests compare pictures; the browser's window has it on. The name begins
+    /// with `gfx_` so that no content process gets it.
+    pub gfx_scroll_bars_enabled: bool,
     /// Whether or not antialiasing is enabled for text rendering.
     pub gfx_text_antialiasing_enabled: bool,
     /// Whether or not subpixel antialiasing is enabled for text rendering.
@@ -729,6 +733,7 @@ impl Preferences {
             fonts_sans_serif: String::new(),
             fonts_serif: String::new(),
             gfx_precache_shaders: false,
+            gfx_scroll_bars_enabled: false,
             gfx_text_antialiasing_enabled: true,
             gfx_subpixel_text_antialiasing_enabled: true,
             gfx_texture_swizzling_enabled: true,
