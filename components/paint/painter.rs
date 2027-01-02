@@ -210,6 +210,9 @@ fn create_webrender(
             enable_subpixel_aa: pref!(gfx_subpixel_text_antialiasing_enabled),
             allow_texture_swizzling: pref!(gfx_texture_swizzling_enabled),
             enable_dithering: true,
+            // With the processor each pass over a blurred backdrop at full size costs
+            // milliseconds. With a card the ordinary picture is kept.
+            reduced_backdrop_blur: draws_on_processor(&webrender_gl.get_string(RENDERER)),
             clear_color,
             upload_method,
             workers,
@@ -235,6 +238,38 @@ fn create_webrender(
         api: webrender_api,
         document: webrender_document,
     })
+}
+
+/// Whether OpenGL's name of what draws is one of a renderer that runs on the processor.
+fn draws_on_processor(renderer: &str) -> bool {
+    let renderer = renderer.to_ascii_lowercase();
+    [
+        "llvmpipe",
+        "softpipe",
+        "swiftshader",
+        "swrast",
+        "software rasterizer",
+        "basic render",
+    ]
+    .iter()
+    .any(|name| renderer.contains(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::draws_on_processor;
+
+    #[test]
+    fn the_processor_is_known_by_the_name_of_its_renderer() {
+        assert!(draws_on_processor("llvmpipe (LLVM 19.1.7, 256 bits)"));
+        assert!(draws_on_processor(
+            "ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0)"
+        ));
+        assert!(!draws_on_processor(
+            "ANGLE (NVIDIA, NVIDIA GeForce GTX 1070 Direct3D11 vs_5_0 ps_5_0)"
+        ));
+        assert!(!draws_on_processor("Mesa Intel(R) UHD Graphics 620"));
+    }
 }
 
 /// A [`Painter`] is responsible for all of the painting to a particular [`RenderingContext`].
