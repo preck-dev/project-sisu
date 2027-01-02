@@ -285,6 +285,10 @@ pub struct Preferences {
     pub dom_mediasource_enabled: bool,
     // feature: IndexedDB | #6963 | Web/API/IndexedDB_API
     pub dom_indexeddb_enabled: bool,
+    /// For tests: the bytes that one site may keep in IndexedDB. 0 for the limit of the browser.
+    pub dom_indexeddb_site_limit_bytes: i64,
+    /// The same for all sites together. For tests.
+    pub dom_indexeddb_total_limit_bytes: i64,
     // feature: IntersectionObserver | #35767 | Web/API/Intersection_Observer_API
     pub dom_intersection_observer_enabled: bool,
     pub dom_microdata_testing_enabled: bool,
@@ -663,6 +667,8 @@ impl Preferences {
             dom_wakelock_enabled: false,
             dom_mediasource_enabled: false,
             dom_indexeddb_enabled: false,
+            dom_indexeddb_site_limit_bytes: 0,
+            dom_indexeddb_total_limit_bytes: 0,
             dom_intersection_observer_enabled: false,
             dom_microdata_testing_enabled: false,
             dom_navigator_protocol_handlers_enabled: false,

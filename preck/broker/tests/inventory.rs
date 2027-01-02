@@ -186,7 +186,7 @@ inventory! {
     indexed_db: storage_traits::indexeddb::IndexedDBThreadMsg;
     Checked("the sync operations, below") => [Sync],
     Checked("2") => [Async, AsyncSchemaOperation, EngineTxnBatchComplete],
-    Refused("6") => [EndPrivateSession, CollectMemoryReport],
+    Refused("6") => [EndPrivateSession, CollectMemoryReport, ClearDataForSites],
 }
 
 inventory! {
@@ -201,7 +201,7 @@ inventory! {
     Checked("2, 30") => [ObtainBottleMap],
     Checked("3") => [CreateDatabase, DeleteDatabase],
     Checked("2") => [Persisted, Persist, Estimate],
-    Refused("6") => [EndPrivateSession, NewConnection, Exit],
+    Refused("6") => [EndPrivateSession, NewConnection, Exit, DatabaseOrigins, DeleteDatabasesOfSites],
 }
 
 // On a connection to client storage.
