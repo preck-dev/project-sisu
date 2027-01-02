@@ -488,6 +488,15 @@ impl NetworkPartition {
         &self.top
     }
 
+    /// Whether the site of `url` is asked here as a site of its own: for a tab, by its own page
+    /// that is embedded nowhere, or by the browser itself. Only then counts what its host asked
+    /// for itself (HSTS). A page of another site that asks for a picture there is not embedded
+    /// either, so that alone does not say it.
+    pub fn is_of_the_site_of(&self, url: &ServoUrl) -> bool {
+        self.inner.is_none() &&
+            (self.top == Site::from_origin(&url.origin()) || *self == Self::of_the_browser())
+    }
+
     /// The asking document's own site, if it is embedded in another one.
     pub fn inner(&self) -> Option<&Site> {
         self.inner.as_ref()
@@ -996,6 +1005,24 @@ mod tests {
         assert_eq!(browser, NetworkPartition::of_the_browser());
         assert_ne!(browser, NetworkPartition::of_nobody());
         assert_ne!(NetworkPartition::of_nobody(), NetworkPartition::of_nobody());
+    }
+
+    #[test]
+    fn a_site_is_asked_as_its_own_only_where_nothing_else_is_around_it() {
+        let sub = url("https://sub.a.com:8443/x");
+        assert!(partition(A, None).is_of_the_site_of(&sub));
+        assert!(NetworkPartition::of_the_browser().is_of_the_site_of(&sub));
+        for other in [
+            partition(B, None),
+            partition("http://a.com/", None),
+            partition(B, Some(A)),
+            // Its own page inside another site's frame.
+            partition(A, Some(A)),
+            partition(A, Some(B)),
+            NetworkPartition::of_nobody(),
+        ] {
+            assert!(!other.is_of_the_site_of(&sub), "{other:?}");
+        }
     }
 
     #[test]

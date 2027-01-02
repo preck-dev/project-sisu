@@ -24,6 +24,7 @@ fn fetch(request: Request, dc: Option<Sender<DevtoolsControlMsg>>) -> Response {
 mod file_loader;
 mod filemanager_thread;
 mod hsts;
+mod hsts_apart;
 mod http_cache;
 mod http_loader;
 mod image_cache;

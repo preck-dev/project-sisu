@@ -2704,11 +2704,13 @@ async fn http_network_fetch(
 ) -> Response {
     let mut response_end_timer = ResponseEndTimer(Some(fetch_params.timing_info.clone()));
 
+    let partition = fetch_params.network_partition();
     #[cfg(feature = "test-util")]
-    context.state.partitions_asked.lock().push((
-        fetch_params.request.method.clone(),
-        fetch_params.network_partition(),
-    ));
+    context
+        .state
+        .partitions_asked
+        .lock()
+        .push((fetch_params.request.method.clone(), partition.clone()));
 
     // Step 1: Let request be fetchParams’s request.
     let request = &mut fetch_params.request;
@@ -2781,6 +2783,7 @@ async fn http_network_fetch(
                 resource_event_sender,
                 protocols,
                 request,
+                &partition,
                 tls_config,
                 dom_action_receiver,
                 context.cancellation_listener.clone(),
@@ -2979,9 +2982,11 @@ async fn http_network_fetch(
     let mut response = Response::new(url.clone(), timing);
 
     if let Some(handshake_info) = response_stream.extensions().get::<TlsHandshakeInfo>() {
-        let mut hsts_enabled = url
-            .host_str()
-            .is_some_and(|host| context.state.hsts_list.read().is_host_secure(host));
+        let mut hsts_enabled = context
+            .state
+            .hsts_list
+            .read()
+            .is_secure_for(&url, &partition);
 
         if url.scheme() == "https" &&
             let Some(strict_transport_security) = response_stream
@@ -3147,13 +3152,11 @@ async fn http_network_fetch(
     }
     // An embedded site makes the browser keep nothing of it: a list of hosts that are asked
     // over TLS from now on would name the person as a cookie does.
-    if may_use_cookies(request, &url, context.state.is_private) {
-        context
-            .state
-            .hsts_list
-            .write()
-            .update_hsts_list_from_response(&url, &response.headers);
-    }
+    context
+        .state
+        .hsts_list
+        .write()
+        .update_hsts_list_from_response(&url, &response.headers, &partition);
 
     // TODO these steps
     // Step 16

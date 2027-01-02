@@ -6,7 +6,7 @@
 
 # Storage, the HTTP cache and connections kept apart by site (#2391, with #2126)
 
-**State, 1 January 2027:** a design. Of [the steps](#the-steps), step 1 is built (#2737): each request has its partition, and nothing uses it yet, so nothing is kept apart by it. The code was read on `dev` at `0d0436f9f0`, not run. What is built, the refusal, is in [third-party.md](third-party.md).
+**State, 2 January 2027:** a design, built in part. Of [the steps](#the-steps), step 1 (#2737: each request has its partition) and step 4 (#2738: HSTS) are built. Nothing else is kept apart by it yet. The code was read on `dev` at `0d0436f9f0`, not run. What is built, the refusal, is in [third-party.md](third-party.md).
 
 **In short.**
 
@@ -51,7 +51,7 @@ Ordinary and private pages have separate stores throughout (`HttpState`, `Storag
 | TLS of WebSockets | `http_loader.rs`, `http_network_fetch`: a new configuration for each | shared with nothing | no |
 | Places for connections | `connections.rs`, `State::sites`, `State::shares` | destination site; tab | no |
 | DNS answers | `door.rs`, `DirectConnector`: asks the system each time. We keep none | the system's | no |
-| HSTS | `hsts.rs`, `HstsList::is_host_secure`, `apply_hsts_rules`; taken from answers in `http_network_fetch` and `process_ws_response` where `may_use_cookies` says yes: from embedded sites only with `allowed` or an exception | host | `hsts_list.json` |
+| HSTS | `hsts.rs`, `HstsList::is_secure_for`, `apply_hsts_rules`, `update_hsts_list_from_response`. **Built (#2738):** taken and followed only where the host's site is not embedded ([below](#each-store-and-what-it-becomes)) | host | `hsts_list.json` |
 | Cookies | `cookie_storage.rs`, `CookieStorage::cookies_map` | registered domain, then the cookie's own rules. Embedded sites are refused (`http_loader.rs`, `may_use_cookies`) | `cookie_jar.json` |
 | Passwords of HTTP sign-ins | `resource_thread.rs`, `AuthCache`; `http_loader.rs`, `auth_from_cache` | origin. Embedded sites are refused | deleted at each start and close |
 | Preloads | `fetch/preload_store.rs`, `PreloadStore` | the page | no |
@@ -156,7 +156,7 @@ pub enum Kept {
 **HSTS.** The list that comes with the browser holds for every request, as now. What a host asks for itself is **taken and followed by one rule**: the partition has no `inner`, and the address is of the site `top`. That is a tab's navigation, or a request of a page that is not embedded to its own site. Requests of the browser itself count too, as now. Every place in `components/net` that asks the list or writes to it goes through one function that is given the partition and the address.
 
 - "No `inner`" alone is not enough: a picture of c in the page of a has none either, and could then leave a mark.
-- Today `may_use_cookies` decides what is taken, in `http_network_fetch` and for `process_ws_response` (`takes_cookies`). With `allowed` or an exception it says yes for embedded sites too, and `Kept::Below` must not become another yes. So both places stop asking it for HSTS, and neither the setting, an exception nor `Kept` has a say.
+- Today `may_use_cookies` decides what is taken, in `http_network_fetch` and for `process_ws_response` (`takes_cookies`). With `allowed` or an exception it says yes for embedded sites too, and `Kept::Below` must not become another yes. So both places stop asking it for HSTS, and neither the setting, an exception nor `Kept` has a say. (Built: `NetworkPartition::is_of_the_site_of` is the rule. With `network_apart_enabled` off, every request counts as the browser's own, and so for HSTS too.)
 - Why not a key, as in Firefox: it would need a new file format, and an embedded site could then still write a mark below each site. With this rule it can neither write nor read.
 - What is lost: a page that itself came without encryption, and embeds something by an `http:` address, no longer gets it over TLS because of an earlier visit. On an encrypted page such a request is upgraded or blocked as mixed content before that.
 

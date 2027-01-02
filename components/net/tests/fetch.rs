@@ -49,6 +49,7 @@ use net_traits::request::{
     RedirectMode, Referrer, Request, RequestBody, RequestBuilder, RequestClient, RequestMode,
 };
 use net_traits::response::{CacheState, Response, ResponseBody, ResponseType};
+use net_traits::third_party::{self, Above};
 use net_traits::{
     FetchTaskTarget, IncludeSubdomains, NetworkError, ReferrerPolicy, get_current_locale,
 };
@@ -936,6 +937,8 @@ fn test_load_adds_host_to_hsts_list_when_url_is_https() {
         context.state.override_manager.add_override(certificate);
     }
 
+    // What a host asks for itself is only taken from the page of a tab that is known.
+    third_party::note_page(TEST_PIPELINE_ID, Above::Nothing, false);
     let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
         .method(Method::GET)
         .body(None)
