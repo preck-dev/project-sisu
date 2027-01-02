@@ -1153,48 +1153,48 @@ impl IndexedDBManager {
             origin: origin.clone(),
             name: db_name.clone(),
         };
-        let Some(db) = self.databases.get_mut(&key) else {
-            return;
-        };
-        if !db.can_commit_now(txn) {
-            return;
-        }
-        let callbacks = db.take_pending_commit_callbacks(txn);
-
-        if callbacks.is_empty() {
-            self.dispatch_txn_maybe_commit(origin, db_name, txn);
-            return;
-        }
-
-        let result = db.commit_waited_for(txn);
-        db.schedule_transactions(origin.clone(), &db_name);
-        // An abandoned transaction has ended here, so no TransactionFinished will come for
-        // those whose commit waited for it.
-        let candidates = if db.txn_info.contains_key(&txn) {
-            Vec::new()
-        } else {
-            db.maybe_commit_candidates()
-        };
-
-        for callback in callbacks {
-            if callback
-                .send(TxnCompleteMsg {
-                    origin: origin.clone(),
-                    db_name: db_name.clone(),
-                    txn,
-                    result: result.clone(),
-                })
-                .is_err()
-            {
-                error!(
-                    "Failed to send deferred commit completion for db '{}' txn {}.",
-                    db_name, txn
-                );
+        // A list and no call to itself: a page that is left can have thousands of abandoned
+        // transactions, each of which waits for the one before it.
+        let mut waiting = VecDeque::from([txn]);
+        while let Some(txn) = waiting.pop_front() {
+            let Some(db) = self.databases.get_mut(&key) else {
+                return;
+            };
+            if !db.can_commit_now(txn) {
+                continue;
             }
-        }
+            let callbacks = db.take_pending_commit_callbacks(txn);
 
-        for candidate in candidates {
-            self.handle_txn_maybe_commit(origin.clone(), db_name.clone(), candidate);
+            if callbacks.is_empty() {
+                self.dispatch_txn_maybe_commit(origin.clone(), db_name.clone(), txn);
+                continue;
+            }
+
+            let result = db.commit_waited_for(txn);
+            db.schedule_transactions(origin.clone(), &db_name);
+            // An abandoned transaction has ended here, so no TransactionFinished will come for
+            // those whose commit waited for it. The new list holds all that is left of the old
+            // one, and takes its place.
+            if !db.txn_info.contains_key(&txn) {
+                waiting = db.maybe_commit_candidates().into();
+            }
+
+            for callback in callbacks {
+                if callback
+                    .send(TxnCompleteMsg {
+                        origin: origin.clone(),
+                        db_name: db_name.clone(),
+                        txn,
+                        result: result.clone(),
+                    })
+                    .is_err()
+                {
+                    error!(
+                        "Failed to send deferred commit completion for db '{}' txn {}.",
+                        db_name, txn
+                    );
+                }
+            }
         }
     }
 

@@ -362,11 +362,25 @@ fn test_a_commit_behind_an_abandoned_transaction_is_answered() {
     finished(abandoned);
     let empty = create();
     let second = commit(empty);
+    // Then so many of a page that is left that a call for each, one inside the other, would
+    // overflow the stack of the storage thread.
+    let more: Vec<_> = (0..3000)
+        .map(|_| {
+            let txn = create();
+            let committed = commit(txn);
+            finished(txn);
+            committed
+        })
+        .collect();
     finished(writer);
 
     let wait = std::time::Duration::from_secs(10);
     first.recv_timeout(wait).unwrap().result.unwrap();
     second.recv_timeout(wait).unwrap().result.unwrap();
+    finished(empty);
+    for committed in more {
+        committed.recv_timeout(wait).unwrap().result.unwrap();
+    }
 
     shutdown_storage_group(&threads);
     shutdown_storage_group(&public_threads);
