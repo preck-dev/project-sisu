@@ -23,7 +23,7 @@ use paint_api::{
     CrossProcessPaintApi, ImageUpdate, PaintMessage, PipelineExitSource,
     SerializableDisplayListPayload, SerializableImageData,
 };
-use preck_broker::ProcessRecord;
+use preck_broker::{PaintingTotal, ProcessRecord};
 use servo_base::Epoch;
 use servo_base::generic_channel::{self, GenericCallback, GenericSharedMemory, SendError, channel};
 use servo_base::id::{
@@ -75,9 +75,16 @@ fn process(bytes: usize, messages: usize) -> Process {
             ..Opts::default()
         });
     });
-    PipelineNamespace::install(PipelineNamespaceId(719));
     let record = ProcessRecord::quiet("painting");
     record.bound_painting_waits_for_testing(bytes, messages);
+    process_of(record)
+}
+
+/// The same for a record that the test has made.
+fn process_of(record: Arc<ProcessRecord>) -> Process {
+    // Once for each thread of a test, which may make more than one process.
+    thread_local!(static NAMESPACE: () = PipelineNamespace::install(PipelineNamespaceId(719)));
+    NAMESPACE.with(|()| ());
     let webview = WebViewId::new(PainterId::from(IdNamespace(21)));
     let page = PipelineId {
         namespace_id: PipelineNamespaceId(1),
@@ -163,6 +170,16 @@ impl Process {
         }
     }
 
+    /// Painting takes all that comes until nothing is counted as waiting.
+    fn drain(&self) {
+        let end = Instant::now() + Duration::from_secs(60);
+        while self.record.painting_waits_for_testing().1 != 0 {
+            // Dropping what is taken lets the gate go on.
+            let _ = self.painting.recv_timeout(Duration::from_millis(50));
+            assert!(Instant::now() < end, "the queue was not emptied");
+        }
+    }
+
     /// Painting takes what comes until the epoch `last`: the keys of the pictures added and
     /// deleted.
     fn take_until(&self, last: u32) -> (Vec<ImageKey>, Vec<ImageKey>) {
@@ -243,6 +260,62 @@ fn pictures_that_painting_does_not_take_are_bounded() {
             Ok(Ok(PaintMessage::TakenByPainting(..))) => {},
             _ => panic!("the exit of the page did not arrive"),
         }
+    }
+}
+
+#[test]
+fn what_waits_for_painting_of_all_processes_is_bounded_and_each_has_its_least() {
+    const ALL: usize = 32 << 20;
+    const LEAST: usize = 4 << 20;
+    // Each picture is a little more than `EACH`, so one less than these fit.
+    const OF_ALL: usize = ALL / EACH - 1;
+    const OF_ONE: usize = LEAST / EACH - 1;
+    let total = PaintingTotal::of(ALL, LEAST);
+    // The first makes the options that every record needs.
+    let _options = process(BOUND, 1);
+    let shared = || {
+        let record = ProcessRecord::quiet_with_painting_total("painting", Arc::clone(&total));
+        process_of(record)
+    };
+    // Two halves of 8 MiB go to painting, and then the gate waits: all that follows is queued.
+    let block = |process: &Process| {
+        for number in 0..16 {
+            process.add_picture(number);
+        }
+        process.counted(0);
+    };
+    let fill = |process: &Process, waiting: usize| {
+        let refused = process.record.refused();
+        for number in 16..116 {
+            process.add_picture(number);
+        }
+        process.settled(refused + 100 - waiting);
+        assert_eq!(process.record.painting_waits_for_testing().1, waiting);
+    };
+    let (first, second) = (shared(), shared());
+    block(&first);
+    block(&second);
+    fill(&first, OF_ALL);
+    // The total is full, and the second still has its least.
+    fill(&second, OF_ONE);
+    assert!(total.waiting_for_testing() <= ALL + LEAST);
+    // What painting takes is free again.
+    first.drain();
+    second.drain();
+    assert_eq!(total.waiting_for_testing(), 0);
+    let third = shared();
+    block(&third);
+    fill(&third, OF_ALL);
+    // And so is what waited of a process that has gone.
+    drop(third);
+    let end = Instant::now() + Duration::from_secs(60);
+    while total.waiting_for_testing() != 0 {
+        assert!(
+            Instant::now() < end,
+            "{} bytes",
+            total.waiting_for_testing()
+        );
+        thread::sleep(Duration::from_millis(50));
     }
 }
 
