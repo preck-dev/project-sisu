@@ -2000,7 +2000,6 @@ fn the_decoders_process_opens_nothing_makes_no_connection_and_starts_nothing() {
         "start a program",
         "commit 1.5 GiB of memory",
         "load the library of the window system (user32.dll)",
-        "set a junction to the user's folder",
     ] {
         let answer = finding(&decoder, name).unwrap_or("no answer");
         assert!(
@@ -2011,6 +2010,17 @@ fn the_decoders_process_opens_nothing_makes_no_connection_and_starts_nothing() {
     // The job that the child asks Windows about holds it to 1 GiB.
     let limits = finding(&decoder, LIMITS).unwrap_or("no answer");
     assert!(limits.ends_with(", memory at most: 1073741824"), "{limits}");
+    // The job's limit does not count shared memory: a section larger than it is made and
+    // mapped. Something else must hold that, or it is accepted (issue #2828).
+    assert_eq!(
+        finding(&decoder, "map 1.5 GiB of shared memory"),
+        Some("works")
+    );
+    // A junction out of its own folder is denied (5), and does not fail for another reason.
+    assert_eq!(
+        finding(&decoder, "set a junction to the user's folder"),
+        Some("refused (error 5)")
+    );
     // The network is refused, and not merely unanswered: 10013 is "access denied" of Winsock.
     assert_eq!(
         finding(&decoder, "connect to another computer"),

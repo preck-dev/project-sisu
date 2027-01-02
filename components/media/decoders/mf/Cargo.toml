@@ -1,0 +1,40 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "servo-media-mf"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Decodes H.264 and AAC with Windows' own decoders, in a media process only (docs/design/media-rust.md)."
+
+[lib]
+name = "servo_media_mf"
+path = "lib.rs"
+
+# The decoders under the lockdown of their process: the test starts itself as that process.
+[[test]]
+name = "system_decoder"
+path = "tests/system_decoder.rs"
+harness = false
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_Security", "Win32_System_Com", "Win32_System_Threading"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+ipc-channel = { workspace = true }
+preck-process = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+servo-media-rust = { workspace = true }
+symphonia = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

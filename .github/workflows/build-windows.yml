@@ -2025,7 +2025,7 @@ jobs:
         if: ${{ !cancelled() && github.job == 'unit' }}
         env:
           RUSTFLAGS: -D warnings
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: |
           if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
             choco install --no-progress -y nasm
@@ -2034,6 +2034,10 @@ jobs:
           }
           cargo test --locked -p servo-media-av1 --features media-video-in-page-process
           if ($LASTEXITCODE -ne 0) { throw 'cargo test of the AV1 decoder failed' }
+          # Windows' own H.264 and AAC decoders, in a child under the lockdown of their process
+          # (docs/design/media-rust.md, "Windows' decoders"). No product links them yet.
+          cargo test --locked -p servo-media-mf -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'cargo test -p servo-media-mf failed' }
           cargo test --locked -p servo-media-rust --features media-video-in-page-process
           if ($LASTEXITCODE -ne 0) { throw 'cargo test of the AV1 player failed' }
 

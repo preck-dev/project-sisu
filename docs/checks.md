@@ -182,6 +182,7 @@ A push to `dev` offers the programs of the Windows build as a download, for test
 - [`preck-wasm-requests`](checks/tests/preck-wasm-requests.md)
 - [`script_tests`](checks/tests/script_tests.md)
 - [`servo-media-av1`](checks/tests/servo-media-av1.md)
+- [`servo-media-mf`](checks/tests/servo-media-mf.md)
 - [`servo-media-rust`](checks/tests/servo-media-rust.md)
 - [`servo-script-bindings`](checks/tests/servo-script-bindings.md)
 

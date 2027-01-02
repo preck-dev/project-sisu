@@ -270,6 +270,8 @@ It would not bring video sooner either: that lockdown is not yet a boundary. The
 
 The lockdown for Windows' decoders is written from that table and read by the Senior before it is built.
 
+**Built since** ([#2828](https://github.com/preck-dev/project-sisu/issues/2828)): that lockdown, for H.264 on the processor, and `components/media/decoders/mf` (H.264 and AAC by Media Foundation, only in an AppContainer), [described with the lockdown](process-broker/2764-media-process-windows.md#what-is-built-2828). No program uses it yet, so nothing plays.
+
 ## Reading MP4 and WebM (step 2)
 
 Built for [#2698](https://github.com/preck-dev/project-sisu/issues/2698): the reader lists video tracks with their codec and size, and gives their packets with times. Only the development build of [Playing AV1](#playing-av1-step-2) shows pictures. The sound of such a file plays if it is Vorbis or Opus.
