@@ -921,6 +921,7 @@ fn child(arguments: &[String]) {
 
     match order.as_str() {
         "reach" => {
+            reach::load();
             if enter(&mut say) {
                 reach::tries(targets.as_deref().unwrap_or_default(), &mut say);
             }

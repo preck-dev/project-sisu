@@ -51,8 +51,8 @@ const ROWS: &[(&str, &str)] = &[
         "appcontainer,on-restricted,profile,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
     ),
     (
-        "`lpac`, `lpac-com`",
-        "lpac,lpac-com,profile,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
+        "`lpac`, `lpac-com`, `registry-read`",
+        "lpac,lpac-com,registry-read,profile,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
     ),
     (
         "`lpac`, `lpac-com`, `lpac-media`, `registry-read`",
@@ -110,6 +110,15 @@ fn of_windows<T>(result: windows::core::Result<T>) -> String {
         Ok(_) => "yes".to_owned(),
         Err(error) => format!("no ({})", super::said(&error)),
     }
+}
+
+/// In the child, before `enter`: load the libraries of the network and of the registry, so that
+/// a row says what Windows refuses and not what could not be loaded.
+pub fn load() {
+    let _ = TcpListener::bind("127.0.0.1:0");
+    let mut key = Default::default();
+    // SAFETY: a name that ends in a zero, and where the key is written.
+    let _ = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, w!("Software"), None, KEY_READ, &mut key) };
 }
 
 /// In the child, after `enter`.
