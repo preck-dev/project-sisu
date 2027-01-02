@@ -76,6 +76,36 @@ class CargoCommand(unittest.TestCase):
             with self.subTest(profile):
                 self.assertNotIn(feature, self.features([], build_type=BuildType.custom(profile)))
 
+    def test_unit_tests_on_spidermonkey_leave_boa_out(self):
+        tables = {
+            "servo": {"default": ["multiprocess", "boa"], "boa": [], "spidermonkey": [], "js_jit": []},
+            "servo-url": {},
+        }
+        with tempfile.TemporaryDirectory() as topdir, patch.object(command_base, "call") as call:
+            command = command_base.CommandBase(SimpleNamespace(topdir=topdir))
+            command.features = ["spidermonkey,test-util"]
+            with patch.object(command, "workspace_features", return_value=tables):
+                cargo_args = ["-p", "servo", "--package=servo-url"]
+                command.run_cargo_build_like_command("nextest", cargo_args, env={"PATH": ""}, subcommand="run")
+        args = call.call_args.args[0]
+        self.assertIn("--no-default-features", args)
+        self.assertEqual(
+            ["test-util", "servo/multiprocess", "servo/spidermonkey", "servo/js_jit"],
+            args[args.index("--features") + 1].split(),
+        )
+
+    def test_spidermonkey_takes_the_place_of_boa_in_a_group_of_defaults(self):
+        table = {
+            "default": ["default_base", "media-gstreamer"],
+            "default_base": ["default_engine", "boa"],
+            "default_engine": ["bundled"],
+            "spidermonkey": ["servo/spidermonkey"],
+        }
+        self.assertEqual(
+            ["servoshell/default_engine", "servoshell/media-gstreamer", "servoshell/spidermonkey"],
+            command_base.spidermonkey_features({"servoshell": table}),
+        )
+
 
 def run_tests():
     verbosity = 1 if logging.getLogger().level >= logging.WARN else 2
