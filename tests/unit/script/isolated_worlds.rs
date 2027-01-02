@@ -5,13 +5,14 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Isolated worlds: the second world that the scripts of an extension will run in, beside a real page (issue 2752,
-//! steps A1 and A2 of `docs/design/extensions.md`).
+//! steps A1 to A3 of `docs/design/extensions.md`).
 //!
 //! The first tests are about what works. Those in [`leaks`] are the rows 3 to 7, 9 and 10 of section 2.3 of the
 //! document: the places where the two worlds still meet, or where the second one breaks. **Each states the rule and is
 //! expected to fail** (`should_panic`, with the message of that rule). Who mends a place sees its test turn red, and
 //! takes the `should_panic` away. Row 8, the realm's own principals and policy, is mended and tested here, and so is
-//! the refusal of row 11 and row 1, what a constructor makes.
+//! the refusal of row 11, row 1, what a constructor makes, and row 2, the values that an event keeps, for three of
+//! the events.
 //!
 //! Run them as `glue.rs` says, with `isolated_worlds::`.
 
@@ -416,6 +417,288 @@ fn an_open_world_compiles_webassembly_where_the_page_may_not_and_reports_nothing
         });
         run_what_is_queued(thread, page);
         thread.with_window(page, |page| page.check("return reports === 1;"));
+    });
+}
+
+/// Makes the page keep the events `name` in the global `seen`.
+#[track_caller]
+fn keep_events_in_the_page(page: &mut RealWindow, name: &str) {
+    run(
+        page,
+        &format!(
+            "globalThis.seen = [];
+             document.addEventListener('{name}', e => {{ seen.push(e); }});"
+        ),
+    );
+}
+
+/// Makes the world keep in the global `seen` what the attribute `attribute` of the events `name` is there. It is read
+/// with the world's own getter, because the listener is given the page's wrapper of the event (row 7), whose getter is
+/// the page's.
+#[track_caller]
+fn keep_what_the_world_reads(
+    page: &mut RealWindow,
+    world: IsolatedWorld,
+    target: &str,
+    name: &str,
+    attribute: &str,
+) {
+    page.in_isolated_world(world, |content| {
+        run(
+            content,
+            &format!(
+                "globalThis.seen = [];
+                 const [name, attribute] = '{attribute}'.split('.');
+                 const read = Object.getOwnPropertyDescriptor(globalThis[name].prototype, attribute).get;
+                 {target}.addEventListener('{name}', e => {{ seen.push(read.call(e)); }});"
+            ),
+        );
+    });
+}
+
+/// Row 2: the `detail` that a content script gives is its own there, and a clone in the page.
+#[test]
+fn the_detail_of_an_event_of_a_world_is_a_clone_in_the_page() {
+    in_two_worlds(STRICT, |page, world| {
+        keep_events_in_the_page(page, "ping");
+        page.in_isolated_world(world, |content| {
+            run(
+                content,
+                "globalThis.detail = { list: [1, 2], point: new DOMPoint(3, 4) };
+                 globalThis.mine = new CustomEvent('ping', { detail });
+                 document.dispatchEvent(mine);
+                 document.dispatchEvent(new CustomEvent('ping', { detail: 'text' }));
+                 const made = document.createEvent('CustomEvent');
+                 made.initCustomEvent('ping', false, false, detail);
+                 document.dispatchEvent(made);",
+            );
+            content.check("return mine.detail === detail;");
+        });
+        page.check(
+            "const [first, text, made] = seen;
+             return seen.length === 3 && text.detail === 'text' &&
+                [first.detail, made.detail].every(detail =>
+                    Object.getPrototypeOf(detail) === Object.prototype &&
+                    detail.list instanceof Array && detail.list.join() === '1,2' &&
+                    detail.point instanceof DOMPoint && detail.point.y === 4 &&
+                    detail.point.constructor.constructor === Function);",
+        );
+        // What the page does with its clone does not reach the other world.
+        run(page, "seen[0].detail.list.push(3);");
+        page.in_isolated_world(world, |content| {
+            content.check("return mine.detail === detail && detail.list.length === 2;");
+        });
+    });
+}
+
+/// Row 2, the other way.
+#[test]
+fn the_detail_of_an_event_of_the_page_is_a_clone_in_a_world() {
+    in_two_worlds(STRICT, |page, world| {
+        keep_what_the_world_reads(page, world, "document", "ping", "CustomEvent.detail");
+        run(
+            page,
+            "globalThis.detail = { list: [1, 2], point: new DOMPoint(3, 4) };
+             globalThis.mine = new CustomEvent('ping', { detail });
+             document.dispatchEvent(mine);
+             document.dispatchEvent(new CustomEvent('ping', { detail: 'text' }));",
+        );
+        page.check("return mine.detail === detail;");
+        page.in_isolated_world(world, |content| {
+            content.check(
+                "const [detail, text] = seen;
+                 return seen.length === 2 && text === 'text' &&
+                    Object.getPrototypeOf(detail) === Object.prototype &&
+                    detail.list instanceof Array && detail.list.join() === '1,2' &&
+                    detail.point instanceof DOMPoint && detail.point.y === 4 &&
+                    detail.point.constructor.constructor === Function;",
+            );
+        });
+    });
+}
+
+/// Row 2: a function and an element cannot be cloned, nor what throws when it is read. No exception is left behind.
+#[test]
+fn a_detail_that_cannot_be_cloned_is_null_in_another_world() {
+    in_two_worlds(STRICT, |page, world| {
+        keep_events_in_the_page(page, "ping");
+        page.in_isolated_world(world, |content| {
+            run(
+                content,
+                "const details = [() => {}, document.body, { get a() { throw new Error('x'); } }];
+                 for (const detail of details) {
+                     const event = new CustomEvent('ping', { detail });
+                     document.dispatchEvent(event);
+                     if (event.detail !== detail) { throw new Error('the world has its own'); }
+                 }",
+            );
+        });
+        page.check("return seen.length === 3 && seen.every(e => e.detail === null);");
+    });
+}
+
+/// Row 2: an event of one isolated world in another.
+#[test]
+fn two_isolated_worlds_are_given_clones_of_each_others_details() {
+    in_two_worlds(STRICT, |page, first| {
+        let second = page.add_isolated_world("https://other.example", STRICT);
+        keep_what_the_world_reads(page, second, "document", "ping", "CustomEvent.detail");
+        page.in_isolated_world(first, |content| {
+            run(
+                content,
+                "document.dispatchEvent(new CustomEvent('ping', { detail: { a: 1 } }));",
+            );
+        });
+        page.in_isolated_world(second, |content| {
+            content
+                .check("return seen.length === 1 && seen[0].a === 1 && seen[0] instanceof Object;");
+        });
+    });
+}
+
+/// Row 2: the getters of a value run while it is cloned. The engine makes an array for the trap of a proxy, which must
+/// be of the page's world and not of the one that reads.
+#[test]
+fn a_getter_that_runs_for_a_clone_is_given_nothing_of_the_world_that_reads() {
+    in_two_worlds(STRICT, |page, world| {
+        keep_what_the_world_reads(page, world, "document", "ping", "CustomEvent.detail");
+        run(
+            page,
+            "globalThis.given = [];
+             const get = new Proxy(() => 1, {
+                 apply(target, self, list) { given.push(list); return 7; },
+             });
+             const detail = Object.defineProperty({}, 'a', { get, enumerable: true });
+             document.dispatchEvent(new CustomEvent('ping', { detail }));",
+        );
+        page.in_isolated_world(world, |content| {
+            content.check("return seen.length === 1 && seen[0].a === 7;");
+        });
+        page.check(
+            "return given.length === 1 && given[0] instanceof Array &&
+                given[0].constructor.constructor === Function;",
+        );
+    });
+}
+
+/// Row 2, `MessageEvent.data`, which `initMessageEvent` sets anew.
+#[test]
+fn the_data_of_a_message_is_a_clone_in_another_world() {
+    in_two_worlds(STRICT, |page, world| {
+        keep_events_in_the_page(page, "note");
+        page.in_isolated_world(world, |content| {
+            run(
+                content,
+                "globalThis.data = { from: 'content' };
+                 globalThis.mine = new MessageEvent('note', { data });
+                 document.dispatchEvent(mine);",
+            );
+            content.check("return mine.data === data;");
+        });
+        page.check(
+            "const { data } = seen[0];
+             return data.from === 'content' && Object.getPrototypeOf(data) === Object.prototype;",
+        );
+        // The same event, with a value of the page now.
+        run(
+            page,
+            "globalThis.data = { from: 'page' };
+             seen[0].initMessageEvent('note', false, false, data);",
+        );
+        page.check("return seen[0].data === data;");
+        page.in_isolated_world(world, |content| {
+            content.check(
+                "return mine.data !== data && mine.data.from === 'page' &&
+                    Object.getPrototypeOf(mine.data) === Object.prototype;",
+            );
+        });
+    });
+}
+
+/// Row 2, `ErrorEvent.error`, which is `null` in another world and not a clone.
+#[test]
+fn the_error_of_an_event_is_null_in_another_world() {
+    in_two_worlds(STRICT, |page, world| {
+        keep_events_in_the_page(page, "oops");
+        keep_what_the_world_reads(page, world, "document", "oops", "ErrorEvent.error");
+        page.in_isolated_world(world, |content| {
+            run(
+                content,
+                "globalThis.error = new Error('x');
+                 globalThis.mine = new ErrorEvent('oops', { error });
+                 document.dispatchEvent(mine);",
+            );
+            content.check("return mine.error === error && seen[0] === error;");
+        });
+        page.check("return seen[0].error === null;");
+
+        run(
+            page,
+            "globalThis.error = new Error('y');
+             document.dispatchEvent(new ErrorEvent('oops', { error }));",
+        );
+        page.check("return seen[1].error === error;");
+        page.in_isolated_world(world, |content| {
+            content.check("return seen.length === 2 && seen[1] === null;");
+            // What is no object is of no world.
+            run(
+                content,
+                "document.dispatchEvent(new ErrorEvent('oops', { error: 'text' }));",
+            );
+        });
+        page.check("return seen.length === 3 && seen[2].error === 'text';");
+    });
+}
+
+/// Row 2: `window.onerror` is given the error itself and not the event, and by the script that dispatches it.
+#[test]
+fn a_handler_of_errors_is_not_given_the_error_of_another_world() {
+    in_two_worlds(STRICT, |page, world| {
+        run(
+            page,
+            "globalThis.given = [];
+             globalThis.onerror = (message, file, line, column, error) => { given.push(error); };",
+        );
+        page.in_isolated_world(world, |content| {
+            run(
+                content,
+                "dispatchEvent(new ErrorEvent('error', { error: new Error('x') }));",
+            );
+        });
+        page.check("return given.length === 1 && given[0] === null;");
+        page.check(
+            "const error = new Error('y');
+             dispatchEvent(new ErrorEvent('error', { error }));
+             return given.length === 2 && given[1] === error;",
+        );
+    });
+}
+
+/// Row 2 and a part of row 6: what a listener of a content script throws is reported in the page, without the error.
+#[test]
+fn an_error_that_a_listener_of_a_world_throws_is_null_in_the_page() {
+    in_two_worlds(STRICT, |page, world| {
+        run(
+            page,
+            "globalThis.errors = [];
+             addEventListener('error', e => { errors.push(e.error); });",
+        );
+        page.in_isolated_world(world, |content| {
+            run(
+                content,
+                "document.addEventListener('ping', () => { throw new Error('x'); });",
+            );
+        });
+        run(page, "document.dispatchEvent(new Event('ping'));");
+        page.check("return errors.length === 1 && errors[0] === null;");
+        // The page's own are as before.
+        run(
+            page,
+            "globalThis.own = new Error('y');
+             document.addEventListener('pong', () => { throw own; });
+             document.dispatchEvent(new Event('pong'));",
+        );
+        page.check("return errors.length === 2 && errors[1] === own;");
     });
 }
 
