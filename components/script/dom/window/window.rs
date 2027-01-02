@@ -3670,7 +3670,6 @@ impl Window {
         self.Document().is_fully_active()
     }
 
-    /// Trigger a reflow that is required by certain queries.
     /// Lays the page out with its print styles for `paper` and writes the PDF
     /// (`docs/design/printing.md`, section 3). The page notices nothing: no script runs in
     /// between, and the screen's style and layout are set aside and put back as they were.
@@ -3780,7 +3779,7 @@ impl Window {
         self.handle_pending_images_post_reflow(
             cx,
             result.pending_images,
-            Vec::new(),
+            result.pending_rasterization_images,
             Vec::new(),
             Vec::new(),
         );
@@ -3793,6 +3792,7 @@ impl Window {
         images.iter().any(|id| pending.contains_key(id))
     }
 
+    /// Trigger a reflow that is required by certain queries.
     pub(crate) fn layout_reflow(&self, cx: &mut JSContext, query_msg: QueryMsg) {
         self.new_svg_html.set(false);
         self.reflow(cx, ReflowGoal::LayoutQuery(query_msg.clone()));

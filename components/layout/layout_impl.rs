@@ -1731,10 +1731,20 @@ impl LayoutThread {
         self.stylist.force_stylesheet_origins_dirty(origins);
         self.stylist.flush(&guards);
 
-        // The lock must be let go before the resolver is.
+        // The resolver must be empty when it is dropped, and the locks let go before that.
         let pending_images = std::mem::take(&mut *image_resolver.pending_images.lock());
+        let pending_rasterization_images =
+            std::mem::take(&mut *image_resolver.pending_rasterization_images.lock());
+        // Dropped on purpose: script would serialize these inline SVGs with the screen's styles,
+        // which are back by then, and the screen's own reflows ask for what the screen shows. One
+        // that only the print styles show gets no picture.
+        image_resolver
+            .pending_svg_elements_for_serialization
+            .lock()
+            .clear();
         ReflowResult {
             pending_images,
+            pending_rasterization_images,
             pdf: Some(pdf),
             ..Default::default()
         }

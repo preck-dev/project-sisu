@@ -18,6 +18,7 @@ use hyper::header::{CONTENT_TYPE, HeaderValue};
 use hyper::{Request as HyperRequest, Response as HyperResponse};
 use net::test_util::{make_body, make_server};
 use servo::{JSValue, PaperSize, Preferences, WebView, WebViewBuilder};
+use url::Url;
 
 use crate::common::{
     ServoTest, WebViewDelegateImpl, evaluate_javascript,
@@ -136,6 +137,45 @@ fn save(servo_test: &ServoTest, webview: &WebView) {
         told.set(true);
     });
     servo_test.spin_for(|| "the PDF".to_owned(), || !answered.get());
+}
+
+/// Loads the page and saves it, which is to give a PDF.
+fn gives_a_pdf(page: &str) {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(Url::parse(&format!("data:text/html,{page}")).expect("a URL"))
+        .build();
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    save(&servo_test, &webview);
+}
+
+#[test]
+fn test_a_page_with_an_inline_svg_is_saved() {
+    gives_a_pdf(
+        "<!DOCTYPE html><p>Text</p><svg width='40' height='40' viewBox='0 0 4 4'>\
+         <rect width='4' height='4' fill='red'/></svg>",
+    );
+}
+
+#[test]
+fn test_a_page_with_an_inline_svg_only_in_print_is_saved() {
+    gives_a_pdf(
+        "<!DOCTYPE html><style>svg { display: none } @media print { svg { display: block } }\
+         </style><p>Text</p><svg width='40' height='40' viewBox='0 0 4 4'>\
+         <rect width='4' height='4' fill='red'/></svg>",
+    );
+}
+
+/// The paper asks for the vector picture at a size that the screen did not.
+#[test]
+fn test_a_page_with_an_svg_picture_of_another_size_on_paper_is_saved() {
+    gives_a_pdf(
+        "<!DOCTYPE html><style>img { width: 50%25 }</style><p>Text</p>\
+         <img src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' \
+         viewBox='0 0 4 4'><rect width='4' height='4'/></svg>\">",
+    );
 }
 
 #[test]
