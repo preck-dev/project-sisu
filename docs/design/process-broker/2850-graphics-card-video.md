@@ -19,18 +19,20 @@ When it is built, it is this:
 | | |
 |---|---|
 | Token | a less privileged AppContainer (`lpac`) with two capabilities, `lpacCom` and `registryRead`; not the plain AppContainer |
-| Other pieces | every piece of the content lockdown except `untrusted` and `no-win32k`; `microsoft-only` stays |
+| Other pieces | every piece of the content lockdown except `untrusted` and `no-win32k`. Not `microsoft-only`: it was not tried with the LPAC |
 | What it decodes | H.264, on the card |
 | VP9 and AV1 by Windows' decoders | not in this kind: none is listed there. They need the plain AppContainer, which is looser; not built |
 
 Reasons:
 
-- **The card gains much** in processor time, and at 4K60 it is the difference between pictures in time and late ones
-  ([below](#what-the-card-gains)). So the kind is worth building.
+- **The card gains much** in processor time: for H.264 at 4K60, 0.4 s instead of 21.6 s for 10 seconds of video. There
+  the processor was also late for 10 and 5 of 600 pictures, the card for none ([below](#what-the-card-gains)). So the
+  kind is worth building.
 - **It gains that only while the picture stays on the card.** The browser has no path that shows such a picture. Copied
   back the simple way, 4K60 is late again. That path comes first.
-- **The less privileged container refuses every connection and every port**, which the plain one does not: it could still
-  listen. Both read the files of Windows and the user's registry.
+- **The less privileged container was refused what was tried of the network**: one TCP connection to this computer,
+  one to another and one TCP listen. The plain one could still listen. UDP was not tried, and neither was what `lpacCom`
+  opens (COM servers outside the process). Both read a file of Windows and a key of the user's registry.
 - It still reaches the window system's part of the kernel and the card's driver. Before it is on, it needs the refusal
   tests, the limit on memory and the audit that [the media page lists](2764-media-process-windows.md#before-it-is-built).
 
@@ -61,7 +63,8 @@ in the card's memory. The three orders agree in every AppContainer row.
   has, was tried and did not make it start on the Server either (whether the thread could act under it was not checked);
   on Windows 11 Windows refused to put that token on the thread. Another restricted token, or building the token as
   Chromium does, was not tried.
-- **`microsoft-only` did not stop this card's driver.** Only this card and this driver were tried.
+- **`microsoft-only` did not stop this card's driver** in the plain AppContainer. Only this card and this driver were
+  tried, and not in an LPAC.
 - Why no AV1 or VP9 decoder is listed in an LPAC was not looked into. Both come as extensions from the Store.
 
 ### What each stops
@@ -84,7 +87,7 @@ The user's registry is the one key `HKEY_CURRENT_USER\Environment`. That the LPA
 
 A clip of 10 seconds is decoded at its own pace: a picture is due every 1/30 or 1/60 second, and decoded at most four
 pictures ahead. A picture is late if it is ready after it is due. Every row ran in an `appcontainer` with all but
-`no-win32k` (not in the LPAC: its decoder is the same for H.264, and VP9 and AV1 need this one).
+`no-win32k`, which VP9 and AV1 need. **The pace was not run in the LPAC.**
 
 **This is decoding only.** No player, no sound, no colour conversion, nothing drawn. "Card" waits until the card has
 finished each picture and leaves it there. "Copied back" reads each picture into ordinary memory, one at a time, as plainly
@@ -119,8 +122,8 @@ SVT-AV1, at 6, 9, 20 and 35 Mbit/s for 1080p30, 1080p60, 4K30 and 4K60. Real vid
 
 **An earlier run of the same program is left out of the table.** Something else used the machine in it: the processors
 were busy for up to 110 s more than the probe's own time in a run, against at most 5 s in the run above. In it the card
-columns "left there" were late in four rows (H.264 4K60: 261 once; VP9 1080p30: 73 once; VP9 1080p60: 31 once; VP9 4K30: 2
-once), so a loaded computer can make the card late too.
+columns "left there" were late in six rows, each in one of its two runs (H.264 4K60: 261; VP9 1080p30: 73; VP9 1080p60:
+31; VP9 4K30: 2; VP9 4K60: 2; AV1 4K60: 1), so a loaded computer can make the card late too.
 
 ## Running it
 
