@@ -36,7 +36,8 @@ struct Tile {
 
 impl BackdropPicture {
     /// Cuts up opaque RGBA of this size, which is not empty. Each tile reaches one point into
-    /// the next, so that a scale that is not whole leaves no line between them.
+    /// the next, as a guard against a line between them at a scale that is not whole. The
+    /// processor's renderer showed no such line without it in the tests.
     pub fn new(width: u32, height: u32, rgba: &[u8]) -> BackdropPicture {
         let mut tiles = Vec::new();
         for y in (0..height).step_by(TILE as usize) {
