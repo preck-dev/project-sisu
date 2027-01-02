@@ -38,7 +38,7 @@ impl CompilerLockdown {
         Ok(
             WindowsLockdown::from_description(WindowsLockdown::TURNED_ON)?.with_budget(JobBudget {
                 memory: self.max_memory,
-                cpu_seconds: self.max_cpu_seconds,
+                cpu_seconds: Some(self.max_cpu_seconds),
             }),
         )
     }
