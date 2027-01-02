@@ -1,5 +1,9 @@
 <!doctype html>
-<!-- Copyright (c) Preck.Dev -->
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
 <meta charset="utf-8">
 <title>Words that do not fit on a line are broken where `word-break` or `overflow-wrap` allow it</title>
 <link rel="stylesheet" href="/fonts/ahem.css">
@@ -58,6 +62,20 @@ promise_test(async () => {
     const box = make('<span style="padding-right: 10px">XXXXX</span>');
     assert_equals(box.offsetHeight, 20);
   }, "The end of a box stays beside the last character");
+
+  test(() => {
+    const padded = width => `<span style="padding-right: ${width}px">XXXXXXXXXXXXXX</span>`;
+    assert_equals(make(padded(10)).offsetHeight, 30);
+    assert_equals(make(padded(60)).offsetHeight, 40);
+  }, "The end of a box takes no room from the lines before the last one");
+
+  test(() => {
+    for (const space of ["normal", "pre-wrap"]) {
+      const style = `width: 5px; white-space: ${space}`;
+      assert_equals(make("XXX XXX", style).offsetHeight, 60, space);
+      assert_equals(make("XXX ", style).offsetHeight, 30, space);
+    }
+  }, "A space after a broken word makes no line of its own");
 
   test(() => {
     assert_equals(make("XXXXXXXX<br>X").offsetHeight, 30);

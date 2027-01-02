@@ -2329,7 +2329,8 @@ impl InlineFormattingContextLayout<'_> {
                     let Some(slice) = text_run.shaped_text_slice.as_ref() else {
                         continue;
                     };
-                    // The end of the boxes that close here has to fit beside the text.
+                    // The end of the boxes that close here has to fit beside the last part
+                    // of the text, not beside the beginning that stays on this line.
                     let closing: Au = items[index + 1..]
                         .iter()
                         .map_while(|item| match item {
@@ -2351,7 +2352,7 @@ impl InlineFormattingContextLayout<'_> {
                             .emergency_wrap() !=
                             EmergencyWrap::Never;
                     if wraps && used + content + closing > available {
-                        let room = available - used - closing;
+                        let room = (available - used).min(content - Au(1));
                         if let Some((first, rest)) = slice.split_at_advance(room, !has_content) {
                             return Some(EmergencyBreak::Within(index, first, rest));
                         }

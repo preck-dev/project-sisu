@@ -40,6 +40,7 @@ use fonts::{
     SkrifaFont, SkrifaFontCache, TrailingWhiteSpace,
 };
 use read_fonts::{FontRef, TableProvider};
+use servo_base::text::Utf32CodeUnits;
 use skrifa::font::Blob;
 use style::computed_values::font_optical_sizing::T as FontOpticalSizing;
 use style::properties::longhands::font_variant_caps::computed_value::T as FontVariantCaps;
@@ -772,6 +773,27 @@ fn a_cut_takes_no_cluster_apart() {
         (3, 1)
     );
     assert_eq!(rest.glyphs().count(), parts[0].0.len());
+
+    // A rest of nothing but trailing white space would be a line with nothing on it.
+    for trailing_white_space in [
+        TrailingWhiteSpace {
+            removable: Utf32CodeUnits(1),
+            ..Default::default()
+        },
+        TrailingWhiteSpace {
+            hangable: Utf32CodeUnits(1),
+            ..Default::default()
+        },
+    ] {
+        let shaped = devanagari.font.shape_text(
+            "कि ",
+            &shaping_options(&case("", NOTO_DEVANAGARI, "कि ", "Deva", false, "hi", &[])),
+        );
+        let slice = ShapedTextSlicer::new(shaped)
+            .slice_until_character_offset(Utf32CodeUnits(3), trailing_white_space, false)
+            .expect("a slice");
+        assert!(slice.split_at_advance(Au(0), true).is_none());
+    }
 }
 
 #[test]
