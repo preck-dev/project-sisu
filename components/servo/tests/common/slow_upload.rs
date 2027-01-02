@@ -137,7 +137,11 @@ pub fn uploads_to_a_server_that_reads_nothing() {
     /// connection holds, each upload has about 5 pieces taken: about 480 in all.
     const MOST: u64 = 220;
 
-    let servo_test = browser(false, STALL_LIMIT);
+    // Longer than the test waits, so no body is ended for being slow (issue #2937). The page
+    // answers the asks for its pieces one after the other, and an ask's time runs while it waits
+    // behind the others: on a loaded Windows runner the last one of these waited more than
+    // `STALL_LIMIT`. The browser's own limit is 300 seconds.
+    let servo_test = browser(false, WAIT * 3);
     let server = SlowUploadServer::with_wide_windows();
     let webview = open(&servo_test, &server);
     server.stop_reading();
