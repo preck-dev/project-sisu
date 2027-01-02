@@ -468,6 +468,7 @@ impl SVGSVGElement {
         };
 
         let nodes = copy_into_picture(cx, self.upcast(), &styles.own, &styles.uses, indices);
+        styles.own.apply_text_shadows(cx, &nodes);
         let cloned_node = &nodes[0];
         let nonce = Uuid::new_v4().simple().to_string();
         if !indices.is_empty() {
@@ -513,6 +514,7 @@ impl SVGSVGElement {
                         element.remove_attribute(cx, &ns!(), &local_name!("id"));
                     }
                 }
+                copy.style.apply_text_shadows(cx, &nodes);
                 let name = CopyIds::name(index);
                 let group = name_copy(cx, &inert_document, &nodes[0], name, copy.is_for_clip_path);
                 let _ = definitions.upcast::<Node>().AppendChild(cx, &group);

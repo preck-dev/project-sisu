@@ -104,7 +104,8 @@ struct ElementStyle {
     attributes: Vec<(LocalName, String)>,
     /// The new value of the `style` attribute, if that has to change.
     style_attribute: Option<String>,
-    /// The filter that one of the attributes names.
+    /// The filter for the shadows of a `<text>`, which [`PictureStyle::apply_text_shadows`] names
+    /// in its `filter` attribute.
     text_shadow: Option<TextShadowFilter>,
 }
 
@@ -127,11 +128,36 @@ fn has_text(nodes: &[DomRoot<Node>]) -> bool {
 }
 
 impl PictureStyle {
-    /// The filters that the written attributes name. The picture has to have them.
+    /// The filters that [`Self::apply_text_shadows`] names. The picture has to have them.
     pub(crate) fn filters(&self) -> impl Iterator<Item = &str> {
         self.elements
             .iter()
             .filter_map(|element| Some(element.text_shadow.as_ref()?.source.as_str()))
+    }
+
+    /// Have each `<text>` with shadows name its filter, before its own one. In a copy from another
+    /// file this has to come after the references of the file are renamed: the filter of the
+    /// shadows is not one of the file.
+    pub(crate) fn apply_text_shadows(&self, cx: &mut JSContext, nodes: &[DomRoot<Node>]) {
+        for style in &self.elements {
+            let Some(shadow) = &style.text_shadow else {
+                continue;
+            };
+            let Some(element) = nodes
+                .get(style.index)
+                .and_then(|node| node.downcast::<Element>())
+            else {
+                continue;
+            };
+            let mut filter = format!("url(#{})", shadow.id);
+            // The element's own filter comes after the shadows, which are part of the text.
+            if let Some(own) = element.get_attribute_string_value(&local_name!("filter")) &&
+                !matches!(own.trim(), "" | "none" | "inherit")
+            {
+                filter = format!("{filter} {own}");
+            }
+            element.set_attribute(cx, &local_name!("filter"), AttrValue::String(filter));
+        }
     }
 
     /// Read what has to be written from the current styles of the `<svg>` of the picture and its
@@ -273,17 +299,7 @@ impl ElementStyle {
             !declares_filter(&other_declarations))
         .then(|| TextShadowFilter::new(style))
         .flatten();
-        if let Some(shadow) = &text_shadow {
-            let mut filter = format!("url(#{})", shadow.id);
-            // The element's own filter comes after the shadows, which are part of the text.
-            if let Some(own) = element.get_attribute_string_value(&local_name!("filter")) &&
-                !matches!(own.trim(), "" | "none" | "inherit")
-            {
-                filter = format!("{filter} {own}");
-            }
-            attributes.push((local_name!("filter"), filter));
-        }
-        if attributes.is_empty() && style_attribute.is_none() {
+        if attributes.is_empty() && style_attribute.is_none() && text_shadow.is_none() {
             return None;
         }
         Some(Self {
