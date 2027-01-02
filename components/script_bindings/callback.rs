@@ -6,6 +6,7 @@
 
 use std::default::Default;
 use std::ffi::CStr;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::ptr::NonNull;
 use std::rc::Rc;
 
@@ -473,6 +474,9 @@ pub(crate) fn wrap_call_this_value<T: ThisReflector>(
 /// This is the engine's half of `call_setup`, so that it can be tested without a `DomTypes`: the generated
 /// callbacks call `call_setup`, which calls this.
 ///
+/// If `f` panics, the realm is left before the panic goes on: on Boa what `EnterRealm` gives holds the realm that was
+/// left, and its window would outlive the thread's heap (issue #2752).
+///
 /// # Safety
 /// `callback` must point to a live object, which stays alive (rooted) for the call.
 #[doc(hidden)]
@@ -484,10 +488,11 @@ pub unsafe fn in_callback_realm<R>(
     f: impl FnOnce(&mut JSContext) -> R,
 ) -> R {
     let old_realm = unsafe { EnterRealm(cx, callback) };
-    let result = f(cx);
+    let result = catch_unwind(AssertUnwindSafe(|| f(cx)));
     unsafe {
         LeaveRealm(cx, old_realm);
     }
+    let result = result.unwrap_or_else(|panic| resume_unwind(panic));
     if handling == ExceptionHandling::Report {
         report(cx);
     }
