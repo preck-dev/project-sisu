@@ -21,6 +21,8 @@ mod glue;
 mod held_responses;
 #[cfg(test)]
 mod htmlareaelement;
+#[cfg(test)]
+mod idle_period;
 #[cfg(all(
     test,
     feature = "boa",
@@ -28,8 +30,6 @@ mod htmlareaelement;
     target_pointer_width = "64"
 ))]
 mod isolated_worlds;
-#[cfg(test)]
-mod idle_period;
 #[cfg(test)]
 mod media_players;
 #[cfg(test)]
