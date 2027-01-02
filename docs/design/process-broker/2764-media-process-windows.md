@@ -115,7 +115,8 @@ lockdown](../process-lockdown-windows.md#51-the-tokens)). So an AppContainer wit
 with a registered profile, and the program readable by every AppContainer:
 
 - **The plain AppContainer** decodes H.264 on the processor in all three orders, with every other piece, `no-win32k`
-  too. With a card, and for AV1 and VP9, it decodes only without `no-win32k`. `untrusted` is not among them: Windows sets an AppContainer's integrity level.
+  too. With a card, and for AV1 and VP9, it decodes only without `no-win32k`. `untrusted` is not among them: Windows
+  sets an AppContainer's integrity level.
 - **The less privileged one** (`lpac`) does not get as far as COM (access denied, 0x80070005).
 
 ## A lockdown for Windows' decoders (proposed, not built)
