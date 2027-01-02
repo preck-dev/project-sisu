@@ -40,5 +40,9 @@ Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, BuildNumbe
 Push-Location $run
 ./media-lockdown-probe.exe (Join-Path $out 'results.md') h264=h264.mp4 av1=av1.mp4 vp9=vp9.mp4
 $code = $LASTEXITCODE
+if ($code -ne 0) { throw "the probe ended with $code" }
+# What a child reaches under each lockdown for the card (issue #2850).
+./media-lockdown-probe.exe --reach (Join-Path $out 'reach.md')
+$code = $LASTEXITCODE
 Pop-Location
 if ($code -ne 0) { throw "the probe ended with $code" }

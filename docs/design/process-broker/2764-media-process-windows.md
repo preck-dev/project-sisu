@@ -119,7 +119,8 @@ with a registered profile, and the program readable by every AppContainer:
   too. With a card, and for AV1 and VP9, it decodes only without `no-win32k`. `untrusted` is not among them: Windows
   sets an AppContainer's integrity level.
 - **The less privileged one** (`lpac`) does not get as far as COM (access denied, 0x80070005). That row had **no
-  capability** (the lockdown passes none), so the refusal says nothing about an LPAC that has the COM capability.
+  capability** (the lockdown passed none then), so the refusal says nothing about an LPAC that has capabilities
+  ([tried later](2850-graphics-card-video.md#the-two-tokens-that-were-not-measured)).
 
 ## Lockdowns for Windows' decoders
 
@@ -132,7 +133,7 @@ below is a **kind of process of its own**.
 |---|---|---|
 | AV1 | our Rust decoder ([#2698](https://github.com/preck-dev/project-sisu/issues/2698)) in the media process that the launcher starts today: token `lockdown`, every piece of the content lockdown, `no-new-code` | yes |
 | H.264, on the processor | Windows' decoder; the row "all, `appcontainer`": token `appcontainer` with `profile`, no capability, one container for each process; `job`, `job-ui`, `policies`, `no-new-code`, `no-win32k`, `system-fonts`, `no-child`, `strict-handles`, `desktop` (`SystemDecoderLockdown` in `preck-process`) | yes |
-| the card; VP9 and AV1 by Windows' decoders | the row "all but `no-win32k`, `appcontainer`": the same without `no-win32k` | **no: off**, never started in a published build ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)) |
+| the card; VP9 and AV1 by Windows' decoders | without `no-win32k`: for H.264 on the card an `lpac`; VP9 and AV1 need the plain `appcontainer` ([measured](2850-graphics-card-video.md)) | **no: off**, never started in a published build ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)) |
 
 One container for each process, because two processes in one AppContainer have the same identity.
 
@@ -144,7 +145,8 @@ Both AppContainer kinds, against a content process's lockdown:
   file of Windows and the user's registry, loaded libraries, and could listen on a port. It reads what every AppContainer
   may read. The registry is the one to weigh: a fault in a decoder could read what the user's programs keep there.
 - Its connection to a port of the same computer got no answer: it timed out. A connection to another computer was
-  refused by Windows (10013) in the test of the decoder's lockdown.
+  refused by Windows (10013) in the test of the decoder's lockdown
+  ([tried in the probe too](2850-graphics-card-video.md#what-each-stops)).
 - **The program must be readable by every AppContainer.** A folder under `Program Files` is; one that the user unpacked
   somewhere may not be, and then the process does not start. It must not be started with a looser token instead.
 - **A profile** is an entry in the user's registry and a folder, made for each process and deleted with it. The process
@@ -181,13 +183,10 @@ browser starts such a process yet.
   library of the window system. It also writes a file in the container's own folder and a value in its registry key:
   both work.
 
-**Rows that the probe still lacks.** None was tried; the lockdown cannot make the first two today.
-
-| Row to add | Why | Result |
-|---|---|---|
-| an AppContainer on top of the restricted token | what Chromium does ([6.7](../process-lockdown-windows.md#67-an-appcontainer-later-and-on-top)); it would close the registry | not tried |
-| `lpac` with the COM capability | the `lpac` row above had no capability | not tried |
-| `microsoft-only` with the card, in the AppContainer | the card's user-mode driver is the vendor's; so far tried only on the token `low` | not tried |
+**The rows that this page had not tried** are in part measured in [the graphics card for video](2850-graphics-card-video.md):
+`lpac` with capabilities decodes H.264, and the AppContainer on the restricted token did not start. `microsoft-only`
+with the card was tried only in the plain AppContainer. What is still open before the kind for the card is switched on
+is [listed there](2850-graphics-card-video.md#before-it-is-switched-on).
 
 ## What is missing before it can be on by default
 
