@@ -20,9 +20,17 @@ cargo-fuzz = true
 # A workspace of its own: the browser's does not build with a sanitizer.
 [workspace]
 
+[workspace.dependencies]
+servo-media-segments = { path = ".." }
+
+[workspace.lints]
+
+[lints]
+workspace = true
+
 [dependencies]
 libfuzzer-sys = "0.4"
-servo-media-segments = { path = ".." }
+servo-media-segments = { workspace = true }
 
 [[bin]]
 name = "segments"

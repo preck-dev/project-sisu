@@ -23,7 +23,8 @@ mod webm;
 pub const MAX_INIT_SEGMENT: usize = 1024 * 1024;
 /// The largest media segment (MP4) or block (WebM): what one picture buffer may hold.
 pub const MAX_MEDIA_SEGMENT: usize = 150 * 1024 * 1024;
-/// The most frames in one MP4 media segment: as many as one buffer may list.
+/// The most frames in one MP4 media segment, and from one call of
+/// [`SegmentReader::append`]: as many as one buffer may list.
 pub const MAX_FRAMES: usize = 500_000;
 /// The most sound and picture tracks in one stream.
 pub const MAX_TRACKS: usize = 2;
@@ -145,6 +146,7 @@ impl SegmentReader {
         bytes = &bytes[skipped as usize..];
         self.held.extend_from_slice(bytes);
 
+        let before = out.len();
         let mut used = 0;
         let result = loop {
             let input = &self.held[used..];
@@ -152,6 +154,10 @@ impl SegmentReader {
                 Container::Mp4 => self.mp4.step(input, out),
                 Container::WebM => self.webm.step(input, out),
             };
+            // A few bytes can name many frames, segment after segment.
+            if out.len() - before > MAX_FRAMES {
+                break Err(Error::TooLarge("the number of frames in one append"));
+            }
             match step {
                 Ok(Step::Used(length)) => used += length,
                 Ok(Step::Skip(length)) => {
@@ -164,8 +170,11 @@ impl SegmentReader {
             }
         };
         self.held.drain(..used);
-        // A large segment leaves no large buffer behind.
-        self.held.shrink_to(MAX_INIT_SEGMENT);
+        // A large segment leaves no large buffer behind. While one is still arriving, the buffer
+        // is left alone, or each piece would copy all of it.
+        if used > 0 {
+            self.held.shrink_to(MAX_INIT_SEGMENT);
+        }
         if let Err(error) = result {
             self.error = Some(error);
             self.held = Vec::new();
@@ -180,7 +189,8 @@ impl SegmentReader {
     }
 
     /// Drops the segment that has not arrived whole, as `SourceBuffer.abort()` does. The tracks
-    /// of the last initialization segment stay.
+    /// of the last initialization segment stay. A WebM frame that waits for its duration is
+    /// dropped too, but `abort()` has to keep complete frames: call [`Self::flush`] first.
     pub fn reset(&mut self) {
         self.held = Vec::new();
         self.skip = 0;

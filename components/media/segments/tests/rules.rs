@@ -7,7 +7,8 @@
 //! Streams written by hand, for the rules and the limits that real files do not reach.
 
 use servo_media_segments::{
-    Container, Error, Frame, MAX_INIT_SEGMENT, MAX_MEDIA_SEGMENT, Segment, SegmentReader,
+    Container, Error, Frame, MAX_FRAMES, MAX_INIT_SEGMENT, MAX_MEDIA_SEGMENT, Segment,
+    SegmentReader,
 };
 
 fn cat(parts: &[&[u8]]) -> Vec<u8> {
@@ -125,6 +126,45 @@ fn an_mp4_fragment_counts_from_itself() {
         ))
     );
     assert!(mp4(&fragment(0, 0, &[3], 7)).0.is_ok());
+}
+
+#[test]
+fn an_mp4_movie_fragment_says_where_each_track_counts_from() {
+    let traf = |flags: u32| boxed("traf", &boxed("tfhd", &words(&[flags, 1])));
+    let media = |trafs: &[u8]| cat(&[&boxed("moof", trafs), &boxed("mdat", &[])]);
+    assert_eq!(
+        mp4(&media(&[])).0,
+        Err(Error::Broken("a movie fragment has no track fragment"))
+    );
+    assert_eq!(
+        mp4(&media(&cat(&[&traf(0), &traf(0x02_0000)]))).0,
+        Err(Error::Broken(
+            "a fragment counts from the fragment before it"
+        ))
+    );
+}
+
+#[test]
+fn one_append_gives_a_limited_number_of_mp4_frames() {
+    // A run with no field for each frame, and frames of no bytes.
+    let tfhd = boxed("tfhd", &words(&[0x02_0000, 1]));
+    let tfdt = boxed("tfdt", &words(&[0, 0]));
+    let build = |offset: u32| {
+        let trun = boxed("trun", &words(&[0x1, 300_000, offset]));
+        boxed("moof", &boxed("traf", &cat(&[&tfhd, &tfdt, &trun])))
+    };
+    let offset = build(0).len() as u32 + 8;
+    let media = cat(&[&build(offset), &boxed("mdat", &[])]);
+    let mut reader = SegmentReader::new(Container::Mp4);
+    reader.append(&moov(&["Opus"]), &mut Vec::new()).unwrap();
+    // The limit is on one call, not on the stream.
+    for _ in 0..2 {
+        assert_eq!(reader.append(&media, &mut Vec::new()), Ok(()));
+    }
+    assert_eq!(
+        reader.append(&cat(&[&media, &media]), &mut Vec::new()),
+        Err(Error::TooLarge("the number of frames in one append"))
+    );
 }
 
 #[test]
@@ -328,6 +368,34 @@ fn webm_elements_are_limited_and_checked() {
     assert_eq!(
         webm(&block(0, 0x80, b"a")).0,
         Err(Error::Broken("a WebM block outside a cluster"))
+    );
+}
+
+#[test]
+fn one_append_gives_a_limited_number_of_webm_frames() {
+    // Fixed lacing: 256 frames of no bytes in each block.
+    let blocks = block(0, 0x84, &[255]).repeat(MAX_FRAMES / 256 + 2);
+    assert_eq!(
+        webm(&cluster(&blocks)).0,
+        Err(Error::TooLarge("the number of frames in one append"))
+    );
+}
+
+#[test]
+fn unknown_webm_elements_are_passed_over() {
+    let unknown = element(0x1234_5678, b"unknown");
+    let media = cat(&[
+        &unknown,
+        &cluster(&cat(&[&unknown, &block(0, 0x80, b"a")])),
+        &unknown,
+    ]);
+    let (result, out) = webm(&media);
+    assert_eq!(result, Ok(()));
+    assert_eq!(frames(&out).len(), 1);
+    // Not before the stream has begun: this is some other file.
+    assert_eq!(
+        read(Container::WebM, &unknown).0,
+        Err(Error::Broken("an unknown WebM element"))
     );
 }
 

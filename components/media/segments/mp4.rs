@@ -296,8 +296,13 @@ impl Parser {
         let mut frames = 0;
         // Frames may not share bytes, or a small segment could ask for any amount of memory.
         let mut bytes_left = (segment.len() - data_start) as u64;
-        // Where the data of the track fragment before this one ended.
-        let mut previous_end = 0u64;
+        let mut track_fragments = 0;
+        for found in children(moof) {
+            track_fragments += usize::from(&found?.0 == b"traf");
+        }
+        if track_fragments == 0 {
+            return Err(Error::Broken("a movie fragment has no track fragment"));
+        }
         for found in children(moof) {
             let (kind, traf) = found?;
             if &kind != b"traf" {
@@ -310,6 +315,13 @@ impl Parser {
             if flags & 0x01 != 0 {
                 return Err(Error::Broken(
                     "a fragment counts from the start of the file",
+                ));
+            }
+            // "default-base-is-moof". Without it a second track would count from the end of the
+            // first, which the byte stream format does not allow.
+            if track_fragments > 1 && flags & 0x02_0000 == 0 {
+                return Err(Error::Broken(
+                    "a fragment counts from the fragment before it",
                 ));
             }
             if flags & 0x02 != 0 {
@@ -331,18 +343,12 @@ impl Parser {
             if flags & 0x20 != 0 {
                 defaults.flags = fields.u32()?;
             }
-            // "default-base-is-moof"; without it the second track follows the first.
-            let base = if flags & 0x02_0000 != 0 {
-                0
-            } else {
-                previous_end
-            };
-
             let mut fields = Fields(required(traf, b"tfdt")?);
             let (version, _) = fields.version()?;
             let mut time = fields.long(version)?;
 
-            let mut offset = base;
+            // Offsets count from the start of the `moof` box.
+            let mut offset = 0u64;
             for found in children(traf) {
                 let (kind, trun) = found?;
                 if &kind != b"trun" {
@@ -356,9 +362,7 @@ impl Parser {
                     return Err(Error::TooLarge("the number of frames in a segment"));
                 }
                 if flags & 0x01 != 0 {
-                    offset = base
-                        .checked_add_signed(i64::from(fields.u32()? as i32))
-                        .ok_or(outside)?;
+                    offset = u64::try_from(fields.u32()? as i32).map_err(|_| outside)?;
                 }
                 let first_flags = if flags & 0x04 != 0 {
                     Some(fields.u32()?)
@@ -411,7 +415,6 @@ impl Parser {
                     offset = end;
                 }
             }
-            previous_end = offset;
         }
         Ok(())
     }

@@ -218,6 +218,9 @@ impl Parser {
             TIMESTAMP | SIMPLE_BLOCK | BLOCK_GROUP => MAX_MEDIA_SEGMENT,
             SEEK_HEAD | CUES | CHAPTERS | ATTACHMENTS | TAGS | VOID | CRC | POSITION |
             PREVIOUS_SIZE => return Ok(Step::Skip(whole)),
+            // Once the stream has begun, what is not known is passed over, as the byte stream
+            // format asks.
+            _ if self.init_length > 0 => return Ok(Step::Skip(whole)),
             _ => return Err(Error::Broken("an unknown WebM element")),
         };
         if whole > limit as u64 {
