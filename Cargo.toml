@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "components/media/decoders/av1",
     "components/media/examples",
     "components/media/segments",
     "components/svg",
@@ -254,6 +255,7 @@ quickcheck = "1"
 quote = "1"
 rand = "0.10"
 raw-window-handle = "0.6"
+rav1d = "1.1.0"
 rayon = "1"
 read-fonts = "0.46"
 realfft = "3.5.0"
