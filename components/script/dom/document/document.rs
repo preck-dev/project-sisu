@@ -1041,6 +1041,18 @@ impl Document {
             .remove(&Dom::from_ref(context));
     }
 
+    /// Whether a media element plays here, or an audio context runs.
+    pub(crate) fn is_playing_media_or_audio(&self) -> bool {
+        self.active_media_elements
+            .borrow()
+            .iter()
+            .any(|element| element.is_potentially_playing()) ||
+            self.audio_contexts
+                .borrow()
+                .iter()
+                .any(|context| context.is_running())
+    }
+
     /// <https://webaudio.github.io/web-audio-api/#unloading-a-document>
     fn clean_up_audio_contexts(&self, cx: &mut JSContext) {
         let audio_contexts: Vec<DomRoot<BaseAudioContext>> = self
