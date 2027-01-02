@@ -446,7 +446,7 @@ mod existing_contexts_tests {
 }
 
 /// Whether a browsing context shows the document of this pipeline.
-fn is_shown(
+pub(crate) fn is_shown(
     pipelines: &FxHashMap<PipelineId, Pipeline>,
     browsing_contexts: &FxHashMap<BrowsingContextId, BrowsingContext>,
     pipeline_id: PipelineId,
@@ -459,7 +459,7 @@ fn is_shown(
 }
 
 /// Whether every document above `browsing_context_id` is the one that its frame or tab shows.
-fn is_in_shown_page(
+pub(crate) fn is_in_shown_page(
     pipelines: &FxHashMap<PipelineId, Pipeline>,
     browsing_contexts: &FxHashMap<BrowsingContextId, BrowsingContext>,
     browsing_context_id: BrowsingContextId,
@@ -6079,6 +6079,10 @@ where
 
     #[servo_tracing::instrument(skip_all)]
     fn handle_set_has_system_focus(&mut self, webview_id: WebViewId, has_system_focus: bool) {
+        // Another window takes the release of a button that is held.
+        if !has_system_focus {
+            self.cancel_held_press(webview_id);
+        }
         let Some(webview) = self.webviews.get_mut(&webview_id) else {
             return warn!("Tried to focus a nonexistent WebView: {webview_id:?}");
         };
@@ -6123,6 +6127,26 @@ where
                 }
                 self.handled_warnings.push_back((thread_name, reason));
             },
+        }
+    }
+
+    /// Take away the press of a mouse button that stands on a page of this web view, and tell
+    /// the page (issue #2688).
+    fn cancel_held_press(&mut self, webview_id: WebViewId) {
+        let Some(press) = self
+            .webviews
+            .get_mut(&webview_id)
+            .and_then(ConstellationWebView::take_held_press)
+        else {
+            return;
+        };
+        self.pressed_mouse_buttons &= !press.buttons;
+        if let Some(pipeline) = self.pipelines.get(&press.pipeline_id) &&
+            let Err(error) = pipeline
+                .event_loop
+                .send(ScriptThreadMessage::CancelPress(press.pipeline_id))
+        {
+            warn!("Sending CancelPress to script failed ({error}).");
         }
     }
 
@@ -11490,6 +11514,13 @@ where
         if !webview.set_hidden(hidden) {
             return;
         }
+        // The release of a press that a hidden tab holds goes to the tab that is shown.
+        if hidden {
+            self.cancel_held_press(webview_id);
+        }
+        let Some(webview) = self.webviews.get_mut(&webview_id) else {
+            return;
+        };
         if !hidden {
             let has_focus = webview.has_system_focus();
             self.note_shown_tab(webview_id, has_focus);
