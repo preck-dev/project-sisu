@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use log::{info, warn};
 use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
@@ -79,6 +79,70 @@ fn read_key(stored: &[u8]) -> Result<IndexedDBKeyType, Error> {
 
 fn read_key_path(stored: &[u8]) -> Result<KeyPath, Error> {
     postcard::from_bytes(stored).map_err(|_| unreadable("key path"))
+}
+
+/// The transaction of the database's file that the requests of one readwrite or upgrade
+/// transaction run in, batch after batch. What is written in it is part of the database only once
+/// it is committed: rolling it back, or ending the process, leaves the database as it was.
+#[derive(Clone, Default)]
+pub struct Writer(Arc<Mutex<WriterState>>);
+
+#[derive(Default)]
+enum WriterState {
+    /// Nothing has run yet.
+    #[default]
+    NotBegun,
+    Open(Connection),
+    /// Committed or rolled back: nothing more is written through it.
+    Ended,
+}
+
+impl Writer {
+    fn lock(&self) -> MutexGuard<'_, WriterState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes back all that was written. Waits for a batch of requests that is running, and one
+    /// that has not started yet writes nothing.
+    pub fn roll_back(&self) {
+        // SQLite rolls back a connection that is closed in a transaction.
+        *self.lock() = WriterState::Ended;
+    }
+}
+
+impl WriterState {
+    /// The connection to write through, which is opened at the first use. `None` once ended.
+    fn begin(&mut self, path: &Path) -> Result<Option<&Connection>, Error> {
+        if matches!(self, WriterState::NotBegun) {
+            let connection = Connection::open(path)?;
+            keep_in_memory(&connection, path)?;
+            connection.execute_batch("PRAGMA synchronous = NORMAL; BEGIN IMMEDIATE;")?;
+            *self = WriterState::Open(connection);
+        }
+        match self {
+            WriterState::Open(connection) => Ok(Some(connection)),
+            _ => Ok(None),
+        }
+    }
+}
+
+/// The error for a commit of a transaction that SQLite or an abort has already rolled back.
+fn rolled_back() -> Error {
+    Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ABORT),
+        Some("the transaction was rolled back".to_owned()),
+    )
+}
+
+fn write_version(connection: &Connection, version: u64) -> Result<(), Error> {
+    let rows_affected = connection.execute(
+        "UPDATE database SET version = ?",
+        params![i64::from_ne_bytes(version.to_ne_bytes())],
+    )?;
+    if rows_affected == 0 {
+        return Err(Error::QueryReturnedNoRows);
+    }
+    Ok(())
 }
 
 pub struct SqliteEngine {
@@ -540,6 +604,7 @@ impl SqliteEngine {
 impl KvsEngine for SqliteEngine {
     type Error = Error;
 
+    #[cfg(test)]
     fn create_store(
         &self,
         store_name: &str,
@@ -548,30 +613,9 @@ impl KvsEngine for SqliteEngine {
     ) -> Result<CreateObjectResult, Self::Error> {
         Self::create_store(&self.connection, store_name, key_path, auto_increment)
     }
-    fn create_index(
-        &self,
-        store_name: &str,
-        index_name: String,
-        key_path: KeyPath,
-        unique: bool,
-        multi_entry: bool,
-    ) -> Result<CreateObjectResult, Self::Error> {
-        Self::create_index(
-            &self.connection,
-            store_name,
-            index_name,
-            key_path,
-            unique,
-            multi_entry,
-        )
-    }
-
+    #[cfg(test)]
     fn delete_store(&self, store_name: &str) -> Result<(), Self::Error> {
         Self::delete_store(&self.connection, store_name)
-    }
-
-    fn rename_store(&self, store_name: &str, new_name: &str) -> Result<(), Self::Error> {
-        Self::rename_store(&self.connection, store_name, new_name)
     }
 
     fn close_store(&self, _store_name: &str) -> Result<(), Self::Error> {
@@ -582,6 +626,7 @@ impl KvsEngine for SqliteEngine {
     fn process_transaction(
         &self,
         transaction: KvsTransaction,
+        writer: Option<Writer>,
         on_complete: Box<dyn FnOnce() + Send + 'static>,
     ) {
         let spawning_pool = if transaction.mode == IndexedDBTxnMode::Readonly {
@@ -591,22 +636,40 @@ impl KvsEngine for SqliteEngine {
         };
         let path = self.db_path.clone();
         spawning_pool.spawn(move || {
-            let connection = match Connection::open(&path).and_then(|connection| {
-                keep_in_memory(&connection, &path)?;
-                Ok(connection)
-            }) {
-                Ok(connection) => connection,
-                Err(error) => {
+            let mut own_connection = None;
+            let mut writing;
+            let opened = match &writer {
+                Some(writer) => {
+                    writing = writer.lock();
+                    writing.begin(&path)
+                },
+                None => Connection::open(&path).and_then(|connection| {
+                    keep_in_memory(&connection, &path)?;
+                    Ok(Some(&*own_connection.insert(connection)))
+                }),
+            };
+            let connection = match opened {
+                Ok(Some(connection)) => connection,
+                failed => {
+                    let error = match failed {
+                        Err(error) => BackendError::DbErr(format!("{error:?}")),
+                        Ok(_) => BackendError::Abort,
+                    };
                     for request in transaction.requests {
-                        request
-                            .operation
-                            .notify_error(BackendError::DbErr(format!("{error:?}")));
+                        request.operation.notify_error(error.clone());
                     }
                     on_complete();
                     return;
                 },
             };
             for request in transaction.requests {
+                // Some errors, a full disk among them, make SQLite roll the transaction back.
+                // What came after would be written outside of it.
+                if writer.is_some() && connection.is_autocommit() {
+                    request.operation.notify_error(BackendError::Abort);
+                    continue;
+                }
+
                 if let AsyncOperation::Schema(AsyncSchemaOperation::CreateObjectStore {
                     callback,
                     key_path,
@@ -854,32 +917,6 @@ impl KvsEngine for SqliteEngine {
             .filter(|current_number| *current_number != 0))
     }
 
-    fn set_key_generator_current_number(
-        &self,
-        store_name: &str,
-        current_number: i64,
-    ) -> Result<(), Self::Error> {
-        // Ensure missing store is reported as QueryReturnedNoRows even when an
-        // UPDATE might affect zero rows due to no-op assignment.
-        let store_exists: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM object_store WHERE name = ?)",
-            params![store_name],
-            |row| row.get(0),
-        )?;
-        if !store_exists {
-            return Err(Error::QueryReturnedNoRows);
-        }
-
-        let rows_affected = self.connection.execute(
-            "UPDATE object_store SET auto_increment = ? WHERE name = ?",
-            params![current_number, store_name],
-        )?;
-        if rows_affected > 1 {
-            return Err(Error::QueryReturnedMoreThanOneRow);
-        }
-        Ok(())
-    }
-
     fn key_path(&self, store_name: &str) -> Result<Option<KeyPath>, Self::Error> {
         // TODO: Wrong, same issues as has_key_generator
         let object_store = Self::object_store_by_name(&self.connection, store_name).optional()?;
@@ -927,10 +964,6 @@ impl KvsEngine for SqliteEngine {
         Ok(indexes)
     }
 
-    fn delete_index(&self, store_name: &str, index_name: String) -> Result<(), Self::Error> {
-        Self::delete_index(&self.connection, store_name, index_name)
-    }
-
     fn version(&self) -> Result<u64, Self::Error> {
         let version: i64 =
             self.connection
@@ -939,14 +972,27 @@ impl KvsEngine for SqliteEngine {
     }
 
     fn set_version(&self, version: u64) -> Result<(), Self::Error> {
-        let rows_affected = self.connection.execute(
-            "UPDATE database SET version = ?",
-            params![i64::from_ne_bytes(version.to_ne_bytes())],
-        )?;
-        if rows_affected == 0 {
-            return Err(Error::QueryReturnedNoRows);
+        write_version(&self.connection, version)
+    }
+
+    fn commit(&self, writer: Writer, version: Option<u64>) -> Result<(), Self::Error> {
+        // Whatever comes of this, the transaction is over: a connection that is dropped
+        // without having committed rolls back.
+        let mut writing = std::mem::replace(&mut *writer.lock(), WriterState::Ended);
+        match &writing {
+            WriterState::NotBegun if version.is_none() => return Ok(()),
+            WriterState::Open(connection) if connection.is_autocommit() => {
+                return Err(rolled_back());
+            },
+            _ => {},
         }
-        Ok(())
+        let Some(connection) = writing.begin(&self.db_path)? else {
+            return Err(rolled_back());
+        };
+        if let Some(version) = version {
+            write_version(connection, version)?;
+        }
+        connection.execute_batch("COMMIT;")
     }
 }
 
@@ -1441,6 +1487,7 @@ mod tests {
                     },
                 ]),
             },
+            None,
             Box::new(move || {
                 let _ = done_tx.send(());
             }),

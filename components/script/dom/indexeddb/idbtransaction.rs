@@ -546,6 +546,14 @@ impl IDBTransaction {
             .send(IndexedDBThreadMsg::Sync(operation));
     }
 
+    /// The global of the transaction is going away. An upgrade transaction is aborted with its
+    /// open request instead.
+    pub(crate) fn abandon(&self) {
+        if !self.finished.get() && self.mode != IDBTransactionMode::Versionchange {
+            self.notify_backend_transaction_finished();
+        }
+    }
+
     fn notify_backend_transaction_finished(&self) {
         let global = self.global();
         let _ = self.get_idb_thread().send(IndexedDBThreadMsg::Sync(

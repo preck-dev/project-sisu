@@ -10,7 +10,7 @@ use storage_traits::indexeddb::{
     AsyncOperation, CreateObjectResult, IndexedDBIndex, IndexedDBTxnMode, KeyPath,
 };
 
-pub use self::sqlite::SqliteEngine;
+pub use self::sqlite::{SqliteEngine, Writer};
 
 mod sqlite;
 
@@ -31,6 +31,7 @@ pub struct KvsTransaction {
 pub trait KvsEngine: MallocSizeOf {
     type Error: std::error::Error;
 
+    #[cfg(test)]
     fn create_store(
         &self,
         store_name: &str,
@@ -38,9 +39,8 @@ pub trait KvsEngine: MallocSizeOf {
         auto_increment: bool,
     ) -> Result<CreateObjectResult, Self::Error>;
 
+    #[cfg(test)]
     fn delete_store(&self, store_name: &str) -> Result<(), Self::Error>;
-
-    fn rename_store(&self, store_name: &str, new_name: &str) -> Result<(), Self::Error>;
 
     #[expect(dead_code)]
     fn close_store(&self, store_name: &str) -> Result<(), Self::Error>;
@@ -48,29 +48,19 @@ pub trait KvsEngine: MallocSizeOf {
     fn process_transaction(
         &self,
         transaction: KvsTransaction,
+        writer: Option<Writer>,
         on_complete: Box<dyn FnOnce() + Send + 'static>,
     );
 
+    /// Make what was written through `writer` part of the database, together with a new version
+    /// of the database if there is one. On an error nothing of either is kept.
+    fn commit(&self, writer: Writer, version: Option<u64>) -> Result<(), Self::Error>;
+
     fn key_generator_current_number(&self, store_name: &str) -> Result<Option<i64>, Self::Error>;
-    fn set_key_generator_current_number(
-        &self,
-        store_name: &str,
-        current_number: i64,
-    ) -> Result<(), Self::Error>;
     fn key_path(&self, store_name: &str) -> Result<Option<KeyPath>, Self::Error>;
     fn object_store_names(&self) -> Result<Vec<String>, Self::Error>;
     fn object_store_ids(&self) -> Result<Vec<(i64, String)>, Self::Error>;
     fn indexes(&self, store_name: &str) -> Result<Vec<IndexedDBIndex>, Self::Error>;
-
-    fn create_index(
-        &self,
-        store_name: &str,
-        index_name: String,
-        key_path: KeyPath,
-        unique: bool,
-        multi_entry: bool,
-    ) -> Result<CreateObjectResult, Self::Error>;
-    fn delete_index(&self, store_name: &str, index_name: String) -> Result<(), Self::Error>;
 
     fn version(&self) -> Result<u64, Self::Error>;
     fn set_version(&self, version: u64) -> Result<(), Self::Error>;

@@ -629,3 +629,36 @@ fn test_closed_connection_still_answers_earlier_requests() {
     ));
     assert!(after.recv().unwrap().is_err());
 }
+
+#[test]
+fn test_delete_database_whose_directory_is_gone() {
+    install_test_namespace();
+    let storage_directory = DataDirectory::temporary_with_fallback(None);
+    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(
+        &storage_directory,
+        servo_base::generic_channel::channel().expect("a channel"),
+    );
+    let proxy_map = handle
+        .obtain_a_storage_bottle_map(
+            StorageType::Local,
+            Some(WebViewId::new(servo_base::id::TEST_PAINTER_ID)),
+            StorageIdentifier::IndexedDB,
+            ServoUrl::parse("https://example.com").unwrap().origin(),
+        )
+        .recv()
+        .unwrap()
+        .unwrap();
+    let (path, _) = handle
+        .create_database(proxy_map.bottle_id, "gone".to_string())
+        .recv()
+        .unwrap()
+        .unwrap();
+    std::fs::remove_dir_all(&path).unwrap();
+
+    let deleted = handle
+        .delete_database(proxy_map.bottle_id, "gone".to_string())
+        .recv()
+        .unwrap();
+
+    assert!(deleted.is_ok(), "{deleted:?}");
+}

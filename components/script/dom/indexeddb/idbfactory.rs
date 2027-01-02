@@ -498,6 +498,16 @@ impl IDBFactory {
         if global.is_embedded() {
             return;
         }
+        // A transaction of a page that is gone never commits, unless it has asked to already:
+        // the backend has to hear that it ended, or what it wrote stays locked.
+        for transaction in self
+            .indexeddb_transactions
+            .borrow()
+            .iter()
+            .flat_map(|(_, bucket)| bucket.iter())
+        {
+            transaction.abandon();
+        }
         let connections = self.connections.borrow();
         let pending_upgrades = connections
             .iter()

@@ -82,7 +82,11 @@ pub fn keep_in_memory(connection: &Connection, database: &Path) -> rusqlite::Res
         .to_str()
         .is_some_and(|database| database.ends_with("?vfs=memdb"))
     {
-        connection.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY;")?;
+        // A transaction that spilled its cache into the database before its commit would keep
+        // every reader out until it ends.
+        connection.execute_batch(
+            "PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY; PRAGMA cache_spill = OFF;",
+        )?;
     }
     Ok(())
 }
@@ -616,8 +620,13 @@ impl RegistryEngine for SqliteEngine {
             Some(databases) => {
                 databases.remove(Path::new(&path));
             },
-            None => std::fs::remove_dir_all(&path)
-                .map_err(|_| ClientStorageError::DirectoryDeletionFailed)?,
+            None => match std::fs::remove_dir_all(&path) {
+                // Gone already, which is what was asked for.
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(ClientStorageError::DirectoryDeletionFailed);
+                },
+                _ => {},
+            },
         }
 
         Ok(())
