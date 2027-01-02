@@ -557,7 +557,7 @@ impl App {
         self.apply_to_window(profile);
     }
 
-    /// The search engine that is chosen, which everything that searches asks for: Qwant where
+    /// The search engine that is chosen, which everything that searches asks for: Brave Search where
     /// the setting names none. It is read at each use, so that a new engine is used from the next
     /// search on, in every window.
     pub(crate) fn search_engine(&self) -> &'static search_engines::Engine {
@@ -798,10 +798,10 @@ mod tests {
         }
     }
 
-    /// An engine that the file names and this version does not know gives Qwant, and the
+    /// An engine that the file names and this version does not know gives Brave Search, and the
     /// rest of the file still counts.
     #[test]
-    fn an_unknown_engine_in_the_settings_file_gives_qwant() {
+    fn an_unknown_engine_in_the_settings_file_gives_brave_search() {
         let folder = tempfile::tempdir().expect("a folder");
         let mut app = on_a_site(folder.path());
         let _ = app.open_settings(OpenAt::Menu);
@@ -814,16 +814,37 @@ mod tests {
         assert!(text.contains("\"mojeek\""), "{text}");
         std::fs::write(&file, text.replace("\"mojeek\"", "\"x\"")).expect("written");
         let app = on_a_site(folder.path());
-        assert_eq!(app.search_engine().id, "qwant");
+        assert_eq!(app.search_engine().id, "brave");
         let loaded = app.loaded.borrow();
         assert_eq!(
             loaded.profile.in_force(&app.context, "search.engine"),
-            "qwant"
+            "brave"
         );
         assert_eq!(
             loaded.profile.in_force(&app.context, "appearance.theme"),
             "dark"
         );
+    }
+
+    /// Issue #2711: a profile of 0.9.0, whose default was Qwant, holds no engine unless one
+    /// was written into it. Without one it searches with Brave Search; with one it keeps it.
+    #[test]
+    fn a_profile_of_0_9_0_keeps_a_written_engine_and_otherwise_searches_with_brave_search() {
+        for (values, engine) in [
+            (r#""appearance.theme": "dark""#, "brave"),
+            (r#""search.engine": "qwant""#, "qwant"),
+        ] {
+            let folder = tempfile::tempdir().expect("a folder");
+            let file = folder.path().join(crate::settings::store::SETTINGS_FILE);
+            let text = format!(
+                r#"{{"form": 1, "mode": "user-friendly", "values": {{{values}}}, "keys": {{}},
+                    "lists": {{}}, "made": {{"updates.automatic": false,
+                    "blocking.update_lists": false, "older": false, "asked": false}}}}"#
+            );
+            std::fs::write(&file, text).expect("written");
+            let app = on_a_site(folder.path());
+            assert_eq!(app.search_engine().id, engine, "{values}");
+        }
     }
 
     #[test]
