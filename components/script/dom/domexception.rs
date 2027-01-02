@@ -270,11 +270,14 @@ impl Serializable<crate::DomTypeHolder> for DOMException {
     where
         Self: Sized,
     {
-        Ok(Self::new_with_custom_message(
+        // Any string is a name: `new DOMException(message, name)` takes it, and so does the copy.
+        Ok(reflect_dom_object(
             cx,
+            Box::new(Self::new_inherited(
+                DOMString::from(serialized.message),
+                DOMString::from(serialized.name),
+            )),
             owner,
-            DOMErrorName::from(&DOMString::from(serialized.name)).ok_or(())?,
-            serialized.message,
         ))
     }
 

@@ -11,6 +11,8 @@
 use super::tile_edit::say_if_not_written;
 use super::*;
 use crate::sites::Refused;
+use crate::sites::edit::Control;
+use crate::start_page::Stop;
 
 impl App {
     /// The icons that the pages of visits have shown since the last time. Nothing of a private
@@ -88,8 +90,33 @@ impl App {
 
     /// Makes the tiles again, if the new tab page is shown and they are out of date.
     pub(super) fn refresh_tiles(&mut self) {
+        // The keyboard is on a stop by its number, and the tiles stand in front of the others.
+        // A tile is known by its address, so that it is the same site afterwards.
+        let held = match self.focus {
+            Focus::Stop(index) => self.page_stops().get(index).copied(),
+            _ => None,
+        };
+        let address = match held {
+            Some(Stop::Tiles(Control::Tile(index))) => {
+                self.tiles.get(index).map(|tile| tile.address.clone())
+            },
+            _ => None,
+        };
         self.rebuild_tiles();
         self.settle_tile_edit();
+        let Some(mut held) = held else {
+            return;
+        };
+        if let Some(index) = self
+            .tiles
+            .iter()
+            .position(|tile| Some(&tile.address) == address.as_ref())
+        {
+            held = Stop::Tiles(Control::Tile(index));
+        }
+        if let Some(index) = self.stop_of(held) {
+            self.focus = Focus::Stop(index);
+        }
     }
 
     fn rebuild_tiles(&mut self) {

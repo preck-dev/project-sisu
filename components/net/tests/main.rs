@@ -10,6 +10,7 @@ mod broken_off;
 mod broken_uploads;
 mod cache_wait;
 mod certificates;
+mod closed_connection;
 mod connections;
 mod cookie;
 mod cookie_http_state;

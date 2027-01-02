@@ -137,8 +137,8 @@ use crate::dom::bindings::codegen::Bindings::ReportingObserverBinding::Report;
 use crate::dom::bindings::codegen::Bindings::RequestBinding::{RequestInfo, RequestInit};
 use crate::dom::bindings::codegen::Bindings::VoidFunctionBinding::VoidFunction;
 use crate::dom::bindings::codegen::Bindings::WindowBinding::{
-    self, DeferredRequestInit, ScrollBehavior, ScrollToOptions, WindowMethods,
-    WindowPostMessageOptions,
+    self, DeferredRequestInit, IdleRequestCallback, IdleRequestOptions, ScrollBehavior,
+    ScrollToOptions, WindowMethods, WindowPostMessageOptions,
 };
 use crate::dom::bindings::codegen::UnionTypes::{
     RequestOrUSVString, TrustedScriptOrString, TrustedScriptOrStringOrFunction,
@@ -2205,6 +2205,26 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         Ok(())
     }
 
+    /// <https://w3c.github.io/requestidlecallback/#dom-window-requestidlecallback>
+    fn RequestIdleCallback(
+        &self,
+        callback: RootedCallback<IdleRequestCallback>,
+        options: &IdleRequestOptions,
+    ) -> u32 {
+        self.Document().idle_callbacks().request(
+            self.upcast(),
+            callback,
+            options.timeout.unwrap_or(0),
+        )
+    }
+
+    /// <https://w3c.github.io/requestidlecallback/#dom-window-cancelidlecallback>
+    fn CancelIdleCallback(&self, handle: u32) {
+        self.Document()
+            .idle_callbacks()
+            .cancel(self.upcast(), handle);
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#dom-window-postmessage>
     fn PostMessage(
         &self,
@@ -4228,6 +4248,11 @@ impl Window {
         self.pending_media_query_evaluation.set(true);
     }
 
+    /// Whether a `resize` event for the `VisualViewport` waits to be sent.
+    pub(crate) fn has_pending_visual_viewport_resize(&self) -> bool {
+        self.has_changed_visual_viewport_dimension.get()
+    }
+
     /// Returns true and clears the flag if a media-feature change has
     /// occurred since the last call.
     pub(crate) fn take_pending_media_query_evaluation(&self) -> bool {
@@ -4351,6 +4376,15 @@ impl Window {
             self.pipeline_id(),
         );
 
+        // The visual viewport of a frame is its layout viewport. `Paint` only reports the
+        // one of the top-level page, and a frame of another event loop hears of its size here.
+        if !self.is_top_level() {
+            self.maybe_update_visual_viewport(
+                cx,
+                PinchZoomInfos::new_from_viewport_size(current_viewport.size),
+            );
+        }
+
         // http://dev.w3.org/csswg/cssom-view/#resizing-viewports
         if size_type == WindowSizeType::Resize {
             let mut realm = enter_auto_realm(cx, self);
@@ -4378,22 +4412,13 @@ impl Window {
     pub(crate) fn run_the_resize_steps(&self, cx: &mut JSContext) -> bool {
         let layout_viewport_resized = self.run_resize_steps_for_layout_viewport(cx);
 
-        if self.has_changed_visual_viewport_dimension.get() {
+        // Cleared before the event: a handler can change the size again, which gets its own
+        // `resize`.
+        if self.has_changed_visual_viewport_dimension.replace(false) {
             let visual_viewport = self.get_or_init_visual_viewport(cx);
-
-            let uievent = UIEvent::new(
-                cx,
-                self,
-                atom!("resize"),
-                EventBubbles::DoesNotBubble,
-                EventCancelable::NotCancelable,
-                Some(self),
-                0i32,
-                0u32,
-            );
-            uievent.upcast::<Event>().fire(cx, visual_viewport.upcast());
-
-            self.has_changed_visual_viewport_dimension.set(false);
+            visual_viewport
+                .upcast::<EventTarget>()
+                .fire_event(cx, atom!("resize"));
         }
 
         layout_viewport_resized

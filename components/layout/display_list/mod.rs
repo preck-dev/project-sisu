@@ -265,13 +265,14 @@ fn left_out_of_this_list<'a>(
     highlighted_dom_node: Option<OpaqueNode>,
     image_resolver: &Arc<ImageResolver>,
     moving: &'a MovingBoxes,
+    around: i32,
 ) -> Option<interest::LeftOut<'a>> {
     // The inspector's box can be anywhere, so then everything is listed.
     if highlighted_dom_node.is_some() {
         return None;
     }
     let (viewport, content) = interest::view_of_page(paint_info, paint_info.viewport_details.size)?;
-    let area = interest::area_around(viewport, content)?;
+    let area = interest::area_around(viewport, content, around)?;
     Some(interest::LeftOut::new(
         area,
         paint_info.root_scroll_node_id,
@@ -375,6 +376,7 @@ impl DisplayListBuilder<'_> {
                     highlighted_dom_node,
                     &image_resolver,
                     &stacking_context_tree.moving,
+                    last_list.viewports_around_next(),
                 )
             })
             .flatten();

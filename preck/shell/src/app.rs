@@ -136,6 +136,7 @@ mod location;
 mod menu;
 mod motion;
 mod moved;
+mod new_tab;
 #[cfg(test)]
 mod new_tabs_tests;
 mod notices;
@@ -156,7 +157,7 @@ mod question_tests;
 mod report;
 #[cfg(test)]
 mod restart_tests;
-mod reveal;
+pub(crate) mod reveal;
 #[cfg(test)]
 mod row_menu_tests;
 #[cfg(test)]
@@ -611,6 +612,12 @@ enum Message {
     Tiles(crate::sites::edit::Said),
     /// A page of "Recently closed" on the new tab page, by its number there.
     ReopenClosed(usize),
+    /// The search field and "Customise this page" of the new tab page.
+    NewTab(crate::new_tab_view::NewTabSaid),
+    /// Whether the search field of the new tab page has Iced's keyboard after a click.
+    SearchFocused(bool),
+    /// The window has had its size for a moment, after this many changes of it.
+    SizeRested(u64),
     /// A button of a page of ours (a failed load, a warning) was pressed, by its number.
     NoticePressed(usize),
     /// The field for the proxy's password was written in.
@@ -828,6 +835,9 @@ struct Parked {
     question_from: Focus,
 }
 
+/// A drawn background, with the size and the choice it was drawn for.
+type DrawnBackdrop = (((u32, u32), Backdrop), iced::widget::image::Handle);
+
 /// One window. What it shares with other windows of the same profile is reached through
 /// `program`, and the fields that hold the same are handles to it.
 struct App {
@@ -849,7 +859,15 @@ struct App {
     tiles: Vec<Tile>,
     /// The background of the new tab page as it was last drawn, with the size it was drawn
     /// for: drawn once for each size, and kept.
-    backdrop: RefCell<Option<((u32, u32), iced::widget::image::Handle)>>,
+    backdrop: RefCell<Option<DrawnBackdrop>>,
+    /// How many times the window's size has changed since a background was drawn, and whether
+    /// the last change is still fresh.
+    resizes: u64,
+    resizing: bool,
+    /// The tab whose new tab page has "Customise this page" open.
+    customising: Option<TabId>,
+    /// The panel of suggestions belongs to the search field of the new tab page.
+    suggestions_below: bool,
     /// What of the profile the tiles were made from, and whether with sites visited often.
     tiles_seen: Option<(u64, bool)>,
     /// What is open under the tiles, and the tab it is open in.
@@ -1556,6 +1574,16 @@ impl App {
                 // The find bar's field is Iced's own as well: a click on it gives it the keyboard.
                 let address = Task::batch([address, self.find_probe(), self.group_name_probe()]);
                 let address = Task::batch([address, self.message_probe()]);
+                // The search field of the new tab page is Iced's own too.
+                let address = if self.shows_new_tab() && self.new_tab_shows().search {
+                    Task::batch([
+                        address,
+                        operation::is_focused(new_tab_view::search_id())
+                            .map(Message::SearchFocused),
+                    ])
+                } else {
+                    address
+                };
                 // The description is Iced's own field too: a click on it gives it the keyboard.
                 if self.tabs.active().content == Content::Report {
                     Task::batch([
@@ -1605,6 +1633,15 @@ impl App {
             Message::Proceed => self.proceed(),
             Message::Tiles(said) => self.tiles_said(said),
             Message::ReopenClosed(number) => self.reopen_page(number),
+            Message::NewTab(said) => self.new_tab_said(said),
+            Message::SearchFocused(focused) => {
+                self.search_focused(focused);
+                Task::none()
+            },
+            Message::SizeRested(count) => {
+                self.size_rested(count);
+                Task::none()
+            },
             Message::NoticePressed(index) => {
                 // A click on a button of a page of ours puts the keyboard on it and presses it.
                 self.site.close_panel();
@@ -1761,6 +1798,11 @@ impl App {
             Message::Width(width, height) => {
                 let _ = self.set_minimised(false);
                 // The menu is never wider than the window, and Iced draws it again.
+                let background = if (width, height) == (self.window_width, self.window_height) {
+                    Task::none()
+                } else {
+                    self.background_resized()
+                };
                 self.window_width = width;
                 self.window_height = height;
                 // The keyboard's place in a question stays in view.
@@ -1768,9 +1810,9 @@ impl App {
                 // The buttons of the title bar stand at the right edge: their places in the
                 // tree are looked for again.
                 if self.chrome.is_some() && self.access.attached {
-                    Task::batch([shown, self.ask_maximised(), self.survey()])
+                    Task::batch([shown, background, self.ask_maximised(), self.survey()])
                 } else {
-                    Task::batch([shown, self.ask_maximised()])
+                    Task::batch([shown, background, self.ask_maximised()])
                 }
             },
             Message::Screenshot(screenshot) => {

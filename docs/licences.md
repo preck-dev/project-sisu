@@ -56,6 +56,7 @@ Each of these keeps the licence it came with, and none carries our header.
 | `etc/licences/alloc-stdlib-LICENSE` | The `LICENSE` file of [rust-alloc-no-stdlib](https://github.com/dropbox/rust-alloc-no-stdlib) at commit `0a81fd6928ea`, unchanged. | BSD-3-Clause | The file is the text |
 | `etc/licences/nom-LICENSE` | The `LICENSE` file of [nom](https://github.com/rust-bakery/nom) at commit `2cec1b3e4c9c`, unchanged, for `nom-language`. | MIT | The file is the text |
 | `etc/licences/seahash-LICENSE` | The `LICENSE` file of [seahash](https://gitlab.redox-os.org/redox-os/seahash) at commit `3088c5c912b7`, unchanged. It has no copyright line. | MIT | The file is the text |
+| `etc/licences/LGPL-2.1.txt` | The text of the GNU Lesser General Public License 2.1, as gnu.org publishes it, unchanged. It is on the licence page and in the Linux download, for `blur.xml` ([decision record 0007](decisions/0007-blur-xml-under-the-lgpl.md)). | Its own: copies only | The file is the text |
 | `etc/licences/accesskit-LICENSE-APACHE`, `accesskit-LICENSE-MIT` and `accesskit-LICENSE.chromium` | The licence files of [AccessKit](https://github.com/AccessKit/accesskit) at commit `6d0a5fef47a2`, unchanged; its published packages leave them out. The licence pages are made with these copies. | Apache-2.0, MIT and BSD-3-Clause | The files are the texts |
 
 The `OFL.txt` files and `variable-font-OFL.txt` are the licence texts of the two font projects, unchanged. A licence text is its authors' own and never gets our header.
