@@ -41,6 +41,12 @@ pub struct Str0m {
     /// Where a picture came from, by the name that `Out` gives it.
     sources: HashMap<String, (Mid, Option<Rid>)>,
     wake: Option<Instant>,
+    /// What came out and was not fetched yet. The library must be emptied after every change,
+    /// before the next one.
+    kept: Out,
+    restarting: bool,
+    /// Our new address during a restart. The library drops all addresses when the answer comes.
+    held: Option<Candidate>,
 }
 
 impl Str0m {
@@ -59,6 +65,9 @@ impl Str0m {
             channel: None,
             sources: HashMap::new(),
             wake: None,
+            kept: Out::default(),
+            restarting: false,
+            held: None,
         }
     }
 
@@ -86,7 +95,74 @@ impl Str0m {
         }
         writer
             .write(number, Instant::now(), time, data)
-            .map_err(text)
+            .map_err(text)?;
+        self.empty()
+    }
+
+    fn empty(&mut self) -> Result<()> {
+        let out = &mut self.kept;
+        loop {
+            match self.rtc.poll_output().map_err(text)? {
+                Output::Timeout(at) => {
+                    self.wake = Some(at);
+                    return Ok(());
+                },
+                Output::Transmit(datagram) => {
+                    out.datagrams
+                        .push((datagram.destination, datagram.contents.to_vec()));
+                },
+                Output::Event(Event::Connected) => out.states.push("connected".to_owned()),
+                Output::Event(Event::IceConnectionStateChange(state)) => {
+                    out.states.push(format!("ice-{state:?}"));
+                },
+                Output::Event(Event::MediaAdded(added)) => {
+                    // A section of the other side's offer that a track of ours can use as well.
+                    let known = self.tracks.iter().any(|track| track.mid == Some(added.mid));
+                    if !known && added.direction.is_sending() {
+                        let free = self.tracks.iter_mut().find(|track| {
+                            track.mid.is_none() && !track.gone && track.kind == added.kind
+                        });
+                        if let Some(track) = free {
+                            track.mid = Some(added.mid);
+                        }
+                    }
+                },
+                Output::Event(Event::MediaData(data)) => {
+                    let layer = data.rid.map(|rid| rid.to_string()).unwrap_or_default();
+                    let from = format!("{}/{layer}", data.mid);
+                    self.sources.insert(from.clone(), (data.mid, data.rid));
+                    if data.params.spec().codec == Codec::Opus {
+                        out.sounds
+                            .push((from, data.time.numer() as u32, data.data.to_vec()));
+                    } else {
+                        out.pictures.push(Coded {
+                            from,
+                            layer,
+                            stream: String::new(),
+                            data: data.data.to_vec(),
+                            after_gap: !data.contiguous,
+                        });
+                    }
+                },
+                Output::Event(Event::KeyframeRequest(request)) => {
+                    for (place, track) in self.tracks.iter().enumerate() {
+                        if track.mid != Some(request.mid) {
+                            continue;
+                        }
+                        let size = request.rid.and_then(|rid| {
+                            track.names.iter().position(|name| Rid::from(*name) == rid)
+                        });
+                        out.keys.push((place, size.unwrap_or(0)));
+                    }
+                },
+                Output::Event(Event::ChannelOpen(id, _)) => {
+                    self.channel = Some(id);
+                    out.channel_open = true;
+                },
+                Output::Event(Event::ChannelData(data)) => out.messages.push(data.data),
+                Output::Event(_) => {},
+            }
+        }
     }
 }
 
@@ -98,7 +174,12 @@ impl Side for Str0m {
         }
         .map_err(text)?;
         let line = candidate.to_sdp_string();
+        if self.restarting {
+            self.held = Some(candidate);
+            return Ok(line);
+        }
         self.rtc.add_local_candidate(candidate);
+        self.empty()?;
         Ok(line)
     }
 
@@ -107,7 +188,7 @@ impl Side for Str0m {
         if let Ok(candidate) = Candidate::from_sdp_string(line) {
             self.rtc.add_remote_candidate(candidate);
         }
-        Ok(())
+        self.empty()
     }
 
     fn add_channel(&mut self) -> Result<()> {
@@ -181,12 +262,15 @@ impl Side for Str0m {
         }
         let (offer, pending) = change.apply().ok_or("nothing to offer")?;
         self.pending = Some(pending);
+        self.restarting = restart;
+        self.empty()?;
         Ok(offer.to_sdp_string())
     }
 
     fn answer(&mut self, offer: &str) -> Result<String> {
         let offer = SdpOffer::from_sdp_string(offer).map_err(text)?;
         let answer = self.rtc.sdp_api().accept_offer(offer).map_err(text)?;
+        self.empty()?;
         Ok(answer.to_sdp_string())
     }
 
@@ -196,7 +280,12 @@ impl Side for Str0m {
         self.rtc
             .sdp_api()
             .accept_answer(pending, answer)
-            .map_err(text)
+            .map_err(text)?;
+        self.restarting = false;
+        if let Some(candidate) = self.held.take() {
+            self.rtc.add_local_candidate(candidate);
+        }
+        self.empty()
     }
 
     fn receive(&mut self, from: SocketAddr, to: SocketAddr, datagram: &[u8]) -> Result<()> {
@@ -212,6 +301,7 @@ impl Side for Str0m {
         let input = Input::Receive(Instant::now(), receive);
         if self.rtc.accepts(&input) {
             self.rtc.handle_input(input).map_err(text)?;
+            self.empty()?;
         }
         Ok(())
     }
@@ -221,68 +311,9 @@ impl Side for Str0m {
         if self.wake.is_some_and(|at| at <= now) {
             self.rtc.handle_input(Input::Timeout(now)).map_err(text)?;
         }
-        loop {
-            match self.rtc.poll_output().map_err(text)? {
-                Output::Timeout(at) => {
-                    self.wake = Some(at);
-                    return Ok(());
-                },
-                Output::Transmit(datagram) => {
-                    out.datagrams
-                        .push((datagram.destination, datagram.contents.to_vec()));
-                },
-                Output::Event(Event::Connected) => out.states.push("connected".to_owned()),
-                Output::Event(Event::IceConnectionStateChange(state)) => {
-                    out.states.push(format!("ice-{state:?}"));
-                },
-                Output::Event(Event::MediaAdded(added)) => {
-                    // A section of the other side's offer that a track of ours can use as well.
-                    let known = self.tracks.iter().any(|track| track.mid == Some(added.mid));
-                    if !known && added.direction.is_sending() {
-                        let free = self.tracks.iter_mut().find(|track| {
-                            track.mid.is_none() && !track.gone && track.kind == added.kind
-                        });
-                        if let Some(track) = free {
-                            track.mid = Some(added.mid);
-                        }
-                    }
-                },
-                Output::Event(Event::MediaData(data)) => {
-                    let layer = data.rid.map(|rid| rid.to_string()).unwrap_or_default();
-                    let from = format!("{}/{layer}", data.mid);
-                    self.sources.insert(from.clone(), (data.mid, data.rid));
-                    if data.params.spec().codec == Codec::Opus {
-                        out.sounds
-                            .push((from, data.time.numer() as u32, data.data.to_vec()));
-                    } else {
-                        out.pictures.push(Coded {
-                            from,
-                            layer,
-                            stream: String::new(),
-                            data: data.data.to_vec(),
-                            after_gap: !data.contiguous,
-                        });
-                    }
-                },
-                Output::Event(Event::KeyframeRequest(request)) => {
-                    for (place, track) in self.tracks.iter().enumerate() {
-                        if track.mid != Some(request.mid) {
-                            continue;
-                        }
-                        let size = request.rid.and_then(|rid| {
-                            track.names.iter().position(|name| Rid::from(*name) == rid)
-                        });
-                        out.keys.push((place, size.unwrap_or(0)));
-                    }
-                },
-                Output::Event(Event::ChannelOpen(id, _)) => {
-                    self.channel = Some(id);
-                    out.channel_open = true;
-                },
-                Output::Event(Event::ChannelData(data)) => out.messages.push(data.data),
-                Output::Event(_) => {},
-            }
-        }
+        self.empty()?;
+        *out = std::mem::take(&mut self.kept);
+        Ok(())
     }
 
     fn send_sound(&mut self, track: usize, time: u32, opus: &[u8]) -> Result<()> {
@@ -298,7 +329,9 @@ impl Side for Str0m {
     fn send_message(&mut self, message: &str) -> Result<bool> {
         let id = self.channel.ok_or("no channel")?;
         let mut channel = self.rtc.channel(id).ok_or("no channel")?;
-        channel.write(false, message.as_bytes()).map_err(text)
+        let taken = channel.write(false, message.as_bytes()).map_err(text)?;
+        self.empty()?;
+        Ok(taken)
     }
 
     fn ask_key(&mut self, from: &str) -> Result<()> {
@@ -306,6 +339,7 @@ impl Side for Str0m {
         let mut writer = self.rtc.writer(mid).ok_or("no media")?;
         writer
             .request_keyframe(rid, KeyframeRequestKind::Pli)
-            .map_err(text)
+            .map_err(text)?;
+        self.empty()
     }
 }

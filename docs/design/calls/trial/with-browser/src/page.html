@@ -56,7 +56,7 @@ function camera(source, width = 640, height = 360) {
     };
     draw();
     setInterval(draw, 1000 / 30);
-    return canvas.captureStream(30).getVideoTracks()[0];
+    return canvas.captureStream().getVideoTracks()[0];
 }
 
 const sounds = new AudioContext({sampleRate: 48000});
@@ -377,6 +377,8 @@ async function whole() {
         "pictures to library %": share(v2.count, 30), "pictures to browser %": share(v12.count, 30),
     };
     for (const [name, value] of Object.entries(figures)) notes.push(`${name} ${value.toFixed(1)}`);
+    notes.push(`the browser's camera made ${(change("media-source", "video", "frames") / seconds).toFixed(1)}` +
+        ` and sent ${(change("outbound-rtp", "video", "framesSent") / seconds).toFixed(1)} a second`);
     notes.push(`longest pause ms: library ${v2.gap.toFixed(0)}, browser ${v12.gap.toFixed(0)}`);
     notes.push(`messages: library ${counters.heard}, browser ${heard} of 40`);
     notes.push(`key pictures: asked by library ${counters.keys_asked}, by browser ${counters.keys_wanted}`);
@@ -459,7 +461,13 @@ async function moved() {
     });
     const pause = (map, name) => (map.get(name)?.gap ?? seen.ms).toFixed(0);
     notes.push(`pause ms: to library ${pause(seen.got, "v2")}, to browser ${pause(seen.shown, "v12")}`);
-    await flows("afterwards", ["s1", "v2"], ["s11", "v12"]);
+    const last = await flows("afterwards", ["s1", "v2"], ["s11", "v12"]);
+    if (CASE === "rebind" && (names(last.got) !== "s1 v2" || names(last.shown) !== "s11 v12")) {
+        // It stays a fault. This shows whether what services do then, a restart, mends it.
+        notes.push(`the browser says ${pc.iceConnectionState}`);
+        await negotiate("browser", {restart: true});
+        await flows("after a restart", ["s1", "v2"], ["s11", "v12"]);
+    }
     notes.push(`states ${read(await tell("seen")).counters.states}`);
 }
 

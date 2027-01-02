@@ -103,7 +103,9 @@ fn vp8() -> RTCRtpCodec {
 }
 
 impl WebrtcRs {
-    pub fn new() -> Self {
+    /// `prompt`: takes the first way that works. By default the library, when it offers, waits one
+    /// second before it takes an address that it learned from a check, and two before a relay.
+    pub fn new(prompt: bool) -> Self {
         let mut media = MediaEngine::default();
         let again = RTCRtpCodec::default()
             .with_mime_type(MIME_TYPE_RTX.to_owned())
@@ -122,13 +124,18 @@ impl WebrtcRs {
         let registry = register_default_interceptors(Registry::new(), &mut media)
             .unwrap()
             .with(Slot::App.wire_side(1), KeyRequests::default());
-        let settings = SettingEngineBuilder::new()
-            .with_discard_local_candidates_during_ice_restart(true)
-            .build();
+        let mut settings =
+            SettingEngineBuilder::new().with_discard_local_candidates_during_ice_restart(true);
+        if prompt {
+            settings = settings
+                .with_srflx_acceptance_min_wait(Some(Duration::ZERO))
+                .with_prflx_acceptance_min_wait(Some(Duration::ZERO))
+                .with_relay_acceptance_min_wait(Some(Duration::ZERO));
+        }
         let connection = RTCPeerConnectionBuilder::new()
             .with_media_engine(media)
             .with_interceptor_registry(registry)
-            .with_setting_engine(settings)
+            .with_setting_engine(settings.build())
             .build(Instant::now())
             .unwrap();
         Self {
@@ -169,10 +176,10 @@ impl WebrtcRs {
         } else {
             MIME_TYPE_OPUS
         };
-        let mut sender = self
-            .connection
-            .rtp_sender(track.sender)
-            .ok_or("no sender")?;
+        // None: the browser has stopped the section, and the sender has ended with it.
+        let Some(mut sender) = self.connection.rtp_sender(track.sender) else {
+            return Ok(());
+        };
         let parameters = &sender.get_parameters().rtp_parameters;
         let Some(number) = parameters
             .codecs

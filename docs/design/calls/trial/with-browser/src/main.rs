@@ -5,7 +5,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! One call between a library and a real browser (issue #2821):
-//! `trial-browser <rtc|str0m> <case> <library|browser> <bad of 1,000> <seconds> <round> <address>
+//! `trial-browser <rtc|rtc-prompt|str0m> <case> <library|browser> <bad of 1,000> <seconds> <round> <address>
 //! <second address> <relay or -> <folder> <command of the browser...>`
 //!
 //! The program serves `page.html` to the browser on this computer and starts the browser with it.
@@ -197,7 +197,11 @@ impl Call {
                 self.microphones.retain(|one| one.0 != track);
                 self.side.remove(track)?;
             },
-            "rebind" => self.net.rebind(),
+            "rebind" => {
+                self.net.rebind();
+                // If the connection is started again later, the library needs its address anew.
+                self.changed = true;
+            },
             "change" => {
                 self.net.change(self.second);
                 self.changed = true;
@@ -348,7 +352,8 @@ fn main() {
     let server = SocketAddr::new(address.ip(), 3_478);
     let net = Net::new(address, relay, server, line, seed);
     let side: Box<dyn Side> = match library.as_str() {
-        "rtc" => Box::new(with_rtc::WebrtcRs::new()),
+        "rtc" => Box::new(with_rtc::WebrtcRs::new(false)),
+        "rtc-prompt" => Box::new(with_rtc::WebrtcRs::new(true)),
         "str0m" => Box::new(with_str0m::Str0m::new()),
         _ => panic!("which library?"),
     };

@@ -19,7 +19,7 @@ cd "$(dirname "$0")"
 results=${JOB_RESULTS}
 rounds=${TRIAL_ROUNDS:-3}
 seconds=${TRIAL_SECONDS:-20}
-read -r -a libraries <<< "${TRIAL_LIBRARIES:-rtc str0m}"
+read -r -a libraries <<< "${TRIAL_LIBRARIES:-rtc str0m rtc-prompt}"
 read -r -a cases <<< "${TRIAL_CASES:-whole bad tracks sizes-in sizes-out rebind change relay-udp relay-tcp}"
 grep -m1 'model name' /proc/cpuinfo || true
 
@@ -96,6 +96,8 @@ END
 
 for library in "${libraries[@]}"; do
     for case in "${cases[@]}"; do
+        # `rtc-prompt` is `rtc` without its waits before it takes a way (with_rtc.rs).
+        [[ "${library}" != rtc-prompt || "${case}" =~ ^(whole|change|relay-udp)$ ]] || continue
         for round in $(seq "${rounds}"); do
             for offers in library browser; do
                 case "${case}" in
