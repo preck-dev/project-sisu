@@ -26,7 +26,7 @@ pub fn bookmarks_node(index: usize) -> NodeId {
 pub fn bookmarks_item_of(node: NodeId) -> Option<usize> {
     node.0
         .checked_sub(BOOKMARKS_FIRST)
-        .filter(|index| *index < SUGGESTION_FIRST - BOOKMARKS_FIRST)
+        .filter(|index| *index < LIST_SPAN)
         .and_then(|index| usize::try_from(index).ok())
 }
 
@@ -71,9 +71,9 @@ impl Star {
     }
 }
 
-/// What the new tab page shows, for the tree (`new_tab_view.rs`). The tiles and then the closed
-/// pages are the stops of the page, numbered as its buttons are.
-#[derive(Clone, Debug, PartialEq)]
+/// What the new tab page shows, for the tree (`new_tab_view.rs`). Its nodes are the stops of the
+/// page, numbered as `start_page::stops` numbers them.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StartTree {
     /// The controls of the row of tiles and of what is under it, with the text of a field.
     pub stops: Vec<(String, Option<String>)>,
@@ -81,20 +81,40 @@ pub struct StartTree {
     pub tiles: usize,
     /// The line under the row.
     pub note: Option<String>,
+    /// The search field: its name and its text.
+    pub search: Option<(String, String)>,
     pub blocked: Option<u64>,
     pub closed: Vec<String>,
+    /// "Customise this page" is open.
+    pub customising: bool,
+    /// The switches and choices of its panel.
+    pub panel: Vec<StartChoice>,
+}
+
+/// A switch or a choice of the panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StartChoice {
+    pub name: String,
+    pub on: bool,
+    /// One of the backgrounds, of which one is chosen; else a switch.
+    pub one_of: bool,
+}
+
+impl StartTree {
+    /// How many stops the page has. "Customise this page" is always one.
+    pub fn count(&self) -> usize {
+        self.stops.len() +
+            usize::from(self.search.is_some()) +
+            self.closed.len() +
+            1 +
+            self.panel.len()
+    }
 }
 
 /// The nodes of the new tab page, under one document.
 pub(super) fn start_nodes(tree: &StartTree, layout: &Layout, nodes: &mut Vec<(NodeId, Node)>) {
-    let mut children = Vec::new();
-    let closed = tree.closed.iter().map(|name| (name, None));
-    let names = tree
-        .stops
-        .iter()
-        .map(|(name, value)| (name, value.as_ref()))
-        .chain(closed);
-    for (index, (name, value)) in names.enumerate() {
+    let mut stops = Vec::new();
+    for (index, (name, value)) in tree.stops.iter().enumerate() {
         let mut node = Node::new(if value.is_some() {
             Role::TextInput
         } else {
@@ -103,11 +123,7 @@ pub(super) fn start_nodes(tree: &StartTree, layout: &Layout, nodes: &mut Vec<(No
         node.set_label(name.clone());
         if index < tree.tiles {
             node.set_description(strings::NEW_TAB_SITES);
-        } else if index >= tree.stops.len() {
-            node.set_description(strings::RECENTLY_CLOSED);
         }
-        set_bounds(&mut node, layout, Part::OursButton(index));
-        node.add_action(Action::Focus);
         match value {
             Some(value) => {
                 node.set_value(value.clone());
@@ -115,6 +131,50 @@ pub(super) fn start_nodes(tree: &StartTree, layout: &Layout, nodes: &mut Vec<(No
             },
             None => node.add_action(Action::Click),
         }
+        stops.push(node);
+    }
+    if let Some((name, value)) = &tree.search {
+        let mut node = Node::new(Role::TextInput);
+        node.set_label(name.clone());
+        node.set_value(value.clone());
+        node.add_action(Action::SetValue);
+        stops.push(node);
+    }
+    for name in &tree.closed {
+        let mut node = Node::new(Role::Button);
+        node.set_label(name.clone());
+        node.set_description(strings::RECENTLY_CLOSED);
+        node.add_action(Action::Click);
+        stops.push(node);
+    }
+    let mut customise = Node::new(Role::Button);
+    customise.set_label(strings::CUSTOMISE);
+    customise.set_expanded(tree.customising);
+    customise.add_action(Action::Click);
+    customise.add_action(if tree.customising {
+        Action::Collapse
+    } else {
+        Action::Expand
+    });
+    stops.push(customise);
+    for choice in &tree.panel {
+        let mut node = Node::new(if choice.one_of {
+            Role::RadioButton
+        } else {
+            Role::Switch
+        });
+        node.set_label(choice.name.clone());
+        if choice.one_of {
+            node.set_description(strings::BACKGROUND);
+        }
+        node.set_toggled(Toggled::from(choice.on));
+        node.add_action(Action::Click);
+        stops.push(node);
+    }
+    let mut children = Vec::new();
+    for (index, mut node) in stops.into_iter().enumerate() {
+        set_bounds(&mut node, layout, Part::OursButton(index));
+        node.add_action(Action::Focus);
         children.push(ours_button_node(index));
         nodes.push((ours_button_node(index), node));
     }
@@ -292,8 +352,15 @@ pub(super) fn page_nodes<I: PageItem>(
         if let Some(rect) = places[index] {
             node.set_bounds(rect);
         }
+        // A folder and the dots of a row offer the one of Expand and Collapse that changes them
+        // (issue #2706).
         if let Some(expanded) = item.expanded() {
             node.set_expanded(expanded);
+            node.add_action(if expanded {
+                Action::Collapse
+            } else {
+                Action::Expand
+            });
         }
         if item.has_stop() {
             node.add_action(Action::Focus);

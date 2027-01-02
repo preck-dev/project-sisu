@@ -516,6 +516,73 @@ impl MIMEChecker for Mp4Matcher {
     }
 }
 
+/// An MP3 file without an ID3 tag: two MPEG audio Layer III frame headers, the second one where
+/// the first frame ends.
+///
+/// <https://mimesniff.spec.whatwg.org/#signature-for-mp3-without-id3>
+///
+/// The text of the standard has slips, which are read here as MPEG audio (ISO/IEC 11172-3 and
+/// 13818-3) defines the header: both sync bytes must match (the standard says "and" where one
+/// failing is enough), the bit rates and the factor of the frame size of MPEG 1 are those of
+/// MPEG 1 and not of MPEG 2 and 2.5 (the standard has them the other way round), and the reserved
+/// version is no frame.
+struct Mp3Matcher;
+
+impl Mp3Matcher {
+    /// <https://mimesniff.spec.whatwg.org/#match-an-mp3-header>
+    fn header(data: &[u8]) -> Option<[u8; 3]> {
+        let &[0xFF, second, third, _, ..] = data else {
+            return None;
+        };
+        let sync = second & 0xE0 == 0xE0;
+        let version = (second >> 3) & 0x03;
+        let layer = (second >> 1) & 0x03;
+        let bit_rate = third >> 4;
+        let sample_rate = (third >> 2) & 0x03;
+        // The layer bits `01` are Layer III.
+        (sync && version != 1 && layer == 1 && bit_rate != 15 && sample_rate != 3)
+            .then_some([0xFF, second, third])
+    }
+
+    /// <https://mimesniff.spec.whatwg.org/#compute-an-mp3-frame-size>, for a header that
+    /// [`Self::header`] took.
+    fn frame_size([_, second, third]: [u8; 3]) -> usize {
+        // In kbit/s, by the bit rate index.
+        const MPEG_1: [usize; 15] = [
+            0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+        ];
+        const MPEG_2: [usize; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+        let (rates, scale, divisor) = match (second >> 3) & 0x03 {
+            3 => (&MPEG_1, 144, 1),
+            2 => (&MPEG_2, 72, 2),
+            _ => (&MPEG_2, 72, 4),
+        };
+        let bit_rate = rates[usize::from(third >> 4)] * 1000;
+        let sample_rate = [44100, 48000, 32000][usize::from((third >> 2) & 0x03)] / divisor;
+        let padding = usize::from((third >> 1) & 0x01);
+        bit_rate * scale / sample_rate + padding
+    }
+
+    fn matches(data: &[u8]) -> bool {
+        let Some(size) = Self::header(data).map(Self::frame_size) else {
+            return false;
+        };
+        // A size under 4 is that of the "free" bit rate, which says nothing of where the next
+        // frame is.
+        size >= 4 && data.get(size..).and_then(Self::header).is_some()
+    }
+}
+
+impl MIMEChecker for Mp3Matcher {
+    fn classify(&self, data: &[u8]) -> Option<Mime> {
+        Self::matches(data).then(|| "audio/mpeg".parse().unwrap())
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 struct BinaryOrPlaintextClassifier;
 
 impl BinaryOrPlaintextClassifier {
@@ -588,7 +655,9 @@ impl GroupedClassifier {
                 Box::new(ByteMatcher::audio_midi()),
                 Box::new(ByteMatcher::video_avi()),
                 Box::new(ByteMatcher::audio_wave()),
+                Box::new(ByteMatcher::audio_flac()),
                 Box::new(Mp4Matcher),
+                Box::new(Mp3Matcher),
             ],
         }
     }
@@ -773,6 +842,18 @@ impl ByteMatcher {
             pattern: b"ID3",
             mask: b"\xFF\xFF\xFF",
             content_type: "audio/mpeg".parse().unwrap(),
+            leading_ignore: &[],
+        }
+    }
+    // The string "fLaC" followed by the header of the STREAMINFO block, which a FLAC file must
+    // begin with: block type 0 (the high bit says whether it is the last block) and a length of
+    // 34 bytes (RFC 9639, section 8). The MIME Sniffing standard has no row for FLAC; the four
+    // letters alone would also take a text that begins with them.
+    fn audio_flac() -> ByteMatcher {
+        ByteMatcher {
+            pattern: b"fLaC\x00\x00\x00\x22",
+            mask: b"\xFF\xFF\xFF\xFF\x7F\xFF\xFF\xFF",
+            content_type: "audio/flac".parse().unwrap(),
             leading_ignore: &[],
         }
     }

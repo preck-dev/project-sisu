@@ -16,6 +16,9 @@
 //!
 //! The bytes leave the thread and the process, and IndexedDB keeps them on disk, so they are ours and have a
 //! version: [`MAGIC`], then [`VERSION`] (`u32`), then one value and nothing after it. All numbers are little-endian.
+//! Version 2 added the `[[Stack]]` of errors: the [`HAS_STACK`] flag and [`tag::HOST_ERROR`]. Version 1 is still
+//! read. A stack from the bytes is only the string that `stack` gives: nothing parses it.
+//!
 //! A value is a tag and what the tag says. An object is numbered when its tag is read, before what is in it, and a
 //! later [`tag::REFERENCE`] to it gives the same object again, also inside itself. A message with transfer has
 //! [`tag::TRANSFER`], a count and the transferred objects before the value; they take the first numbers. A change of
@@ -38,6 +41,8 @@ use boa_engine::builtins::array_buffer::ArrayBuffer;
 use boa_engine::builtins::dataview::DataView;
 use boa_engine::builtins::date::Date;
 use boa_engine::builtins::error::Error;
+#[cfg(target_pointer_width = "64")]
+use boa_engine::builtins::error::StackTrace;
 use boa_engine::builtins::regexp::RegExp;
 use boa_engine::builtins::typed_array::{TypedArray, TypedArrayKind};
 use boa_engine::object::builtins::{
@@ -57,8 +62,8 @@ use crate::boa::value::{from_jsval, set_pending, to_jsval};
 
 /// The first bytes of every message.
 const MAGIC: [u8; 4] = *b"SCLN";
-/// The version of the layout that [`write()`] writes and [`read`] reads.
-pub const VERSION: u32 = 1;
+/// The version of the layout that [`write()`] writes. [`read`] reads it and version 1.
+pub const VERSION: u32 = 2;
 
 mod tag {
     pub(super) const UNDEFINED: u8 = 0;
@@ -87,6 +92,9 @@ mod tag {
     pub(super) const HOST: u8 = 22;
     /// Only before the value: a count, and that many transferred objects, each an [`ARRAY_BUFFER`] or a [`HOST`].
     pub(super) const TRANSFER: u8 = 23;
+    /// Since version 2. An object of the embedder that is an error (a `DOMException`): the three numbers as after
+    /// [`HOST`], a byte that says whether it has a stack, and the stack if it has one.
+    pub(super) const HOST_ERROR: u8 = 24;
 
     /// In an array or an object: a key and a value follow.
     pub(super) const PROPERTY: u8 = 1;
@@ -106,6 +114,8 @@ const ERROR_NAMES: [&str; 7] = [
 ];
 const HAS_MESSAGE: u8 = 1;
 const HAS_CAUSE: u8 = 2;
+/// Since version 2; the stack follows the message, before the cause.
+const HAS_STACK: u8 = 4;
 
 /// The typed arrays, in the order of their number in the format.
 const KINDS: [TypedArrayKind; 12] = [
@@ -188,6 +198,31 @@ pub unsafe trait Host {
         _object: HostObject,
     ) -> Result<*mut JSObject, CloneError> {
         Err(CloneError::DataClone("the data cannot be read"))
+    }
+
+    /// For an object that [`Host::write`] wrote: `None` if it is not an error, and else its stack, which an error
+    /// may lack. It runs no script.
+    fn error_stack(&mut self, object: &JsObject) -> Option<Option<JsString>> {
+        #[cfg(target_pointer_width = "64")]
+        return crate::boa::dom::error_stack(object)
+            .map(|stack| stack.map(|stack| stack.to_js_string()));
+        #[cfg(not(target_pointer_width = "64"))]
+        {
+            let _ = object;
+            None
+        }
+    }
+
+    /// Gives the copy that [`Host::read`] made the stack of the original. `false` if it is not an error: the bytes
+    /// are wrong then. It runs no script.
+    fn set_error_stack(&mut self, object: &JsObject, stack: Option<JsString>) -> bool {
+        #[cfg(target_pointer_width = "64")]
+        return crate::boa::dom::set_error_stack(object, stack.map(StackTrace::from_text));
+        #[cfg(not(target_pointer_width = "64"))]
+        {
+            let _ = (object, stack);
+            false
+        }
     }
 }
 
@@ -338,6 +373,7 @@ fn deserialize(bytes: &[u8], context: &mut Context, host: &mut dyn Host) -> Resu
         bytes,
         objects: Vec::new(),
         steps: 0,
+        version: VERSION,
     }
     .message(context)
 }
@@ -519,7 +555,16 @@ impl Writer<'_> {
             self.u32(length as usize)?;
             self.properties(object, context)?;
         } else if let Some(written) = self.host_object(object, context)? {
-            self.host_numbers(written);
+            match self.host.error_stack(object) {
+                Some(stack) => {
+                    self.host_numbers(tag::HOST_ERROR, written);
+                    self.byte(u8::from(stack.is_some()));
+                    if let Some(stack) = stack {
+                        self.string(&stack)?;
+                    }
+                },
+                None => self.host_numbers(tag::HOST, written),
+            }
         } else if object.is_ordinary() && !object.is_callable() {
             self.byte(tag::OBJECT);
             self.properties(object, context)?;
@@ -543,8 +588,8 @@ impl Writer<'_> {
         }
     }
 
-    fn host_numbers(&mut self, written: HostObject) {
-        self.byte(tag::HOST);
+    fn host_numbers(&mut self, tag: u8, written: HostObject) {
+        self.byte(tag);
         for number in [written.interface, written.name_space, written.index] {
             self.bytes.extend(number.to_le_bytes());
         }
@@ -559,7 +604,7 @@ impl Writer<'_> {
         } else {
             let raw = object_to_raw(object);
             let written = in_native_function(context, |cx| self.host.transfer(cx, raw))??;
-            self.host_numbers(written);
+            self.host_numbers(tag::HOST, written);
         }
         Ok(())
     }
@@ -670,6 +715,10 @@ impl Writer<'_> {
             None => None,
         };
         let cause = own_value("cause");
+        // The `[[Stack]]`: what the accessor gives, not a property `stack` of the object.
+        let stack = object
+            .downcast_ref::<Error>()
+            .and_then(|error| error.stack_string());
         self.byte(tag::ERROR);
         self.byte(name as u8);
         let mut flags = 0;
@@ -679,9 +728,15 @@ impl Writer<'_> {
         if cause.is_some() {
             flags |= HAS_CAUSE;
         }
+        if stack.is_some() {
+            flags |= HAS_STACK;
+        }
         self.byte(flags);
         if let Some(message) = message {
             self.string(&message)?;
+        }
+        if let Some(stack) = stack {
+            self.string(&stack)?;
         }
         if let Some(cause) = cause {
             self.value(&cause, context)?;
@@ -726,6 +781,8 @@ const CORRUPT: Stop = Stop::DataClone("the data cannot be read");
 
 struct Reader<'a, 'h> {
     host: &'h mut dyn Host,
+    /// The version of the layout of the bytes.
+    version: u32,
     /// What is left to read.
     bytes: &'a [u8],
     /// The objects in the order of their numbers. `None` while a view waits for its buffer.
@@ -736,8 +793,13 @@ struct Reader<'a, 'h> {
 
 impl<'a> Reader<'a, '_> {
     fn message(&mut self, context: &mut Context) -> Result<JsValue, Stop> {
-        if self.array::<4>()? != MAGIC || u32::from_le_bytes(self.array()?) != VERSION {
-            return Err(Stop::DataClone("the data has another format"));
+        const OTHER: Stop = Stop::DataClone("the data has another format");
+        if self.array::<4>()? != MAGIC {
+            return Err(OTHER);
+        }
+        self.version = u32::from_le_bytes(self.array()?);
+        if !(1..=VERSION).contains(&self.version) {
+            return Err(OTHER);
         }
         if self.bytes.first() == Some(&tag::TRANSFER) {
             self.transferred(context)?;
@@ -983,6 +1045,20 @@ impl<'a> Reader<'a, '_> {
                 let object = in_native_function(context, |cx| self.host.read(cx, written))??;
                 self.host_made(object)?
             },
+            tag::HOST_ERROR if self.version >= 2 => {
+                let written = self.host_numbers()?;
+                let stack = if self.flag()? {
+                    Some(self.string()?)
+                } else {
+                    None
+                };
+                let object = in_native_function(context, |cx| self.host.read(cx, written))??;
+                let object = self.host_made(object)?;
+                if !self.host.set_error_stack(&object, stack) {
+                    return Err(CORRUPT);
+                }
+                object
+            },
             _ => return Err(CORRUPT),
         };
         Ok(object)
@@ -1040,7 +1116,12 @@ impl<'a> Reader<'a, '_> {
         }
         .constructor();
         let flags = self.byte()?;
-        if flags & !(HAS_MESSAGE | HAS_CAUSE) != 0 {
+        let known = if self.version >= 2 {
+            HAS_MESSAGE | HAS_CAUSE | HAS_STACK
+        } else {
+            HAS_MESSAGE | HAS_CAUSE
+        };
+        if flags & !known != 0 {
             return Err(CORRUPT);
         }
         let error = constructor.construct(&[], None, context)?;
@@ -1048,6 +1129,18 @@ impl<'a> Reader<'a, '_> {
         if flags & HAS_MESSAGE != 0 {
             let message = self.string()?;
             define_hidden(&error, js_string!("message"), message.into(), context)?;
+        }
+        // Data of version 1 says nothing about the stack: the copy keeps the one it was just made with.
+        if self.version >= 2 {
+            let stack = if flags & HAS_STACK != 0 {
+                Some(self.string()?)
+            } else {
+                None
+            };
+            error
+                .downcast_mut::<Error>()
+                .ok_or(CORRUPT)?
+                .set_copied_stack(stack);
         }
         if flags & HAS_CAUSE != 0 {
             let cause = self.value(context)?;
@@ -1425,6 +1518,13 @@ mod tests {
         read: u32,
     }
 
+    /// An object with a property `trace` is an error; the copy gets it as `trace`. Id 99 reads back as no error.
+    fn trace_of(object: &JsObject) -> Option<Option<JsString>> {
+        let key = PropertyKey::from(js_string!("trace"));
+        let descriptor = object.borrow().properties().get(&key)?;
+        Some(descriptor.value().and_then(JsValue::as_string))
+    }
+
     // SAFETY: `read` and `receive` hold the object's only root until they return.
     unsafe impl Host for Ids {
         fn write(
@@ -1455,6 +1555,27 @@ mod tests {
             // What may collect is fine for as long as the object is rooted: under `gc-stress` this collects.
             ObjectInitializer::new(&mut cx.state().ctx).build();
             Ok(object_to_raw(&object))
+        }
+
+        fn error_stack(&mut self, object: &JsObject) -> Option<Option<JsString>> {
+            trace_of(object)
+        }
+
+        fn set_error_stack(&mut self, object: &JsObject, stack: Option<JsString>) -> bool {
+            let key = PropertyKey::from(js_string!("read"));
+            let read = object.borrow().properties().get(&key);
+            if read.and_then(|read| read.value().and_then(JsValue::as_number)) == Some(99.0) {
+                return false;
+            }
+            object.insert_property(
+                js_string!("trace"),
+                PropertyDescriptor::builder()
+                    .value(stack.map_or_else(JsValue::undefined, JsValue::from))
+                    .writable(true)
+                    .enumerable(true)
+                    .configurable(true),
+            );
+            true
         }
 
         fn transferable(&mut self, cx: &mut JSContext, object: *mut JSObject) -> bool {
@@ -1512,6 +1633,106 @@ mod tests {
                 deserialize(&bytes, context, &mut NoHost),
                 Err(Stop::DataClone(_))
             ));
+        });
+    }
+
+    /// The string that `value`, an error, has as its `[[Stack]]`.
+    fn stack_of(value: &JsValue) -> JsString {
+        value
+            .as_object()
+            .and_then(|object| object.downcast_ref::<Error>()?.stack_string())
+            .expect("an error with a stack")
+    }
+
+    /// A string of the format, of ASCII.
+    fn ascii(text: &JsString) -> Vec<u8> {
+        let text = text.to_std_string().expect("ASCII");
+        assert!(text.is_ascii(), "{text}");
+        let length = u32::try_from(text.len()).unwrap().to_le_bytes();
+        [&length[..], &[0], text.as_bytes()].concat()
+    }
+
+    #[test]
+    fn the_copy_of_an_error_has_the_stack_of_the_original() {
+        in_the_mode(|| {
+            let context = &mut new_context();
+            for name in ERROR_NAMES {
+                let value = eval(
+                    context,
+                    &format!("function f() {{ return new {name}() }} f()"),
+                );
+                let stack = stack_of(&value);
+                let Ok(bytes) = serialize(&value, context, &mut NoHost) else {
+                    panic!("{name} is not written");
+                };
+                let Ok(copy) = deserialize(&bytes, context, &mut NoHost) else {
+                    panic!("{name} is not read");
+                };
+                assert_eq!(stack_of(&copy), stack, "{name}");
+                // A second copy is of the same bytes.
+                assert_eq!(
+                    serialize(&copy, context, &mut NoHost).ok(),
+                    Some(bytes),
+                    "{name}"
+                );
+            }
+            // No getter of a property `stack` runs, and the property is not what is copied.
+            copies(
+                "var e = new Error(); Object.defineProperty(e, 'stack', { get() { throw 1 } }); e",
+                "!Object.hasOwn(c, 'stack') && typeof c.stack === 'string'",
+            );
+            // An error without a stack.
+            let value = eval(context, "new Error()");
+            value
+                .as_object()
+                .unwrap()
+                .downcast_mut::<Error>()
+                .unwrap()
+                .set_copied_stack(None);
+            let bytes = serialize(&value, context, &mut NoHost).ok().unwrap();
+            assert_eq!(bytes, message(&[tag::ERROR, 0, 0]));
+            let copy = deserialize(&bytes, context, &mut NoHost).ok().unwrap();
+            let copy = copy.as_object().unwrap();
+            assert!(
+                copy.downcast_ref::<Error>()
+                    .unwrap()
+                    .stack_string()
+                    .is_none()
+            );
+        });
+    }
+
+    #[test]
+    fn an_error_of_the_embedder_keeps_its_stack() {
+        in_the_mode(|| {
+            let context = &mut new_context();
+            for (make, check) in [
+                (
+                    "({ id: 7, trace: 'at é€' })",
+                    "c.read === 7 && c.trace === 'at é€'",
+                ),
+                (
+                    "({ id: 7, trace: undefined })",
+                    "'trace' in c && c.trace === undefined",
+                ),
+                ("({ id: 7 })", "c.read === 7 && !('trace' in c)"),
+            ] {
+                let value = eval(context, make);
+                let mut host = Ids::default();
+                let bytes = serialize(&value, context, &mut host).ok().expect(make);
+                let copy = deserialize(&bytes, context, &mut host).ok().expect(make);
+                context
+                    .global_object()
+                    .set(js_string!("c"), copy, true, context)
+                    .unwrap();
+                assert!(eval(context, check).to_boolean(), "{make}: {check}");
+            }
+            // The host says that what it has read is no error.
+            let value = eval(context, "({ id: 99, trace: 'a' })");
+            let bytes = serialize(&value, context, &mut Ids::default())
+                .ok()
+                .unwrap();
+            assert!(deserialize(&bytes, context, &mut Ids::default()).is_err());
         });
     }
 
@@ -1753,15 +1974,45 @@ mod tests {
         });
     }
 
-    /// The layout of version 1. What IndexedDB wrote stays readable: a change here needs a new version.
+    /// What IndexedDB wrote stays readable.
     #[test]
-    fn the_bytes_of_version_1() {
+    fn data_of_version_1_is_still_read() {
+        in_the_mode(|| {
+            let context = &mut new_context();
+            // `new TypeError('a')`, which has no stack in the bytes.
+            let old = b"SCLN\x01\0\0\0\x15\x05\x01\x01\0\0\0\0a";
+            let copy =
+                deserialize(old, context, &mut NoHost).unwrap_or_else(|_| panic!("not read"));
+            context
+                .register_global_property(js_string!("c"), copy, Attribute::all())
+                .unwrap();
+            let check =
+                "c instanceof TypeError && c.message === 'a' && typeof c.stack === 'string'";
+            assert!(eval(context, check).to_boolean());
+            // Version 1 had neither the flag for a stack nor the errors of the embedder.
+            for wrong in [
+                &b"SCLN\x01\0\0\0\x15\0\x04"[..],
+                b"SCLN\x01\0\0\0\x18\x09\0\0\0\x01\0\0\0\x07\0\0\0\0",
+                b"SCLN\x03\0\0\0\x01",
+                b"SCLN\0\0\0\0\x01",
+            ] {
+                assert!(
+                    deserialize(wrong, context, &mut Ids::default()).is_err(),
+                    "{wrong:?}"
+                );
+            }
+        });
+    }
+
+    /// The layout of version 2. A change here needs a new version.
+    #[test]
+    fn the_bytes_of_version_2() {
         in_the_mode(|| {
             let context = &mut new_context();
             let value = eval(context, "({ a: [true, 'b'] })");
             let bytes =
                 serialize(&value, context, &mut NoHost).unwrap_or_else(|_| panic!("not written"));
-            let mut expected = b"SCLN\x01\0\0\0".to_vec();
+            let mut expected = b"SCLN\x02\0\0\0".to_vec();
             expected.extend([20, 1, 1, 0, 0, 0, 0, b'a']);
             expected.extend([19, 2, 0, 0, 0]);
             expected.extend([1, 1, 0, 0, 0, 0, b'0', 3]);
@@ -1791,7 +2042,7 @@ mod tests {
         );
     }
 
-    /// Every tag of version 1, by its number: a tag, a kind of view or an error name that moves would still be read
+    /// Every tag, by its number: a tag, a kind of view or an error name that moves would still be read
     /// back by the same build, and old data would be misread.
     #[test]
     fn every_tag_of_version_1_has_its_number() {
@@ -1898,18 +2149,44 @@ mod tests {
                 "TypeError",
                 "URIError",
             ];
+            let context = &mut new_context();
             for (number, name) in (0u8..).zip(names) {
-                pinned(
-                    &format!("new {name}()"),
-                    &[21, number, 0],
-                    &format!("Object.getPrototypeOf(c) === {name}.prototype"),
+                let original = eval(context, &format!("new {name}()"));
+                let bytes = [&[21, number, 4][..], &ascii(&stack_of(&original))].concat();
+                let written = serialize(&original, context, &mut NoHost).ok().expect(name);
+                assert_eq!(written, message(&bytes), "{name}");
+                let copy = deserialize(&message(&bytes), context, &mut NoHost)
+                    .ok()
+                    .expect(name);
+                let prototype = eval(context, &format!("{name}.prototype"));
+                assert_eq!(
+                    copy.as_object().unwrap().prototype(),
+                    prototype.as_object(),
+                    "{name}"
                 );
             }
-            // A message and a cause.
+            // A message, a stack and a cause, in this order.
+            let original = eval(context, "new Error('a', { cause: null })");
+            let bytes = [
+                &[21, 0, 7, 1, 0, 0, 0, 0, b'a'][..],
+                &ascii(&stack_of(&original)),
+                &[1],
+            ]
+            .concat();
+            let written = serialize(&original, context, &mut NoHost).ok().unwrap();
+            assert_eq!(written, message(&bytes));
+            // An error of the embedder, with a stack and without.
             pinned(
-                "new Error('a', { cause: null })",
-                &[21, 0, 3, 1, 0, 0, 0, 0, b'a', 1],
-                "c.message === 'a' && c.cause === null",
+                "({ id: 7, trace: 'b' })",
+                &[
+                    24, 9, 0, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 1, 1, 0, 0, 0, 0, b'b',
+                ],
+                "c.trace === 'b'",
+            );
+            pinned(
+                "({ id: 7, trace: undefined })",
+                &[24, 9, 0, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0],
+                "c.trace === undefined",
             );
             pinned(
                 "({ id: 7 })",
@@ -1945,7 +2222,7 @@ mod tests {
                 Vec::new(),
                 b"SCLN".to_vec(),
                 b"XXXX\x01\0\0\0\0".to_vec(),
-                b"SCLN\x02\0\0\0\0".to_vec(),
+                b"SCLN\x03\0\0\0\0".to_vec(),
                 message(&[]),
                 message(&[200]),
                 // Something after the value.
@@ -1981,6 +2258,8 @@ mod tests {
                 message(&[tag::ARRAY_BUFFER, 7]),
                 message(&[tag::ERROR, 7, 0]),
                 message(&[tag::ERROR, 0, 4]),
+                message(&[tag::ERROR, 0, 8]),
+                message(&[&[tag::HOST_ERROR][..], &[0; 12], &[2]].concat()),
                 message(&[tag::BIGINT, 1, 0, 0, 0, 0, b'x']),
                 message(&[tag::REGEXP, 1, 0, 0, 0, 0, b'(', 0, 0, 0, 0, 0]),
                 message(

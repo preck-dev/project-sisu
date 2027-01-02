@@ -11,16 +11,18 @@ use js::context::JSContext;
 use js::jsapi::Heap;
 use js::jsval::{JSVal, NullValue, UndefinedValue};
 use js::rust::{HandleValue, MutableHandleValue};
+use profile_traits::generic_callback::GenericCallback;
 use script_bindings::cell::DomRefCell;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
 use storage_traits::indexeddb::{
-    AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, IndexedDBKeyRange,
-    IndexedDBKeyType, IndexedDBRecord, IterationLimit,
+    AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, BackendResult,
+    IndexedDBKeyRange, IndexedDBKeyType, IndexedDBRecord, IterationLimit,
 };
 
 use crate::dom::bindings::codegen::Bindings::IDBCursorBinding::{
     IDBCursorDirection, IDBCursorMethods,
 };
+use crate::dom::bindings::codegen::Bindings::IDBIndexBinding::IDBIndexMethods;
 use crate::dom::bindings::codegen::Bindings::IDBTransactionBinding::IDBTransactionMode;
 use crate::dom::bindings::codegen::UnionTypes::IDBObjectStoreOrIDBIndex;
 use crate::dom::bindings::error::{Error, ErrorResult, Fallible};
@@ -30,7 +32,7 @@ use crate::dom::bindings::structuredclone;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::indexeddb::idbindex::IDBIndex;
 use crate::dom::indexeddb::idbobjectstore::IDBObjectStore;
-use crate::dom::indexeddb::idbrequest::{IDBRequest, read_record_value};
+use crate::dom::indexeddb::idbrequest::{IDBRequest, read_record_value, record_bytes};
 use crate::dom::indexeddb::idbtransaction::IDBTransaction;
 use crate::dom::indexeddb::key::{
     ExtractionResult, convert_value_to_key, extract_key, key_type_to_jsval,
@@ -206,6 +208,27 @@ impl IDBCursor {
                 count,
             ),
             ObjectStoreOrIndex::Index(_) => (self.range.clone(), None),
+        }
+    }
+
+    /// The request for the records of the next step, from the store or through the index.
+    fn iterate_operation(
+        &self,
+        callback: GenericCallback<BackendResult<Vec<IndexedDBRecord>>>,
+        key_range: IndexedDBKeyRange,
+        limit: Option<IterationLimit>,
+    ) -> AsyncOperation {
+        let operation = AsyncReadOnlyOperation::Iterate {
+            callback,
+            key_range,
+            limit,
+        };
+        match &self.source {
+            ObjectStoreOrIndex::ObjectStore(_) => AsyncOperation::ReadOnly(operation),
+            ObjectStoreOrIndex::Index(index) => AsyncOperation::ReadOnlyIndex {
+                index_name: index.Name().to_string(),
+                operation,
+            },
         }
     }
 
@@ -409,13 +432,7 @@ impl IDBCursorMethods<crate::DomTypeHolder> for IDBCursor {
         IDBRequest::execute_async(
             cx,
             &self.effective_object_store(),
-            |callback| {
-                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
-                    callback,
-                    key_range: range,
-                    limit,
-                })
-            },
+            |callback| self.iterate_operation(callback, range, limit),
             Some(request),
             Some(iteration_param),
         )?;
@@ -504,13 +521,7 @@ impl IDBCursorMethods<crate::DomTypeHolder> for IDBCursor {
         IDBRequest::execute_async(
             cx,
             &self.effective_object_store(),
-            |callback| {
-                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
-                    callback,
-                    key_range: range,
-                    limit,
-                })
-            },
+            |callback| self.iterate_operation(callback, range, limit),
             Some(request),
             Some(iteration_param),
         )?;
@@ -651,14 +662,7 @@ impl IDBCursorMethods<crate::DomTypeHolder> for IDBCursor {
         IDBRequest::execute_async(
             cx,
             &self.effective_object_store(),
-            |callback| {
-                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
-                    callback,
-                    key_range: range,
-                    // Only a cursor of an index can get here, and it is given the whole range.
-                    limit: None,
-                })
-            },
+            |callback| self.iterate_operation(callback, range, None),
             Some(request),
             Some(iteration_param),
         )?;
@@ -714,7 +718,7 @@ impl IDBCursorMethods<crate::DomTypeHolder> for IDBCursor {
             let key_path = effective_object_store
                 .key_path()
                 .expect("Uses in-line keys requires key_path to be Some");
-            let kpk = extract_key(cx, cloned_js_value.handle(), key_path, None)?;
+            let kpk = extract_key(cx, cloned_js_value.handle(), key_path)?;
 
             // Step 9.2. If kpk is failure, invalid, or not equal to this's effective key, throw a
             // "DataError" DOMException.
@@ -738,11 +742,13 @@ impl IDBCursorMethods<crate::DomTypeHolder> for IDBCursor {
         }
 
         let cloned_value = structuredclone::write(cx, cloned_js_value.handle(), None)?;
-        let Ok(serialized_value) = postcard::to_stdvec(&cloned_value) else {
+        let Some(serialized_value) = record_bytes(&cloned_value) else {
             return Err(Error::InvalidState(Some(
                 "Failed to serialize cloned value".to_owned(),
             )));
         };
+
+        let index_keys = effective_object_store.index_keys(cx, cloned_js_value.handle())?;
 
         // Step 10. Let operation be an algorithm to run store a record into an object store with
         // this's effective object store, clone, this's effective key, and false.
@@ -758,6 +764,7 @@ impl IDBCursorMethods<crate::DomTypeHolder> for IDBCursor {
                     value: serialized_value,
                     should_overwrite: true,
                     key_generator_current_number: None,
+                    index_keys,
                 })
             },
             None,

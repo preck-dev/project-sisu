@@ -58,7 +58,7 @@ Four palettes of twelve roles each (Background, Surface, Raised, Border, Text, M
 
 ![Sketch 2. The address field holds the words rust bo, and a list under it has the line that says what Enter will do and three rows, each with an icon, a title, an address and its kind.](main-window/02-suggestions.png)
 
-The field with the ring; the list as wide as the field; the Enter line, "Enter: search with Qwant for “rust bo”", on a raised row; rows of icon, title, address with the site name strong, and the kind at the right ("Switch to tab", "Bookmark", "History"). Built by #551.
+The field with the ring; the list as wide as the field; the Enter line, "Enter: search with Qwant for “rust bo”" (the default when the drawing was made; since 1 January 2027 it is Brave Search), on a raised row; rows of icon, title, address with the site name strong, and the kind at the right ("Switch to tab", "Bookmark", "History"). Built by #551.
 
 ### 3. The site button's panel
 
@@ -74,9 +74,9 @@ The label "Use your location?" in the field; the question with an icon of its ki
 
 ### 5. The new tab page
 
-![Sketch 5. A new tab: the address field has the keyboard, and the page has Your sites, a dashed tile with a plus sign, and the line that counts what was blocked.](main-window/05-new-tab.png)
+![Sketch 5. The first form of the new tab page: the address field has the keyboard, and the page has Your sites, a dashed tile with a plus sign, and the line that counts what was blocked.](main-window/05-new-tab.png)
 
-The tab's own icon (a plus sign); the field empty, with "Search or enter an address" and the ring; "Your sites", a dashed tile "Pin a site", "Nothing is here until you pin a site."; a dividing line; a shield, "Blocked in the last 7 days: 214 requests." and "Counted on this computer. Never sent anywhere." Built by #552. The picture also says "on 37 sites", which is left out: counting each site once over several days would need its name to be kept. The tile waits for pinning.
+The picture is of the page before issue #2661. What the page has now is in [the direction](../ux-direction.md#55-the-new-tab-page), section 5.5, and [the window as built](../../shell.md#the-new-tab-page-and-the-welcome-page).
 
 ### 6. The menu
 

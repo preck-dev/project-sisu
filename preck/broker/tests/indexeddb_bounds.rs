@@ -205,6 +205,7 @@ fn check_63_an_owed_answer_does_not_keep_its_message() {
                     value: vec![1; VALUE],
                     should_overwrite: true,
                     key_generator_current_number: None,
+                    index_keys: vec![],
                 }),
             ))
             .expect("the gate takes it");

@@ -414,6 +414,7 @@ fn all_that_show(
                 ExternalScrollId(0, page.into()),
                 zero,
                 false,
+                1,
             )),
         ),
         (
@@ -425,6 +426,7 @@ fn all_that_show(
                 page,
                 ExternalScrollId(0, page.into()),
                 zero,
+                1,
             )),
         ),
         (
@@ -442,7 +444,7 @@ fn all_that_show(
             "ScrollViewportByKey",
             TheTop,
             false,
-            Paint(PaintMessage::ScrollViewportByKey(tab, zero, false)),
+            Paint(PaintMessage::ScrollViewportByKey(tab, zero, false, 1)),
         ),
         (
             "UpdateEpoch",

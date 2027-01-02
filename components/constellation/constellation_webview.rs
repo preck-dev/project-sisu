@@ -31,6 +31,7 @@ use crate::browsingcontext::{
 };
 use crate::constellation::BrowsingContextGroup;
 use crate::event_loop::EventLoop;
+use crate::kept_entry_scrolls::KeptEntryScrolls;
 use crate::kept_history_states::KeptHistoryStates;
 use crate::pipeline::Pipeline;
 use crate::screenshot_readiness_request::{ScreenshotReadinessRequest, ScreenshotRequestState};
@@ -153,6 +154,9 @@ pub(crate) struct ConstellationWebView {
     pub left_scroll_positions: FxHashMap<PipelineId, (f32, f32)>,
     /// The pages that were left before they were put back where the one before them was.
     pub unrestored_scroll: FxHashSet<PipelineId>,
+
+    /// The scroll places and modes of the entries within the pages of this web view.
+    pub(crate) kept_entry_scrolls: KeptEntryScrolls,
 
     /// Documents that added an entry while the history was waiting before them. The history
     /// holds them at the state they had before; they are told when it comes to them again.
@@ -329,6 +333,7 @@ impl ConstellationWebView {
             title_in_doubt: false,
             left_scroll_positions: Default::default(),
             unrestored_scroll: Default::default(),
+            kept_entry_scrolls: Default::default(),
             not_put_back: Default::default(),
             kept_history_states: Default::default(),
             pending_viewport_details: Default::default(),

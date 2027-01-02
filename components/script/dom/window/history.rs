@@ -19,7 +19,7 @@ use script_traits::RestoredHistoryState;
 use servo_base::generic_channel::GenericSend;
 use servo_base::id::HistoryStateId;
 use servo_constellation_traits::{
-    HistoryEntryKey, HistoryTraversalSource, ScriptToConstellationMessage,
+    HistoryEntryKey, HistoryTraversalSource, KeptEntryScroll, ScriptToConstellationMessage,
     SessionHistoryTraversalRequest, StructuredSerializedData, TraversalDirection,
 };
 use servo_url::ServoUrl;
@@ -45,12 +45,13 @@ enum PushOrReplace {
     Replace,
 }
 
-/// What is kept of an entry that the document is not on.
+/// What is kept of an entry that the document is not on. The constellation keeps a copy, which
+/// outlives the document.
 #[derive(Clone, Copy, JSTraceable, MallocSizeOf)]
 struct LeftEntry {
-    /// Where the viewport was scrolled to.
+    /// Where the viewport was scrolled to, if that is known.
     #[no_trace]
-    place: LayoutPoint,
+    place: Option<LayoutPoint>,
     /// <https://html.spec.whatwg.org/multipage/#she-scroll-restoration-mode>
     restoration: ScrollRestoration,
 }
@@ -127,16 +128,55 @@ impl History {
         Ok(())
     }
 
+    /// Tell the constellation what to keep of the entry that the document is on.
+    fn tell_of_entry(&self, place: Option<(f32, f32)>) {
+        self.window
+            .send_to_constellation(ScriptToConstellationMessage::KeepEntryScroll(
+                KeptEntryScroll {
+                    entry_key: self.entry_key.get(),
+                    place,
+                    manual: self.restores_no_scroll(),
+                },
+            ));
+    }
+
+    /// The document is left, scrolled to `place`.
+    pub(crate) fn tell_of_current_entry(&self, place: (f32, f32)) {
+        self.tell_of_entry(Some(place));
+    }
+
+    /// The entry that history loads the document for has the mode `manual`.
+    pub(crate) fn restore_manual_scroll_restoration(&self) {
+        self.scroll_restoration.set(ScrollRestoration::Manual);
+    }
+
+    /// What was kept of the entries of the documents of this page before. What this one keeps
+    /// already is newer.
+    pub(crate) fn restore_entry_scrolls(&self, entries: Vec<KeptEntryScroll>) {
+        let mut left_entries = self.left_entries.borrow_mut();
+        for kept in entries {
+            left_entries.entry(kept.entry_key).or_insert(LeftEntry {
+                place: kept.place.map(|(x, y)| LayoutPoint::new(x, y)),
+                restoration: if kept.manual {
+                    ScrollRestoration::Manual
+                } else {
+                    ScrollRestoration::Auto
+                },
+            });
+        }
+    }
+
     /// Keep where the entry that the document is on is scrolled to.
     fn keep_current_entry(&self) {
         let place = self.window.scroll_offset_without_reflow();
         self.left_entries.borrow_mut().insert(
             self.entry_key.get(),
             LeftEntry {
-                place: LayoutPoint::new(place.x, place.y),
+                place: Some(LayoutPoint::new(place.x, place.y)),
                 restoration: self.scroll_restoration.get(),
             },
         );
+        self.tell_of_entry(Some((place.x, place.y)));
     }
 
     /// The document goes on to a new entry, which has the scroll restoration mode of the one
@@ -160,9 +200,10 @@ impl History {
         if let Some(kept) = kept {
             self.scroll_restoration.set(kept.restoration);
         }
-        match (self.scroll_restoration.get(), kept) {
+        let place = kept.and_then(|kept| kept.place);
+        match (self.scroll_restoration.get(), place) {
             (ScrollRestoration::Manual, _) => ScrollOnArrival::Stays,
-            (ScrollRestoration::Auto, Some(kept)) => ScrollOnArrival::Restore(kept.place),
+            (ScrollRestoration::Auto, Some(place)) => ScrollOnArrival::Restore(place),
             (ScrollRestoration::Auto, None) => ScrollOnArrival::ToFragment,
         }
     }
@@ -501,6 +542,7 @@ impl HistoryMethods<crate::DomTypeHolder> for History {
             return Err(Error::Security(Some("Document is not fully active".into())));
         }
         self.scroll_restoration.set(value);
+        self.tell_of_entry(None);
         Ok(())
     }
 

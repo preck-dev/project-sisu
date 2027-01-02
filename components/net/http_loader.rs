@@ -38,7 +38,8 @@ use hyper::Response as HyperResponse;
 use hyper::body::{Bytes, Frame};
 use hyper::ext::ReasonPhrase;
 use hyper::header::{HeaderName, TRANSFER_ENCODING};
-use hyper_util::client::legacy::connect::capture_connection;
+use hyper_util::client::legacy::Error as HyperError;
+use hyper_util::client::legacy::connect::{CaptureConnection, capture_connection};
 use ipc_channel::IpcError;
 use ipc_channel::ipc::{self, IpcSender};
 use ipc_channel::router::ROUTER;
@@ -59,6 +60,7 @@ use net_traits::response::{
     AsReceived, CacheState, ContentCoding, PackedBody, RedirectTaint, Response, ResponseBody,
     ResponseType,
 };
+use net_traits::third_party::NetworkPartition;
 use net_traits::{
     ConnectionTimingInfo, CookieSource, DOCUMENT_ACCEPT_HEADER_VALUE, DiscardFetch, NetworkError,
     RedirectEndValue, RedirectStartValue, ReferrerPolicy, ResourceAttribute, ResourceFetchTiming,
@@ -89,8 +91,8 @@ use uuid::Uuid;
 use crate::async_runtime::spawn_task;
 use crate::connections::{self, ASKER, Asker};
 use crate::connector::{
-    CACertificates, CertificateErrorOverrideManager, ConnectionError, Distrust, HandshakeCutOff,
-    RequestBoxedBody, Road, TlsHandshakeInfo, VerifierChoice, tls_config_with,
+    CACertificates, CertificateErrorOverrideManager, ConnectionError, ConnectionUse, Distrust,
+    HandshakeCutOff, RequestBoxedBody, Road, TlsHandshakeInfo, VerifierChoice, tls_config_with,
 };
 use crate::cookie::ServoCookie;
 use crate::cookie_storage::CookieStorage;
@@ -156,6 +158,9 @@ pub struct HttpState {
     pub embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
     /// Whether this is the state of private pages (`net_traits::third_party::refuses`).
     pub is_private: bool,
+    /// The method and the partition of each request that went to the network, in order.
+    #[cfg(feature = "test-util")]
+    pub partitions_asked: Mutex<Vec<(Method, NetworkPartition)>>,
 }
 
 /// Go over to another proxy configuration (rule XP10 of `docs/design/proxy.md`). Every
@@ -457,11 +462,10 @@ pub fn determine_requests_referrer(
     }
 }
 
-/// Whether cookies go with `request` when it asks for `url`, and are taken from the answer
-/// (`net_traits::third_party`). Asked for each address of a redirect. `private` is
-/// [`HttpState::is_private`].
-pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl, private: bool) -> bool {
-    let document = match (&request.mode, &request.origin) {
+/// The origin of the document or worker that makes `request`. `None` for a navigation, which is
+/// judged without one, and for a request that does not say.
+fn asking_document(request: &Request) -> Option<&ImmutableOrigin> {
+    match (&request.mode, &request.origin) {
         (RequestMode::Navigate, _) => None,
         (_, Origin::Origin(origin)) => Some(origin),
         (_, Origin::Client) => request
@@ -471,7 +475,28 @@ pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl, private: bool) 
                 Origin::Origin(origin) => Some(origin),
                 Origin::Client => None,
             }),
+    }
+}
+
+/// With whom `request` shares what the network keeps, by its current address
+/// (`docs/design/kept-apart.md`). [`wait_for_the_note`] comes first.
+pub(crate) fn network_partition(request: &Request) -> NetworkPartition {
+    let Some(page) = request.pipeline_id.filter(|_| pref!(network_apart_enabled)) else {
+        return NetworkPartition::of_the_browser();
     };
+    let document = asking_document(request);
+    // A page that asks without saying who it is.
+    if document.is_none() && request.mode != RequestMode::Navigate {
+        return NetworkPartition::of_nobody();
+    }
+    NetworkPartition::of_page(page, document, &request.current_url())
+}
+
+/// Whether cookies go with `request` when it asks for `url`, and are taken from the answer
+/// (`net_traits::third_party`). Asked for each address of a redirect. `private` is
+/// [`HttpState::is_private`].
+pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl, private: bool) -> bool {
+    let document = asking_document(request);
     // A page that asks without saying who it is: not judged by the pages above it alone.
     if document.is_none() &&
         request.mode != RequestMode::Navigate &&
@@ -748,6 +773,9 @@ async fn obtain_response(
     stalled: CancellationToken,
     // Set when the proxy itself refused the request for want of a password it accepts.
     proxy_wants_password: &StdArc<AtomicBool>,
+    // Set when the request was lost because the server had closed a used connection.
+    lost: &StdArc<AtomicBool>,
+    new_connection: bool,
 ) -> Result<(HyperResponse<Decoder>, DevtoolsResponse), NetworkError> {
     #[cfg(feature = "devtools")]
     let (destination, pipeline_id, browsing_context_id) = {
@@ -962,11 +990,20 @@ async fn obtain_response(
     let gate = road.gate.clone();
     let tunnel_refused = proxy_wants_password.clone();
     let captured = capture_connection(&mut request);
+    let (on_connection, lost) = (captured.clone(), lost.clone());
     let asker = Asker::of(&fetch_params.request, context.cancellation_listener.clone());
-    let response = connections::track(road.client.request(request), captured, asker.clone());
+    let client = if new_connection {
+        &road.fresh_client
+    } else {
+        &road.client
+    };
+    let response = connections::track(client.request(request), captured, asker.clone());
     let client_future = ASKER
         .scope(asker, response)
         .and_then(move |res| {
+            if let Some(used) = res.extensions().get::<ConnectionUse>() {
+                used.set_served();
+            }
             // TODO(#21271) response_start: immediately after receiving first byte of response
             #[cfg(feature = "devtools")]
             let msg = if let Some(request_id) = request_id {
@@ -1019,6 +1056,9 @@ async fn obtain_response(
         })
         .map_err(move |error| {
             warn!("network error: {error:?}");
+            if lost_on_a_used_connection(&on_connection, &error) {
+                lost.store(true, Ordering::SeqCst);
+            }
             let causes = || {
                 std::iter::successors(
                     Some(&error as &(dyn std::error::Error + 'static)),
@@ -1083,6 +1123,38 @@ async fn obtain_response(
         ));
     }
     result
+}
+
+/// Whether a request failed because the server had closed a connection that it had answered on
+/// before, and nothing of an answer to this request came (issue #2786).
+fn lost_on_a_used_connection(captured: &CaptureConnection, error: &HyperError) -> bool {
+    let connection = captured.connection_metadata();
+    let Some(connected) = connection.as_ref() else {
+        return false;
+    };
+    let mut extras = http::Extensions::new();
+    connected.get_extras(&mut extras);
+    let Some(used) = extras.get::<ConnectionUse>().filter(|used| used.served()) else {
+        return false;
+    };
+    if !connected.is_negotiated_h2() {
+        // HTTP/1 carries one request at a time, so any byte would be of its answer.
+        return used.unanswered();
+    }
+    // HTTP/2 reads for all its streams. No head of an answer came, or this would be no error;
+    // what is left to tell apart is a closed connection from a refusal of this request.
+    std::iter::successors(std::error::Error::source(error), |cause| cause.source()).any(|cause| {
+        // hyper takes an error of the socket out of h2's.
+        cause.is::<std::io::Error>() ||
+            cause.downcast_ref::<h2::Error>().is_some_and(|error| {
+                error.is_io() ||
+                    (error.is_go_away() && error.is_remote()) ||
+                    error.reason() == Some(h2::Reason::REFUSED_STREAM)
+            }) ||
+            cause
+                .downcast_ref::<hyper::Error>()
+                .is_some_and(hyper::Error::is_canceled)
+    })
 }
 
 /// Remove `user:password@` from the address of a request.
@@ -1413,7 +1485,8 @@ pub(crate) async fn http_fetch(
             if method_mismatch || header_mismatch {
                 // Step 4.1.1. Let preflightResponse be the result of running
                 // CORS-preflight fetch given request.
-                let preflight_response = cors_preflight_fetch(request, context).await;
+                let partition = fetch_params.network_partition.clone();
+                let preflight_response = cors_preflight_fetch(request, partition, context).await;
                 // Step 4.1.2. If preflightResponse is a network error, then return preflightResponse.
                 if let Some(error) = preflight_response.get_network_error() {
                     return Response::network_error(error.clone());
@@ -1881,6 +1954,8 @@ async fn http_network_or_cache_fetch(
             FetchParams::new(
                 fetch_params.request.clone(),
                 fetch_params.timing_info.clone(),
+                // These params serve the request that is repeated, and the one after a sign-in.
+                fetch_params.network_partition.clone(),
             ),
         );
         http_fetch_params = &mut fetch_params_copy;
@@ -2032,7 +2107,7 @@ async fn http_network_or_cache_fetch(
         // Substep 1
         // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
         // XXXManishearth http_loader has block_cookies: support content blocking here too
-        wait_for_the_note(http_request.pipeline_id).await;
+        // `main_fetch` has waited for the note of the page, by which this is judged.
         // An embedded site is not told a password either: it would name the person as well as a
         // cookie does.
         let may_identify = may_use_cookies(http_request, &current_url, context.state.is_private);
@@ -2677,6 +2752,12 @@ async fn http_network_fetch(
 ) -> Response {
     let mut response_end_timer = ResponseEndTimer(Some(fetch_params.timing_info.clone()));
 
+    #[cfg(feature = "test-util")]
+    context.state.partitions_asked.lock().push((
+        fetch_params.request.method.clone(),
+        fetch_params.network_partition(),
+    ));
+
     // Step 1: Let request be fetchParams’s request.
     let request = &mut fetch_params.request;
 
@@ -2783,7 +2864,9 @@ async fn http_network_fetch(
             );
             let mut body = body;
             let mut fetch_terminated_sender = fetch_terminated_sender;
-            // Once more for each password that the proxy asks for and the person gives.
+            // Once more for each password that the proxy asks for and the person gives, and
+            // once for a request that a closed connection lost.
+            let mut sent_again = false;
             let (road, response_stream, msg) = loop {
                 // A process that stops writing the body ends the request: what is dropped then
                 // holds a connection and the part of the body that has come.
@@ -2792,6 +2875,7 @@ async fn http_network_fetch(
                 let secure = url.is_secure_scheme();
                 let login = road.proxy.login(secure, url.host_str().unwrap_or_default());
                 let proxy_wants_password = StdArc::new(AtomicBool::new(false));
+                let lost = StdArc::new(AtomicBool::new(false));
                 let response_future = obtain_response(
                     fetch_params,
                     &road,
@@ -2802,6 +2886,8 @@ async fn http_network_fetch(
                     fetch_terminated_sender,
                     stalled.clone(),
                     &proxy_wants_password,
+                    &lost,
+                    sent_again,
                 );
 
                 // This will only get the headers, the body is read later
@@ -2841,8 +2927,27 @@ async fn http_network_fetch(
                     },
                     Err(error) => error,
                 };
-                // A body without a source was read once and cannot be sent again.
+                // A server may close an idle connection just as a request is put on it. A GET or
+                // HEAD without a body is safe to send again: once, over a new connection, the
+                // same way as the first, with the proxy setting as it is now (issue #2786).
+                // Never a POST.
                 let request = &mut fetch_params.request;
+                if !sent_again &&
+                    lost.load(Ordering::SeqCst) &&
+                    matches!(request.method, Method::GET | Method::HEAD) &&
+                    request.body.is_none() &&
+                    !road.gate.is_closed()
+                {
+                    sent_again = true;
+                    debug!("A used connection was closed: sending the request once more.");
+                    body = None;
+                    let (sender, receiver) = unbounded_channel();
+                    fetch_terminated_sender = sender;
+                    fetch_terminated_receiver = receiver;
+                    let _ = fetch_terminated_sender.send(false);
+                    continue;
+                }
+                // A body without a source was read once and cannot be sent again.
                 let replayable = request
                     .body
                     .as_ref()
@@ -3441,7 +3546,13 @@ impl Drop for BackpressureGuard {
 }
 
 /// [CORS preflight fetch](https://fetch.spec.whatwg.org#cors-preflight-fetch)
-async fn cors_preflight_fetch(request: &Request, context: &FetchContext) -> Response {
+///
+/// `network_partition` is that of `request`: a preflight does not pass `main_fetch`.
+async fn cors_preflight_fetch(
+    request: &Request,
+    network_partition: Option<NetworkPartition>,
+    context: &FetchContext,
+) -> Response {
     // Step 1. Let preflight be a new request whose method is `OPTIONS`, URL list is a clone
     // of request’s URL list, initiator is request’s initiator, destination is request’s destination,
     // origin is request’s origin, referrer is request’s referrer, referrer policy is request’s
@@ -3504,6 +3615,7 @@ async fn cors_preflight_fetch(request: &Request, context: &FetchContext) -> Resp
     let mut fetch_params = FetchParams::new(
         preflight.clone(),
         ResourceFetchTiming::new(ResourceTimingType::None).into(),
+        network_partition,
     );
 
     send_early_httprequest_to_devtools(&preflight, context);
@@ -3985,6 +4097,27 @@ fn set_requests_referrer_policy_on_redirect(request: &mut Request, response: &Re
 mod tests {
     use super::*;
     use crate::async_runtime::{async_runtime_initialized, init_async_runtime};
+
+    /// A page that does not say which document asks is not taken for one that navigates.
+    #[test]
+    fn test_a_page_that_does_not_say_who_asks_shares_with_nobody() {
+        let page = servo_base::id::TEST_PIPELINE_ID;
+        third_party::note_page(page, third_party::Above::Nothing, false);
+        let url = ServoUrl::parse("https://a.example/").unwrap();
+        let mut request = RequestBuilder::new(
+            None,
+            UrlWithBlobClaim::new(url.clone(), None),
+            Referrer::NoReferrer,
+        )
+        .pipeline_id(Some(page))
+        .origin(url.origin())
+        .build();
+        assert_eq!(network_partition(&request), network_partition(&request));
+        request.origin = Origin::Client;
+        assert_ne!(network_partition(&request), network_partition(&request));
+        request.mode = RequestMode::Navigate;
+        assert_eq!(network_partition(&request), network_partition(&request));
+    }
 
     /// A process that stalls keeps its sender, and with it the route. The copy of the body that
     /// the developer tools are given must end with the request all the same (issue #1423).

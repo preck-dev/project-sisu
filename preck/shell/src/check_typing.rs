@@ -82,14 +82,14 @@ fn key(ctrl: bool, key: Key) -> Step {
 
 /// The texts, with the rows that must appear at least, and what the Enter line must hold.
 const TEXTS: [(&str, usize, &str); 8] = [
-    ("rust programming", 0, "search with Qwant for"),
-    ("tab", 3, "search with Qwant for"),
+    ("rust programming", 0, "search with Brave Search for"),
+    ("tab", 3, "search with Brave Search for"),
     ("example.org", 1, "go to example.org"),
     ("https://example.org/a?b=c", 0, "go to example.org/a?b=c"),
     ("tripwire.invalid/", 0, "go to tripwire.invalid"),
     ("192.0.2.1", 0, "go to 192.0.2.1"),
-    ("intranet", 0, "search with Qwant for"),
-    ("ana@example.org", 0, "search with Qwant for"),
+    ("intranet", 0, "search with Brave Search for"),
+    ("ana@example.org", 0, "search with Brave Search for"),
 ];
 
 /// Types `text` into the field, which has the keyboard, one character at a time.
@@ -161,7 +161,7 @@ pub fn plan(second: &str, enter: Option<&str>) -> Vec<Step> {
         Some(Action::TypeInField(pasted)),
         Want::Panel {
             rows: 0,
-            line: "search with Qwant for",
+            line: "search with Brave Search for",
         },
     ));
     steps.push(key(false, Key::Escape));
@@ -275,7 +275,11 @@ mod tests {
     fn a_panel_must_have_the_rows_and_the_line() {
         let facts = Facts {
             field: "tab".to_owned(),
-            panel: Some((2, "Enter: search with Qwant for “tab”".to_owned(), None)),
+            panel: Some((
+                2,
+                "Enter: search with Brave Search for “tab”".to_owned(),
+                None,
+            )),
         };
         let want = |rows, line| Want::Panel { rows, line };
         assert!(holds(&want(2, "search"), &facts, &[], 0));
