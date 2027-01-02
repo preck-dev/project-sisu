@@ -18,10 +18,12 @@ use servo_default_resources as _;
 use servo_url::{ImmutableOrigin, ServoUrl};
 use storage::DataDirectory;
 use storage_traits::StorageThreads;
-use storage_traits::cache_storage::{CacheStorageThreadMessage, CacheStorageThreadResponse};
+use storage_traits::cache_storage::{
+    CacheName, CacheStorageThreadMessage, CacheStorageThreadResponse,
+};
 use storage_traits::client_storage::{
-    ClientStorageThreadHandle, ClientStorageThreadMessage, StorageIdentifier, StorageProxyMap,
-    StorageType,
+    ClientStorageThreadHandle, ClientStorageThreadMessage, StorageIdentifier, StorageKey,
+    StorageProxyMap, StorageType,
 };
 use storage_traits::indexeddb::{
     AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, AsyncSchemaOperation,
@@ -110,8 +112,8 @@ fn bottle_for(
         .obtain_a_storage_bottle_map(
             StorageType::Local,
             Some(WebViewId::new(TEST_PAINTER_ID)),
+            StorageKey::new(origin).unwrap(),
             identifier,
-            origin,
         )
         .recv()
         .unwrap()
@@ -120,6 +122,14 @@ fn bottle_for(
 
 fn origin() -> ImmutableOrigin {
     ServoUrl::parse("https://example.com").unwrap().origin()
+}
+
+fn storage_key() -> StorageKey {
+    StorageKey::new(origin()).unwrap()
+}
+
+fn cache_name(name: &str) -> CacheName {
+    name.encode_utf16().collect()
 }
 
 /// A callback of the kind that IndexedDB takes, and where its answer arrives.
@@ -218,10 +228,10 @@ fn test_end_of_private_session_empties_cache_storage() {
     GenericSend::send(
         &threads,
         CacheStorageThreadMessage::OpenCache {
-            cache_name: "kept".to_string(),
+            cache_name: cache_name("kept"),
             callback,
             proxy: bottle(&threads, StorageIdentifier::Caches),
-            origin: origin(),
+            storage_key: storage_key(),
             writer: Default::default(),
         },
     )
@@ -232,7 +242,7 @@ fn test_end_of_private_session_empties_cache_storage() {
         GenericSend::send(
             &threads,
             CacheStorageThreadMessage::CacheNames {
-                origin: origin(),
+                storage_key: storage_key(),
                 callback,
             },
         )
@@ -242,7 +252,7 @@ fn test_end_of_private_session_empties_cache_storage() {
             other => panic!("{other:?}"),
         }
     };
-    assert_eq!(names(), ["kept"]);
+    assert_eq!(names(), [cache_name("kept")]);
 
     GenericSend::send(&threads, CacheStorageThreadMessage::EndPrivateSession).unwrap();
     assert!(names().is_empty());
@@ -260,7 +270,7 @@ fn test_end_of_private_session_empties_indexeddb() {
         &threads,
         IndexedDBThreadMsg::Sync(SyncOperation::OpenDatabase(
             callback,
-            origin(),
+            storage_key(),
             "db".to_string(),
             Some(1),
             Uuid::new_v4(),
@@ -287,7 +297,7 @@ fn test_end_of_private_session_empties_indexeddb() {
         let (callback, receiver) = idb_callback();
         GenericSend::send(
             &threads,
-            IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(callback, origin())),
+            IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(callback, storage_key())),
         )
         .unwrap();
         receiver.recv().unwrap().unwrap().len()
@@ -313,7 +323,7 @@ fn test_a_commit_behind_an_abandoned_transaction_is_answered() {
     let (callback, opened) = idb_callback();
     sync(SyncOperation::OpenDatabase(
         callback,
-        origin(),
+        storage_key(),
         name(),
         Some(1),
         Uuid::new_v4(),
@@ -411,7 +421,7 @@ fn test_a_transaction_asked_of_an_ended_private_session_is_refused() {
         &threads,
         IndexedDBThreadMsg::Sync(SyncOperation::OpenDatabase(
             callback,
-            origin(),
+            storage_key(),
             "db".to_string(),
             Some(1),
             Uuid::new_v4(),
@@ -524,7 +534,7 @@ impl<'a> Database<'a> {
         let (callback, opened) = idb_callback();
         database.sync(SyncOperation::OpenDatabase(
             callback,
-            database.origin.clone(),
+            StorageKey::new(database.origin.clone()).unwrap(),
             "db".to_string(),
             Some(1),
             Uuid::new_v4(),
@@ -583,6 +593,7 @@ impl<'a> Database<'a> {
         });
         receiver
             .try_recv_timeout(DEADLINE)
+            .ok()
             .expect("a transaction")
             .unwrap()
     }
@@ -651,6 +662,7 @@ impl<'a> Database<'a> {
         ));
         receiver
             .try_recv_timeout(DEADLINE)
+            .ok()
             .expect("the object store")
             .unwrap()
             .key_generator_current_number
@@ -696,6 +708,54 @@ fn test_a_page_that_goes_holds_up_no_other_site() {
     let (_directory, threads, public_threads) = private_threads();
     a_page_that_goes_holds_up_no_other_site(&threads);
     a_page_that_goes_holds_up_no_other_site(&public_threads);
+    shutdown_storage_group(&threads);
+    shutdown_storage_group(&public_threads);
+}
+
+/// A page aborts and asks at once for the database to be deleted, while a batch of requests
+/// still writes: it hears of the abort, and the files are deleted once nothing has them open.
+fn a_delete_waits_for_the_roll_back(threads: &StorageThreads) {
+    let first = Database::open(threads, site("first"));
+    let other = Database::open(threads, site("other"));
+
+    let txn = first.create_transaction();
+    let (hold, reached, release) = held();
+    first.put(txn, hold);
+    reached.recv_timeout(DEADLINE).expect("the batch");
+    let (callback, aborted) = idb_callback();
+    first.sync(SyncOperation::Abort(
+        callback,
+        first.origin.clone(),
+        "db".to_string(),
+        txn,
+    ));
+    let (callback, deleted) = idb_callback();
+    first.sync(SyncOperation::DeleteDatabase(
+        callback,
+        StorageKey::new(first.origin.clone()).unwrap(),
+        "db".to_string(),
+        Uuid::new_v4(),
+        bottle_of(threads, first.origin.clone()),
+    ));
+
+    // The storage thread has read both messages when it answers for another site.
+    other.write();
+    assert!(deleted.try_recv().is_err(), "deleted beside the writer");
+
+    release.send(()).unwrap();
+    let answer: TxnCompleteMsg = aborted.recv_timeout(DEADLINE).expect("the abort");
+    assert!(answer.result.is_err());
+    deleted
+        .recv_timeout(DEADLINE)
+        .expect("the deletion")
+        .unwrap();
+}
+
+#[test]
+fn test_a_delete_waits_for_the_roll_back() {
+    let (_directory, threads, public_threads) = private_threads();
+    a_delete_waits_for_the_roll_back(&threads);
+    a_delete_waits_for_the_roll_back(&public_threads);
     shutdown_storage_group(&threads);
     shutdown_storage_group(&public_threads);
 }
@@ -764,11 +824,19 @@ fn upgrade_version_writes_nothing(threads: &StorageThreads) {
     };
     let soon = Duration::from_secs(3);
     assert_eq!(
-        upgrade().try_recv_timeout(soon).expect("at once").unwrap(),
+        upgrade()
+            .try_recv_timeout(soon)
+            .ok()
+            .expect("at once")
+            .unwrap(),
         1
     );
     assert_eq!(
-        version().try_recv_timeout(soon).expect("at once").unwrap(),
+        version()
+            .try_recv_timeout(soon)
+            .ok()
+            .expect("at once")
+            .unwrap(),
         1
     );
 
@@ -780,11 +848,19 @@ fn upgrade_version_writes_nothing(threads: &StorageThreads) {
         .unwrap();
     database.finished(txn);
     assert_eq!(
-        upgrade().try_recv_timeout(soon).expect("at once").unwrap(),
+        upgrade()
+            .try_recv_timeout(soon)
+            .ok()
+            .expect("at once")
+            .unwrap(),
         1
     );
     assert_eq!(
-        version().try_recv_timeout(soon).expect("at once").unwrap(),
+        version()
+            .try_recv_timeout(soon)
+            .ok()
+            .expect("at once")
+            .unwrap(),
         1
     );
 }

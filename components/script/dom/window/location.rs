@@ -102,6 +102,22 @@ impl Location {
         )
     }
 
+    /// Step 3 of <https://html.spec.whatwg.org/multipage/#location-object-navigate>, for the
+    /// setters that do not go through [`Self::navigate_a_location`] too: `asked`, or "replace"
+    /// while the document has not completely loaded and the person has done nothing in the page
+    /// that navigates it.
+    fn history_handling_for(
+        document: &Document,
+        asked: NavigationHistoryBehavior,
+    ) -> NavigationHistoryBehavior {
+        let incumbent_global = GlobalScope::incumbent().expect("no incumbent global object");
+        if !document.completely_loaded() && !incumbent_global.as_window().has_transient_activation()
+        {
+            return NavigationHistoryBehavior::Replace;
+        }
+        asked
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#location-object-navigate>
     fn navigate_a_location(
         &self,
@@ -120,13 +136,7 @@ impl Location {
         load_data.about_base_url = navigable_document.about_base_url();
         // Step 3. If location's relevant Document is not yet completely loaded,
         // and the incumbent global object does not have transient activation, then set historyHandling to "replace".
-        //
-        // TODO: check for transient activation
-        let history_handling = if !navigable_document.completely_loaded() {
-            NavigationHistoryBehavior::Replace
-        } else {
-            history_handling
-        };
+        let history_handling = Self::history_handling_for(&navigable_document, history_handling);
         // Step 4. Navigate navigable to url using sourceDocument, with exceptionsEnabled set to true and historyHandling set to historyHandling.
         navigate(
             cx,
@@ -322,11 +332,13 @@ impl Location {
             if let Some(copy_url) = f(document.url())? {
                 // Step 5: Terminate these steps if copyURL is null.
                 // Step 6: Location-object navigate to copyURL.
+                let history_handling =
+                    Self::history_handling_for(&document, NavigationHistoryBehavior::Push);
                 self.navigate(
                     cx,
                     document.window(),
                     copy_url,
-                    NavigationHistoryBehavior::Push,
+                    history_handling,
                     NavigationType::Normal,
                 )?;
             }

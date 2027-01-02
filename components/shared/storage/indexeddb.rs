@@ -15,7 +15,7 @@ use servo_base::generic_channel::GenericSender;
 use servo_url::origin::ImmutableOrigin;
 use uuid::Uuid;
 
-use crate::client_storage::{ClientStorageThreadHandle, StorageProxyMap};
+use crate::client_storage::{ClientStorageThreadHandle, StorageKey, StorageProxyMap};
 
 // TODO Box<dyn Error> is not serializable, fix needs to be found
 pub type DbError = String;
@@ -198,6 +198,7 @@ impl IndexedDBKeyRange {
         Self::from(key)
     }
 
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn new(
         lower: Option<IndexedDBKeyType>,
         upper: Option<IndexedDBKeyType>,
@@ -594,7 +595,7 @@ pub enum SyncOperation {
     /// Gets existing databases.
     GetDatabases(
         GenericCallback<BackendResult<Vec<DatabaseInfo>>>,
-        ImmutableOrigin,
+        StorageKey,
     ),
     /// Upgrades the version of the database
     UpgradeVersion(
@@ -674,8 +675,8 @@ pub enum SyncOperation {
     OpenDatabase(
         // Callback for the result.
         GenericCallback<ConnectionMsg>,
-        // Origin of the request.
-        ImmutableOrigin,
+        // Storage key of the request.
+        StorageKey,
         // Name of the database.
         String,
         // Requested db version(optional).
@@ -689,12 +690,13 @@ pub enum SyncOperation {
     /// Deletes the database
     DeleteDatabase(
         GenericCallback<BackendResult<u64>>,
-        ImmutableOrigin,
+        StorageKey,
         // Database name.
         String,
+        // The id of the request.
+        Uuid,
         // The Storage proxy map.
         StorageProxyMap,
-        Uuid,
     ),
 
     /// Returns the version of the database
@@ -708,7 +710,6 @@ pub enum SyncOperation {
     AbortPendingUpgrades {
         pending_upgrades: HashMap<String, HashSet<Uuid>>,
         origin: ImmutableOrigin,
-        proxy_map: StorageProxyMap,
     },
 
     NotifyEndOfVersionChange {

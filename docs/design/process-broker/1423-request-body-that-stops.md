@@ -17,7 +17,7 @@ The body of a request is written by the process that made it, one chunk for each
 | The page ends (its tab is closed, its frame is removed) | is cancelled at once, as any fetch of the page is |
 | The process ends | ends at once: the channel of the body closes |
 
-The time is that of the process only. The next chunk is asked for as soon as one has come, without waiting for it to go out, so a server that takes the body slowly does not count against the process. The time also runs while the connection is being made.
+The time is that of the process only: it runs while a piece is asked for and has not come. The next one is asked for only when the connection has taken the last one ([the page on the pieces of a body](2845-pieces-of-a-streamed-body.md)), and the time stands until then, so a server that takes the body slowly does not count against the process.
 
 A page that streams a body and means to be silent for more than 5 minutes (a channel that is kept open for later messages) has its request ended.
 

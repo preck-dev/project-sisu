@@ -121,7 +121,7 @@ pub(crate) type ContainingBlockInfo<'a> = ContainingBlockManager<'a, ContainingB
 #[derive(Clone, Default)]
 pub(crate) struct StackingContextParentInfo {
     /// The inherited [`FragmentTextDecoration`]s passed down by the parent.
-    text_decorations: Rc<Vec<FragmentTextDecoration>>,
+    text_decorations: FragmentTextDecorations,
     /// Whether or not the parent participates in a 3D rendering context. This is used
     /// to determine if its children do as well.
     participates_in_a_3d_rendering_context: bool,
@@ -152,38 +152,6 @@ impl StackingContextParentInfo {
         perspective_node: Option<ScrollTreeNodeId>,
     ) -> Self {
         let style = fragment.style();
-
-        // Text decorations are not propagated to atomic inline-level descendants.
-        // From https://drafts.csswg.org/css2/#lining-striking-props:
-        // > Note that text decorations are not propagated to floating and absolutely
-        // > positioned descendants, nor to the contents of atomic inline-level descendants
-        // > such as inline blocks and inline tables.
-        let inherited_text_decorations = if fragment.is_atomic_inline_level() ||
-            fragment
-                .base
-                .flags
-                .contains(FragmentFlags::IS_OUTSIDE_LIST_ITEM_MARKER)
-        {
-            Default::default()
-        } else {
-            self.text_decorations.clone()
-        };
-
-        let text_decorations = match style.get_text_decoration_line() {
-            &TextDecorationLine::NONE => inherited_text_decorations,
-            line => {
-                let mut new_vector = (*inherited_text_decorations).clone();
-                new_vector.push(FragmentTextDecoration {
-                    line: *line,
-                    color: style.resolve_color(style.get_text_decoration_color()),
-                    style: style.slow_clone_text_decoration_style(),
-                    thickness: style.slow_clone_text_decoration_thickness(),
-                    underline_offset: resolve_underline_offset(style),
-                });
-                Rc::new(new_vector)
-            },
-        };
-
         let participates_in_a_3d_rendering_context = if fragment.base.is_anonymous() {
             self.participates_in_a_3d_rendering_context
         } else {
@@ -204,7 +172,7 @@ impl StackingContextParentInfo {
         });
 
         Self {
-            text_decorations,
+            text_decorations: self.text_decorations.for_child(fragment),
             participates_in_a_3d_rendering_context,
             perspective_node,
             container_timing_roots: ContainerTimingRootChain::for_contents_of(
@@ -456,6 +424,50 @@ pub(crate) fn resolve_underline_offset(style: &ComputedValues) -> AuOrAuto {
     })
 }
 
+#[derive(Clone, Default, MallocSizeOf, Debug)]
+pub(crate) struct FragmentTextDecorations(
+    #[conditional_malloc_size_of] pub Rc<Vec<FragmentTextDecoration>>,
+);
+
+impl FragmentTextDecorations {
+    pub(crate) fn for_child(&self, child: &BoxFragmentWithStyle) -> Self {
+        // Text decorations are not propagated to atomic inline-level descendants.
+        // From https://drafts.csswg.org/css2/#lining-striking-props:
+        //
+        // > Note that text decorations are not propagated to floating and absolutely
+        // > positioned descendants, nor to the contents of atomic inline-level descendants
+        // > such as inline blocks and inline tables.
+        //
+        // Also do not propagate text decorations to outside list markers or replaced content.
+        let mut propagated_text_decorations = self.clone();
+        if child.is_atomic_inline_level() ||
+            child.base.flags.intersects(
+                FragmentFlags::IS_OUTSIDE_LIST_ITEM_MARKER | FragmentFlags::IS_REPLACED,
+            )
+        {
+            propagated_text_decorations = Default::default();
+        }
+
+        let style = child.style();
+        let line = style.get_text_decoration_line();
+        if line.is_empty() {
+            return propagated_text_decorations;
+        }
+        let new_text_decoration = FragmentTextDecoration {
+            line: *line,
+            color: style.resolve_color(style.get_text_decoration_color()),
+            style: style.slow_clone_text_decoration_style(),
+            thickness: style.slow_clone_text_decoration_thickness(),
+            underline_offset: resolve_underline_offset(style),
+        };
+
+        // Not `self.0`: what does not reach this child must not reach it with a line of its own.
+        let mut new_vector = (*propagated_text_decorations.0).clone();
+        new_vector.push(new_text_decoration);
+        Self(Rc::new(new_vector))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, MallocSizeOf, PartialEq)]
 pub(crate) enum StackingContextType {
     StackingContext,
@@ -513,8 +525,7 @@ pub struct StackingContext {
     pub(crate) z_index: i32,
 
     /// The text decorations that apply to this [`StackingContext`] propagated via the box tree.
-    #[conditional_malloc_size_of]
-    pub(crate) text_decorations: Rc<Vec<FragmentTextDecoration>>,
+    pub(crate) text_decorations: FragmentTextDecorations,
 
     /// The Container Timing roots that enclose this [`StackingContext`] in tree order,
     /// not including its own root fragment. Stacking contexts are painted out of tree

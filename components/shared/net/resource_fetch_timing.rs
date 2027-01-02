@@ -23,6 +23,7 @@ pub struct ConnectionTimingInfo {
 
 #[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
 pub struct ResourceFetchTiming {
+    /// Whether the timing allow check passed.
     pub timing_check_passed: bool,
     pub timing_type: ResourceTimingType,
     /// Number of redirects until final resource (currently limited to 20)
@@ -114,13 +115,9 @@ impl ResourceFetchTiming {
     // TODO currently this is being set with precise time ns when it should be time since
     // time origin (as described in Performance::now)
     pub fn set_attribute(&mut self, attribute: ResourceAttribute) {
-        let should_attribute_always_be_updated = matches!(
-            attribute,
-            ResourceAttribute::FetchStart |
-                ResourceAttribute::ResponseEnd |
-                ResourceAttribute::StartTime(_)
-        );
-        if !self.timing_check_passed && !should_attribute_always_be_updated {
+        // TODO: Implement the navigation TAO check and compute redirectCount
+        // according to HTML instead of hiding it here.
+        if !self.timing_check_passed && matches!(attribute, ResourceAttribute::RedirectCount(_)) {
             return;
         }
         let now = Some(CrossProcessInstant::now());
@@ -156,13 +153,36 @@ impl ResourceFetchTiming {
             },
             ResourceAttribute::ResponseEnd => self.response_end = now,
             ResourceAttribute::StartTime(val) => match val {
-                ResourceTimeValue::RedirectStart
-                    if self.redirect_start.is_none() || !self.timing_check_passed => {},
+                ResourceTimeValue::RedirectStart if self.redirect_start.is_none() => {},
                 _ => self.start_time = self.get_time_value(val),
             },
             ResourceAttribute::FinalServiceWorkerStartTime => {
                 self.final_service_worker_start_time = now
             },
+        }
+    }
+
+    /// <https://fetch.spec.whatwg.org/#create-an-opaque-timing-info>
+    pub fn create_opaque_timing_info(&self) -> ResourceFetchTiming {
+        // To create an opaque timing info, given timingInfo (a fetch timing
+        // info), return a new fetch timing info whose start time and
+        // post-redirect start time are timingInfo's start time, end time is
+        // timingInfo's end time, and render-blocking is timingInfo's
+        // render-blocking.
+        ResourceFetchTiming {
+            timing_check_passed: self.timing_check_passed,
+            timing_type: self.timing_type,
+            redirect_count: 0,
+            request_start: None,
+            response_start: None,
+            fetch_start: self.start_time,
+            response_end: self.response_end,
+            redirect_start: None,
+            redirect_end: None,
+            start_time: self.start_time,
+            final_service_worker_start_time: None,
+            final_connection_timing_info: None,
+            preloaded: false,
         }
     }
 
@@ -182,30 +202,31 @@ impl ResourceFetchTiming {
 
     pub fn mark_timing_check_failed(&mut self) {
         self.timing_check_passed = false;
-        if let Some(connection_timing_info) = &mut self.final_connection_timing_info {
-            connection_timing_info.domain_lookup_start_time = None;
-            connection_timing_info.connection_start_time = None;
-            connection_timing_info.connection_end_time = None;
-            // `secure_connection_start_time` is not cleared here: a tab's own page keeps it.
-            // See `clear_secure_connection_start`.
-        }
-        self.redirect_count = 0;
-        self.request_start = None;
-        self.response_start = None;
-        self.redirect_start = None;
     }
 
-    /// Clear `secureConnectionStart` after a failed timing allow check.
-    /// <https://www.w3.org/TR/resource-timing-1/#processing-model>
-    pub fn clear_secure_connection_start(&mut self) {
-        if let Some(connection_timing_info) = &mut self.final_connection_timing_info {
-            connection_timing_info.secure_connection_start_time = None;
+    /// What the process that asked is told. The times that a failed timing allow check hides do
+    /// not leave the network: the process that asked may not know them, whatever it does with
+    /// them. Only a new document is told the times of its own answer.
+    pub fn for_the_asker(&self, navigation: bool) -> ResourceFetchTiming {
+        if self.timing_check_passed {
+            return self.clone();
+        }
+        if navigation {
+            // Once more: a redirect after the check that failed has set its times again.
+            let mut timing = self.clone();
+            timing.mark_navigation_timing_check_failed();
+            return timing;
+        }
+        ResourceFetchTiming {
+            // The script needs the mark, to leave out the request that used a preload.
+            preloaded: self.preloaded,
+            ..self.create_opaque_timing_info()
         }
     }
 
     /// The failed timing allow check of a navigation. The new document is told the times of its
     /// own answer all the same, but nothing about the redirects before it. What the page around
-    /// a frame is told, it hides itself with [`Self::mark_timing_check_failed`].
+    /// a frame is told, it hides itself with [`Self::create_opaque_timing_info`].
     /// <https://html.spec.whatwg.org/multipage/#initialise-the-document-object>
     pub fn mark_navigation_timing_check_failed(&mut self) {
         self.timing_check_passed = false;
@@ -216,6 +237,7 @@ impl ResourceFetchTiming {
 
     /// Fill in the times that a navigation has although no network fetch recorded them: an
     /// answer from the HTTP cache, or of a `data:`, `blob:` or `file:` address.
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn fill_times_of_navigation(
         &mut self,
         fetch_start: Option<CrossProcessInstant>,

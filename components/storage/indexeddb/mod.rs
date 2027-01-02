@@ -662,6 +662,26 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
         (ended, report)
     }
 
+    /// Whether the pool still has the commit or the roll-back of `txn` to do.
+    fn is_ending(&self, txn: u64) -> bool {
+        matches!(
+            &self.writer,
+            Some(WriteSlot::Ending { txn: ending, ended, .. })
+                if *ending == txn && !ended.load(Ordering::Acquire)
+        )
+    }
+
+    /// Whether the files of the database are about to be free: an end is under way, or an abort
+    /// waits for the batch of the writer, after which one follows. The thread hears of the end,
+    /// so what waits for it is not forgotten.
+    fn will_report_an_end(&self) -> bool {
+        match &self.writer {
+            Some(WriteSlot::Writing(owner, _)) => self.pending_abort_callbacks.contains_key(owner),
+            Some(WriteSlot::Ending { .. }) => true,
+            None => false,
+        }
+    }
+
     /// The transaction whose commit or roll-back the pool has done, once.
     fn writer_ended(&mut self) -> Option<u64> {
         match self.writer.take_if(
@@ -900,7 +920,8 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
     /// > were made to the database during that transaction.
     ///
     /// This only aborts the transaction if one was previously queued by adding an abort
-    /// callback to [`Self::pending_abort_callbacks`].
+    /// callback to [`Self::pending_abort_callbacks`]. The page is told once the roll-back is
+    /// done: it may delete the database then, and an open file cannot be deleted everywhere.
     fn abort(&mut self, origin: &ImmutableOrigin, database_name: &str, transaction: u64) -> bool {
         let message = || TxnCompleteMsg {
             origin: origin.clone(),
@@ -920,13 +941,20 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
         // aborted: the standard has their errors first.
         let commit_callbacks = self.take_pending_commit_callbacks(transaction);
         self.abort_transaction(origin, database_name, transaction);
+        let callbacks = commit_callbacks.into_iter().chain(abort_callbacks);
 
-        for callback in commit_callbacks.into_iter().chain(abort_callbacks) {
-            if callback.send(message()).is_err() {
-                error!(
-                    "Failed to send deferred abort completion for \
-                    database '{database_name}' transaction {transaction}.",
-                );
+        if self.is_ending(transaction) {
+            // `handle_writer_ended` comes here again.
+            self.pending_abort_callbacks
+                .insert(transaction, callbacks.collect());
+        } else {
+            for callback in callbacks {
+                if callback.send(message()).is_err() {
+                    error!(
+                        "Failed to send deferred abort completion for \
+                        database '{database_name}' transaction {transaction}.",
+                    );
+                }
             }
         }
 
@@ -1127,9 +1155,9 @@ impl OpenRequest {
         }
     }
 
-    /// Abort the open request,
-    /// optionally returning a version to revert to.
-    fn abort(&self) -> Option<VersionUpgrade> {
+    /// Abort the open request, optionally returning the upgrade to revert,
+    /// and the storage bottle of the database.
+    fn abort(&mut self) -> Option<(VersionUpgrade, StorageProxyMap)> {
         match self {
             OpenRequest::Open {
                 sender,
@@ -1140,7 +1168,7 @@ impl OpenRequest {
                 pending_versionchange: _,
                 pending_upgrade,
                 id,
-                proxy_map: _,
+                proxy_map,
             } => {
                 if sender
                     .send(ConnectionMsg::AbortError {
@@ -1151,7 +1179,9 @@ impl OpenRequest {
                 {
                     error!("Failed to send ConnectionMsg::Connection to script.");
                 };
-                pending_upgrade.clone()
+                pending_upgrade
+                    .take()
+                    .map(|upgrade| (upgrade, proxy_map.clone()))
             },
             OpenRequest::Delete {
                 sender,
@@ -1170,7 +1200,7 @@ impl OpenRequest {
     }
 }
 
-#[derive(Clone, MallocSizeOf)]
+#[derive(MallocSizeOf)]
 struct VersionUpgrade {
     old: u64,
     new: u64,
@@ -1397,6 +1427,19 @@ impl IndexedDBManager {
                 self.handle_txn_maybe_commit(origin.clone(), db_name.to_owned(), candidate);
             }
         }
+        // A request to delete the database may have waited for this end.
+        let key = IndexedDBDescription {
+            origin: origin.clone(),
+            name: db_name.to_owned(),
+        };
+        if self
+            .connection_queues
+            .get(&key)
+            .and_then(|queue| queue.front())
+            .is_some_and(|request| !request.is_open())
+        {
+            self.advance_connection_queue(key);
+        }
         txn == reported
     }
 
@@ -1531,7 +1574,7 @@ impl IndexedDBManager {
             return;
         }
 
-        let (request_id, proxy_map) = {
+        let request_id = {
             let Some(queue) = self.connection_queues.get_mut(&key) else {
                 return;
             };
@@ -1541,7 +1584,6 @@ impl IndexedDBManager {
             let OpenRequest::Open {
                 pending_upgrade: Some(pending_upgrade),
                 id,
-                proxy_map,
                 ..
             } = front
             else {
@@ -1550,10 +1592,10 @@ impl IndexedDBManager {
             if pending_upgrade.transaction != txn {
                 return;
             }
-            (*id, (*proxy_map).clone())
+            *id
         };
 
-        self.abort_pending_upgrade(name, request_id, origin, &proxy_map);
+        self.abort_pending_upgrade(name, request_id, origin);
     }
 
     /// Run the next open request in the queue.
@@ -1671,13 +1713,7 @@ impl IndexedDBManager {
 
     /// Aborting the current upgrade for an origin.
     /// <https://w3c.github.io/IndexedDB/#abort-an-upgrade-transaction>
-    fn abort_pending_upgrade(
-        &mut self,
-        name: String,
-        id: Uuid,
-        origin: ImmutableOrigin,
-        proxy_map: &StorageProxyMap,
-    ) {
+    fn abort_pending_upgrade(&mut self, name: String, id: Uuid, origin: ImmutableOrigin) {
         let key = IndexedDBDescription { name, origin };
         let upgrade = {
             let Some(queue) = self.connection_queues.get_mut(&key) else {
@@ -1686,7 +1722,7 @@ impl IndexedDBManager {
                     "There should be a connection queue for the aborted upgrade."
                 );
             };
-            let Some(open_request) = queue.pop_front() else {
+            let Some(mut open_request) = queue.pop_front() else {
                 return debug_assert!(false, "There should be an open request to upgrade.");
             };
             if open_request.get_id() != id {
@@ -1697,8 +1733,8 @@ impl IndexedDBManager {
             }
             open_request.abort()
         };
-        if let Some(upgrade) = upgrade {
-            self.revert_aborted_upgrade(&key, &upgrade, proxy_map);
+        if let Some((upgrade, proxy_map)) = upgrade {
+            self.revert_aborted_upgrade(&key, &upgrade, &proxy_map);
         }
 
         self.remove_connection(&key, &id);
@@ -1713,10 +1749,9 @@ impl IndexedDBManager {
         &mut self,
         pending_upgrades: HashMap<String, HashSet<Uuid>>,
         origin: ImmutableOrigin,
-        proxy_map: StorageProxyMap,
     ) {
         for (name, ids) in pending_upgrades.into_iter() {
-            let mut upgrade_to_revert: Option<VersionUpgrade> = None;
+            let mut upgrade_to_revert = None;
             let key = IndexedDBDescription {
                 name: name.clone(),
                 origin: origin.clone(),
@@ -1750,7 +1785,7 @@ impl IndexedDBManager {
                 }
                 (front_removed, !is_empty)
             };
-            if let Some(upgrade) = upgrade_to_revert {
+            if let Some((upgrade, proxy_map)) = upgrade_to_revert {
                 self.revert_aborted_upgrade(&key, &upgrade, &proxy_map);
             }
             if front_removed && queue_has_remaining {
@@ -2321,6 +2356,15 @@ impl IndexedDBManager {
 
     /// <https://www.w3.org/TR/IndexedDB/#delete-a-database>
     fn delete_database(&mut self, key: IndexedDBDescription) {
+        // Not while the pool still has the files open: the request stays at the head of its
+        // queue, and `handle_writer_ended` comes back to it.
+        if self
+            .databases
+            .get(&key)
+            .is_some_and(IndexedDBEnvironment::will_report_an_end)
+        {
+            return;
+        }
         let Some(queue) = self.connection_queues.get_mut(&key) else {
             return debug_assert!(false, "A connection queue should exist.");
         };
@@ -2503,7 +2547,7 @@ impl IndexedDBManager {
 
     fn handle_sync_operation(&mut self, operation: SyncOperation) {
         match operation {
-            SyncOperation::GetDatabases(sender, origin) => {
+            SyncOperation::GetDatabases(sender, storage_key) => {
                 // The in-parallel steps of https://www.w3.org/TR/IndexedDB/#dom-idbfactory-databases
 
                 // Step 4.1 Let databases be the set of databases in storageKey.
@@ -2517,7 +2561,7 @@ impl IndexedDBManager {
                 let info_list: Vec<DatabaseInfo> = self
                     .databases
                     .iter()
-                    .filter(|(description, _)| description.origin == origin)
+                    .filter(|(description, _)| &description.origin == storage_key.origin())
                     .filter_map(|(description, info)| {
                         // Step 4.3: For each db of databases:
                         if let Ok(version) = info.version() {
@@ -2553,19 +2597,19 @@ impl IndexedDBManager {
             SyncOperation::CloseDatabase(origin, id, db_name) => {
                 self.close_database(origin, id, db_name);
             },
-            SyncOperation::OpenDatabase(sender, origin, db_name, version, id, proxy_map) => {
+            SyncOperation::OpenDatabase(sender, storage_key, db_name, version, id, proxy_map) => {
+                let origin = storage_key.origin().clone();
                 self.open_a_database_connection(sender, origin, db_name, version, id, proxy_map);
             },
             SyncOperation::AbortPendingUpgrades {
                 pending_upgrades,
                 origin,
-                proxy_map,
             } => {
-                self.abort_pending_upgrades(pending_upgrades, origin, proxy_map);
+                self.abort_pending_upgrades(pending_upgrades, origin);
             },
-            SyncOperation::DeleteDatabase(callback, origin, db_name, proxy_map, id) => {
+            SyncOperation::DeleteDatabase(callback, storage_key, db_name, id, proxy_map) => {
                 let idb_description = IndexedDBDescription {
-                    origin,
+                    origin: storage_key.origin().clone(),
                     name: db_name,
                 };
                 self.start_delete_database(idb_description, id, proxy_map, callback);
@@ -2768,7 +2812,8 @@ impl IndexedDBManager {
         let busy = self
             .databases
             .iter()
-            .filter(|(_, database)| !database.transactions.is_empty())
+            // The pool may still write for a transaction that is gone.
+            .filter(|(_, database)| !database.transactions.is_empty() || database.writer.is_some())
             .map(|(key, _)| key);
         self.quota.set_in_use(
             self.connections
@@ -2871,7 +2916,7 @@ impl IndexedDBManager {
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex, mpsc};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use profile_traits::generic_callback::GenericCallback;
     use servo_base::generic_channel;
@@ -2882,7 +2927,7 @@ mod tests {
     use servo_url::ImmutableOrigin;
     use servo_url::origin::Scheme;
     use storage_traits::client_storage::{
-        ClientStorageThreadHandle, StorageIdentifier, StorageType,
+        ClientStorageThreadHandle, StorageIdentifier, StorageKey, StorageType,
     };
     use storage_traits::indexeddb::{
         AsyncOperation, AsyncReadWriteOperation, BackendError, IndexedDBKeyType, IndexedDBTxnMode,
@@ -3056,6 +3101,49 @@ mod tests {
     }
 
     #[test]
+    fn test_an_abort_is_answered_once_the_roll_back_is_done() {
+        let base_dir = tempfile::tempdir().expect("Failed to create temp dir");
+        let mut env = environment_with_a_written_record(&base_dir);
+        env.engine.wait_until_idle();
+        let (sender, answered) = mpsc::channel();
+        let callback = GenericCallback::new(move |_| {
+            let _ = sender.send(());
+        })
+        .expect("Could not create callback");
+        env.pending_abort_callbacks
+            .entry(1)
+            .or_default()
+            .push(callback);
+        let writer = match &env.writer {
+            Some(WriteSlot::Writing(_, writer)) => writer.clone(),
+            _ => panic!("the transaction has written"),
+        };
+
+        writer.while_held(|| {
+            assert!(env.abort(&test_origin(), "test_db", 1));
+            assert!(
+                answered.recv_timeout(Duration::from_millis(500)).is_err(),
+                "answered before the roll-back"
+            );
+            assert!(env.will_report_an_end());
+        });
+
+        env.engine.wait_until_idle();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while env.is_ending(1) {
+            assert!(Instant::now() < deadline, "the roll-back was not reported");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(env.writer_ended(), Some(1));
+        env.abort(&test_origin(), "test_db", 1);
+        answered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the answer");
+        assert!(env.pending_abort_callbacks.is_empty());
+        assert_eq!(committed(&base_dir), (0, 1));
+    }
+
+    #[test]
     fn test_a_commit_that_waits_outlives_its_page() {
         let base_dir = tempfile::tempdir().expect("Failed to create temp dir");
         let mut env = environment_with_a_written_record(&base_dir);
@@ -3205,8 +3293,8 @@ mod tests {
             .obtain_a_storage_bottle_map(
                 StorageType::Local,
                 Some(WebViewId::new(TEST_PAINTER_ID)),
+                StorageKey::new(test_origin()).unwrap(),
                 StorageIdentifier::IndexedDB,
-                test_origin(),
             )
             .recv()
             .unwrap()

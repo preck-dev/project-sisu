@@ -15,6 +15,7 @@
 - **Corrected:** 22 December 2026, [#559](https://github.com/Preckster/project-sisu/issues/559). Steps 1 and 6 of [A later upstream merge](#a-later-upstream-merge): step 1 still chose the version bump, where "How often" had said since #406 that the target is the newest commit that is a day old and whose checks passed; step 6 removes Servo's files from the paths that are ours by name.
 - **Added:** 23 December 2026, [#678](https://github.com/preck-dev/project-sisu/issues/678). [What the merge of 21 December 2026 taught](#what-the-merge-of-21-december-2026-taught). The repository has been at `preck-dev/project-sisu` since 22 December, so the commands to be run and the rule of section 7 name that address. The old one, `Preckster/project-sisu`, forwards; it stays where this record tells what was done or measured.
 - **Added:** 24 December 2026, [#937](https://github.com/preck-dev/project-sisu/issues/937). Step 7 of [A later upstream merge](#a-later-upstream-merge): the calls of content processes are logged before and after each merge of Servo.
+- **Changed:** 2 January 2027, [#678](https://github.com/preck-dev/project-sisu/issues/678), decided by the owner. A merge is due when 25 of Servo's commits wait, no longer once a month: see [How often](#how-often).
 - **Corrected:** 9 December 2026, [#19](https://github.com/Preckster/project-sisu/issues/19). The record had said that workflows cannot run on this fork until the owner enables them. They ran. Cost 5 of section 0, section 6 and the places that depended on them are corrected; the rest is unchanged.
 
 This record describes how Servo's source sits in this repository and how changes from Servo keep arriving. The fork changes Servo's own files from the first day, so the layout is hard to change later.
@@ -31,7 +32,7 @@ Numbers in this record were measured on 9 December 2026 with Git 2.47.3 and GitH
 | History | Servo's full history. It came with the fork: 59,811 commits at the baseline. Nothing is imported, squashed or rewritten. |
 | Baseline commit | `5118b4ac84f2b5ffbfaf49cc4fe19bec5fc448b6` (9 December 2026), where the fork was made. `main` is not moved back to `0ed16f7`. |
 | Pristine Servo | The remote `upstream` (`https://github.com/servo/servo.git`, branch `main`) and, inside our own repository, the branch `servo-upstream`, which starts at the baseline. |
-| How often | Once a month, at Servo's version bump or at a recent upstream `main` commit whose checks passed, whichever comes first; earlier when a fix or a conflict-heavy area makes waiting costlier. One merge per target, in order. Changed on 17 December 2026 by [#406](https://github.com/Preckster/project-sisu/issues/406); see [How often](#how-often). |
+| How often | When 25 of Servo's commits wait; earlier when a fix or a conflict-heavy area makes waiting costlier. One merge per target, in order. Changed on 2 January 2027 by [#678](https://github.com/preck-dev/project-sisu/issues/678); before that once a month. See [How often](#how-often). |
 | How a merge lands | Through a pull request into `dev` in our repository, merged with a merge commit. GitHub's "Sync fork" button and `gh repo sync` are never used. |
 | Our changes | Shown by Git: everything that differs between `servo-upstream` and `dev`. Servo's file headers are left alone; our new files carry the Preck.Dev header. |
 | Layout | Servo stays at the root, exactly as upstream lays it out. Our crates live under one new top-level directory, `preck/`, in Servo's Cargo workspace. |
@@ -197,6 +198,14 @@ This holds only while the files say what they said at `5118b4a`. Servo changes i
 The pristine branch must never be given a name that Servo's lists contain (`main`, `try`, `release/**`, `gh-readonly-queue/**`). Once #3 has removed Servo's workflows from `main`, `servo-upstream` is the only branch of ours that holds them, and it must stay the only one. Our own workflows live on `dev` and `main`, so a push of `servo-upstream` does not read them.
 
 ### How often
+
+**Changed on 2 January 2027 ([#678](https://github.com/preck-dev/project-sisu/issues/678)), by the owner.** A merge is due as soon as **25 commits** of Servo's `main` wait, counted from the last merge:
+
+```sh
+git rev-list --count origin/servo-upstream..upstream/main
+```
+
+The reason: the merge of 2 January had 116 commits and 55 files in conflict, and many of them came from a few changes that went through many files, such as the one that put a storage key in the place of an origin. Such a change is settled faster alone than among a hundred others, and a fault is found faster among 25 commits. Servo adds about 100 to 150 commits a week, so this is several small merges a week. Everything else stays: one merge per target, in order; the target is a commit whose own checks (the `Result` job) passed; a fix that cannot wait is taken early. The merge of 2 January took the newest such commit, without waiting until it was a day old. What follows is how the rule was before, kept as history.
 
 **Changed on 17 December 2026 ([#406](https://github.com/Preckster/project-sisu/issues/406)).** We merge once a month, at Servo's version bump or at a recent upstream `main` commit whose checks passed, whichever comes first; earlier when a fix or a conflict-heavy area makes waiting costlier. The reason: Servo 0.9.0 was cut on 1 December, before our baseline, so the next bump is in January, about 500 commits away, and the gap grows by about 150 commits a week. Our changes to the same areas (fonts, the process split, the generator) make a late merge harder, not easier. The first merge on this rule is at `482d1b148b1d7796a5eb0fe789cbddd6c7126b63` (Servo's `main`, 16 December 2026, 10:45 UTC), 132 commits after the baseline. The target is the newest `main` commit that is at least a day old and whose own checks (the `Result` job of Servo's `main` workflow) passed. Every merge that does not sit on a version bump says why in its pull request. The rest of this section is the rule as first written, which still holds for a merge at a version bump.
 

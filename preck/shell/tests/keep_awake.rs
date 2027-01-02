@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use preck_shell::keep_awake;
 use servo::WakeLockType;
-use zbus::blocking::connection::Builder;
+use zbus::connection::Builder;
 
 struct Bus(Child);
 
@@ -73,24 +73,20 @@ fn the_screen_saver_is_held_off_while_a_lock_is_held() {
         .read_line(&mut address)
         .expect("the bus says its address");
     let connect = || {
-        Builder::address(address.trim())
-            .unwrap()
-            .build()
-            .expect("a connection to the bus")
+        zbus::block_on(Builder::address(address.trim()).build()).expect("a connection to the bus")
     };
 
     // A desktop with no screen saver to ask: there is nothing to give the engine.
     assert!(keep_awake::over(connect()).is_none());
 
     let saver = Saver::default();
-    let _service = Builder::address(address.trim())
-        .unwrap()
-        .name("org.freedesktop.ScreenSaver")
-        .unwrap()
-        .serve_at("/org/freedesktop/ScreenSaver", saver.clone())
-        .unwrap()
-        .build()
-        .expect("the stand-in serves");
+    let _service = zbus::block_on(
+        Builder::address(address.trim())
+            .name("org.freedesktop.ScreenSaver")
+            .serve_at("/org/freedesktop/ScreenSaver", saver.clone())
+            .build(),
+    )
+    .expect("the stand-in serves");
 
     let keeper = keep_awake::over(connect()).expect("there is a screen saver");
     keeper.acquire(WakeLockType::Screen).unwrap();

@@ -399,7 +399,6 @@ impl From<std::io::Error> for ReceiveError {
     }
 }
 
-#[derive(Debug)]
 pub enum TryReceiveError {
     Empty,
     ReceiveError(ReceiveError),

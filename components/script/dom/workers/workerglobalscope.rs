@@ -683,6 +683,18 @@ impl WorkerGlobalScope {
         self.shared_worker_control.borrow_mut().take();
         self.upcast::<GlobalScope>()
             .remove_web_messaging_and_dedicated_workers_infra();
+
+        // From <https://w3c.github.io/IndexedDB/#database-connection>
+        // > The connection can be closed through several means. If the execution context where
+        // > the connection was created is destroyed (for example due to the user navigating away
+        // > from that page), the connection is closed.
+        if let Some(factory) = self.upcast::<GlobalScope>().indexeddb_factory() {
+            factory.abort_pending_upgrades_and_close_databases();
+        }
+
+        // Last, so that the teardown steps above can still use the connection.
+        self.upcast::<GlobalScope>()
+            .close_client_storage_connection();
     }
 
     /// For `ServoTestUtils`: the teardown of this worker is to panic.
@@ -1476,14 +1488,6 @@ impl WorkerGlobalScope {
         // The tasks that would have passed these on are gone. The messages are for event loops
         // of others, which `close()` leaves alone.
         self.upcast::<GlobalScope>().send_held_port_messages();
-
-        // From <https://w3c.github.io/IndexedDB/#database-connection>
-        // > The connection can be closed through several means. If the execution context where
-        // > the connection was created is destroyed (for example due to the user navigating away
-        // > from that page), the connection is closed.
-        if let Some(factory) = self.upcast::<GlobalScope>().indexeddb_factory() {
-            factory.abort_pending_upgrades_and_close_databases();
-        }
     }
 }
 
