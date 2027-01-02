@@ -280,6 +280,8 @@ pub(crate) enum ReplacedContentKind {
         /// Boxed because it is rarely there, to keep the enum small.
         previous_vector_image: Option<Box<VectorImage>>,
         has_viewbox: bool,
+        /// [`SVGElementData::view_box`].
+        view_box: Option<SVGViewBox>,
         /// [`SVGElementData::follows_size`].
         follows_size: bool,
         /// What goes on the picture, if the element has HTML that can be shown.
@@ -490,6 +492,7 @@ impl ReplacedContents {
                 vector_image,
                 previous_vector_image,
                 has_viewbox: svg_data.view_box_ratio.is_some(),
+                view_box: svg_data.view_box,
                 follows_size: svg_data.follows_size,
                 html,
             },
@@ -805,6 +808,7 @@ impl ReplacedContents {
                 vector_image,
                 previous_vector_image,
                 has_viewbox,
+                view_box,
                 follows_size,
                 html,
             } => {
@@ -820,7 +824,10 @@ impl ReplacedContents {
                 // Without a `viewBox` each picture has a size of its own, and one unit is one pixel.
                 let picture_rect = |image: &VectorImage| {
                     if *has_viewbox {
-                        return rect;
+                        let own_size = (image.metadata.width, image.metadata.height);
+                        return view_box.map_or(rect, |view_box| {
+                            view_box_picture_rect(&view_box, own_size, rect)
+                        });
                     }
                     PhysicalSize::new(
                         image.metadata.width.try_into().map_or(MAX_AU, Au::from_px),
@@ -1191,6 +1198,41 @@ fn view_box_transform(view_box: &SVGViewBox, rect: PhysicalRect<Au>) -> Transfor
     Transform2D::translation(-view_box.x, -view_box.y)
         .then_scale(scale.0, scale.1)
         .then_translate(Vector2D::new(offset.0, offset.1))
+}
+
+/// Where the picture of an SVG with a `viewBox` goes, for an element whose content is at `rect`.
+/// The picture has the `viewBox` put into place for a viewport of its own size, `(width, height)`,
+/// so that filling `rect` with it would distort the drawing where the two ratios differ.
+fn view_box_picture_rect(
+    view_box: &SVGViewBox,
+    (width, height): (u32, u32),
+    rect: PhysicalRect<Au>,
+) -> PhysicalRect<Au> {
+    // `preserveAspectRatio="none"` asks for just that.
+    if view_box.align.is_none() {
+        return rect;
+    }
+    let (width, height) = (width as f32, height as f32);
+    let own_rect = PhysicalRect::new(
+        PhysicalPoint::origin(),
+        PhysicalSize::new(Au::from_f32_px(width), Au::from_f32_px(height)),
+    );
+    let in_picture = view_box_transform(view_box, own_rect);
+    let in_element = view_box_transform(view_box, rect);
+    let scale = in_element.m11 / in_picture.m11;
+    if !scale.is_normal() {
+        return rect;
+    }
+    PhysicalRect::new(
+        PhysicalPoint::new(
+            Au::from_f32_px(in_element.m31 - in_picture.m31 * scale),
+            Au::from_f32_px(in_element.m32 - in_picture.m32 * scale),
+        ),
+        PhysicalSize::new(
+            Au::from_f32_px(width * scale),
+            Au::from_f32_px(height * scale),
+        ),
+    )
 }
 
 /// Lay out the content of a `<foreignObject>` in a box of this size.

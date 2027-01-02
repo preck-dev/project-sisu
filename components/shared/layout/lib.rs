@@ -222,6 +222,8 @@ pub struct SVGElementData<'dom> {
     /// The source before that one, to be shown until the picture of `source` is ready.
     pub previous_source: Option<ServoUrl>,
     pub view_box_ratio: Option<f32>,
+    /// The `viewBox` and `preserveAspectRatio`, which say where the picture goes in the element.
+    pub view_box: Option<SVGViewBox>,
     pub width: Option<&'dom AttrValue>,
     pub height: Option<&'dom AttrValue>,
     pub svg_id: Uuid,

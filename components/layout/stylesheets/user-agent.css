@@ -2,11 +2,11 @@
 @namespace math url(http://www.w3.org/1998/Math/MathML);
 @namespace svg url(http://www.w3.org/2000/svg);
 
-/* https://svgwg.org/svg2-draft/styling.html#UAStyleSheet, for the HTML in a foreignObject: it can
- * be laid out, and it is cut off at the edges of the svg. `clip` and not `hidden`, which would make
- * the svg a scroll container. */
+/* https://svgwg.org/svg2-draft/styling.html#UAStyleSheet. On the svg, a replaced element, `hidden`
+ * clips and makes no scroll container, but lets a flex item shrink below its content:
+ * <https://github.com/w3c/csswg-drafts/issues/7714>. */
 svg|svg:not(:root) {
-  overflow: clip;
+  overflow: hidden;
   overflow-clip-margin: content-box;
 }
 svg|foreignObject {

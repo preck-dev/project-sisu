@@ -2543,7 +2543,16 @@ impl FlexItemBox {
 
         let get_automatic_minimum_size = |is_compressed: bool| {
             // This is an implementation of <https://drafts.csswg.org/css-flexbox/#min-size-auto>.
+            // > the used value of a main axis automatic minimum size on a flex item whose computed
+            // > overflow value is non-scrollable is its content-based minimum size
+            // The computed value and the scroll container differ for a replaced element, where
+            // `hidden` clips and does not scroll. An inline SVG has it from our style sheet.
+            let box_style = style.get_box();
+            let is_replaced = self.independent_formatting_context.is_replaced();
+            let scrollable_value_on_replaced = is_replaced &&
+                (box_style.overflow_x.is_scrollable() || box_style.overflow_y.is_scrollable());
             if config.is_webkit_box ||
+                scrollable_value_on_replaced ||
                 style.establishes_scroll_container(self.base_fragment_info().flags)
             {
                 return Au::zero();
@@ -2555,8 +2564,6 @@ impl FlexItemBox {
             let specified_size_suggestion = content_main_sizes
                 .preferred
                 .maybe_resolve_extrinsic(stretch_size.main);
-
-            let is_replaced = self.independent_formatting_context.is_replaced();
 
             // > **content size suggestion**
             // > The content size suggestion is the min-content size in the main axis, clamped, if it has a

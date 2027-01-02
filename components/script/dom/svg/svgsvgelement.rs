@@ -43,7 +43,9 @@ use crate::dom::node::virtualmethods::VirtualMethods;
 use crate::dom::node::{
     ChildrenMutation, CloneChildrenFlag, Node, NodeDamage, NodeTraits, UnbindContext,
 };
-use crate::dom::svg::html_parts::{HtmlPlan, has_percentages, mark_parts, split_parts};
+use crate::dom::svg::html_parts::{
+    HtmlPlan, has_percentages, mark_parts, parse_view_box, split_parts,
+};
 use crate::dom::svg::inline_svg_pictures::{UsedElement, UsedId, UsedIds, svgs_around};
 use crate::dom::svg::picture_style::{PictureStyle, make_opaque};
 use crate::dom::svg::svg_file::FileDefinitions;
@@ -746,6 +748,14 @@ impl<'dom> LayoutDom<'dom, SVGSVGElement> {
         let width = element.get_attr_for_layout(&ns!(), &local_name!("width"));
         let height = element.get_attr_for_layout(&ns!(), &local_name!("height"));
         let view_box_ratio = self.unsafe_get().viewbox_ratio.get();
+        let attribute = |name| {
+            element
+                .get_attr_for_layout(&ns!(), &name)
+                .map(|value| &**value)
+        };
+        let view_box = attribute(local_name!("viewBox")).and_then(|view_box| {
+            parse_view_box(view_box, attribute(local_name!("preserveAspectRatio")))
+        });
         SVGElementData {
             source: self
                 .unsafe_get()
@@ -760,6 +770,7 @@ impl<'dom> LayoutDom<'dom, SVGSVGElement> {
             width,
             height,
             view_box_ratio,
+            view_box,
             svg_id,
             html,
             follows_size,
