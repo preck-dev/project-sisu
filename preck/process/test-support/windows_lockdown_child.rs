@@ -71,8 +71,9 @@ mod windows {
     use windows_sys::Win32::System::IO::DeviceIoControl;
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::Win32::System::Memory::{
-        MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
-        PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect,
+        CreateFileMappingW, FILE_MAP_WRITE, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, MapViewOfFile,
+        PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_READWRITE, UnmapViewOfFile, VirtualAlloc,
+        VirtualFree, VirtualProtect,
     };
     use windows_sys::Win32::System::Pipes::{
         CreateNamedPipeW, CreatePipe, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
@@ -909,6 +910,7 @@ mod windows {
         });
         // More than the job of a decoder's process lets it commit (issue #2828).
         tried("commit 1.5 GiB of memory", &|| commit(3 << 29));
+        tried("map 1.5 GiB of shared memory", &|| shared(3 << 29));
         tried("start a thread", &|| {
             thread::Builder::new().spawn(|| ()).map(|thread| {
                 let _ = thread.join();
@@ -1280,6 +1282,39 @@ mod windows {
             VirtualFree(memory, 0, MEM_RELEASE);
         }
         Ok(())
+    }
+
+    /// Makes a section of `size` bytes that the system's page file backs, maps all of it,
+    /// writes to its first and last byte, and gives it back.
+    fn shared(size: u64) -> io::Result<()> {
+        // SAFETY: plain calls; the view is `size` bytes long and is written inside it, and both
+        // the view and the section are given back once.
+        #[allow(unsafe_code)]
+        unsafe {
+            let section = CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                ptr::null(),
+                PAGE_READWRITE,
+                (size >> 32) as u32,
+                size as u32,
+                ptr::null(),
+            );
+            if section.is_null() {
+                return last_error();
+            }
+            let view = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0);
+            let mapped = if view.Value.is_null() {
+                last_error()
+            } else {
+                let first = view.Value.cast::<u8>();
+                ptr::write_volatile(first, 1);
+                ptr::write_volatile(first.add(size as usize - 1), 1);
+                UnmapViewOfFile(view);
+                Ok(())
+            };
+            CloseHandle(section);
+            mapped
+        }
     }
 
     /// Ask for memory that holds machine code which was not there when the process started:

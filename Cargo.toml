@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "components/media/decoders/av1",
+    "components/media/decoders/mf",
     "components/media/examples",
     "components/media/segments",
     "components/svg",

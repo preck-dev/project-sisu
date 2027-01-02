@@ -2035,6 +2035,17 @@ jobs:
           cargo test --locked -p servo-media-av1 --features media-video-in-page-process
           if ($LASTEXITCODE -ne 0) { throw 'cargo test -p servo-media-av1 failed' }
 
+      # Windows' own H.264 and AAC decoders, in a child under the lockdown of their process
+      # (docs/design/media-rust.md, "Windows' decoders"). No product links them yet.
+      - name: Unit tests of the system's decoders (cargo test)
+        if: ${{ !cancelled() && github.job == 'unit' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 15
+        run: |
+          cargo test --locked -p servo-media-mf -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'cargo test -p servo-media-mf failed' }
+
       # The test build that a person can download (issue #122, docs/shell.md). It is made only
       # for a push to dev. This part collects the programs, runs them from the collected copy and
       # hands the copy on (to the job `windows-publish`, below) when its own steps have passed; the
