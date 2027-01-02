@@ -10,6 +10,8 @@
 use super::*;
 
 #[cfg(test)]
+mod expand_tests;
+#[cfg(test)]
 mod tests;
 
 impl App {
@@ -464,25 +466,28 @@ impl App {
         if request.target_tree != TreeId::ROOT {
             return self.page_action(request);
         }
-        // Expand and Collapse are for "Details" of a search engine.
-        if matches!(
+        // What an item of a page of the window's own is asked: to be pressed, to take the
+        // keyboard, or to open or close what it keeps (issue #2706).
+        let for_item = matches!(
             request.action,
             AccessAction::Click |
                 AccessAction::Focus |
                 AccessAction::Expand |
                 AccessAction::Collapse
-        ) && self.settings.is_some() &&
+        );
+        if for_item &&
+            self.settings.is_some() &&
             access::settings_item_of(request.target_node).is_some()
         {
             return self.settings_node_action(&request);
         }
-        if matches!(request.action, AccessAction::Click | AccessAction::Focus) &&
+        if for_item &&
             self.tabs.active().content == Content::Bookmarks &&
             access::bookmarks_item_of(request.target_node).is_some()
         {
             return self.bookmarks_node_action(&request);
         }
-        if matches!(request.action, AccessAction::Click | AccessAction::Focus) &&
+        if for_item &&
             self.tabs.active().content == Content::History &&
             access::history_item_of(request.target_node).is_some()
         {
