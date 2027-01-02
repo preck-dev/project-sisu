@@ -271,9 +271,23 @@ fn threads_of(pid: u32) -> Option<u64> {
     std::str::from_utf8(threads).ok()?.trim().parse().ok()
 }
 
-/// From a snapshot of the system's processes, which holds the number of threads of each.
 #[cfg(windows)]
 fn threads_of(pid: u32) -> Option<u64> {
+    listed(pid).flatten()
+}
+
+/// Whether no process of this number runs. Where Windows does not say, one does. It is asked
+/// without opening a process, which nothing that a content process is built from does.
+#[cfg(windows)]
+pub(crate) fn is_not_running(pid: u32) -> bool {
+    matches!(listed(pid), Some(None))
+}
+
+/// From a snapshot of the system's processes, which holds the number of threads of each: the
+/// number of those of `pid`, or `Some(None)` if it is not in the snapshot. `None` if there is
+/// no snapshot.
+#[cfg(windows)]
+fn listed(pid: u32) -> Option<Option<u64>> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
@@ -300,14 +314,14 @@ fn threads_of(pid: u32) -> Option<u64> {
     let mut there = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) };
     while there != 0 {
         if entry.th32ProcessID == pid {
-            return Some(entry.cntThreads.into());
+            return Some(Some(entry.cntThreads.into()));
         }
         // SAFETY: as above.
         #[allow(unsafe_code)]
         let next = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
         there = next;
     }
-    None
+    Some(None)
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]

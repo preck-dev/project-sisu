@@ -37,12 +37,14 @@ fn main() {
 
 #[cfg(windows)]
 mod windows {
-    use std::ffi::c_void;
+    use std::ffi::{OsStr, c_void};
     use std::fs::File;
     use std::io::{self, Write};
     use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio, exit};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
@@ -63,8 +65,10 @@ mod windows {
         GetTokenInformation, RevertToSelf, TOKEN_IMPERSONATE, TOKEN_QUERY, TokenPrivileges,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OPEN_REPARSE_POINT,
+        PIPE_ACCESS_DUPLEX,
     };
+    use windows_sys::Win32::System::IO::DeviceIoControl;
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
@@ -94,6 +98,10 @@ mod windows {
         THE_TOKEN_IS_PUT_BACK, THE_TOKEN_IS_TAKEN_OFF, THE_USERS_DESKTOP, Targets, WAITING,
         many_bytes,
     };
+
+    /// `FSCTL_SET_REPARSE_POINT` and the tag of a junction, as Windows' headers give them.
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x000900A4;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA0000003;
 
     /// The pieces of the lockdown of a media process with Windows' decoder, as a child is told
     /// them.
@@ -863,6 +871,16 @@ mod windows {
                 "write the container's own registry key",
                 &write_the_containers_key,
             );
+            let inside = folder.join(format!("preck-inside-{pid}"));
+            let _ = std::fs::create_dir(&inside);
+            let link = folder.join(format!("preck-link-{pid}"));
+            tried("set a junction to a folder in the container's own", &|| {
+                set_a_junction(&link, &inside)
+            });
+            tried("set a junction to the user's folder", &|| {
+                set_a_junction(&link, &home)
+            });
+            let _ = std::fs::remove_dir(&inside);
         }
 
         // The network.
@@ -1167,6 +1185,58 @@ mod windows {
             if result != 0 {
                 return Err(io::Error::from_raw_os_error(result as i32));
             }
+        }
+        Ok(())
+    }
+
+    /// Makes `link` a junction to `target`, and takes it away again.
+    fn set_a_junction(link: &Path, target: &Path) -> io::Result<()> {
+        std::fs::create_dir(link)?;
+        let set = set_the_target_of_a_junction(link, target);
+        // Removes the junction itself, and nothing that it leads to.
+        let _ = std::fs::remove_dir(link);
+        set
+    }
+
+    fn set_the_target_of_a_junction(link: &Path, target: &Path) -> io::Result<()> {
+        let directory = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(link)?;
+        // `REPARSE_DATA_BUFFER` of a mount point: the tag, the length of what follows the
+        // first eight bytes, four numbers that say where the two names are, and the names,
+        // each ended by a zero. The second name, the one to show, is left empty.
+        let name: Vec<u16> = OsStr::new("\\??\\")
+            .encode_wide()
+            .chain(target.as_os_str().encode_wide())
+            .collect();
+        let bytes = u16::try_from(name.len() * 2).map_err(io::Error::other)?;
+        let mut data = Vec::new();
+        data.extend(IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+        for number in [bytes + 12, 0, 0, bytes, bytes + 2, 0] {
+            data.extend(number.to_le_bytes());
+        }
+        for unit in name.into_iter().chain([0, 0]) {
+            data.extend(unit.to_le_bytes());
+        }
+        let mut returned = 0;
+        // SAFETY: the handle is of the open directory, the data is passed with its length, and
+        // nothing is asked back.
+        #[allow(unsafe_code)]
+        let done = unsafe {
+            DeviceIoControl(
+                directory.as_raw_handle(),
+                FSCTL_SET_REPARSE_POINT,
+                data.as_ptr().cast(),
+                data.len() as u32,
+                ptr::null_mut(),
+                0,
+                &mut returned,
+                ptr::null_mut(),
+            )
+        };
+        if done == 0 {
+            return last_error();
         }
         Ok(())
     }

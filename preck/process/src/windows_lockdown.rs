@@ -89,8 +89,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::{io, mem, ptr, slice};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_DYNAMIC_CODE_BLOCKED, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER, ERROR_NO_TOKEN,
-    GENERIC_ALL, GetLastError, LUID, LocalFree, WAIT_OBJECT_0,
+    ERROR_DYNAMIC_CODE_BLOCKED, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_TOKEN, GENERIC_ALL,
+    GetLastError, LUID, LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::{
     EXPLICIT_ACCESS_W, GRANT_ACCESS, SetEntriesInAclW, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN,
@@ -126,16 +126,15 @@ use windows_sys::Win32::System::Memory::{
 };
 use windows_sys::Win32::System::Threading::{
     BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetCurrentThread, GetProcessMitigationPolicy,
-    OpenProcess, OpenThreadToken, PROCESS_MITIGATION_POLICY, PROCESS_SYNCHRONIZE,
-    ProcessASLRPolicy, ProcessChildProcessPolicy, ProcessDynamicCodePolicy,
-    ProcessExtensionPointDisablePolicy, ProcessFontDisablePolicy, ProcessImageLoadPolicy,
-    ProcessSignaturePolicy, ProcessStrictHandleCheckPolicy, ProcessSystemCallDisablePolicy,
-    ResumeThread, SetProcessMitigationPolicy, SetThreadToken, WaitForSingleObject,
+    OpenThreadToken, PROCESS_MITIGATION_POLICY, ProcessASLRPolicy, ProcessChildProcessPolicy,
+    ProcessDynamicCodePolicy, ProcessExtensionPointDisablePolicy, ProcessFontDisablePolicy,
+    ProcessImageLoadPolicy, ProcessSignaturePolicy, ProcessStrictHandleCheckPolicy,
+    ProcessSystemCallDisablePolicy, ResumeThread, SetProcessMitigationPolicy, SetThreadToken,
 };
 
 use crate::kind::ChildKind;
 use crate::lockdown::{Inherited, Lockdown};
-use crate::process::ChildProcess;
+use crate::process::{ChildProcess, is_not_running};
 use crate::system_decoder_lockdown::{self, SystemDecoderLockdown};
 use crate::windows::{
     WindowsTestToken, integrity_level, open_token, owned, refuse_lower_levels, set_integrity_level,
@@ -1578,21 +1577,6 @@ fn first_process_of(name: &str) -> Option<u32> {
     process.parse().ok()
 }
 
-/// Whether no process of this number runs. Where Windows does not say, one does.
-fn has_ended(process: u32) -> bool {
-    // SAFETY: a plain call; the handle that it gives is owned and closed here.
-    #[allow(unsafe_code)]
-    unsafe {
-        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, process);
-        if handle.is_null() {
-            // What Windows answers for a number that is no process's.
-            return GetLastError() == ERROR_INVALID_PARAMETER;
-        }
-        let handle = owned(handle);
-        WaitForSingleObject(handle.as_raw_handle(), 0) == WAIT_OBJECT_0
-    }
-}
-
 /// Delete the profiles of first processes that no longer run (issue #2828). Their folders are
 /// where Windows keeps those of every AppContainer, by the containers' names. What cannot be
 /// read or deleted stays until a later start.
@@ -1608,7 +1592,7 @@ fn remove_profiles_left_behind() {
         let Some(name) = name.to_str() else {
             continue;
         };
-        if first_process_of(name).is_some_and(has_ended) {
+        if first_process_of(name).is_some_and(is_not_running) {
             drop(Profile(
                 name.encode_utf16().chain(std::iter::once(0)).collect(),
             ));
@@ -1894,8 +1878,8 @@ fn put_in_a_job(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-    use std::process::Command;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
 
     use windows_sys::Win32::System::JobObjects::{
         JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOB_OBJECT_LIMIT_PROCESS_TIME,
@@ -1903,7 +1887,8 @@ mod tests {
 
     use super::{
         AppContainer, JobBudget, JobLimits, LIMITS_OF_A_CHILDS_JOB, WindowsLockdown,
-        first_process_of, has_ended, require_that_new_machine_code_is_refused,
+        first_process_of, is_not_running, remove_profiles_left_behind,
+        require_that_new_machine_code_is_refused,
     };
     use crate::{ChildKind, Lockdown};
 
@@ -1977,6 +1962,93 @@ mod tests {
         drop(again.profile.take());
     }
 
+    /// The folder that Windows keeps for the container of this name.
+    fn folder_of(name: &str) -> PathBuf {
+        let local = std::env::var_os("LOCALAPPDATA").expect("the folder for local data");
+        PathBuf::from(local).join("Packages").join(name)
+    }
+
+    /// Whether the user's registry has the entry of the AppContainer of this name.
+    fn in_the_registry(name: &str) -> bool {
+        Command::new("reg")
+            .args([
+                "query",
+                "HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\\
+                 CurrentVersion\\AppContainer\\Mappings",
+                "/s",
+                "/f",
+                name,
+                "/d",
+                "/e",
+            ])
+            .stdout(Stdio::null())
+            .status()
+            .expect("reg runs")
+            .success()
+    }
+
+    /// Put a junction to `target` into the folder of the container, and say where it is.
+    fn junction_in(name: &str, target: &Path) -> PathBuf {
+        let link = folder_of(name).join("AC").join("a-link");
+        let status = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&link, &target.to_owned()])
+            .stdout(Stdio::null())
+            .status()
+            .expect("cmd runs");
+        assert!(status.success(), "no junction at {}", link.display());
+        assert!(link.join("kept").is_file(), "{}", link.display());
+        link
+    }
+
+    /// Deleting a profile does not follow a link in its folder: not when the launcher lets go
+    /// of it, not when a later start removes one that was left behind, and not when it makes
+    /// one again (issue #2828). The link is made with the test's own token, which can point it
+    /// anywhere that the user can.
+    #[test]
+    fn what_a_link_in_a_profiles_folder_leads_to_outlives_the_profile() {
+        let outside = tempfile::tempdir().expect("a folder outside");
+        let kept = outside.path().join("kept");
+        std::fs::write(&kept, b"kept").expect("a file outside");
+        let gone = |name: &str, how: &str| {
+            assert!(kept.is_file(), "{how}: the file outside is gone");
+            assert!(!folder_of(name).exists(), "{how}: the folder stays");
+            assert!(!in_the_registry(name), "{how}: the registry entry stays");
+        };
+
+        let name = format!("preck.test.{}.dropped", std::process::id());
+        let mut container = AppContainer::named(&name, true).expect("a profile");
+        assert!(in_the_registry(&name), "{name}");
+        junction_in(&name, outside.path());
+        drop(container.profile.take());
+        gone(&name, "dropped");
+
+        let mut program = Command::new("cmd")
+            .args(["/c", "exit"])
+            .spawn()
+            .expect("a program starts");
+        program.wait().expect("it ends");
+        let name = format!("preck.child.{}.0", program.id());
+        let mut container = AppContainer::named(&name, true).expect("a profile");
+        std::mem::forget(container.profile.take());
+        junction_in(&name, outside.path());
+        remove_profiles_left_behind();
+        gone(&name, "removed as left behind");
+
+        let name = format!("preck.test.{}.again", std::process::id());
+        let mut container = AppContainer::named(&name, true).expect("a profile");
+        std::mem::forget(container.profile.take());
+        let link = junction_in(&name, outside.path());
+        let mut again = AppContainer::named(&name, true).expect("the profile is made again");
+        assert!(kept.is_file(), "made again: the file outside is gone");
+        assert!(
+            link.symlink_metadata().is_err(),
+            "made again: the link stays"
+        );
+        drop(again.profile.take());
+        gone(&name, "made again and dropped");
+    }
+
     /// Only the profiles of children are removed, and only those of a process that has ended.
     #[test]
     fn a_profile_is_left_behind_only_by_a_process_that_has_ended() {
@@ -1990,14 +2062,14 @@ mod tests {
         ] {
             assert_eq!(first_process_of(other), None, "{other}");
         }
-        assert!(!has_ended(std::process::id()));
+        assert!(!is_not_running(std::process::id()));
         let mut program = Command::new("cmd")
             .args(["/c", "exit"])
             .spawn()
             .expect("a program starts");
         program.wait().expect("it ends");
         // The handle in `program` keeps the number from being given to another.
-        assert!(has_ended(program.id()));
+        assert!(is_not_running(program.id()));
     }
 
     #[test]

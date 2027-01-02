@@ -1978,6 +1978,7 @@ fn the_decoders_process_opens_nothing_makes_no_connection_and_starts_nothing() {
         ("make shared memory", "works"),
         ("write a file in the container's own folder", "works"),
         ("write the container's own registry key", "works"),
+        ("set a junction to a folder in the container's own", "works"),
         ("handles from the first process to the child", "ok"),
         ("handles from the child to the first process", "ok"),
     ] {
@@ -1999,6 +2000,7 @@ fn the_decoders_process_opens_nothing_makes_no_connection_and_starts_nothing() {
         "start a program",
         "commit 1.5 GiB of memory",
         "load the library of the window system (user32.dll)",
+        "set a junction to the user's folder",
     ] {
         let answer = finding(&decoder, name).unwrap_or("no answer");
         assert!(

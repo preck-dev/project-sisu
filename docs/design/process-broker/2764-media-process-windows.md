@@ -152,7 +152,10 @@ Both AppContainer kinds, against a content process's lockdown:
   fault in a decoder could fill the disk there, or leave data. Where the first process ends without letting go of the
   child (a crash), the profile and what was written in it stay until the next start of such a process, which removes
   the profiles of first processes that no longer run. A profile whose number has since gone to another running program
-  stays until that one has ended.
+  stays until that one has ended. **Deleting a profile follows no link in its folder:** in a test, a junction there to a
+  folder outside leaves that folder's file, when the profile is deleted with the process, when a later start removes a
+  left one, and when one of the same name is made again. The process can set a junction inside its own folder, and in
+  the test Windows refuses it one to the user's folder.
 
 The kind that is off reaches more, because it has no `no-win32k`:
 
