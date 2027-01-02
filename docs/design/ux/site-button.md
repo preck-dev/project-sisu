@@ -106,7 +106,7 @@ These are descriptions, not artwork. The artwork is Lucide's `shield`, `shield-o
 
 **SB7. No padlock, and no tick.** Chrome's makers found in 2021 that 11% of the people they studied understood what the padlock meant, wrote that it "does not indicate website trustworthiness", and announced that a neutral symbol would take its place in Chrome 117.[5] An encrypted connection is the ordinary case and says nothing about whether the site is honest, so the button does not celebrate it. Firefox draws a tick on its shield for the same state.[2] Assumption: a tick would be read as approval of the site in the way the padlock was; nobody has tested that. The plain shield stands for something the browser does, not for a quality of the site. Whether people read it that way is a question for #81.
 
-**SB8. The button describes the page that is on screen.** It changes in the same frame in which the address changes ([rule D2 of the address field](address-field.md#32-the-rules)). While a new page is on its way and the old one is still shown, the button is the old page's. While the field holds text the person has typed and not yet sent, the button goes on describing the page on screen ([rule D15](address-field.md#32-the-rules)).
+**SB8. The button describes the page that is on screen.** It changes in the same frame in which the address changes ([rule D2 of the address field](address-field.md#32-the-rules)). While a new page is on its way and the old one is still shown, the button is the old page's. While the field holds text the person has typed and not yet sent, the button goes on describing the page on screen ([rule D15](address-field.md#32-the-rules)). Until a page is shown (the first empty page of a tab, a load that failed, a page that crashed) the button and the panel name no site, and the panel offers nothing that is kept for one: no switch and no "Clear" (issue #2914).
 
 **SB9. It keeps still.** No state is animated, and the number does not move, flash or change colour. The number is redrawn at most once a second, however fast the count rises. Firefox, by contrast, briefly enlarges its shield to show the number the first time a site is visited in a session.[3] A page that keeps asking for something that is blocked would otherwise make the number a thing that moves by itself for as long as the page is open.[1]
 
@@ -228,7 +228,7 @@ A `blob:` address made by a web page has the kind of that page.
 | browser | This page is part of the browser. | It was not loaded over a network. |
 | data | This page was written into its own address. | It does not come from a site. |
 | unknown-maker | This page was made by another page. | Where that page came from is not known. |
-| failed | This page could not be loaded. | Nothing from example.org is on screen. |
+| failed | This page could not be loaded. | Nothing from a site is on screen. |
 
 "example.org" in the last row stands for the host that was asked for, shown by the address field's rules D5 and D6.
 

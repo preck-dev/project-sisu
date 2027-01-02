@@ -164,6 +164,8 @@ mod row_menu_tests;
 mod scrolled_places_tests;
 mod select;
 mod settings_page;
+#[cfg(test)]
+mod shown_site_tests;
 mod sidebar;
 mod site_panel;
 mod sites;

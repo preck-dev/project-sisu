@@ -210,7 +210,7 @@ impl Panel {
         let host = site
             .as_ref()
             .map_or_else(|| facts.address.to_owned(), |site| site.host.clone());
-        let (first, second) = facts.connection.lines(&host);
+        let (first, second) = facts.connection.lines();
         let heading = match (&site, facts.connection.plain_heading()) {
             (Some(site), _) if facts.connection.is_from_a_site() => site.name.clone(),
             (_, Some(heading)) => heading.to_owned(),
@@ -1193,7 +1193,7 @@ mod tests {
             assert!(panel.controls().is_empty(), "{address}");
             assert!(panel.under_heading.is_empty(), "{address}");
             // The description is the first line only.
-            assert_eq!(panel.description, connection.lines("example.org").0);
+            assert_eq!(panel.description, connection.lines().0);
         }
     }
 

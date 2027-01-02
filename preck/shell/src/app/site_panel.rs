@@ -30,7 +30,7 @@ impl App {
         }
     }
 
-    /// The site of the address in the field.
+    /// The site of the page on screen ([`App::page_address`]).
     fn page_address_site(&self) -> Option<String> {
         crate::site::site_key(&self.page_address())
     }
@@ -42,7 +42,7 @@ impl App {
         }
     }
 
-    /// The button of the section "New tabs": the site in the address field is allowed to open
+    /// The button of the section "New tabs": the site on screen is allowed to open
     /// tabs by itself, or that is taken back.
     fn turn_new_tabs(&mut self) -> Task<Message> {
         let Some(site) = self.page_address_site() else {
@@ -80,8 +80,8 @@ impl App {
         })
     }
 
-    /// The button of the section "Embedded sites": the exception for the site in the address
-    /// field is made or taken back, and the page is loaded again. A private window keeps none.
+    /// The button of the section "Embedded sites": the exception for the site on screen
+    /// is made or taken back, and the page is loaded again. A private window keeps none.
     fn turn_embedded(&mut self) -> Task<Message> {
         let Some(site) = crate::site::site_key(&self.page_address()) else {
             return Task::none();

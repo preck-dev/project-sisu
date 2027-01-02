@@ -388,9 +388,7 @@ pub const CONNECTION_UNKNOWN_MAKER: &str = "This page was made by another page."
 pub const CONNECTION_UNKNOWN_MAKER_MORE: &str = "Where that page came from is not known.";
 pub const CONNECTION_FAILED: &str = "This page could not be loaded.";
 
-pub fn nothing_from_is_on_screen(host: &str) -> String {
-    format!("Nothing from {host} is on screen.")
-}
+pub const CONNECTION_FAILED_MORE: &str = "Nothing from a site is on screen.";
 
 // What the button says about the connection and about blocking, for assistive tools and the
 // tooltip (rule SA1). The four sentences about a connection that is not secure are the ones the
