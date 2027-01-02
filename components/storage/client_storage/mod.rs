@@ -636,7 +636,7 @@ mod tests {
         let paths = ["https://a.test", "https://b.test"].map(|origin| {
             let bottle = thread
                 .engine
-                .obtain_a_storage_bottle_map(Shed::Local, StorageIdentifier::IndexedDB, origin)
+                .obtain_a_storage_bottle_map(Shed::Local, origin, StorageIdentifier::IndexedDB)
                 .unwrap();
             thread
                 .engine

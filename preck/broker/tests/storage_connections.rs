@@ -301,7 +301,7 @@ fn window_answers(world: &World, answer: PermissionAnswer) {
 
 /// What reaches the storage thread as the permission of a `persist()` that says `said` on a
 /// connection.
-fn persist_reaches(world: &World, connection: &Connection, said: bool) -> bool {
+fn persist_reaches(connection: &Connection, said: bool) -> bool {
     // The engine's client end writes the request; it is taken from it and sent to the gate.
     let (requests, written) = channel();
     let (backend, _) = callback(move |message| {
@@ -338,13 +338,13 @@ fn persist_reaches(world: &World, connection: &Connection, said: bool) -> bool {
 fn check_29_persistence_is_what_the_window_allowed_and_not_what_the_process_says() {
     let world = world();
     let connection = connect(&world);
-    assert!(!persist_reaches(&world, &connection, true));
+    assert!(!persist_reaches(&connection, true));
     window_answers(&world, PermissionAnswer::NotNow);
-    assert!(!persist_reaches(&world, &connection, true));
+    assert!(!persist_reaches(&connection, true));
     window_answers(&world, PermissionAnswer::Allow);
-    assert!(persist_reaches(&world, &connection, false));
+    assert!(persist_reaches(&connection, false));
     window_answers(&world, PermissionAnswer::Deny);
-    assert!(!persist_reaches(&world, &connection, true));
+    assert!(!persist_reaches(&connection, true));
     assert_eq!(world.record.refused(), 0);
 }
 
