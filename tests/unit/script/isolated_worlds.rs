@@ -693,6 +693,48 @@ mod probe {
         });
     }
 
+    /// `trustedTypes` is one factory for the `Window`: the page's `trusted-types` decides what the world may name.
+    #[test]
+    fn probe_the_page_does_not_decide_or_hear_a_policy_of_the_world() {
+        beside_a_page(OPEN, |thread, page, world| {
+            thread.with_window(page, |page| {
+                run(page, COUNT_REPORTS);
+                set_policy_of_the_page(page, "trusted-types a");
+                page.in_isolated_world(world, |content| {
+                    assert!(
+                        holds(
+                            content,
+                            "try { trustedTypes.createPolicy('b', {}); return true; }
+                             catch { return false; }",
+                        ),
+                        "the page's policy refused the world a name"
+                    );
+                });
+            });
+            run_what_is_queued(thread, page);
+            thread.with_window(page, |page| {
+                assert!(page.eval_bool("reports === 0"), "the page was told");
+            });
+        });
+    }
+
+    /// A `default` policy that the world creates.
+    #[test]
+    fn probe_the_default_policy_of_the_world_is_not_the_pages() {
+        in_two_worlds(OPEN, |page, world| {
+            page.in_isolated_world(world, |content| {
+                run(
+                    content,
+                    "trustedTypes.createPolicy('default', { createHTML: s => s });",
+                );
+            });
+            assert!(
+                page.eval_bool("trustedTypes.defaultPolicy === null"),
+                "the page has the world's default policy"
+            );
+        });
+    }
+
     /// Window's named properties: an element with an id, seen by the world.
     #[test]
     fn probe_named_properties_are_of_the_world() {
