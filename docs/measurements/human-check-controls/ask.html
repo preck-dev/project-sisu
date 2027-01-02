@@ -1,0 +1,114 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+   - This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<!-- A page of our own with the kinds of controls a robot check uses (#2680). -->
+<meta charset="utf-8">
+<title>controls</title>
+<style>
+  body { margin: 0; font: 14px sans-serif; background: #eee; user-select: none; }
+  div, pre { position: absolute; margin: 0; }
+  .track { left: 50px; width: 300px; height: 50px; background: #ccc; }
+  .knob { left: 0; top: 0; width: 50px; height: 50px; background: #36c; touch-action: none; }
+  #pointer { top: 40px; }
+  #mouse { top: 140px; }
+  #box { left: 50px; top: 230px; width: 40px; height: 40px; border: 2px solid #333; background: #fff; }
+  #out { left: 10px; top: 300px; white-space: pre-wrap; width: 580px; }
+</style>
+<div class="track" id="pointer"><div class="knob"></div></div>
+<div class="track" id="mouse"><div class="knob"></div></div>
+<div id="box" role="checkbox" aria-checked="false" tabindex="0"></div>
+<pre id="out"></pre>
+<script>
+const lines = {};
+function report(name, value) {
+  lines[name] = value;
+  const text = Object.entries(lines).map(([k, v]) => k + " " + JSON.stringify(v)).join("\n");
+  document.getElementById("out").textContent = text;
+  console.log("controls " + name + " " + JSON.stringify(value));
+  parent.postMessage({ name, value }, "*");
+  // run.py keeps these, in the order in which they arrive.
+  fetch("/report", { method: "POST", body: JSON.stringify({ name, value }) });
+}
+
+// run.py learns from the last movement without a button where the frame is on the screen.
+addEventListener("mousemove", e => e.buttons || report("mouse-at", [e.clientX, e.clientY, devicePixelRatio]));
+
+// A drag keeps what it saw: a check of this kind looks at the path, not only at the end.
+function newDrag(e) {
+  return { start: e.clientX, pos: 0, moves: 0, trusted: e.isTrusted, ordered: true,
+           time: e.timeStamp, got: 0, lost: 0, last: [e.clientX, e.clientY] };
+}
+function move(drag, knob, e) {
+  drag.moves++;
+  drag.trusted = drag.trusted && e.isTrusted;
+  drag.ordered = drag.ordered && e.timeStamp >= drag.time;
+  drag.time = e.timeStamp;
+  drag.last = [e.clientX, e.clientY];
+  drag.movementX = typeof e.movementX;
+  drag.pos = Math.max(0, Math.min(250, e.clientX - drag.start));
+  knob.style.left = drag.pos + "px";
+}
+function end(name, drag, knob, e) {
+  drag.trusted = drag.trusted && e.isTrusted;
+  const { start, time, ...seen } = drag;
+  report(name, { solved: drag.pos === 250, up: [e.clientX, e.clientY], ...seen });
+  knob.style.left = "0px";
+}
+
+{
+  const knob = document.querySelector("#pointer .knob");
+  let drag = null;
+  knob.addEventListener("pointerdown", e => {
+    drag = newDrag(e);
+    drag.type = e.pointerType;
+    knob.setPointerCapture(e.pointerId);
+  });
+  knob.addEventListener("gotpointercapture", () => drag && drag.got++);
+  knob.addEventListener("pointermove", e => drag && move(drag, knob, e));
+  knob.addEventListener("pointerup", e => { if (drag) { end("pointer", drag, knob, e); drag = null; } });
+  knob.addEventListener("lostpointercapture", () => report("pointer-capture-lost", true));
+  knob.addEventListener("pointercancel", () => report("pointer-cancel", true));
+}
+{
+  const knob = document.querySelector("#mouse .knob");
+  let drag = null;
+  knob.addEventListener("mousedown", e => { e.preventDefault(); drag = newDrag(e); });
+  document.addEventListener("mousemove", e => drag && move(drag, knob, e));
+  document.addEventListener("mouseup", e => { if (drag) { end("mouse", drag, knob, e); drag = null; } });
+}
+document.getElementById("box").addEventListener("click", e => {
+  e.target.setAttribute("aria-checked", "true");
+  e.target.style.background = "#393";
+  report("box", { trusted: e.isTrusted, at: [e.offsetX, e.offsetY], detail: e.detail });
+});
+
+// Proof of work: the first number whose SHA-256 with the seed starts with 12 zero bits.
+const work = `onmessage = async ({ data: seed }) => {
+  try {
+    const began = performance.now();
+    for (let n = 0; ; n++) {
+      const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(seed + n)));
+      if (sum[0] === 0 && sum[1] < 16) {
+        postMessage({ n, ms: Math.round(performance.now() - began) });
+        return;
+      }
+    }
+  } catch (error) {
+    postMessage({ error: String(error) });
+  }
+};`;
+const blob = URL.createObjectURL(new Blob([work], { type: "text/javascript" }));
+for (const [name, url] of [["work-blob", blob], ["work-file", "work.js"]]) {
+  try {
+    const worker = new Worker(url);
+    worker.onmessage = e => report(name, e.data);
+    worker.onerror = e => report(name, { error: e.message || "did not start" });
+    worker.postMessage("seed-");
+  } catch (error) {
+    report(name, { error: String(error) });
+  }
+}
+report("frame", { origin: location.origin, secure: isSecureContext });
+</script>

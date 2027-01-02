@@ -3220,10 +3220,13 @@ impl DocumentEventHandler {
         let viewport_of_webview = scrolling_box.is_viewport() && parent_pipeline.is_none();
         if viewport_of_webview {
             let delta = calculate_delta(cx);
-            self.window.viewport_scrolled_by_key();
-            self.window
-                .paint_api()
-                .scroll_viewport_by_key(self.window.webview_id(), delta, repeat);
+            let glide = self.window.prepare_viewport_key_glide(cx);
+            self.window.paint_api().scroll_viewport_by_key(
+                self.window.webview_id(),
+                delta,
+                repeat,
+                glide,
+            );
         }
 
         // If this is the viewport and we cannot scroll, try to ask a parent viewport to scroll,

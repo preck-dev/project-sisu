@@ -414,3 +414,106 @@ fn a_tap_on_put_back_puts_back_and_its_area_is_large_enough() {
         }
     }
 }
+
+/// The Search category of the window, laid out in the room under the toolbar of a window of
+/// this size: the places of the items.
+fn search_page(page: &Page, items: &[Item], size: Size, at: Option<Point>) -> (Vec<Act>, Places) {
+    let paint = Paint::new(Colours::new(
+        Scheme::Fjord,
+        Variant::Light,
+        &System::default(),
+    ));
+    let around = Around {
+        sidebar: None,
+        focused: None,
+        narrow: false,
+        scale: 1.0,
+        active: false,
+        sample: Variant::Light,
+        press: |_| Act::None,
+    };
+    let mut drawn: Element<'_, Act> = super::page(paint, page, items, |act| act, around);
+    let renderer = crate::drawing::processor_renderer(Font::DEFAULT, Pixels(16.0));
+    let mut tree = Tree::new(&drawn);
+    let limits = layout::Limits::new(Size::ZERO, size);
+    let node = drawn.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let mut places = Places {
+        items: items.len(),
+        found: Vec::new(),
+    };
+    drawn
+        .as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), &renderer, &mut places);
+    let mut said = Vec::new();
+    if let Some(position) = at {
+        let id = touch::Finger(1);
+        for event in [
+            touch::Event::FingerPressed { id, position },
+            touch::Event::FingerLifted { id, position },
+        ] {
+            let mut shell = Shell::new(&mut said);
+            drawn.as_widget_mut().update(
+                &mut tree,
+                &Event::Touch(event),
+                Layout::new(&node),
+                mouse::Cursor::Available(position),
+                &renderer,
+                &mut clipboard::Null,
+                &mut shell,
+                &Rectangle::with_size(size),
+            );
+        }
+    }
+    (said, places)
+}
+
+/// Issue #2689: all nine engines are in view in a window 800 high.
+#[test]
+fn all_nine_engines_fit_into_a_window_800_high() {
+    // A private window has one line more over the category.
+    for private in [false, true] {
+        nine_engines_fit(private);
+    }
+}
+
+fn nine_engines_fit(private: bool) {
+    let context = crate::settings::window::context();
+    let profile = Profile::new(&context);
+    let mut page = Page::open(
+        context,
+        Keymap::model(),
+        profile,
+        Facts {
+            private,
+            ..Facts::default()
+        },
+        OpenAt::Menu,
+    );
+    page.show_category(Cat::Search);
+    let items = describe(&page);
+    let height = 800.0 - look::CHROME_HEIGHT as f32;
+    let size = Size::new(1280.0, height);
+    let (_, places) = search_page(&page, &items, size, None);
+    let mut engines = 0;
+    for (index, item) in items.iter().enumerate() {
+        if !matches!(item.act, Act::Choose("search.engine", _)) {
+            continue;
+        }
+        engines += 1;
+        let row = place(&places, index);
+        let details = place(&places, index + 1);
+        let bottom = (row.y + row.height).max(details.y + details.height);
+        // The page keeps its padding clear under what scrolls.
+        assert!(
+            bottom <= height - look::PAGE_PADDING,
+            "{} ends at {bottom} of {height}",
+            item.name
+        );
+        // A press on the row's head chooses the engine, one on "Details" does nothing else.
+        for (part, act) in [(row, &item.act), (details, &items[index + 1].act)] {
+            let (said, _) = search_page(&page, &items, size, Some(part.center()));
+            assert_eq!(said, std::slice::from_ref(act), "{}", item.name);
+        }
+    }
+    assert_eq!(engines, 9);
+}

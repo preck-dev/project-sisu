@@ -121,9 +121,7 @@ fn serve(
 }
 
 impl Tab {
-    /// `host` is the one in the address field. For a frame from the `https` server it has to be
-    /// `localhost`: that server listens on IPv6 only on Windows, so a name that the table below
-    /// sends to 127.0.0.1 does not reach it.
+    /// `host` is the one in the address field.
     fn new(multiprocess: bool, host: &str) -> Self {
         let servo_test = ServoTest::new_with_builder(|builder| {
             let mut opts = opts::Opts::default();

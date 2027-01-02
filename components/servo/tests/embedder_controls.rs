@@ -11,8 +11,8 @@ use hyper::body::{Bytes, Incoming};
 use hyper::{Request as HyperRequest, Response as HyperResponse};
 use net::test_util::{make_body, make_server};
 use servo::{
-    DeviceIntPoint, EmbedderControl, InputMethodType, MouseButton, Scroll, SimpleDialog,
-    WebViewBuilder, WebViewPoint, WebViewVector,
+    DeviceIntPoint, EmbedderControl, InputMethodType, JSValue, MouseButton, RgbColor, Scroll,
+    SimpleDialog, WebViewBuilder, WebViewPoint, WebViewVector,
 };
 use url::Url;
 use webrender_api::units::{DeviceIntSize, DevicePoint};
@@ -318,4 +318,66 @@ fn test_a_dialog_names_its_origin_and_a_frame_of_another_origin_shows_none() {
     drop(dialog);
 
     let _ = server.close();
+}
+
+#[test]
+fn test_color_value_change_event() {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(
+            Url::parse(
+                "data:text/html,\
+                    <!DOCTYPE html>\
+                    <input id=\"color\" type=\"color\">\
+                    <script>\
+                        window.events = [];\
+                        const color = document.getElementById('color');\
+                        color.addEventListener('input', () => events.push(['input', color.value]));\
+                        color.addEventListener('change', () => events.push(['change', color.value]));\
+                    </script>",
+            )
+            .unwrap(),
+        )
+        .build();
+
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+
+    click_at_point(&webview, DevicePoint::new(50., 30.), MouseButton::Primary);
+    servo_test.spin(|| {
+        !delegate
+            .controls_shown
+            .borrow()
+            .iter()
+            .any(|control| matches!(control, EmbedderControl::ColorPicker(_)))
+    });
+
+    let mut controls = delegate.controls_shown.borrow_mut();
+    let index = controls
+        .iter()
+        .position(|control| matches!(control, EmbedderControl::ColorPicker(_)))
+        .expect("expected color picker control");
+    let EmbedderControl::ColorPicker(mut picker) = controls.remove(index) else {
+        unreachable!();
+    };
+
+    picker.select(Some(RgbColor {
+        red: 0x12,
+        green: 0x34,
+        blue: 0x56,
+    }));
+    picker.submit();
+
+    let result = evaluate_javascript(
+        &servo_test,
+        webview.clone(),
+        "JSON.stringify(window.events)",
+    );
+    assert_eq!(
+        result,
+        Ok(JSValue::String(
+            r##"[["input","#123456"],["change","#123456"]]"##.into()
+        ))
+    );
 }

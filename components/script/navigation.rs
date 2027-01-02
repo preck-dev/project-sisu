@@ -186,6 +186,7 @@ pub(crate) struct InProgressLoad {
     /// The state of the history entry, for a page that history loads again.
     #[no_trace]
     pub(crate) history_state: Option<RestoredHistoryState>,
+    pub(crate) manual_scroll_restoration: bool,
     /// A redirect to another site that another process's navigation was answered with, to follow
     /// in place of fetching the address (issue #941).
     #[no_trace]
@@ -217,6 +218,7 @@ impl InProgressLoad {
             target_snapshot_params: new_pipeline_info.target_snapshot_params,
             frame_name: new_pipeline_info.frame_name,
             history_state: new_pipeline_info.history_state,
+            manual_scroll_restoration: new_pipeline_info.manual_scroll_restoration,
             redirect: new_pipeline_info.redirect,
             post_became_get: false,
         }
@@ -383,10 +385,19 @@ fn navigate_to_fragment(
     // Step 10. Let scriptHistoryLength be history's length.
     // Step 11. If historyHandling is "push", then:
     // Step 13. Set navigable's active session history entry to historyEntry.
+    // A new entry gets a name of its own, and the one left keeps where it is scrolled to:
+    // before step 15.
+    let history = window.History(cx);
+    let entry_key = if history_handling == NavigationHistoryBehavior::Push {
+        Some(history.leave_for_new_entry())
+    } else {
+        None
+    };
     window.send_to_constellation(ScriptToConstellationMessage::NavigatedToFragment(
         url.clone(),
         history_handling,
         doc.url(),
+        entry_key,
     ));
     // Step 12. Set navigable's active document's URL to url.
     let old_url = doc.url();
@@ -400,7 +411,7 @@ fn navigate_to_fragment(
     let Some(fragment) = url.fragment() else {
         unreachable!("Must always have a fragment");
     };
-    doc.scroll_to_the_fragment(cx, fragment);
+    doc.scroll_to_the_fragment(cx, fragment, true);
     // Step 16. Let traversable be navigable's traversable navigable.
     // TODO
     // Step 17. Append the following session history synchronous navigation steps involving navigable to traversable:
@@ -627,11 +638,17 @@ pub(crate) fn navigate(
     // navigable's active window to abort a document and its descendants given navigable's
     // active document.
     let trusted_document = Trusted::new(&*document);
+    let stopped_before = document.navigations_stopped_by_open();
     window
         .task_manager()
         .navigation_and_traversal_task_source()
         .queue(task!(abort_a_document_and_its_descendants: move |cx| {
             let document = trusted_document.root();
+            // `document.open()` has stopped this navigation since it was queued: what the
+            // written document loads is not this task's to abort (issue #2771).
+            if document.navigations_stopped_by_open() != stopped_before {
+                return;
+            }
             document.abort_a_document_and_its_descendants(cx, AbortReason::Navigate);
             // This is not in the specification: the constellation keeps how far the load of a
             // tab's page is, for when the page is shown again (issue #1245), and this one has

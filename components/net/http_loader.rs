@@ -59,6 +59,7 @@ use net_traits::response::{
     AsReceived, CacheState, ContentCoding, PackedBody, RedirectTaint, Response, ResponseBody,
     ResponseType,
 };
+use net_traits::third_party::NetworkPartition;
 use net_traits::{
     ConnectionTimingInfo, CookieSource, DOCUMENT_ACCEPT_HEADER_VALUE, DiscardFetch, NetworkError,
     RedirectEndValue, RedirectStartValue, ReferrerPolicy, ResourceAttribute, ResourceFetchTiming,
@@ -156,6 +157,9 @@ pub struct HttpState {
     pub embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
     /// Whether this is the state of private pages (`net_traits::third_party::refuses`).
     pub is_private: bool,
+    /// The method and the partition of each request that went to the network, in order.
+    #[cfg(feature = "test-util")]
+    pub partitions_asked: Mutex<Vec<(Method, NetworkPartition)>>,
 }
 
 /// Go over to another proxy configuration (rule XP10 of `docs/design/proxy.md`). Every
@@ -457,11 +461,10 @@ pub fn determine_requests_referrer(
     }
 }
 
-/// Whether cookies go with `request` when it asks for `url`, and are taken from the answer
-/// (`net_traits::third_party`). Asked for each address of a redirect. `private` is
-/// [`HttpState::is_private`].
-pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl, private: bool) -> bool {
-    let document = match (&request.mode, &request.origin) {
+/// The origin of the document or worker that makes `request`. `None` for a navigation, which is
+/// judged without one, and for a request that does not say.
+fn asking_document(request: &Request) -> Option<&ImmutableOrigin> {
+    match (&request.mode, &request.origin) {
         (RequestMode::Navigate, _) => None,
         (_, Origin::Origin(origin)) => Some(origin),
         (_, Origin::Client) => request
@@ -471,7 +474,28 @@ pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl, private: bool) 
                 Origin::Origin(origin) => Some(origin),
                 Origin::Client => None,
             }),
+    }
+}
+
+/// With whom `request` shares what the network keeps, by its current address
+/// (`docs/design/kept-apart.md`). [`wait_for_the_note`] comes first.
+pub(crate) fn network_partition(request: &Request) -> NetworkPartition {
+    let Some(page) = request.pipeline_id.filter(|_| pref!(network_apart_enabled)) else {
+        return NetworkPartition::of_the_browser();
     };
+    let document = asking_document(request);
+    // A page that asks without saying who it is.
+    if document.is_none() && request.mode != RequestMode::Navigate {
+        return NetworkPartition::of_nobody();
+    }
+    NetworkPartition::of_page(page, document, &request.current_url())
+}
+
+/// Whether cookies go with `request` when it asks for `url`, and are taken from the answer
+/// (`net_traits::third_party`). Asked for each address of a redirect. `private` is
+/// [`HttpState::is_private`].
+pub(crate) fn may_use_cookies(request: &Request, url: &ServoUrl, private: bool) -> bool {
+    let document = asking_document(request);
     // A page that asks without saying who it is: not judged by the pages above it alone.
     if document.is_none() &&
         request.mode != RequestMode::Navigate &&
@@ -1413,7 +1437,8 @@ pub(crate) async fn http_fetch(
             if method_mismatch || header_mismatch {
                 // Step 4.1.1. Let preflightResponse be the result of running
                 // CORS-preflight fetch given request.
-                let preflight_response = cors_preflight_fetch(request, context).await;
+                let partition = fetch_params.network_partition.clone();
+                let preflight_response = cors_preflight_fetch(request, partition, context).await;
                 // Step 4.1.2. If preflightResponse is a network error, then return preflightResponse.
                 if let Some(error) = preflight_response.get_network_error() {
                     return Response::network_error(error.clone());
@@ -1881,6 +1906,8 @@ async fn http_network_or_cache_fetch(
             FetchParams::new(
                 fetch_params.request.clone(),
                 fetch_params.timing_info.clone(),
+                // These params serve the request that is repeated, and the one after a sign-in.
+                fetch_params.network_partition.clone(),
             ),
         );
         http_fetch_params = &mut fetch_params_copy;
@@ -2032,7 +2059,7 @@ async fn http_network_or_cache_fetch(
         // Substep 1
         // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
         // XXXManishearth http_loader has block_cookies: support content blocking here too
-        wait_for_the_note(http_request.pipeline_id).await;
+        // `main_fetch` has waited for the note of the page, by which this is judged.
         // An embedded site is not told a password either: it would name the person as well as a
         // cookie does.
         let may_identify = may_use_cookies(http_request, &current_url, context.state.is_private);
@@ -2676,6 +2703,12 @@ async fn http_network_fetch(
     context: &FetchContext,
 ) -> Response {
     let mut response_end_timer = ResponseEndTimer(Some(fetch_params.timing_info.clone()));
+
+    #[cfg(feature = "test-util")]
+    context.state.partitions_asked.lock().push((
+        fetch_params.request.method.clone(),
+        fetch_params.network_partition(),
+    ));
 
     // Step 1: Let request be fetchParams’s request.
     let request = &mut fetch_params.request;
@@ -3441,7 +3474,13 @@ impl Drop for BackpressureGuard {
 }
 
 /// [CORS preflight fetch](https://fetch.spec.whatwg.org#cors-preflight-fetch)
-async fn cors_preflight_fetch(request: &Request, context: &FetchContext) -> Response {
+///
+/// `network_partition` is that of `request`: a preflight does not pass `main_fetch`.
+async fn cors_preflight_fetch(
+    request: &Request,
+    network_partition: Option<NetworkPartition>,
+    context: &FetchContext,
+) -> Response {
     // Step 1. Let preflight be a new request whose method is `OPTIONS`, URL list is a clone
     // of request’s URL list, initiator is request’s initiator, destination is request’s destination,
     // origin is request’s origin, referrer is request’s referrer, referrer policy is request’s
@@ -3504,6 +3543,7 @@ async fn cors_preflight_fetch(request: &Request, context: &FetchContext) -> Resp
     let mut fetch_params = FetchParams::new(
         preflight.clone(),
         ResourceFetchTiming::new(ResourceTimingType::None).into(),
+        network_partition,
     );
 
     send_early_httprequest_to_devtools(&preflight, context);
@@ -3985,6 +4025,27 @@ fn set_requests_referrer_policy_on_redirect(request: &mut Request, response: &Re
 mod tests {
     use super::*;
     use crate::async_runtime::{async_runtime_initialized, init_async_runtime};
+
+    /// A page that does not say which document asks is not taken for one that navigates.
+    #[test]
+    fn test_a_page_that_does_not_say_who_asks_shares_with_nobody() {
+        let page = servo_base::id::TEST_PIPELINE_ID;
+        third_party::note_page(page, third_party::Above::Nothing, false);
+        let url = ServoUrl::parse("https://a.example/").unwrap();
+        let mut request = RequestBuilder::new(
+            None,
+            UrlWithBlobClaim::new(url.clone(), None),
+            Referrer::NoReferrer,
+        )
+        .pipeline_id(Some(page))
+        .origin(url.origin())
+        .build();
+        assert_eq!(network_partition(&request), network_partition(&request));
+        request.origin = Origin::Client;
+        assert_ne!(network_partition(&request), network_partition(&request));
+        request.mode = RequestMode::Navigate;
+        assert_eq!(network_partition(&request), network_partition(&request));
+    }
 
     /// A process that stalls keeps its sender, and with it the route. The copy of the body that
     /// the developer tools are given must end with the request all the same (issue #1423).

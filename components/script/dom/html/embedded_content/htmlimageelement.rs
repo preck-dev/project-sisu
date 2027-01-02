@@ -1213,8 +1213,14 @@ impl HTMLImageElement {
         };
 
         match cache_result {
-            ImageCacheResult::Available(ImageOrMetadataAvailable::ImageAvailable { .. }) => {
-                self.finish_reacting_to_environment_change(
+            ImageCacheResult::Available(ImageOrMetadataAvailable::ImageAvailable {
+                image,
+                url,
+            }) => {
+                // The new pending request holds no picture yet: it gets the cached one here.
+                self.process_image_response_for_environment_change(
+                    cx,
+                    ImageResponse::Loaded(image, url),
                     selected_source,
                     generation,
                     selected_pixel_density,
@@ -1364,6 +1370,24 @@ impl HTMLImageElement {
                 if this.generation.get() != generation {
                     this.abort_request(cx, State::Unavailable, ImageRequestPhase::Pending);
                     this.image_request.set(ImageRequestPhase::Current);
+                    return;
+                }
+
+                // The environment may have changed again since the source was chosen. While the
+                // request was pending, `react_to_environment_changes_sync_steps` returned at
+                // once, so the choice is made again here: the answer for an older choice is
+                // dropped (issue #2221). The specification does not have this step.
+                let selection = this
+                    .source_set
+                    .safe_borrow_mut(cx.no_gc())
+                    .select_image_source(cx.no_gc(), this.upcast::<Element>());
+                let is_outdated = selection.is_none_or(|(source, density)| {
+                    source != selected_source || density != selected_pixel_density
+                });
+                if is_outdated {
+                    this.abort_request(cx, State::Unavailable, ImageRequestPhase::Pending);
+                    this.image_request.set(ImageRequestPhase::Current);
+                    this.react_to_environment_changes(cx);
                     return;
                 }
 

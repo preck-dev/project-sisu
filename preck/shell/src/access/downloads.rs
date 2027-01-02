@@ -16,7 +16,7 @@ pub fn download_panel_stop_node(index: usize) -> NodeId {
 /// The number of the stop of the downloads panel that a node stands for, if it is one.
 pub fn download_panel_stop_of(node: NodeId) -> Option<usize> {
     let index = node.0.checked_sub(DOWNLOAD_PANEL_STOP)?;
-    (index < DOWNLOAD_PAGE_ROW - DOWNLOAD_PANEL_STOP)
+    (index < 10_000)
         .then(|| usize::try_from(index).ok())
         .flatten()
 }

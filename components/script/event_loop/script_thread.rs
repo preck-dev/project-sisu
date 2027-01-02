@@ -56,7 +56,7 @@ use headers::{HeaderMapExt, LastModified, ReferrerPolicy as ReferrerPolicyHeader
 use http::Method;
 use http::header::REFRESH;
 use hyper_serde::Serde;
-use jiff::ZonedDateTime;
+use jiff::Timestamp;
 use js::context::{JSContext, NoGC};
 #[cfg(feature = "spidermonkey")]
 use js::glue::GetWindowProxyClass;
@@ -106,15 +106,15 @@ use servo_base::{Epoch, generic_channel};
 use servo_canvas_traits::webgl::WebGLPipeline;
 use servo_config::opts::{self, DiagnosticsLoggingOption};
 use servo_config::{pref, prefs};
+use servo_constellation_traits::{
+    HistoryEntryKey, KeptEntryScroll, LoadData, LoadOrigin, NavigationHistoryBehavior,
+    PaintMetricEvent, RemoteFocusOperation, ScreenshotReadinessResponse, ScriptToConstellationChan,
+    ScriptToConstellationMessage, ScrollStateUpdate, ServiceWorkerState, StructuredSerializedData,
+    TargetSnapshotParams, WindowSizeType,
+};
 #[cfg(feature = "devtools")]
 use servo_constellation_traits::{
     HistoryTraversalSource, SessionHistoryTraversalRequest, TraversalDirection,
-};
-use servo_constellation_traits::{
-    LoadData, LoadOrigin, NavigationHistoryBehavior, PaintMetricEvent, RemoteFocusOperation,
-    ScreenshotReadinessResponse, ScriptToConstellationChan, ScriptToConstellationMessage,
-    ScrollStateUpdate, ServiceWorkerState, StructuredSerializedData, TargetSnapshotParams,
-    WindowSizeType,
 };
 use servo_url::{ImmutableOrigin, MutableOrigin, OriginSnapshot, ServoUrl};
 use storage_traits::StorageThreads;
@@ -181,6 +181,7 @@ use crate::event_loop::script_window_proxies::ScriptWindowProxies;
 use crate::event_loop::svg_font::SvgFontResolver;
 use crate::event_loop::webdriver_handlers::{self, jsval_to_webdriver};
 use crate::fetch::network_listener::submit_timing;
+use crate::local_time;
 use crate::messaging::{
     CommonScriptMsg, MainThreadScriptMsg, MixedMessage, ScriptEventLoopSender,
     ScriptThreadReceivers, ScriptThreadSenders,
@@ -2435,9 +2436,23 @@ impl ScriptThread {
                 new_pipeline_id,
                 reason,
             ),
-            ScriptThreadMessage::UpdateHistoryState(pipeline_id, history_state_id, url, sent) => {
-                self.handle_update_history_state_msg(cx, pipeline_id, history_state_id, url, sent)
+            ScriptThreadMessage::RestoreEntryScrolls(pipeline_id, entries) => {
+                self.handle_restore_entry_scrolls(cx, pipeline_id, entries)
             },
+            ScriptThreadMessage::UpdateHistoryState(
+                pipeline_id,
+                history_state_id,
+                entry_key,
+                url,
+                sent,
+            ) => self.handle_update_history_state_msg(
+                cx,
+                pipeline_id,
+                history_state_id,
+                entry_key,
+                url,
+                sent,
+            ),
             ScriptThreadMessage::FocusDocumentAsPartOfFocusingSteps(
                 pipeline_id,
                 sequence,
@@ -2675,6 +2690,16 @@ impl ScriptThread {
             warn!("Received scroll states for closed pipeline {pipeline_id}");
             return;
         };
+
+        window.hear_of_glide(
+            scroll_states.scrolled_node,
+            scroll_states.glide,
+            scroll_states.unfinished,
+        );
+        // Nothing scrolled.
+        if scroll_states.answer_only {
+            return;
+        }
 
         if !window.hears_scroll_report(scroll_states.scrolled_node, scroll_states.stopped) {
             return;
@@ -3803,6 +3828,10 @@ impl ScriptThread {
             let window = document.window();
             if window.is_top_level() {
                 let offset = window.scroll_offset(cx);
+                // Before `LeftScrolledAt`: see `handle_keep_entry_scroll`.
+                window
+                    .History(cx)
+                    .tell_of_current_entry((offset.x, offset.y));
                 // Also at the top: that replaces the place of an earlier leaving.
                 let _ = self.senders.pipeline_to_constellation_sender.send((
                     window.webview_id(),
@@ -3823,6 +3852,10 @@ impl ScriptThread {
     ) {
         let window = self.documents.borrow().find_window(pipeline_id);
         if let Some(window) = window {
+            // The page puts itself where it wants to be.
+            if window.History(cx).restores_no_scroll() {
+                return;
+            }
             // A page that has been scrolled meanwhile stays where it is. Where the fragment of
             // its address took it by itself does not count.
             let offset = window.scroll_offset(cx);
@@ -3897,6 +3930,7 @@ impl ScriptThread {
         cx: &mut JSContext,
         pipeline_id: PipelineId,
         history_state_id: Option<HistoryStateId>,
+        entry_key: Option<HistoryEntryKey>,
         url: ServoUrl,
         sent: Option<RestoredHistoryState>,
     ) {
@@ -3905,7 +3939,18 @@ impl ScriptThread {
         };
         window
             .History(cx)
-            .activate_state(cx, history_state_id, url, sent);
+            .activate_state(cx, history_state_id, entry_key, url, sent);
+    }
+
+    fn handle_restore_entry_scrolls(
+        &self,
+        cx: &mut JSContext,
+        pipeline_id: PipelineId,
+        entries: Vec<KeptEntryScroll>,
+    ) {
+        if let Some(window) = self.documents.borrow().find_window(pipeline_id) {
+            window.History(cx).restore_entry_scrolls(entries);
+        }
     }
 
     /// The page that embeds `id`, which runs in another script thread, says what part of it
@@ -4536,9 +4581,8 @@ impl ScriptThread {
         let last_modified = metadata.headers.as_ref().and_then(|headers| {
             headers
                 .typed_get::<LastModified>()
-                .and_then(|last_modified| {
-                    ZonedDateTime::try_from(SystemTime::from(last_modified)).ok()
-                })
+                .and_then(|last_modified| Timestamp::try_from(SystemTime::from(last_modified)).ok())
+                .map(local_time::local)
                 .map(|date_time| date_time.strftime("%m/%d/%Y %H:%M:%S").to_string())
         });
 
@@ -4638,13 +4682,18 @@ impl ScriptThread {
 
         // Step 10. Set window's associated Document to document.
         window.init_document(&document);
-        // The state of the history entry is there before the first script runs. A redirect
-        // makes another document of the entry, which the state is not for.
-        if let Some(state) = incomplete.history_state.take() &&
-            final_url.as_url()[..Position::AfterQuery] ==
-                incomplete.load_data.url.as_url()[..Position::AfterQuery]
+        // The state of the history entry and its scroll restoration mode are there before the
+        // first script runs. A redirect makes another document of the entry, which they are
+        // not for.
+        if final_url.as_url()[..Position::AfterQuery] ==
+            incomplete.load_data.url.as_url()[..Position::AfterQuery]
         {
-            window.History(cx).restore_loaded_state(cx, state);
+            if incomplete.manual_scroll_restoration {
+                window.History(cx).restore_manual_scroll_restoration();
+            }
+            if let Some(state) = incomplete.history_state.take() {
+                window.History(cx).restore_loaded_state(cx, state);
+            }
         }
         // A frame below this page may ask for its origin before the list is set, and for good
         // where nothing is parsed (an initial `about:blank`).
