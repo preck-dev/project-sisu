@@ -21,6 +21,8 @@ mod glue;
 mod held_responses;
 #[cfg(test)]
 mod htmlareaelement;
+#[cfg(test)]
+mod idle_period;
 #[cfg(all(
     test,
     feature = "boa",

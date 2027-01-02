@@ -28,6 +28,7 @@ use servo_url::ImmutableOrigin;
 
 use crate::Constellation;
 use crate::constellation_webview::ManagerShare;
+use crate::manager_sender::ManagerSender;
 #[cfg(feature = "multiprocess")]
 use crate::sandboxing::{UnprivilegedContent, spawn_multiprocess};
 
@@ -47,7 +48,7 @@ pub(crate) enum SharedWorkerManagerHost {
 /// What the constellation keeps of a shared worker manager that it sends to.
 pub(crate) struct SharedWorkerManagerHandle {
     pub(crate) id: ScriptEventLoopId,
-    pub(crate) sender: GenericSender<SharedWorkerManagerMessage>,
+    pub(crate) sender: ManagerSender<SharedWorkerManagerMessage>,
     /// The pages that have connected to a worker of this manager.
     pub(crate) owners: HashSet<PipelineId>,
     /// A worker with `extendedLifetime` was asked for, which goes on without a page.
@@ -102,7 +103,7 @@ impl SharedWorkerUnprivilegedContent {
         admit: impl FnOnce(&mut SharedWorkerManagerSenders) -> Option<SharedWorkerRecord>,
     ) -> Result<
         (
-            GenericSender<SharedWorkerManagerMessage>,
+            ManagerSender<SharedWorkerManagerMessage>,
             SharedWorkerManagerHost,
         ),
         SendError,
@@ -162,6 +163,7 @@ impl SharedWorkerUnprivilegedContent {
         #[cfg(feature = "multiprocess")]
         if let Some(lifeline_receiver) = lifeline_receiver {
             let process = spawn_multiprocess(UnprivilegedContent::SharedWorker(content))?;
+            let sender = ManagerSender::new(sender, record.as_ref(), "shared-worker-manager-port");
             preck_broker::watch_lifeline(
                 process,
                 lifeline_receiver,
@@ -178,7 +180,10 @@ impl SharedWorkerUnprivilegedContent {
         #[cfg(not(feature = "multiprocess"))]
         let _ = (record, lifeline_receiver, exit_sender);
         let thread = content.start::<STF>(constellation.image_cache_factory.clone());
-        Ok((sender, SharedWorkerManagerHost::Thread(thread)))
+        Ok((
+            ManagerSender::Thread(sender),
+            SharedWorkerManagerHost::Thread(thread),
+        ))
     }
 
     pub fn start<STF: ScriptThreadFactory>(

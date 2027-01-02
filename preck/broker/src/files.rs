@@ -21,7 +21,7 @@ use net_traits::blob_url_store::{
 use net_traits::filemanager_thread::{
     FileManagerThreadError, FileManagerThreadMsg, GetTokenForFileReply,
 };
-use net_traits::third_party::BlobPartition;
+use net_traits::third_party::Partition;
 use net_traits::{BlobTokenRefreshRequest, BlobTokenRevocationRequest, CoreResourceMsg};
 use serde::{Deserialize, Serialize};
 use servo_base::generic_channel::{self, GenericSender};
@@ -68,7 +68,7 @@ fn blob_url_of_a_page_it_has(
     record: &ProcessRecord,
     message: &'static str,
     origin: &ImmutableOrigin,
-    partition: &BlobPartition,
+    partition: &Partition,
 ) -> Result<(), Refused> {
     blob_of_a_held_origin(record, message, origin)?;
     if record.has_blob_partition(origin, partition) {

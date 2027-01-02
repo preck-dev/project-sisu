@@ -255,7 +255,7 @@ fn build(bytes: &[u8], wanted: &dyn Fn() -> bool, asker: ThreadId) -> Result<Mod
 /// Leaves a `WebAssembly.CompileError` with `message` pending.
 pub fn throw_compile_error(cx: &mut JSContext, message: &str) {
     let ctx = cx.boa_context();
-    let error = bridge::Prelude::of(ctx).error(bridge::ErrorKind::Compile, message, ctx);
+    let error = bridge::ErrorTypes::of(ctx).error(bridge::ErrorKind::Compile, message, ctx);
     cx.set_pending(error);
 }
 
@@ -378,7 +378,7 @@ pub fn instantiate_after(
 /// Defines `CompileError`, `LinkError` and `RuntimeError` on the `WebAssembly` namespace object, and gives
 /// the object the prototype that WebIDL asks: `Object.prototype`, not the empty object of its own that
 /// `create_namespace_object` makes for `console`. The generated glue calls it when it makes the namespace,
-/// before any script of the realm runs.
+/// which can be after any script of the realm: nothing is read that a script can have changed.
 ///
 /// # Panics
 /// If the namespace object cannot have the properties.
@@ -392,8 +392,8 @@ pub fn define_namespace_errors(cx: &mut JSContext, constructor_id: u16) {
         .object()
         .prototype();
     namespace.set_prototype(Some(object_prototype));
-    let prelude = bridge::Prelude::of(cx.boa_context());
-    for (name, constructor) in prelude.error_constructors() {
+    let errors = bridge::ErrorTypes::of(cx.boa_context());
+    for (name, constructor) in errors.error_constructors() {
         define_value(
             cx,
             &namespace,

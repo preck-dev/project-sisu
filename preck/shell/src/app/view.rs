@@ -49,7 +49,7 @@ impl App {
     /// The number of the new tab page's card of what was blocked. Nothing of a private window
     /// is counted, and its page says no number.
     pub(super) fn blocked_card(&self) -> Option<u64> {
-        if self.kind.is_private() {
+        if self.kind.is_private() || !self.new_tab_shows().cards {
             return None;
         }
         self.blocked_days
@@ -73,41 +73,31 @@ impl App {
             .with_motion(self.paint.motion())
             .with_rings(self.paint.rings())
         };
+        let shows = self.new_tab_shows();
         new_tab_view::view(
             new_tab_view::NewTab {
                 paint,
                 private,
+                shows,
+                scale: self.pixel_scale(),
                 tiles: &self.tiles,
+                typed: &self.tabs.active().address,
+                engine: self.search_engine().name,
+                customising: self.customising(),
                 edit: &self.tile_edit,
-                controls: self.tile_controls(),
+                stops: self.page_stops(),
                 blocked: self.blocked_card(),
                 closed: self.closed_names(),
                 backdrop: (!private && !high_contrast)
-                    .then(|| self.backdrop())
+                    .then(|| self.backdrop(shows.background))
                     .flatten(),
                 focus,
             },
             Message::Tiles,
             Message::ReopenClosed,
+            Message::NewTab,
+            self.suggestions_under_search(paint),
         )
-    }
-
-    /// The background of the new tab page, drawn again only when the window has another size.
-    fn backdrop(&self) -> Option<iced::widget::image::Handle> {
-        let pixels = |length: f32| (length * self.pixel_scale()).round().max(0.0) as u32;
-        let size = (
-            pixels(self.window_width),
-            pixels(self.window_height - look::CHROME_HEIGHT as f32),
-        );
-        let mut kept = self.backdrop.borrow_mut();
-        if kept.as_ref().is_none_or(|(drawn, _)| *drawn != size) {
-            let (width, height, rgba) = Backdrop::Night.draw(size.0, size.1)?;
-            *kept = Some((
-                size,
-                iced::widget::image::Handle::from_rgba(width, height, rgba),
-            ));
-        }
-        kept.as_ref().map(|(_, handle)| handle.clone())
     }
 
     /// Draws in the colours that `--colours`, `--palette`, Settings and the system now call for.
@@ -555,7 +545,7 @@ impl App {
             hung.push((Layer::DownloadsOutside, outside_of(Message::CloseDownloads)));
             hung.extend(come(Layer::Downloads, Surface::Downloads(screen)));
         }
-        if let Some(panel) = &self.suggestions {
+        if let Some(panel) = self.hung_suggestions() {
             hung.extend(come(
                 Layer::Suggestions,
                 Surface::Suggestions(panel.clone()),

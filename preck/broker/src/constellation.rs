@@ -710,6 +710,7 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
         M::ChangeRunningAnimationsState(_) |
         M::LoadFinished { .. } |
         M::AbortLoadUrl |
+        M::StopNavigationForDocumentOpen |
         M::Stopped |
         M::JointSessionHistoryLength(_) |
         M::ActivateDocument |
@@ -847,6 +848,10 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
             origin_of_a_held_site(record, "ForwardDOMMessage", &dom_message.origin)?;
             address_of_a_held_site(record, "ForwardDOMMessage", scope)
         },
+
+        // Numbers about an entry of the sender's own page. The constellation keeps none for an
+        // entry that the history does not have.
+        M::KeepEntryScroll(_) => Ok(()),
 
         // An address or an origin of a site that the process holds.
         M::NavigatedToFragment(url, _, _, _) => {
@@ -991,10 +996,12 @@ pub fn named(message: &ScriptToConstellationMessage) -> Vec<Named> {
         M::LoadFinished { .. } |
         M::LoadUrl(..) |
         M::AbortLoadUrl |
+        M::StopNavigationForDocumentOpen |
         M::Stopped |
         M::NavigatedToFragment(..) |
         M::TraverseHistory(_) |
         M::PushHistoryState(..) |
+        M::KeepEntryScroll(_) |
         M::ReplaceHistoryState(..) |
         M::JointSessionHistoryLength(_) |
         M::ScriptNewIFrame(_) |
@@ -1297,10 +1304,12 @@ pub fn worker_may_send(message: &ScriptToConstellationMessage) -> bool {
         M::LoadFinished { .. } |
         M::LoadUrl(..) |
         M::AbortLoadUrl |
+        M::StopNavigationForDocumentOpen |
         M::Stopped |
         M::NavigatedToFragment(..) |
         M::TraverseHistory(_) |
         M::PushHistoryState(..) |
+        M::KeepEntryScroll(_) |
         M::ReplaceHistoryState(..) |
         M::JointSessionHistoryLength(_) |
         M::ScriptNewIFrame(_) |
