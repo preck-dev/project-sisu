@@ -6007,14 +6007,12 @@ impl ScriptThread {
         };
         let mut realm = enter_auto_realm(cx, &*document);
         let cx = &mut realm.current_realm();
-        let title = document.Title();
+        let title = String::from(document.Title());
         let language = document
             .GetDocumentElement()
-            .map(|root| root.get_string_attribute(&local_name!("lang")))
+            .map(|root| String::from(root.get_string_attribute(&local_name!("lang"))))
             .unwrap_or_default();
-        document
-            .window()
-            .print_layout(cx, paper, title.str().to_owned(), language.str().to_owned())
+        document.window().print_layout(cx, paper, title, language)
     }
 
     fn finish_save_as_pdf(
