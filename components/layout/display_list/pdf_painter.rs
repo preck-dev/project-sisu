@@ -305,7 +305,7 @@ impl PdfPainter<'_, '_> {
             self.surface.draw_glyphs(
                 Point::from_xy(x, y + glyphs[0].start.to_f32_px()),
                 &column,
-                font.clone(),
+                font,
                 &text,
                 size,
                 false,
