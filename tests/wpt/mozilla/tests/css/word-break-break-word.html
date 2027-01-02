@@ -18,17 +18,13 @@ function make(html, style, classes = "box word") {
   return host.firstChild;
 }
 
-// The line and column of each character of the first text node.
-function places(node) {
-  const text = node.firstChild;
-  const origin = node.getBoundingClientRect();
-  return Array.from(text.data, (_, i) => {
-    const range = document.createRange();
-    range.setStart(text, i);
-    range.setEnd(text, i + 1);
-    const rect = range.getBoundingClientRect();
-    return [(rect.top - origin.top) / 10, (rect.left - origin.left) / 10].join(":");
-  });
+// The line, column and width of each line box of a span around the text.
+// A `Range` cannot be used: it does not report a part of a text node yet.
+function lines(text) {
+  const box = make(`<span>${text}</span>`);
+  const origin = box.getBoundingClientRect();
+  return Array.from(box.firstChild.getClientRects(), rect =>
+    [(rect.top - origin.top) / 10, (rect.left - origin.left) / 10, rect.width / 10].join(":"));
 }
 
 promise_test(async () => {
@@ -36,15 +32,14 @@ promise_test(async () => {
 
   test(() => {
     assert_equals(make("XXXXXXXXXXXX").offsetHeight, 30);
-    assert_array_equals(places(host.firstChild),
-      ["0:0", "0:1", "0:2", "0:3", "0:4", "1:0", "1:1", "1:2", "1:3", "1:4", "2:0", "2:1"]);
+    assert_array_equals(lines("XXXXXXXXXXXX"), ["0:0:5", "1:0:5", "2:0:2"]);
     assert_equals(make("XXXXXXXXXXXX", "word-break: normal").offsetHeight, 10);
     assert_equals(make("XXXXXXXXXXXX", "white-space: nowrap").offsetHeight, 10);
   }, "A long word is broken into lines that fit");
 
   test(() => {
-    assert_array_equals(places(make("XX XXXXXXX")).slice(3),
-      ["1:0", "1:1", "1:2", "1:3", "1:4", "2:0", "2:1"]);
+    assert_equals(make("XX XXXXXXX").offsetHeight, 30);
+    assert_array_equals(lines("XX XXXXXXX").slice(1), ["1:0:5", "2:0:2"]);
   }, "A break at a space comes before a break in a word");
 
   test(() => {
