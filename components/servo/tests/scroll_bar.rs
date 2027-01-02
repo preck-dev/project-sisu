@@ -378,7 +378,7 @@ fn zoomed_with_two_fingers_a_drag_moves_the_view_and_the_page() {
     // The way is 1,500 of the page and 250 of the view; the thumb is 500 * 250 / 2,000.
     page.wait_for_pixel(495, 60, GREY);
     // Below it is the page, which shows its red line twice as large.
-    assert_eq!(page.pixel(495, 70), [255, 0, 0]);
+    page.wait_for_pixel(495, 70, [255, 0, 0]);
     page.press(495., 30.);
     page.move_to(495., 900.);
     page.release(495., 900.);
@@ -649,21 +649,22 @@ fn the_styles() -> [ScrollBarStyle; 3] {
 #[test]
 fn the_wishes_of_the_system_show_at_once_and_the_page_is_not_told() {
     let page = Page::open(
-        "<div id=edge style='position:fixed;right:0;top:200px;width:100px;height:300px'></div>",
+        "<div id=edge style='position:fixed;right:0;top:0;width:100px;height:500px'></div>",
     );
     page.wait_for_pixel(495, 60, GREY);
     let answers = page.run(ANSWERS);
     let scenes = page.webview.scenes_built_for_testing();
     let hovered = "document.getElementById('edge').matches(':hover')";
-    // The zone begins at x = 486, whatever the system wishes.
+    // The zone begins at x = 486, whatever the system wishes. The press is on the thumb: on the
+    // track it would scroll the page.
     let zone = || {
-        page.move_to(485., 300.);
+        page.move_to(485., 60.);
         page.settle();
         assert_eq!(page.run(hovered), JSValue::Boolean(true));
         page.run("told.length = 0");
-        page.move_to(486., 300.);
-        page.button(MouseButtonAction::Down, MouseButton::Primary, 486., 300.);
-        page.button(MouseButtonAction::Up, MouseButton::Primary, 486., 300.);
+        page.move_to(486., 60.);
+        page.button(MouseButtonAction::Down, MouseButton::Primary, 486., 60.);
+        page.button(MouseButtonAction::Up, MouseButton::Primary, 486., 60.);
         page.settle();
         assert_eq!(page.run(hovered), JSValue::Boolean(false));
         assert_eq!(page.run("told.join()"), JSValue::String("".into()));
