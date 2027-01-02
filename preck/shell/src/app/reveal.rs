@@ -409,10 +409,10 @@ mod tests {
                 blocked: Some(3),
                 closed: vec!["One".to_owned()],
                 // With a background the search field has its own, higher box.
-                backdrop: Some(iced::widget::image::Handle::from_rgba(
+                backdrop: Some(crate::backdrop_view::BackdropPicture::new(
                     1,
                     1,
-                    vec![0, 0, 0, 255],
+                    &[0, 0, 0, 255],
                 )),
                 edit: &edit,
                 stops: vec![PageStop::Closed(0)],
