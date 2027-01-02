@@ -224,7 +224,7 @@ mod tests {
     }
 
     fn actions(facts: &Facts) -> Vec<Action> {
-        entries(facts, "Qwant")
+        entries(facts, "Brave Search")
             .iter()
             .map(|entry| entry.action)
             .collect()
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn a_page_has_back_forward_reload_and_save() {
-        let menu = entries(&plain(), "Qwant");
+        let menu = entries(&plain(), "Brave Search");
         assert_eq!(
             actions(&plain()),
             [
@@ -281,13 +281,13 @@ mod tests {
                 Action::CopyPictureAddress,
             ]
         );
-        let lines: Vec<bool> = entries(&facts, "Qwant")
+        let lines: Vec<bool> = entries(&facts, "Brave Search")
             .iter()
             .map(|e| e.starts_section)
             .collect();
         assert_eq!(lines, [false, false, false, true, false, false]);
         // A picture that the page's process has no pixels of is shown and cannot be chosen.
-        let copy = |facts: &Facts| entries(facts, "Qwant")[4].enabled;
+        let copy = |facts: &Facts| entries(facts, "Brave Search")[4].enabled;
         assert!(!copy(&facts));
         assert!(copy(&Facts {
             can_copy_picture: true,
@@ -330,8 +330,8 @@ mod tests {
         };
         assert_eq!(actions(&facts), [Action::Copy, Action::Search]);
         assert_eq!(
-            entries(&facts, "Qwant")[1].label,
-            strings::page_menu::search("Qwant", "two words that are much …")
+            entries(&facts, "Brave Search")[1].label,
+            strings::page_menu::search("Brave Search", "two words that are much …")
         );
         // Another engine is named by its own name (issue #2666).
         assert_eq!(
@@ -347,7 +347,7 @@ mod tests {
             can_paste: true,
             ..plain()
         };
-        let menu = entries(&facts, "Qwant");
+        let menu = entries(&facts, "Brave Search");
         assert_eq!(
             actions(&facts),
             [Action::Cut, Action::Copy, Action::Paste, Action::SelectAll]

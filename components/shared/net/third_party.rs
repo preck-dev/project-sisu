@@ -401,15 +401,97 @@ pub fn is_embedded(page: PipelineId, origin: &ImmutableOrigin) -> bool {
     above(page) != Some(Above::Nothing) && !has_storage_of(page, origin, origin)
 }
 
-/// Which `blob:` URLs the document or worker of `origin` in `page` shares. `None`: those of its
-/// site as a site of its own. An embedded one has those of the site in the address field only.
-pub type BlobPartition = Option<Site>;
+/// Which part of what is kept for its origin a document or worker has, its `blob:` URLs for
+/// example. `None`: that of its site as a site of its own. `Some`: that of its site embedded below
+/// this one, the site in the address field.
+pub type Partition = Option<Site>;
 
-/// The [`BlobPartition`] of `origin` in `page`. A page that is embedded and not known shares
-/// with nobody.
-pub fn blob_partition(page: PipelineId, origin: &ImmutableOrigin) -> BlobPartition {
-    is_embedded(page, origin)
-        .then(|| top_of(page).unwrap_or_else(|| Site::from_origin(&ImmutableOrigin::new_opaque())))
+/// The [`Partition`] of the `blob:` URLs of `origin` in `page`. A page that is embedded and not
+/// known shares with nobody.
+pub fn blob_partition(page: PipelineId, origin: &ImmutableOrigin) -> Partition {
+    is_embedded(page, origin).then(|| top_of(page).unwrap_or_else(site_of_nobody))
+}
+
+/// The [`Partition`] of the workers of `origin` in `page`. It goes by the pages above alone, not
+/// by the setting or the exceptions: a worker asks the network in the name of the page that
+/// started it, so one worker for two top sites would carry answers from one to the other. A page
+/// that is not known shares with nobody.
+pub fn worker_partition(page: PipelineId, origin: &ImmutableOrigin) -> Partition {
+    let Some(above) = above(page) else {
+        return Some(site_of_nobody());
+    };
+    above
+        .top()
+        .filter(|_| !above.allows_origin(origin))
+        .cloned()
+}
+
+/// A site that nothing else is of. Each call gives another one.
+fn site_of_nobody() -> Site {
+    Site::from_origin(&ImmutableOrigin::new_opaque())
+}
+
+/// What stands for the site in the address field where the browser itself asks.
+static SITE_OF_THE_BROWSER: LazyLock<Site> = LazyLock::new(site_of_nobody);
+
+/// With whom a request shares what the network keeps: with those of an equal partition
+/// (`docs/design/kept-apart.md`, "For the network"). The first process works it out from what it
+/// noted of the page ([`note_page`]).
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct NetworkPartition {
+    /// The site in the address field.
+    top: Site,
+    /// The asking document's own site, if it is embedded in another one.
+    inner: Option<Site>,
+}
+
+impl NetworkPartition {
+    /// That of requests that name no page. No page shares it.
+    pub fn of_the_browser() -> Self {
+        NetworkPartition {
+            top: SITE_OF_THE_BROWSER.clone(),
+            inner: None,
+        }
+    }
+
+    /// One that nothing else has, for a request of which it is not known who asks.
+    pub fn of_nobody() -> Self {
+        NetworkPartition {
+            top: site_of_nobody(),
+            inner: None,
+        }
+    }
+
+    /// That of what `page` asks of `url`. `document` is the origin of the document or worker that
+    /// asks. It is `None` for a navigation, which is judged by its address and the pages above the
+    /// one that is loaded, anew for each address of a redirect.
+    pub fn of_page(page: PipelineId, document: Option<&ImmutableOrigin>, url: &ServoUrl) -> Self {
+        let Some(above) = above(page) else {
+            return Self::of_nobody();
+        };
+        let origin = document.cloned().unwrap_or_else(|| url.origin());
+        let own = Site::from_origin(&origin);
+        match above.top() {
+            None => NetworkPartition {
+                top: own,
+                inner: None,
+            },
+            Some(top) => NetworkPartition {
+                top: top.clone(),
+                inner: (!above.allows_origin(&origin)).then_some(own),
+            },
+        }
+    }
+
+    /// The site in the address field.
+    pub fn top(&self) -> &Site {
+        &self.top
+    }
+
+    /// The asking document's own site, if it is embedded in another one.
+    pub fn inner(&self) -> Option<&Site> {
+        self.inner.as_ref()
+    }
 }
 
 /// The site in the address field above `page`, `None` for the page of a tab and for one that is
@@ -445,7 +527,7 @@ pub fn site_above_an_opened_blob(
     asker: PipelineId,
     origin: &ImmutableOrigin,
     url: &ServoUrl,
-    open_to: &[BlobPartition],
+    open_to: &[Partition],
 ) -> Option<Site> {
     if open_to.contains(&None) {
         return None;
@@ -761,7 +843,7 @@ mod tests {
         note_page(numbered(31), chain(&["https://a.com/"]), false);
         note_page(numbered(33), chain(&["https://c.com/"]), false);
         let below_a = [Some(site("https://a.com/"))];
-        let asked = |page, document, open_to: &[BlobPartition]| {
+        let asked = |page, document, open_to: &[Partition]| {
             site_above_an_opened_blob(numbered(page), &origin(document), &blob, open_to)
         };
         let shown = Some(site("https://a.com/"));
@@ -793,6 +875,143 @@ mod tests {
             &origin("https://b.com/"),
             &blob
         ));
+    }
+
+    fn site(address: &str) -> Site {
+        Site::from_origin(&url(address).origin())
+    }
+
+    fn partition(top: &str, inner: Option<&str>) -> NetworkPartition {
+        NetworkPartition {
+            top: site(top),
+            inner: inner.map(site),
+        }
+    }
+
+    const A: &str = "https://a.com/";
+    const B: &str = "https://b.com/";
+    const C: &str = "https://c.com/";
+
+    #[test]
+    fn a_tab_has_the_partition_of_each_address_it_goes_to() {
+        note_page(numbered(40), Above::Nothing, false);
+        let of = |address| NetworkPartition::of_page(numbered(40), None, &url(address));
+        // The addresses of a redirect, one after the other.
+        assert_eq!(of("https://www.a.com:8443/x"), partition(A, None));
+        assert_eq!(of(B), partition(B, None));
+        assert_ne!(of("http://a.com/"), of(A));
+    }
+
+    #[test]
+    fn a_tabs_page_asks_as_its_own_site_whatever_it_asks_for() {
+        note_page(numbered(41), Above::Nothing, false);
+        let document = url("https://www.a.com/").origin();
+        for address in [A, B] {
+            assert_eq!(
+                NetworkPartition::of_page(numbered(41), Some(&document), &url(address)),
+                partition(A, None)
+            );
+        }
+    }
+
+    #[test]
+    fn a_frame_is_embedded_by_each_address_it_goes_to() {
+        note_page(numbered(42), chain(&[A]), false);
+        let of = |address| NetworkPartition::of_page(numbered(42), None, &url(address));
+        assert_eq!(of("https://sub.a.com/"), partition(A, None));
+        assert_eq!(of(B), partition(A, Some(B)));
+        assert_eq!(of(C), partition(A, Some(C)));
+        assert_eq!(of("http://a.com/"), partition(A, Some("http://a.com/")));
+    }
+
+    #[test]
+    fn a_document_in_a_frame_asks_as_its_own_site_below_the_top_one() {
+        note_page(numbered(43), chain(&[A]), false);
+        let of = |document, address| {
+            let document = url(document).origin();
+            NetworkPartition::of_page(numbered(43), Some(&document), &url(address))
+        };
+        assert_eq!(of("https://sub.a.com/", C), partition(A, None));
+        // Also for what it asks of the top site or its own.
+        for address in [A, B, C] {
+            assert_eq!(of(B, address), partition(A, Some(B)));
+        }
+    }
+
+    #[test]
+    fn a_page_of_the_top_site_inside_another_one_is_embedded() {
+        note_page(numbered(44), chain(&[A, B]), false);
+        let document = url(A).origin();
+        for asks in [None, Some(&document)] {
+            assert_eq!(
+                NetworkPartition::of_page(numbered(44), asks, &url(A)),
+                partition(A, Some(A))
+            );
+        }
+        assert_ne!(partition(A, Some(A)), partition(A, None));
+    }
+
+    #[test]
+    fn a_sandboxed_page_shares_with_no_other() {
+        let (sandboxed, other) = (ImmutableOrigin::new_opaque(), ImmutableOrigin::new_opaque());
+        let own = Site::from_origin(&sandboxed);
+        let of =
+            |page, document| NetworkPartition::of_page(numbered(page), Some(document), &url(A));
+        // In a tab, and in a frame of a page of a.com.
+        note_page(numbered(45), Above::Nothing, false);
+        note_page(numbered(46), chain(&[A]), false);
+        for (page, top, inner) in [(45, own.clone(), None), (46, site(A), Some(own.clone()))] {
+            // The same for all that the one document asks.
+            assert_eq!(of(page, &sandboxed), NetworkPartition { top, inner });
+            assert_ne!(of(page, &sandboxed), of(page, &other));
+        }
+        // What it embeds is below no site that another page has.
+        note_page(numbered(47), Above::Nothing.with(&sandboxed), false);
+        assert_eq!(
+            NetworkPartition::of_page(numbered(47), None, &url(A)),
+            NetworkPartition {
+                top: own,
+                inner: Some(site(A)),
+            }
+        );
+    }
+
+    #[test]
+    fn a_page_that_was_never_noted_shares_with_nobody() {
+        let document = url(A).origin();
+        for asks in [None, Some(&document)] {
+            let of = || NetworkPartition::of_page(numbered(48), asks, &url(A));
+            assert_ne!(of(), of());
+            assert_ne!(of(), partition(A, None));
+            assert_ne!(of(), NetworkPartition::of_the_browser());
+        }
+        let worker = || worker_partition(numbered(48), &document);
+        assert!(worker().is_some());
+        assert_ne!(worker(), worker());
+    }
+
+    #[test]
+    fn the_browser_shares_with_itself_alone() {
+        let browser = NetworkPartition::of_the_browser();
+        assert_eq!(browser, NetworkPartition::of_the_browser());
+        assert_ne!(browser, NetworkPartition::of_nobody());
+        assert_ne!(NetworkPartition::of_nobody(), NetworkPartition::of_nobody());
+    }
+
+    #[test]
+    fn workers_are_apart_also_under_an_exception() {
+        let own = url(B).origin();
+        for (index, above, expected) in [
+            (50, Above::Nothing, None),
+            (51, chain(&["https://www.b.com/"]), None),
+            (52, chain(&[A]), Some(site(A))),
+            (53, chain(&[B, A]), Some(site(B))),
+        ] {
+            note_told_page(numbered(index), above, false, true);
+            assert_eq!(worker_partition(numbered(index), &own), expected, "{index}");
+            // What goes by the setting is not.
+            assert_eq!(blob_partition(numbered(index), &own), None, "{index}");
+        }
     }
 
     #[test]

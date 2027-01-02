@@ -24,6 +24,7 @@ The releasing steps ([releasing.md](releasing.md), step 4) hold this page to a r
 | --- | --- | --- |
 | `licences\` in the Windows zip | A licence text for each library whose DLL is in the zip, and `index.txt`, which says which text covers which DLL, what the library is and where its source is. The texts are in [`docs/third-party-licences/windows-build/`](third-party-licences/windows-build/). The download fails to be made if a DLL has no line in `index.txt` ([checks/windows-download.md](checks/windows-download.md#the-windows-download)). | Every DLL of [section 1.1](#11-files-beside-the-programs) |
 | The licence page of the program (`etc/about.hbs`, section "Libraries that are not Rust crates") | The notice and licence text of each library of [section 1.2](#12-code-compiled-into-the-programs), put in as they stand in the sources. It is the page that shows the licences of the crates, and is shown by the program ([releasing.md](releasing.md), step 3). | Every library of section 1.2 |
+| `licences/COPYRIGHT-library.html` in the Windows zip and the Linux archive | The copyright notices of Rust's standard library and the packages inside it, as Rust publishes them for the version of `rust-toolchain.toml` (`etc/ci/rust_notices.py`, which fails without the file or with another version's). The licence page names it. | Rust's standard library, in every program |
 | `LICENSE`, `SOURCE.txt`, `README.txt` in the zip | The licence of the programs, the commit that was built with the address of its source, and a pointer to `licences\index.txt`. | The programs; source of the whole build |
 | This repository, at the commit named in `SOURCE.txt` | The source of the programs and of `Cargo.lock`, which names the exact version of each crate, so also of the C and C++ code that is inside the crates. | All code linked into the programs |
 
@@ -33,7 +34,7 @@ Where a licence asks for more than a notice (the LGPL): the Windows download car
 
 ### 1.1 Files beside the programs
 
-The files in this section are the ones in the Windows download of a published build: the program's own DLLs, and nothing of GStreamer (section 4). `.\mach build --media-stack dummy` copies these beside the programs: ANGLE's two DLLs (`copy_windows_dlls_to_build_directory` in `python/servo/build_commands.py`) and Microsoft's runtime DLLs. With that flag it does not run `package_gstreamer_dlls`, which copied 86 more. The download is therefore **five DLLs**, in a debug and in a release build, and `etc/ci/collect-windows-build.ps1` fails the download if any other DLL is in it. `docs/third-party-licences/windows-build/index.txt` has one line for each row of this table, and the same names. Every DLL is a separate file that a person can replace.
+The files in this section are the ones in the Windows download of a published build: the program's own DLLs, and nothing of GStreamer (section 4). `.\mach build --media-stack dummy` copies these beside the programs: ANGLE's two DLLs (`copy_windows_dlls_to_build_directory` in `python/servo/build_commands.py`) and Microsoft's runtime DLLs. With that flag it does not run `package_gstreamer_dlls`, which copied 86 more. The download is therefore **five DLLs**, in a debug and in a release build, and `etc/ci/collect-windows-build.ps1` fails the download if any other DLL is in it. `docs/third-party-licences/windows-build/index.txt` has one line for each row of this table, and the same names, and one more for the notices of Rust's standard library ([section 1.2](#12-code-compiled-into-the-programs)). Every DLL is a separate file that a person can replace.
 
 "Text" is a file in `licences\`. The versions are read from the sources (ANGLE) or are those of the build machine (Microsoft).
 
@@ -49,6 +50,7 @@ The files in this section are the ones in the Windows download of a published bu
 
 | Library | Version | Brought by | Licence | Notes |
 | --- | --- | --- | --- | --- |
+| Rust's standard library, and the packages inside it | the one of `rust-toolchain.toml` | the toolchain, in every program (Linux too) | MIT or Apache 2.0; the packages inside it have their own | `COPYRIGHT-library.html` of the toolchain, copied into `licences` of both downloads by `etc/ci/rust_notices.py`, which checks its SHA-256 sum; it is not written into the licence page, which names it |
 | SpiderMonkey | Firefox 153.9.0 | `mozjs_sys` 153.9.0-1 | MPL 2.0 | The source of the crate is the source that the licence asks for: `Cargo.lock` names it, and it is at github.com/servo/mozjs and crates.io. The licence text is on the page with the other MPL 2.0 code. |
 | ICU (C++) | 78.3 | `mozjs_sys` | Unicode licence 3.0, with the other notices of ICU's `LICENSE` | Built into SpiderMonkey (about 370 object files). The whole `LICENSE` of ICU 78.3 is on the page. |
 | Irregexp (V8) | the copy in SpiderMonkey | `mozjs_sys` | BSD 3-clause (V8 project authors) | `js/src/irregexp/LICENSE.v8` |

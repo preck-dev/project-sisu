@@ -189,6 +189,7 @@ mod from_script {
                 Self::LoadFinished { .. } => target!("LoadFinished"),
                 Self::LoadUrl(..) => target!("LoadUrl"),
                 Self::AbortLoadUrl => target!("AbortLoadUrl"),
+                Self::StopNavigationForDocumentOpen => target!("StopNavigationForDocumentOpen"),
                 Self::Stopped => target!("Stopped"),
                 Self::PostMessage { .. } => target!("PostMessage"),
                 Self::NavigatedToFragment(..) => target!("NavigatedToFragment"),

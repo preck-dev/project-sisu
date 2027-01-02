@@ -42,16 +42,16 @@ pub struct Context {
 }
 
 impl Context {
-    /// The context of the tables of the specification: Qwant is the one engine and the default,
+    /// The context of the tables of the specification: Brave Search is the one engine and the default,
     /// and everything that some build shows is shown.
     pub fn model() -> Context {
         Context {
             build: Build::everything(),
             engines: vec![Engine {
-                id: "qwant".to_owned(),
-                name: "Qwant".to_owned(),
+                id: "brave".to_owned(),
+                name: "Brave Search".to_owned(),
             }],
-            default_engine: Some("qwant".to_owned()),
+            default_engine: Some("brave".to_owned()),
             release_checks: (false, false),
             system: proxy::Environment::default(),
         }
@@ -465,8 +465,10 @@ pub fn change(context: &Context, profile: &Profile, id: &str, value: &str) -> Ch
     }
     // Rule EN2 keeps only what differs from the usual value. A choice of the proxy is kept
     // whatever it is, "No proxy" too: otherwise the environment would win over it at the next
-    // start (`docs/design/proxy.md`, section 5).
+    // start (`docs/design/proxy.md`, section 5). A choice of the search engine is kept too:
+    // who chose the default one keeps it when another becomes the default.
     if id != proxy::CHOICE &&
+        id != "search.engine" &&
         (profile.usual(context, target).as_deref() == Some(value) ||
             (id == place::ID && value.is_empty()))
     {
@@ -551,7 +553,7 @@ mod tests {
         assert!(profile.changed_by_you(&context).is_empty());
         assert_eq!(profile.in_force(&context, "startup.open"), "new_tab");
         assert_eq!(profile.in_force(&context, "accessibility.zoom"), "100");
-        assert_eq!(profile.in_force(&context, "search.engine"), "qwant");
+        assert_eq!(profile.in_force(&context, "search.engine"), "brave");
         assert_eq!(profile.in_force(&context, "updates.automatic"), "off");
         assert_eq!(profile.in_force(&context, "blocking.update_lists"), "off");
     }
@@ -580,6 +582,17 @@ mod tests {
         let back = change(&context, &dark, "appearance.theme", "system").after;
         assert!(back.own.is_empty());
         assert!(back.changed_by_you(&context).is_empty());
+    }
+
+    #[test]
+    fn a_chosen_engine_is_kept_also_when_it_is_the_default() {
+        let (context, profile) = uf();
+        let chosen = change(&context, &profile, "search.engine", "brave").after;
+        assert_eq!(
+            chosen.own.get("search.engine").map(String::as_str),
+            Some("brave")
+        );
+        assert!(chosen.changed_by_you(&context).is_empty());
     }
 
     #[test]
