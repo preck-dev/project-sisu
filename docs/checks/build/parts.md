@@ -41,6 +41,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - preck-wasm-compiler: its `cargo test`
 - preck-wasm-requests: its `cargo test`
 - Script tests: `./mach test-scripts`
+- servo-media-av1 with `media-video-in-page-process`: its `cargo test` (installs NASM if it is missing)
 - Unit tests: `./mach test-unit`
 
 ## `Linux part (engine tests)`
@@ -113,6 +114,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - preck-shaping-check: its `cargo test`
 - preck-wasm-compiler: its `cargo test`
 - preck-wasm-requests: its `cargo test`
+- servo-media-av1 with `media-video-in-page-process`: its `cargo test` (installs NASM if it is missing)
 - Smoke test: Servo's smoke test
 - SpiderMonkey: the window's unit and page tests on it (issue #2209)
 
