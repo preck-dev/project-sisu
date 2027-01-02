@@ -6,8 +6,6 @@ use std::cell::Cell;
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
-use js::jsapi::Heap;
-use js::jsval::JSVal;
 use js::rust::{HandleObject, HandleValue, MutableHandleValue};
 use script_bindings::cell::DomRefCell;
 use script_bindings::domstring::TracedDOMString;
@@ -20,6 +18,7 @@ use crate::dom::bindings::codegen::Bindings::ErrorEventBinding::{
 use crate::dom::bindings::codegen::Bindings::EventBinding::EventMethods;
 use crate::dom::bindings::error::Fallible;
 use crate::dom::bindings::inheritance::Castable;
+use crate::dom::bindings::keptvalue::KeptValue;
 use crate::dom::bindings::root::{AsHandleValue, DomRoot};
 use crate::dom::bindings::str::DOMString;
 use crate::dom::event::{Event, EventBubbles, EventCancelable};
@@ -32,8 +31,7 @@ pub(crate) struct ErrorEvent {
     filename: DomRefCell<TracedDOMString>,
     lineno: Cell<u32>,
     colno: Cell<u32>,
-    #[ignore_malloc_size_of = "Defined in rust-mozjs"]
-    error: Heap<JSVal>,
+    error: KeptValue,
 }
 
 impl ErrorEvent {
@@ -44,7 +42,7 @@ impl ErrorEvent {
             filename: DomRefCell::new(DOMString::new().traced()),
             lineno: Cell::new(0),
             colno: Cell::new(0),
-            error: Heap::default(),
+            error: KeptValue::new(),
         }
     }
 
@@ -97,7 +95,7 @@ impl ErrorEvent {
             ev.lineno.set(lineno);
             ev.colno.set(colno);
         }
-        ev.error.set(error.get());
+        ev.error.set(cx, error);
         ev
     }
 }
@@ -167,8 +165,8 @@ impl ErrorEventMethods<crate::DomTypeHolder> for ErrorEvent {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-errorevent-error>
-    fn Error(&self, mut retval: MutableHandleValue) {
-        retval.set(self.error.get());
+    fn Error(&self, cx: &mut JSContext, retval: MutableHandleValue) {
+        self.error.get_or_null(cx, retval);
     }
 
     /// <https://dom.spec.whatwg.org/#dom-event-istrusted>

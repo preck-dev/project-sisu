@@ -65,24 +65,32 @@ impl ClientStorageThreadFactory for ClientStorageThreadHandle {
         channel: ClientStorageChannel,
     ) -> ClientStorageThreadHandle {
         let quota = Quota::new(Limits::of_disk(disk_size(&storage_directory.path())));
-        new_client_storage(storage_directory, channel, Arc::new(quota))
+        start_client_storage_thread(
+            storage_directory,
+            channel,
+            Arc::new(quota),
+            crossbeam_channel::never(),
+        )
     }
 
     fn in_memory(channel: ClientStorageChannel) -> ClientStorageThreadHandle {
-        new_client_storage_in_memory(channel, Arc::new(Quota::in_memory(Limits::private())))
+        let quota = Arc::new(Quota::in_memory(Limits::private()));
+        start_client_storage_thread_in_memory(channel, quota, crossbeam_channel::never())
     }
 }
 
-/// A thread with its databases in `storage_directory`, which counts them in `quota`.
-pub(crate) fn new_client_storage(
+/// A thread with its databases in `storage_directory`, which counts them in `quota`. It also
+/// reads `processes`, what the gates of content processes pass on (#719).
+pub(crate) fn start_client_storage_thread(
     storage_directory: &DataDirectory,
     channel: ClientStorageChannel,
     quota: Arc<Quota>,
+    processes: RoutedReceiver<ClientStorageThreadMessage>,
 ) -> ClientStorageThreadHandle {
     let storage_directory = storage_directory.subdirectory("client-storage-v1");
     std::fs::create_dir_all(&storage_directory)
         .expect("Failed to create ClientStorage storage directory");
-    spawn_client_storage_thread(channel, quota, move || {
+    spawn_client_storage_thread(channel, quota, processes, move || {
         SqliteEngine::new(storage_directory.clone()).unwrap_or_else(|error| {
             warn!("Failed to initialize ClientStorage engine into storage dir: {error:?}");
             SqliteEngine::memory(storage_directory).unwrap()
@@ -90,11 +98,13 @@ pub(crate) fn new_client_storage(
     })
 }
 
-pub(crate) fn new_client_storage_in_memory(
+/// As [`start_client_storage_thread`], for private pages.
+pub(crate) fn start_client_storage_thread_in_memory(
     channel: ClientStorageChannel,
     quota: Arc<Quota>,
+    processes: RoutedReceiver<ClientStorageThreadMessage>,
 ) -> ClientStorageThreadHandle {
-    spawn_client_storage_thread(channel, quota, || {
+    spawn_client_storage_thread(channel, quota, processes, || {
         SqliteEngine::without_files().expect("Failed to initialize ClientStorage in memory")
     })
 }
@@ -108,13 +118,17 @@ type ClientStorageChannel = (
 fn spawn_client_storage_thread(
     (generic_sender, generic_receiver): ClientStorageChannel,
     quota: Arc<Quota>,
+    processes: RoutedReceiver<ClientStorageThreadMessage>,
     engine: impl FnOnce() -> SqliteEngine + Send + 'static,
 ) -> ClientStorageThreadHandle {
     let sender_clone = generic_sender.clone();
     thread::Builder::new()
         .name("ClientStorageThread".to_owned())
         .spawn(move || {
-            ClientStorageThread::new(sender_clone, generic_receiver, engine(), quota).start();
+            let mut thread =
+                ClientStorageThread::new(sender_clone, generic_receiver, engine(), quota);
+            thread.processes = processes;
+            thread.start();
         })
         .expect("Thread spawning failed");
 
@@ -123,6 +137,9 @@ fn spawn_client_storage_thread(
 
 struct ClientStorageThread<E: RegistryEngine> {
     receiver: RoutedReceiver<ClientStorageThreadMessage>,
+    /// What the gates of content processes pass on: the same messages as on `receiver`, on a
+    /// channel of their own that has an end (#719).
+    processes: RoutedReceiver<ClientStorageThreadMessage>,
     sender: GenericSender<ClientStorageThreadMessage>,
     engine: E,
     /// Told which databases there are.
@@ -145,6 +162,8 @@ enum Event {
     Control(Option<ClientStorageThreadMessage>),
     /// A message whose descriptors the system could not give to this process (issue #2399).
     Unreadable(String),
+    /// No gate can pass anything on any more.
+    NoProcesses,
     Connection(ConnectionEvent),
 }
 
@@ -190,6 +209,7 @@ where
         ClientStorageThread {
             sender,
             receiver: receiver.route_preserving_errors(),
+            processes: crossbeam_channel::never(),
             engine,
             quota,
             acceptor: Acceptor::new(event_sender),
@@ -203,6 +223,7 @@ where
     fn next_event(&self) -> Event {
         let mut select = Select::new();
         let control = select.recv(&self.receiver);
+        let processes = select.recv(&self.processes);
         select.recv(&self.events);
         let operation = select.select();
         if operation.index() == control {
@@ -210,6 +231,12 @@ where
                 Ok(Ok(message)) => Event::Control(Some(message)),
                 Ok(Err(error)) => Event::Unreadable(format!("{error:?}")),
                 Err(_) => Event::Control(None),
+            }
+        } else if operation.index() == processes {
+            match operation.recv(&self.processes) {
+                Ok(Ok(message)) => Event::Control(Some(message)),
+                Ok(Err(error)) => Event::Unreadable(format!("{error:?}")),
+                Err(_) => Event::NoProcesses,
             }
         } else {
             Event::Connection(
@@ -301,6 +328,10 @@ where
             let message = match self.next_event() {
                 Event::Control(Some(message)) => message,
                 Event::Control(None) => break,
+                Event::NoProcesses => {
+                    self.processes = crossbeam_channel::never();
+                    continue;
+                },
                 Event::Unreadable(error) => {
                     warn!("A client storage message cannot be read: {error}");
                     continue;

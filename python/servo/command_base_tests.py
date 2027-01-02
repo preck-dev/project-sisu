@@ -67,6 +67,18 @@ class CargoCommand(unittest.TestCase):
                 args, _ = self.run_cargo(cargo_args)
                 self.assertEqual(1, sum(arg.startswith("--manifest-path") for arg in args))
 
+    def test_pulley_has_its_tail_loop_in_optimised_builds_for_the_released_systems_only(self):
+        released = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-unknown-linux-gnu"]
+        others = ["aarch64-apple-darwin", "aarch64-linux-android", "x86_64-unknown-linux-ohos", "i686-pc-windows-msvc"]
+        optimised = [BuildType.release(), BuildType.prod(), BuildType.custom("production-stripped")]
+        optimised.append(BuildType.custom("profiling"))
+        for build_type in [*optimised, BuildType.dev(), BuildType.custom("checked-release")]:
+            for triple in [*released, *others]:
+                with self.subTest((build_type.profile, triple)):
+                    wanted = build_type.profile not in ["debug", "checked-release"] and triple in released
+                    flags = command_base.pulley_flags(build_type, triple)
+                    self.assertEqual(["--cfg=pulley_assume_llvm_makes_tail_calls"] if wanted else [], flags)
+
     def test_production_leaves_out_the_storage_sql_conformance_check(self):
         feature = "storage-sql-conformance"
         for build_type in [None, BuildType.dev(), BuildType.release(), BuildType.custom("checked-release")]:

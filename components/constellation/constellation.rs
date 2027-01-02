@@ -9326,6 +9326,7 @@ where
             self.put_back_when_shown_again(pipeline_id, old_state_id, old_key, old_url);
         }
         // A new entry may have cut the ones ahead.
+        self.drop_oldest_entries(webview_id);
         self.prune_kept_history_states(webview_id);
         self.notify_history_changed(webview_id);
         if ended {
@@ -10494,6 +10495,7 @@ where
             self.put_back_when_shown_again(pipeline_id, old_state_id, old_key, old_url);
         }
         // A new entry may have cut the ones ahead.
+        self.drop_oldest_entries(webview_id);
         self.prune_kept_history_states(webview_id);
         self.notify_history_changed(webview_id);
         if ended {
@@ -12075,6 +12077,7 @@ where
 
     #[servo_tracing::instrument(skip_all)]
     fn trim_history(&mut self, webview_id: WebViewId) {
+        self.drop_oldest_entries(webview_id);
         let pipelines_to_evict = {
             let Some(webview) = self.webviews.get_mut(&webview_id) else {
                 return warn!("Not trimming history for non-existent WebView ({webview_id:}");
@@ -12120,6 +12123,27 @@ where
         // Every navigation ends here, also one that cut the entries ahead.
         self.prune_kept_history_states(webview_id);
         self.trim_kept_pages();
+    }
+
+    /// Forgets the entries beyond `session_history_max_entries` (issue #2638). A document that
+    /// no other entry holds and no frame shows is closed: nothing leads back to it.
+    fn drop_oldest_entries(&mut self, webview_id: WebViewId) {
+        let Some(webview) = self.webviews.get_mut(&webview_id) else {
+            return;
+        };
+        let most = pref!(session_history_max_entries) as usize;
+        let dropped = webview.session_history.drop_oldest(most);
+        let forgotten: Vec<_> = dropped
+            .iter()
+            .filter_map(|diff| diff.alive_old_pipeline())
+            .filter(|pipeline_id| {
+                !webview.session_history.holds(*pipeline_id) &&
+                    !is_shown(&self.pipelines, &self.browsing_contexts, *pipeline_id)
+            })
+            .collect();
+        for pipeline_id in forgotten {
+            self.close_pipeline(pipeline_id, DiscardBrowsingContext::No);
+        }
     }
 
     /// Lets go of the left pages that the histories of all tabs keep alive, beyond
