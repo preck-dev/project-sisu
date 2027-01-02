@@ -347,6 +347,12 @@ impl WebViewRenderer {
 
         let now = self.connected_pipeline_ids();
         note_frame_tree_change(&mut self.left_pipelines, &before, &now);
+
+        // A page that comes back from the history, or a new one under a pinch zoom, has not
+        // heard of the `VisualViewport` as it is now.
+        if old_pipeline_id.is_some_and(|old| old != pipeline_id) {
+            self.send_pinch_zoom_infos_to_script();
+        }
     }
 
     fn connected_pipeline_ids(&self) -> FxHashSet<PipelineId> {
@@ -1829,6 +1835,8 @@ impl WebViewRenderer {
             return false;
         }
         self.send_window_size_message();
+        // The size of the `VisualViewport` is in CSS pixels, so it changes with the zoom.
+        self.send_pinch_zoom_infos_to_script();
         true
     }
 
@@ -1898,6 +1906,7 @@ impl WebViewRenderer {
         }
 
         self.send_window_size_message();
+        self.send_pinch_zoom_infos_to_script();
         true
     }
 

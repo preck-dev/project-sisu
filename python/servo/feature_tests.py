@@ -31,6 +31,8 @@ def run(command: str, features: list[str], cargo_args: list[str], **options: boo
     base.features = features
     base.enable_media = False
     base.media_rust = False
+    # The real one runs `cargo metadata`. `command_base_tests.py` tests what is made of its answer.
+    base.workspace_features = lambda env: {}
     output = io.StringIO()
     with mock.patch.object(command_base, "call", return_value=0) as call, contextlib.redirect_stdout(output):
         try:
