@@ -89,6 +89,11 @@ impl Site {
             },
         );
         let port = url.port().unwrap();
+        // The server listens on IPv4 alone. Windows tries `localhost` on IPv6 before that, which
+        // takes two seconds for each connection. `a.test` is the same server, as one of a.
+        replace_host_table(HashMap::from(
+            ["localhost", "a.test"].map(|host| (host.to_owned(), Ipv4Addr::LOCALHOST.into())),
+        ));
         Site {
             server,
             c: ServoUrl::parse(&format!("http://localhost:{port}/")).unwrap(),
@@ -347,11 +352,6 @@ fn test_clearing_a_site_drops_its_answers_and_preflights() {
         // The browser itself.
         (None, origin(B), Above::Nothing, false),
     ];
-    // The same server, as one of a.
-    replace_host_table(HashMap::from([(
-        "a.test".to_owned(),
-        Ipv4Addr::LOCALHOST.into(),
-    )]));
     let mut of_a = site.c.clone();
     of_a.as_mut_url().set_host(Some("a.test")).unwrap();
     let (public, private) = network_threads_that_trust_anyone();

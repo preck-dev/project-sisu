@@ -146,6 +146,7 @@ inventory! {
     Partly("1, 20", "F27") => [NewCookieListener],
     Checked("20") => [RemoveCookieListener],
     Checked("19") => [Cancel, SetResponseBackpressure, TotalSizeOfInFlightKeepAliveRecords],
+    Checked("76; where it may send is the network's to say") => [OpenDatagrams],
     Checked("21") => [GetHistoryState, RemoveHistoryStates],
     Partly("21", "F27") => [SetHistoryState],
     Checked("9") => [NetworkMediator],
@@ -166,6 +167,11 @@ inventory! {
 inventory! {
     web_socket: net_traits::WebSocketDomAction;
     Own("to the process's own WebSocket, whose Fetch was checked") => [Abort, SendMessage, Close],
+}
+
+inventory! {
+    datagrams: net_traits::DatagramAction;
+    Own("to the process's own datagram socket, whose page was checked") => [Send, Close],
 }
 
 inventory! {
@@ -372,6 +378,7 @@ const INVENTORY: &[(&str, &[(&str, Stands)])] = &[
     ("network", network::ROWS),
     ("file_manager", file_manager::ROWS),
     ("web_socket", web_socket::ROWS),
+    ("datagrams", datagrams::ROWS),
     ("request_body", request_body::ROWS),
     ("web_storage", web_storage::ROWS),
     ("indexed_db", indexed_db::ROWS),

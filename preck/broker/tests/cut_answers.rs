@@ -290,7 +290,7 @@ fn check_1656_an_answer_that_ended_gets_nothing_more() {
 fn check_1656_a_navigation_that_was_taken_away_is_not_ended() {
     let page = page(Rules::Engine);
     let (tell, told) = mpsc::channel();
-    page.record.on_redirect_to_another_site(move |_, _| {
+    page.record.on_redirect_to_another_site(move |_, _, _| {
         let _ = tell.send(());
     });
     page.record.name_page(TEST_PIPELINE_ID, &url(PAGE));

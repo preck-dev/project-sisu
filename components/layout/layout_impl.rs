@@ -80,7 +80,7 @@ use style::properties::{ComputedValues, LonghandId, NonCustomPropertyId, Propert
 use style::queries::values::{
     PrefersColorScheme, PrefersContrast, PrefersReducedMotion, PrefersReducedTransparency,
 };
-use style::selector_parser::{PseudoElement, SnapshotMap};
+use style::selector_parser::{PseudoElement, RestyleDamage, SnapshotMap};
 use style::servo::media_features::PointerCapabilities;
 use style::shared_lock::{SharedRwLock, StylesheetGuards};
 use style::stylesheets::{DocumentStyleSheet, Origin, Stylesheet};
@@ -101,6 +101,7 @@ use crate::accessibility::{
     AccessibilityContext, AccessibilityDamageMap, AccessibilityTree, AccessibilityUpdateResult,
 };
 use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
+use crate::counters::resolve_counters;
 use crate::display_list::moving::{AnimatedBoxes, SentList};
 use crate::display_list::{
     DisplayListBuilder, DisplayListHash, HitTest, LastSent, MaskImages, PaintTimingHandler,
@@ -218,6 +219,8 @@ pub struct LayoutThread {
     /// Whether a style traversal of this document has ever met a query container. Only
     /// then are the container sizes looked at after a layout.
     has_size_containers: Cell<bool>,
+    /// Whether the document has ever had an element that may show a counter.
+    has_counter_uses: Cell<bool>,
 
     /// Whether the last reflow stopped at its limit of passes for query containers.
     container_queries_pending: Cell<bool>,
@@ -1163,6 +1166,7 @@ impl LayoutThread {
             blocking_nodes: Default::default(),
             kept_blocks: Default::default(),
             has_size_containers: Cell::new(false),
+            has_counter_uses: Cell::new(false),
             container_queries_pending: Cell::new(false),
             reflow_number: Cell::new(0),
             last_display_list_hash: Default::default(),
@@ -1792,6 +1796,8 @@ impl LayoutThread {
             parallelism_job_size_minimum: pref!(layout_parallelism_job_size_minimum) as usize,
             device_size: reflow_request.viewport_details.device_size.cast_unit(),
             met_size_container: AtomicBool::new(false),
+            met_counter_use: AtomicBool::new(false),
+            met_box_damage: AtomicBool::new(false),
             styled_element_count: AtomicU32::new(0),
             reflow_number: self.reflow_number.get(),
         };
@@ -1849,6 +1855,9 @@ impl LayoutThread {
             if layout_context.met_size_container.load(Ordering::Relaxed) {
                 self.has_size_containers.set(true);
             }
+            if layout_context.met_counter_use.load(Ordering::Relaxed) {
+                self.has_counter_uses.set(true);
+            }
         }
 
         *layout_context.style_changes.lock() = self.animated.begin_restyle();
@@ -1860,6 +1869,36 @@ impl LayoutThread {
         };
 
         let mut box_tree = self.box_tree.borrow_mut();
+        let mut dirty_root = dirty_root.layout_node();
+
+        // A counter can change far from what was changed in the document, so the walk and the
+        // damage that it adds start at the root.
+        if self.has_counter_uses.get() &&
+            (box_tree.is_none() || layout_context.met_box_damage.load(Ordering::Relaxed))
+        {
+            let changed = resolve_counters(&layout_context, root_node);
+            // The pass now has to start at the root, so the way down to what styling changed
+            // must be marked first: marking upwards stops at the first marked ancestor.
+            if !changed.is_empty() &&
+                let Some(element) = dirty_root.as_element()
+            {
+                relative_selectors::note_dirty_ancestors(unsafe {
+                    element.dangerous_style_element()
+                });
+            }
+            for node in changed {
+                let element = node.as_element().expect("Only elements show counters");
+                element
+                    .element_data_mut()
+                    .damage
+                    .insert(RestyleDamage::reconstruct());
+                relative_selectors::note_dirty_ancestors(unsafe {
+                    element.dangerous_style_element()
+                });
+                dirty_root = root_node;
+            }
+        }
+
         let mut layout_roots = Vec::new();
         let damage = {
             let box_tree = &mut *box_tree;
@@ -1867,7 +1906,7 @@ impl LayoutThread {
                 compute_damage_and_rebuild_box_tree(
                     box_tree,
                     &layout_context,
-                    dirty_root.layout_node(),
+                    dirty_root,
                     root_node,
                     damage_from_environment,
                     &mut layout_roots,

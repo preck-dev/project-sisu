@@ -156,6 +156,11 @@ path = "tests/proxy_preferences.rs"
 name = "proxy_change"
 path = "tests/proxy_change.rs"
 
+# Its own program: one test changes preferences of the whole process.
+[[test]]
+name = "datagrams"
+path = "tests/datagrams.rs"
+
 # Its own program: it asks for channels between processes, for the whole program, and a fault
 # that it looks for ends the router of the whole program.
 [[test]]

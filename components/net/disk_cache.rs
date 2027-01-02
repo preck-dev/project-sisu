@@ -13,8 +13,9 @@ use net_traits::pub_domains::is_address_of_sites;
 use rusqlite::Row;
 use servo_config::pref;
 use servo_url::ServoUrl;
-use tokio::sync::{Mutex as TokioMutex, RwLock as TokioRwLock};
+use tokio::sync::{Mutex as TokioMutex, MutexGuard, RwLock as TokioRwLock};
 
+use crate::clearings::{Clearings, Kept};
 use crate::http_cache::{CacheEntry, CacheKey, CachedResource};
 
 #[derive(MallocSizeOf)]
@@ -51,12 +52,18 @@ pub struct DiskCache {
     max_size: usize,
     // the non constant data.
     inner: TokioMutex<DiskCacheInner>,
+    /// Those of the [`HttpCache`](crate::http_cache::HttpCache) whose answers come here.
+    #[ignore_malloc_size_of = "Shared with the HttpCache"]
+    clearings: Arc<Clearings>,
 }
 
 impl DiskCache {
     /// Try to create a new [`DiskCache`], returning `None` if this fails. This creates the SQLite
     /// table in the cache file if it does not exist and starts a database connection.
-    pub(crate) fn new(cache_directory: PathBuf) -> Option<Arc<DiskCache>> {
+    pub(crate) fn new(
+        cache_directory: PathBuf,
+        clearings: Arc<Clearings>,
+    ) -> Option<Arc<DiskCache>> {
         let disk_cache_path = cache_directory.join("cache.sqlite3");
         let Ok(max_disk_cache_size) = pref!(network_http_disk_cache_size).try_into() else {
             return None;
@@ -111,6 +118,7 @@ impl DiskCache {
             inner: TokioMutex::new(inner),
             path: disk_cache_path,
             max_size: max_disk_cache_size,
+            clearings,
         }))
     }
 
@@ -119,7 +127,7 @@ impl DiskCache {
     #[servo_tracing::instrument(skip(self))]
     pub(crate) async fn get(&self, key: CacheKey) -> Option<Arc<TokioRwLock<Vec<CachedResource>>>> {
         let key = key.on_disk()?;
-        let bytes = {
+        let (bytes, now) = {
             // we lock the metadata before we update the sqlite database so that
             // the database and metadata are consistent when this lock is released.
             let mut inner = self.inner.lock().await;
@@ -161,25 +169,38 @@ impl DiskCache {
                     error!("Could not get disk cache size");
                 }
             }
-            bytes
+            // Noted under the lock, which a clearing holds from before it is noted until the
+            // answers are deleted: what is found here was not cleared before this moment.
+            (bytes, self.clearings.now())
         };
         let _span = profile_traits::trace_span!("deserialize cache request").entered();
-        let Ok(value) = postcard::from_bytes(&bytes) else {
+        let Ok(mut value) = postcard::from_bytes::<Vec<CachedResource>>(&bytes) else {
             error!("Could not deserialize cached resource");
             return None;
         };
+        for resource in &mut value {
+            resource.began = now;
+        }
         let deserialized_vec_cached_response = Arc::new(TokioRwLock::new(value));
 
         Some(deserialized_vec_cached_response)
     }
 
-    /// Stores a [`CacheEntry`]` to disk, unless its key is of this run alone.
+    /// Stores a [`CacheEntry`]` to disk, unless its key is of this run alone, or was cleared since
+    /// the answers were asked for: they may have left the memory before the clearing.
     #[servo_tracing::instrument(skip(self))]
     pub(crate) async fn store(&self, key: CacheKey, entry: CacheEntry) {
-        let Some(key) = key.on_disk() else {
+        let Some(key_on_disk) = key.on_disk() else {
             return;
         };
         let entry = entry.read().await;
+        // An entry without answers does not say when it began. After any clearing of its site it
+        // is not written: its key alone says what was visited.
+        let began = entry
+            .iter()
+            .map(|resource| resource.began)
+            .min()
+            .unwrap_or_default();
         let data_to_serialize: Vec<&CachedResource> = entry
             .iter()
             .filter(|cached_resource| cached_resource.is_complete())
@@ -191,6 +212,13 @@ impl DiskCache {
 
         {
             let mut inner = self.inner.lock().await;
+            // Under the lock: a later clearing waits for it before it is noted, and deletes this.
+            if self
+                .clearings
+                .is_cleared(began, Kept::Answers, |names| key.is_of_sites(names))
+            {
+                return;
+            }
             let data_size = data.len();
 
             let timestamp = SystemTime::now()
@@ -207,12 +235,12 @@ impl DiskCache {
                          size = excluded.size,
                          insertion_timestamp = excluded.insertion_timestamp",
                 )
-                .and_then(|mut st| st.execute((key.as_str(), data, data_size, timestamp)));
+                .and_then(|mut st| st.execute((key_on_disk.as_str(), data, data_size, timestamp)));
             if let Err(e) = result {
                 error!("Could not insert cache data. Error {}", e);
             }
             inner.entries.push_back(DiskCacheMetadata {
-                key,
+                key: key_on_disk,
                 size: data_size,
             });
             if let Some(new_cache_size) = self.get_disk_cache_total_size(&inner.db) {
@@ -274,11 +302,43 @@ impl DiskCache {
         }
     }
 
-    /// Clears the disk cache.
+    /// Keeps everybody else from the disk cache, to clear it. To be taken before the clearing is
+    /// noted in the [`Clearings`], which [`Self::get`] and [`Self::store`] ask under this lock.
     /// Should only be called in sync context and will panic.
+    pub(crate) fn hold(&self) -> HeldDiskCache<'_> {
+        HeldDiskCache {
+            disk_cache: self,
+            inner: self.inner.blocking_lock(),
+        }
+    }
+
+    /// The keys in the database, as [`CacheKey::on_disk`] gives them.
+    #[cfg(feature = "test-util")]
+    pub fn keys_in_database(&self) -> Vec<String> {
+        let inner = self.inner.blocking_lock();
+        let mut statement = inner
+            .db
+            .prepare("SELECT key FROM disk_cache_by_site")
+            .unwrap();
+        statement
+            .query_map((), |row| Ok(row.get_unwrap("key")))
+            .unwrap()
+            .flatten()
+            .collect()
+    }
+}
+
+/// A [`DiskCache`] that nobody else can read or write: see [`DiskCache::hold`].
+pub(crate) struct HeldDiskCache<'a> {
+    disk_cache: &'a DiskCache,
+    inner: MutexGuard<'a, DiskCacheInner>,
+}
+
+impl HeldDiskCache<'_> {
+    /// Clears the disk cache.
     #[servo_tracing::instrument(skip(self))]
-    pub(crate) fn clear(&self) {
-        let mut inner = self.inner.blocking_lock();
+    pub(crate) fn clear(&mut self) {
+        let inner = &mut *self.inner;
         if inner
             .db
             .execute("DELETE FROM disk_cache_by_site", ())
@@ -292,9 +352,8 @@ impl DiskCache {
 
     /// Deletes what is kept for the sites that are named `names`, and what their servers answered
     /// to any other, by the rules that `HttpCache::clear_sites` has for the keys in memory.
-    /// Should only be called in sync context and will panic.
     #[servo_tracing::instrument(skip(self))]
-    pub(crate) fn clear_sites(&self, names: &[String]) {
+    pub(crate) fn clear_sites(&mut self, names: &[String]) {
         // A key has its two sites, the second of which can be empty, and the address
         // ([`CacheKey::on_disk`]).
         let is_of_sites = |key: &str| {
@@ -310,8 +369,7 @@ impl DiskCache {
                     .and_then(|url| ServoUrl::parse(url).ok())
                     .is_some_and(|url| is_address_of_sites(&url, names))
         };
-        let mut guard = self.inner.blocking_lock();
-        let inner = &mut *guard;
+        let inner = &mut *self.inner;
         let mut keys = Vec::new();
         inner.entries.retain(|metadata| {
             let goes = is_of_sites(&metadata.key);
@@ -332,23 +390,8 @@ impl DiskCache {
         if result.is_err() {
             error!("Could not delete the answers of a site from the disk cache");
         }
-        if let Some(size) = self.get_disk_cache_total_size(&inner.db) {
+        if let Some(size) = self.disk_cache.get_disk_cache_total_size(&inner.db) {
             inner.size = size;
         }
-    }
-
-    /// The keys in the database, as [`CacheKey::on_disk`] gives them.
-    #[cfg(feature = "test-util")]
-    pub fn keys_in_database(&self) -> Vec<String> {
-        let inner = self.inner.blocking_lock();
-        let mut statement = inner
-            .db
-            .prepare("SELECT key FROM disk_cache_by_site")
-            .unwrap();
-        statement
-            .query_map((), |row| Ok(row.get_unwrap("key")))
-            .unwrap()
-            .flatten()
-            .collect()
     }
 }

@@ -327,7 +327,24 @@ function Look-At($box, [string]$ground, [string[]]$edges, $words, [string]$what 
     $cx = $box.X + [int]($box.Width / 2)
     $cy = $box.Y + [int]($box.Height / 2)
     $places = @(@(($box.Left + 3), $cy), @(($box.Right - 4), $cy), @($cx, ($box.Top + 3)), @($cx, ($box.Bottom - 4)))
-    $seen = @($places | ForEach-Object { $picture.GetPixel($_[0], $_[1]) })
+    # The site panel has dividing lines, a scroll bar and buttons where these places fall, and
+    # they move with its rows. There a place also counts when the ground is a few pixels along
+    # its side, and the bottom place is right of the buttons.
+    $slack = 0
+    if ($what -like 'site-panel*') {
+        $slack = 6
+        $places[3] = @(($box.Left + [int]($box.Width * 3 / 4)), ($box.Bottom - 4))
+    }
+    $seen = @(foreach ($i in 0..3) {
+        $x, $y = $places[$i]
+        $pixel = $picture.GetPixel($x, $y)
+        # The first two places are on the upright sides, so they move up and down.
+        foreach ($off in (-$slack)..$slack) {
+            $near = if ($i -lt 2) { $picture.GetPixel($x, $y + $off) } else { $picture.GetPixel($x + $off, $y) }
+            if ((Far $near $want) -le 3) { $pixel = $near; break }
+        }
+        $pixel
+    })
     $good = @($seen | Where-Object { (Far $_ $want) -le 3 }).Count
     # One of the four may be on a row that is marked, or on a letter.
     Check ($good -ge 3) "$what, ground: $good of 4 places are $(Hex $want) (seen $(($seen | ForEach-Object { Hex $_ }) -join ' '))"

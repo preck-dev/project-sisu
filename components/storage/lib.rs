@@ -20,3 +20,7 @@ pub(crate) use indexeddb::IndexedDBThreadFactory;
 pub use storage_thread::check_sql_conformance;
 pub use storage_thread::{new_private_storage_threads, new_storage_threads};
 pub(crate) use webstorage::WebStorageThreadFactory;
+
+/// How long a storage thread waits for an answer of client storage, which is a thread of the
+/// first process too. Every such wait has an end (#2903).
+pub(crate) const CLIENT_STORAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);

@@ -9,6 +9,8 @@ use style::values::generics::counters::Content;
 use stylo_atoms::atom;
 
 use crate::context::LayoutContext;
+use crate::counters::no_counter_values;
+use crate::dom::NodeExt;
 use crate::dom_traversal::{
     NodeAndStyleInfo, PseudoElementContentItem, generate_pseudo_element_content,
 };
@@ -48,8 +50,14 @@ pub(crate) fn make_marker<'dom>(
         Content::Items(_) => generate_pseudo_element_content(&marker_info, context),
         Content::None => return None,
         Content::Normal => marker_image().or_else(|| {
+            let value = marker_info
+                .node
+                .shown_counters()
+                .and_then(|values| values.first()?.last().copied())
+                .unwrap_or_else(|| no_counter_values()[0]);
             Some(vec![PseudoElementContentItem::Text(marker_string(
                 &list_style.list_style_type,
+                value,
             )?)])
         })?,
     };
@@ -64,72 +72,191 @@ fn symbol_to_string(symbol: &Symbol) -> &str {
     }
 }
 
+/// The longest run of one symbol that a `symbolic` counter style writes before it gives up.
+const MAX_SYMBOL_REPEATS: usize = 100;
+
+/// A numeric system: the digits of `value`, the first of `digits` being zero.
+fn numeric(value: i32, digits: &[&str]) -> String {
+    let base = digits.len() as u32;
+    let mut rest = value.unsigned_abs();
+    let mut result = Vec::new();
+    loop {
+        result.push(digits[(rest % base) as usize]);
+        rest /= base;
+        if rest == 0 {
+            break;
+        }
+    }
+    if value < 0 {
+        result.push("-");
+    }
+    result.into_iter().rev().collect()
+}
+
+/// A numeric system whose ten digits follow each other in Unicode.
+fn digits_from(value: i32, zero: char) -> String {
+    value
+        .to_string()
+        .chars()
+        .map(|digit| {
+            digit
+                .to_digit(10)
+                .and_then(|digit| char::from_u32(zero as u32 + digit))
+                .unwrap_or(digit)
+        })
+        .collect()
+}
+
+/// An alphabetic system (a, b, …, z, aa, …), which has no zero.
+fn alphabetic(value: i32, letters: &[&str]) -> Option<String> {
+    let mut rest = u32::try_from(value).ok().filter(|value| *value > 0)?;
+    let mut result = Vec::new();
+    while rest > 0 {
+        rest -= 1;
+        result.push(letters[rest as usize % letters.len()]);
+        rest /= letters.len() as u32;
+    }
+    Some(result.into_iter().rev().collect())
+}
+
+fn alphabet(value: i32, letters: &str) -> Option<String> {
+    let letters: Vec<&str> = letters
+        .char_indices()
+        .map(|(start, letter)| &letters[start..start + letter.len_utf8()])
+        .collect();
+    alphabetic(value, &letters)
+}
+
+fn roman(value: i32) -> Option<String> {
+    if !(1..=3999).contains(&value) {
+        return None;
+    }
+    let mut rest = value;
+    let mut result = String::new();
+    for (weight, numeral) in [
+        (1000, "m"),
+        (900, "cm"),
+        (500, "d"),
+        (400, "cd"),
+        (100, "c"),
+        (90, "xc"),
+        (50, "l"),
+        (40, "xl"),
+        (10, "x"),
+        (9, "ix"),
+        (5, "v"),
+        (4, "iv"),
+        (1, "i"),
+    ] {
+        while rest >= weight {
+            result.push_str(numeral);
+            rest -= weight;
+        }
+    }
+    Some(result)
+}
+
 /// <https://drafts.csswg.org/css-counter-styles-3/#generate-a-counter>
-pub(crate) fn generate_counter_representation(counter_style: &CounterStyle) -> &str {
-    // TODO: Most counter styles produce different results depending on the counter value.
-    // Since we don't support counter properties yet, assume a value of 0 for now.
+pub(crate) fn generate_counter_representation(counter_style: &CounterStyle, value: i32) -> String {
+    // Values outside the range of a style are written in `decimal`.
+    let decimal = || value.to_string();
     match counter_style {
-        CounterStyle::None | CounterStyle::String(_) => unreachable!("Invalid counter style"),
+        CounterStyle::None => String::new(),
+        CounterStyle::String(string) => string.to_string(),
         CounterStyle::Name(name) => match name.0 {
-            atom!("disc") => "\u{2022}",            /* "•" */
-            atom!("circle") => "\u{25E6}",          /* "◦" */
-            atom!("square") => "\u{25AA}",          /* "▪" */
-            atom!("disclosure-open") => "\u{25BE}", /* "▾" */
+            atom!("disc") => "\u{2022}".into(),            /* "•" */
+            atom!("circle") => "\u{25E6}".into(),          /* "◦" */
+            atom!("square") => "\u{25AA}".into(),          /* "▪" */
+            atom!("disclosure-open") => "\u{25BE}".into(), /* "▾" */
             // TODO: Use U+25C2 "◂" depending on the direction.
-            atom!("disclosure-closed") => "\u{25B8}", /* "▸" */
-            atom!("decimal-leading-zero") => "00",
-            atom!("arabic-indic") => "\u{660}", /* "٠" */
-            atom!("bengali") => "\u{9E6}",      /* "০" */
-            atom!("cambodian") | atom!("khmer") => "\u{17E0}", /* "០" */
-            atom!("devanagari") => "\u{966}",   /* "०" */
-            atom!("gujarati") => "\u{AE6}",     /* "૦" */
-            atom!("gurmukhi") => "\u{A66}",     /* "੦" */
-            atom!("kannada") => "\u{CE6}",      /* "೦" */
-            atom!("lao") => "\u{ED0}",          /* "໐" */
-            atom!("malayalam") => "\u{D66}",    /* "൦" */
-            atom!("mongolian") => "\u{1810}",   /* "᠐" */
-            atom!("myanmar") => "\u{1040}",     /* "၀" */
-            atom!("oriya") => "\u{B66}",        /* "୦" */
-            atom!("persian") => "\u{6F0}",      /* "۰" */
-            atom!("tamil") => "\u{BE6}",        /* "௦" */
-            atom!("telugu") => "\u{C66}",       /* "౦" */
-            atom!("thai") => "\u{E50}",         /* "๐" */
-            atom!("tibetan") => "\u{F20}",      /* "༠" */
-            atom!("cjk-decimal") |
-            atom!("cjk-earthly-branch") |
-            atom!("cjk-heavenly-stem") |
-            atom!("japanese-informal") => "\u{3007}", /* "〇" */
-            atom!("korean-hangul-formal") => "\u{C601}", /* "영" */
-            atom!("korean-hanja-informal") |
-            atom!("korean-hanja-formal") |
-            atom!("japanese-formal") |
-            atom!("simp-chinese-informal") |
-            atom!("simp-chinese-formal") |
-            atom!("trad-chinese-informal") |
-            atom!("trad-chinese-formal") |
-            atom!("cjk-ideographic") => "\u{96F6}", /* "零" */
-            // Fall back to decimal.
-            _ => "0",
+            atom!("disclosure-closed") => "\u{25B8}".into(), /* "▸" */
+            atom!("decimal-leading-zero") => format!("{value:02}"),
+            atom!("lower-alpha") | atom!("lower-latin") => {
+                alphabet(value, "abcdefghijklmnopqrstuvwxyz").unwrap_or_else(decimal)
+            },
+            atom!("upper-alpha") | atom!("upper-latin") => {
+                alphabet(value, "ABCDEFGHIJKLMNOPQRSTUVWXYZ").unwrap_or_else(decimal)
+            },
+            atom!("lower-greek") => {
+                alphabet(value, "αβγδεζηθικλμνξοπρστυφχψω").unwrap_or_else(decimal)
+            },
+            atom!("hiragana") => alphabet(
+                value,
+                "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわゐゑをん",
+            )
+            .unwrap_or_else(decimal),
+            atom!("katakana") => alphabet(
+                value,
+                "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヰヱヲン",
+            )
+            .unwrap_or_else(decimal),
+            atom!("hiragana-iroha") => alphabet(
+                value,
+                "いろはにほへとちりぬるをわかよたれそつねならむうゐのおくやまけふこえてあさきゆめみしゑひもせす",
+            )
+            .unwrap_or_else(decimal),
+            atom!("katakana-iroha") => alphabet(
+                value,
+                "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセス",
+            )
+            .unwrap_or_else(decimal),
+            atom!("lower-roman") => roman(value).unwrap_or_else(decimal),
+            atom!("upper-roman") => roman(value)
+                .map(|numeral| numeral.to_ascii_uppercase())
+                .unwrap_or_else(decimal),
+            atom!("cjk-decimal") if value >= 0 => numeric(
+                value,
+                &["〇", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
+            ),
+            atom!("arabic-indic") => digits_from(value, '\u{660}'),
+            atom!("bengali") => digits_from(value, '\u{9E6}'),
+            atom!("cambodian") | atom!("khmer") => digits_from(value, '\u{17E0}'),
+            atom!("devanagari") => digits_from(value, '\u{966}'),
+            atom!("gujarati") => digits_from(value, '\u{AE6}'),
+            atom!("gurmukhi") => digits_from(value, '\u{A66}'),
+            atom!("kannada") => digits_from(value, '\u{CE6}'),
+            atom!("lao") => digits_from(value, '\u{ED0}'),
+            atom!("malayalam") => digits_from(value, '\u{D66}'),
+            atom!("mongolian") => digits_from(value, '\u{1810}'),
+            atom!("myanmar") => digits_from(value, '\u{1040}'),
+            atom!("oriya") => digits_from(value, '\u{B66}'),
+            atom!("persian") => digits_from(value, '\u{6F0}'),
+            atom!("tamil") => digits_from(value, '\u{BE6}'),
+            atom!("telugu") => digits_from(value, '\u{C66}'),
+            atom!("thai") => digits_from(value, '\u{E50}'),
+            atom!("tibetan") => digits_from(value, '\u{F20}'),
+            // TODO: The other predefined styles, and those of `@counter-style`.
+            _ => decimal(),
         },
-        CounterStyle::Symbols { ty, symbols } => match ty {
-            // For numeric, use the first symbol, which represents the value 0.
-            SymbolsType::Numeric => {
-                symbol_to_string(symbols.0.first().expect("symbols() should have symbols"))
-            },
-            // For cyclic, the first symbol represents the value 1. However, it loops back,
-            // so the last symbol represents the value 0.
-            SymbolsType::Cyclic => {
-                symbol_to_string(symbols.0.last().expect("symbols() should have symbols"))
-            },
-            // For the others, the first symbol represents the value 1, and 0 is out of range.
-            // Therefore, fall back to `decimal`.
-            SymbolsType::Alphabetic | SymbolsType::Symbolic | SymbolsType::Fixed => "0",
+        CounterStyle::Symbols { ty, symbols } => {
+            let symbols: Vec<&str> = symbols.0.iter().map(symbol_to_string).collect();
+            let count = symbols.len() as i32;
+            let representation = match ty {
+                SymbolsType::Numeric => Some(numeric(value, &symbols)),
+                SymbolsType::Cyclic => {
+                    let index = value.saturating_sub(1).rem_euclid(count);
+                    Some(symbols[index as usize].to_owned())
+                },
+                SymbolsType::Alphabetic => alphabetic(value, &symbols),
+                SymbolsType::Symbolic => (value > 0)
+                    .then(|| {
+                        let index = (value - 1) % count;
+                        let repeats = ((value - 1) / count) as usize + 1;
+                        (repeats <= MAX_SYMBOL_REPEATS)
+                            .then(|| symbols[index as usize].repeat(repeats))
+                    })
+                    .flatten(),
+                SymbolsType::Fixed => (1..=count)
+                    .contains(&value)
+                    .then(|| symbols[value as usize - 1].to_owned()),
+            };
+            representation.unwrap_or_else(decimal)
         },
     }
 }
 
 /// <https://drafts.csswg.org/css-lists/#marker-string>
-pub(crate) fn marker_string(list_style_type: &ListStyleType) -> Option<String> {
+pub(crate) fn marker_string(list_style_type: &ListStyleType, value: i32) -> Option<String> {
     let suffix = match &list_style_type.0 {
         CounterStyle::None => return None,
         CounterStyle::String(string) => return Some(string.to_string()),
@@ -163,7 +290,7 @@ pub(crate) fn marker_string(list_style_type: &ListStyleType) -> Option<String> {
     };
     Some(format!(
         "{}{}",
-        generate_counter_representation(&list_style_type.0),
+        generate_counter_representation(&list_style_type.0, value),
         suffix
     ))
 }

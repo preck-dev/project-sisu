@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::thread;
 
 use js::context::JSContext;
@@ -27,6 +28,9 @@ pub struct StackEntry<D: DomTypes> {
 
 /// Wrapper that pushes and pops entries from the script settings stack.
 ///
+/// If `f` panics, the entry is popped before the panic goes on. The stack is a thread-local: an entry that is left
+/// on it is dropped when the thread ends, after the heap that its global was in, and damages memory (issue #2752).
+///
 /// <https://html.spec.whatwg.org/multipage/#prepare-to-run-script>
 /// <https://html.spec.whatwg.org/multipage/#clean-up-after-running-script>
 pub fn run_a_script<D, R, C>(cx: &mut C, global: &D::GlobalScope, f: impl FnOnce(&mut C) -> R) -> R
@@ -44,7 +48,7 @@ where
         });
         profile_traits::info_span!("ScriptEvaluate", url = global.get_url().to_string()).entered()
     });
-    let result = f(cx);
+    let result = catch_unwind(AssertUnwindSafe(|| f(cx)));
     let stack_is_empty = settings_stack.with(|stack| {
         let mut stack = stack.borrow_mut();
         let entry = stack.pop().unwrap();
@@ -57,6 +61,8 @@ where
         stack.is_empty()
     });
 
+    let result = result.unwrap_or_else(|panic| resume_unwind(panic));
+
     // Step 5
     if !thread::panicking() && stack_is_empty {
         global.perform_a_microtask_checkpoint(cx.as_mut());
@@ -64,7 +70,7 @@ where
     result
 }
 
-/// Wrapper that pushes and pops entries from the script settings stack.
+/// Wrapper that pushes and pops entries from the script settings stack, also if `f` panics, as [`run_a_script`].
 ///
 /// <https://html.spec.whatwg.org/multipage/#prepare-to-run-a-callback>
 /// <https://html.spec.whatwg.org/multipage/#clean-up-after-running-a-callback>
@@ -85,7 +91,7 @@ pub fn run_a_callback<D: DomTypes, R>(global: &D::GlobalScope, f: impl FnOnce() 
             kind: StackEntryKind::Incumbent,
         });
     });
-    let result = f();
+    let result = catch_unwind(AssertUnwindSafe(f));
     // <https://html.spec.whatwg.org/multipage/#clean-up-after-running-a-callback>
     settings_stack.with(|stack| {
         // Step 4.
@@ -107,5 +113,5 @@ pub fn run_a_callback<D: DomTypes, R>(global: &D::GlobalScope, f: impl FnOnce() 
         // Step 1-2.
         UnhideScriptedCaller(cx.as_ptr());
     }
-    result
+    result.unwrap_or_else(|panic| resume_unwind(panic))
 }

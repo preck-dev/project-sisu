@@ -143,17 +143,17 @@ pub(super) fn remove_record(
 pub(super) fn fill(
     connection: &Connection,
     store_id: i32,
-    index_name: String,
-    records: Vec<(IndexedDBKeyType, Vec<IndexedDBKeyType>)>,
+    index_name: &str,
+    records: &[(IndexedDBKeyType, Vec<IndexedDBKeyType>)],
 ) -> BackendResult<()> {
     // A full disk is `QuotaExceeded`, as for any other write.
     let failed = super::write_error;
     let savepoint = Savepoint::new(connection).map_err(failed)?;
     for (primary_key, keys) in records {
-        let primary_key = encoding::serialize(&primary_key);
+        let primary_key = encoding::serialize(primary_key);
         let index_keys = [IndexKeys {
-            index_name: index_name.clone(),
-            keys,
+            index_name: index_name.to_owned(),
+            keys: keys.clone(),
         }];
         let rows = entries(connection, store_id, &primary_key, &index_keys)
             .map_err(failed)?

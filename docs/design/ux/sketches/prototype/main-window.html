@@ -382,7 +382,7 @@ function drawSitePanel() {
   if (!f.web) {
     html = `<section><h2 tabindex="-1">${f.failed ? "Page not loaded" : "Page of the browser"}</h2></section>
       <section><p><b>${f.failed ? "This page could not be loaded." : "This page is part of the browser."}</b></p>
-      <p class="dim">${f.failed ? `Nothing from ${esc(f.host)} is on screen.` : "It was not loaded over a network."}</p></section>`;
+      <p class="dim">${f.failed ? "Nothing from a site is on screen." : "It was not loaded over a network."}</p></section>`;
   } else {
     const may = state.may.get(f.host);
     const words = { blocked: "blocked", once: "allowed this time, in this tab", always: "always allowed" }[may];

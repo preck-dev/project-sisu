@@ -7,6 +7,7 @@
 use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 use std::fmt::{self, Debug, Display};
+use std::net::SocketAddr;
 use std::sync::{LazyLock, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
@@ -1015,6 +1016,51 @@ pub enum WebSocketNetworkEvent {
     Fail,
 }
 
+/// What a page says to its datagram socket ([`CoreResourceMsg::OpenDatagrams`]).
+#[derive(Debug, Deserialize, Serialize)]
+pub enum DatagramAction {
+    Send(SocketAddr, Vec<u8>),
+    Close,
+}
+
+/// What the first process says of a datagram socket. No address of the socket itself is among it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum DatagramEvent {
+    Opened,
+    Received(SocketAddr, Vec<u8>),
+    /// A datagram to this address was not sent.
+    NotSent(SocketAddr, DatagramRefusal),
+    /// The socket is closed, or was not opened.
+    Closed(DatagramRefusal),
+}
+
+/// Why a datagram was not sent, or why a socket is closed.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum DatagramRefusal {
+    /// The page asked for the close.
+    Asked,
+    /// WebRTC is off (`dom_webrtc_enabled`).
+    Off,
+    /// A proxy is set, or its setting has changed.
+    Proxy,
+    PageGone,
+    /// The system gave no socket, or the socket failed.
+    Failed,
+    /// Refused by the broker.
+    Broker,
+    TooManySockets,
+    TooManyAddresses,
+    TooManyChecks,
+    TooManyBytes,
+    TooLarge,
+    /// Not an address that one computer can have, or not of the socket's family.
+    NoSuchAddress,
+    /// An address of the local network from which no check has come.
+    LocalAddress,
+    /// The address has answered no check, and this is none.
+    NotAnswered,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 /// IPC channels to communicate with the script thread about network or DOM events.
 pub enum FetchChannels {
@@ -1031,6 +1077,16 @@ pub enum FetchChannels {
 #[derive(Debug, Deserialize, Serialize)]
 pub enum CoreResourceMsg {
     Fetch(RequestBuilder, FetchChannels),
+    /// A UDP socket for a page (`docs/design/calls.md`, step 1), of IPv6 or of IPv4. The first
+    /// process holds it: `net::datagrams` says what it lets through.
+    OpenDatagrams {
+        page: PipelineId,
+        ipv6: bool,
+        events: GenericCallback<DatagramEvent>,
+        actions: CallbackSetter<DatagramAction>,
+        /// The first process's gate writes this over.
+        unreadable_report: UnreadableReport,
+    },
     Cancel(Vec<RequestId>),
     /// The page is gone: forget the answers that are kept for its preloads and that no request
     /// has used, and start the time limit of its `keepalive` requests. The page's navigations,
@@ -1115,8 +1171,10 @@ pub enum CoreResourceMsg {
     ListCookies(GenericSender<Vec<SiteDescriptor>>),
     /// Get a history state by a given history state id
     GetHistoryState(HistoryStateId, GenericSender<Option<Vec<u8>>>),
-    /// Set a history state for a given history state id
-    SetHistoryState(HistoryStateId, Vec<u8>),
+    /// Set a history state for a given history state id, and answer once it is stored. The
+    /// constellation hears of the id on another channel, and reads the state for a document that
+    /// is loaded again: a page names the id to it only after this answer (issue #2923).
+    SetHistoryState(HistoryStateId, Vec<u8>, GenericSender<()>),
     /// Removes history states for the given ids
     RemoveHistoryStates(Vec<HistoryStateId>),
     /// Gets a list of origin descriptors derived from entries in the cache

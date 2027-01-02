@@ -620,6 +620,36 @@ fn test_closed_connection_still_answers_earlier_requests() {
 }
 
 #[test]
+fn test_delete_database_whose_directory_is_gone() {
+    install_test_namespace();
+    let storage_directory = DataDirectory::temporary_with_fallback(None);
+    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(
+        &storage_directory,
+        servo_base::generic_channel::channel().expect("a channel"),
+    );
+    let proxy_map = obtain_bottle_map(
+        &handle,
+        StorageType::Local,
+        Some(WebViewId::new(servo_base::id::TEST_PAINTER_ID)),
+        ServoUrl::parse("https://example.com").unwrap().origin(),
+        StorageIdentifier::IndexedDB,
+    );
+    let (path, _) = handle
+        .create_database(proxy_map.bottle_id, "gone".to_string())
+        .recv()
+        .unwrap()
+        .unwrap();
+    std::fs::remove_dir_all(&path).unwrap();
+
+    let deleted = handle
+        .delete_database(proxy_map.bottle_id, "gone".to_string())
+        .recv()
+        .unwrap();
+
+    assert!(deleted.is_ok(), "{deleted:?}");
+}
+
+#[test]
 fn test_only_indexeddb_databases_are_listed_and_unused_shelves_go() {
     let storage_directory = tempfile::tempdir().unwrap();
     let path = storage_directory.path().join("reg.sqlite");

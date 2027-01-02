@@ -188,6 +188,10 @@ impl WebRtcSignaller for RTCSignaller {
 }
 
 impl RTCPeerConnection {
+    pub(crate) fn is_closed(&self) -> bool {
+        self.is_closed.get()
+    }
+
     pub(crate) fn new_inherited() -> RTCPeerConnection {
         RTCPeerConnection {
             eventtarget: EventTarget::new_inherited(),

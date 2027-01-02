@@ -6,11 +6,13 @@ use std::collections::VecDeque;
 
 use malloc_size_of::MallocSizeOf;
 use malloc_size_of_derive::MallocSizeOf;
+#[cfg(test)]
+use storage_traits::indexeddb::CreateObjectResult;
 use storage_traits::indexeddb::{
-    AsyncOperation, CreateObjectResult, IndexedDBIndex, IndexedDBTxnMode, KeyPath,
+    AsyncOperation, BackendError, IndexedDBIndex, IndexedDBObjectStore, IndexedDBTxnMode, KeyPath,
 };
 
-pub use self::sqlite::SqliteEngine;
+pub use self::sqlite::{SqliteEngine, Writer};
 
 mod sqlite;
 
@@ -31,6 +33,7 @@ pub struct KvsTransaction {
 pub trait KvsEngine: MallocSizeOf {
     type Error: std::error::Error;
 
+    #[cfg(test)]
     fn create_store(
         &self,
         store_name: &str,
@@ -38,9 +41,8 @@ pub trait KvsEngine: MallocSizeOf {
         auto_increment: bool,
     ) -> Result<CreateObjectResult, Self::Error>;
 
+    #[cfg(test)]
     fn delete_store(&self, store_name: &str) -> Result<(), Self::Error>;
-
-    fn rename_store(&self, store_name: &str, new_name: &str) -> Result<(), Self::Error>;
 
     /// Whether a batch of requests is queued or runs, also one of a transaction that has
     /// finished.
@@ -55,31 +57,38 @@ pub trait KvsEngine: MallocSizeOf {
     fn process_transaction(
         &self,
         transaction: KvsTransaction,
+        writer: Option<Writer>,
         on_complete: Box<dyn FnOnce() + Send + 'static>,
     );
 
-    fn key_generator_current_number(&self, store_name: &str) -> Result<Option<i64>, Self::Error>;
-    fn set_key_generator_current_number(
+    /// Make what was written through `writer` part of the database, together with a new version
+    /// of the database if there is one. On an error nothing of either is kept. Returns at once:
+    /// `done` is told the outcome by another thread.
+    fn commit(
         &self,
-        store_name: &str,
-        current_number: i64,
-    ) -> Result<(), Self::Error>;
+        writer: Writer,
+        version: Option<u64>,
+        done: Box<dyn FnOnce(Result<(), BackendError>) + Send + 'static>,
+    );
+
+    /// Take back what was written through `writer`. Returns at once, also while a batch of
+    /// requests runs: `done` is called by another thread once the database can be written again.
+    fn roll_back(&self, writer: Writer, done: Box<dyn FnOnce() + Send + 'static>);
+
+    /// Whether the database is held in memory. Such a database cannot be read while a commit
+    /// puts what was written into it.
+    fn is_held_in_memory(&self) -> bool;
+
+    fn key_generator_current_number(&self, store_name: &str) -> Result<Option<i64>, Self::Error>;
     fn key_path(&self, store_name: &str) -> Result<Option<KeyPath>, Self::Error>;
     fn object_store_names(&self) -> Result<Vec<String>, Self::Error>;
     fn object_store_ids(&self) -> Result<Vec<(i64, String)>, Self::Error>;
     fn indexes(&self, store_name: &str) -> Result<Vec<IndexedDBIndex>, Self::Error>;
-
-    #[expect(clippy::fn_params_excessive_bools)]
-    fn create_index(
-        &self,
-        store_name: &str,
-        index_name: String,
-        key_path: KeyPath,
-        unique: bool,
-        multi_entry: bool,
-    ) -> Result<CreateObjectResult, Self::Error>;
-    fn delete_index(&self, store_name: &str, index_name: String) -> Result<(), Self::Error>;
+    /// Every object store with its indexes, read with a number of statements that does not
+    /// grow with the number of stores.
+    fn all_object_stores(&self) -> Result<Vec<IndexedDBObjectStore>, Self::Error>;
 
     fn version(&self) -> Result<u64, Self::Error>;
+    #[cfg(test)]
     fn set_version(&self, version: u64) -> Result<(), Self::Error>;
 }

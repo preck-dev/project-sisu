@@ -290,6 +290,14 @@ fn frame(stream: &mut impl Write, kind: u8, flags: u8, id: u32, payload: &[u8]) 
     stream.flush()
 }
 
+/// Sends GOAWAY and reads until the client closes: a socket that is closed with bytes unread is
+/// reset, and the client can lose the frame that it has not read yet.
+fn go_away(stream: &mut (impl Read + Write), payload: &[u8]) -> io::Result<()> {
+    frame(stream, 7, 0, 0, payload)?;
+    io::copy(stream, &mut io::sink())?;
+    Ok(())
+}
+
 fn serve_h2(
     stream: &mut (impl Read + Write),
     connection: usize,
@@ -318,14 +326,14 @@ fn serve_h2(
                 seen.lock().push((connection, String::new()));
                 if end == End::GoAwayWithWords && connection == 0 {
                     // No stream was worked on; ENHANCE_YOUR_CALM, then the debug data.
-                    return frame(stream, 7, 0, 0, b"\0\0\0\0\0\0\0\x0b<b>x</b>");
+                    return go_away(stream, b"\0\0\0\0\0\0\0\x0b<b>x</b>");
                 }
                 if connection == 0 && number == 1 {
                     match end {
                         End::Close => return Ok(()),
                         End::GoAway => {
                             // The last stream that was worked on is the first.
-                            return frame(stream, 7, 0, 0, &[0, 0, 0, 1, 0, 0, 0, 0]);
+                            return go_away(stream, &[0, 0, 0, 1, 0, 0, 0, 0]);
                         },
                         // RST_STREAM with PROTOCOL_ERROR.
                         End::Reset => frame(stream, 3, 0, id, &[0, 0, 0, 1])?,

@@ -139,11 +139,19 @@ fn what_a_window_keeps_of_a_private_window_stays_apart() {
     assert_eq!(ordinary.loaded.borrow().profile.lists.popups.len(), 1);
 
     // PV6: clearing the answers in an ordinary window clears the private ones too.
+    // Issue #2797: no crash is written down while there is a private window, and clearing,
+    // whatever is ticked, removes what was.
+    assert!(crate::crash::quiet());
+    let reports = folder.path().join(crate::crash::FOLDER);
+    let report = reports.join(crate::crash::file_name(1));
+    std::fs::create_dir(&reports).expect("the folder of the reports");
+    std::fs::write(&report, "a crash").expect("a report");
     ordinary.carry_out_clearing(Request {
         range: Range::Everything,
         since: None,
         data: vec![Data::Answers],
     });
+    assert!(!report.exists());
     assert!(ordinary.loaded.borrow().profile.lists.popups.is_empty());
     assert!(
         Store::new(folder.path())

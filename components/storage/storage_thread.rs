@@ -99,8 +99,11 @@ fn new_storage_thread_group(
         format!("storage-reporter-{label}{suffix}"),
         web_storage_channel,
     );
-    let cache_storage: CacheStorageThreadHandle =
-        start_cache_storage_thread(cache_storage_channel, cache_storage_processes);
+    let cache_storage: CacheStorageThreadHandle = start_cache_storage_thread(
+        cache_storage_channel,
+        cache_storage_processes,
+        client_storage.clone(),
+    );
 
     Some(
         StorageThreads::new(

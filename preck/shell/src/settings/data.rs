@@ -251,7 +251,7 @@ pub static THINGS: [Thing; 60] = [
         kind: Kind::Setting,
         control: Control::Choice,
         name: "Background",
-        says: "The drawn picture behind the new tab page. It is not shown in high contrast or in a private window.",
+        says: "The drawn picture behind the new tab page. A computer without a graphics card shows one plain colour instead. Neither is shown in high contrast or in a private window.",
         extra: &[],
         always: &[],
         folded: &[],

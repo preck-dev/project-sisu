@@ -7,8 +7,9 @@
 //! The media backend that is written in Rust (`docs/design/media-rust.md`).
 //!
 //! It plays the sound of media elements: on the output device where the backend is made
-//! [with it](RustBackend::with_device), and else taken at the pace of one and dropped. Everything
-//! else (Web Audio, media streams, WebRTC) is as in the backend that decodes nothing.
+//! [with it](RustBackend::with_device), and else taken at the pace of one and dropped. With the
+//! feature `media-video-in-page-process`, for development only, it shows AV1 pictures too.
+//! Everything else (Web Audio, media streams, WebRTC) is as in the backend that decodes nothing.
 
 #![forbid(unsafe_code)]
 
@@ -21,6 +22,11 @@ pub mod reader;
 pub mod sound;
 pub mod source;
 pub mod types;
+#[cfg(feature = "media-video-in-page-process")]
+mod video;
+#[cfg(not(feature = "media-video-in-page-process"))]
+#[path = "no_video.rs"]
+mod video;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -31,7 +37,8 @@ use servo_media_audio::context::{AudioContext, AudioContextOptions};
 use servo_media_audio::sink::AudioSinkError;
 use servo_media_dummy::DummyBackend;
 use servo_media_player::context::PlayerGLContext;
-use servo_media_player::{Player, PlayerEvent, StreamType, audio, video};
+use servo_media_player::video::VideoFrameRenderer;
+use servo_media_player::{Player, PlayerEvent, StreamType, audio};
 use servo_media_streams::capture::MediaTrackConstraintSet;
 use servo_media_streams::device_monitor::MediaDeviceMonitor;
 use servo_media_streams::registry::MediaStreamId;
@@ -102,7 +109,7 @@ impl Backend for RustBackend {
         id: &ClientContextId,
         stream_type: StreamType,
         events: GenericCallback<PlayerEvent>,
-        _: Option<Arc<Mutex<dyn video::VideoFrameRenderer>>>,
+        renderer: Option<Arc<Mutex<dyn VideoFrameRenderer>>>,
         // A media element that feeds a Web Audio graph comes with Web Audio's output.
         _: Option<Arc<Mutex<dyn audio::AudioRenderer>>>,
         _: Box<dyn PlayerGLContext>,
@@ -111,7 +118,15 @@ impl Backend for RustBackend {
             Some(mixer) => Box::new(mixer.stream()),
             None => Box::new(Pace::default()),
         };
-        let player = RustPlayer::new(stream_type, events, output, Options::default());
+        let player = RustPlayer::new(
+            stream_type,
+            events,
+            output,
+            Options {
+                renderer,
+                ..Default::default()
+            },
+        );
         let mut contexts = self.contexts();
         let players = contexts.players.entry(*id).or_default();
         players.retain(|player| !player.is_gone());

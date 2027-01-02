@@ -118,6 +118,8 @@ fn take_folder(options: &mut Options, kept: &[String]) -> Option<Option<Held>> {
     };
     match opened {
         Opened::Use(held) => {
+            // Traces of a crash go into this folder from here on (issue #2797).
+            preck_shell::crash::keep_in(&held.folder);
             options.profile = Some(held.folder.clone());
             options.takes_second_starts = true;
             Some(Some(held))
@@ -142,7 +144,11 @@ fn take_folder(options: &mut Options, kept: &[String]) -> Option<Option<Held>> {
 }
 
 fn main() -> ExitCode {
-    let code = run();
+    let code = std::panic::catch_unwind(run).unwrap_or_else(|panic| {
+        // A panic of this thread that ends the program is a crash too (issue #2797).
+        preck_shell::crash::ended_by_panic();
+        std::panic::resume_unwind(panic)
+    });
     preck_shell::error_output::flush();
     // A check fails when a thread panicked while it ran (`panics.rs`).
     preck_shell::panics::verdict(code)
@@ -166,6 +172,9 @@ fn run() -> ExitCode {
     if let Some(code) = drawing::run_probe_if_asked() {
         return code;
     }
+
+    // For the window's own process; a child has installed its own above (issue #2797).
+    preck_shell::crash::install(preck_shell::crash::Process::Window);
 
     // A program for the desktop is given no console: what it writes goes to the one that it was
     // started from, if there is one. Output that was sent to a file or a pipe stays there. Not
