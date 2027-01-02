@@ -474,13 +474,13 @@ impl TestFont {
             variation_settings: vec![],
             synthesis_weight: FontSynthesis::Auto,
             synthesis_style: FontSynthesisStyle::Auto,
+            synthesis_small_caps: FontSynthesis::Auto,
             optical_sizing: FontOpticalSizing::Auto,
         };
         let font = Font::new(
             template,
             descriptor,
             Some(FontData::from_vec(bytes)),
-            None,
             skrifa_font_cache,
         )
         .unwrap_or_else(|error| panic!("{}: cannot make the font: {error}", path.display()));
@@ -507,7 +507,7 @@ fn differences(font: &TestFont, case: &Case, golden: &[GoldenGlyph]) -> Vec<Stri
     let shaped: Arc<ShapedText> = font.font.shape_text(case.text, &shaping_options(case));
     let actual: Vec<(u32, usize)> = shaped
         .glyphs()
-        .map(|glyph| (glyph.id(), glyph.character_count().0 as usize))
+        .map(|glyph| (glyph.id().to_u32(), glyph.character_count().0 as usize))
         .collect();
     let expected: Vec<(u32, usize)> = golden
         .iter()

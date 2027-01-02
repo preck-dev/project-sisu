@@ -181,6 +181,7 @@ A push to `dev` offers the programs of the Windows build as a download, for test
 - [`preck-wasm-compiler`](checks/tests/preck-wasm-compiler.md)
 - [`preck-wasm-requests`](checks/tests/preck-wasm-requests.md)
 - [`script_tests`](checks/tests/script_tests.md)
+- [`servo-media-av1`](checks/tests/servo-media-av1.md)
 - [`servo-script-bindings`](checks/tests/servo-script-bindings.md)
 
 #### Web platform tests on Boa

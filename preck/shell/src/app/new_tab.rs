@@ -229,7 +229,10 @@ impl App {
     }
 
     /// The background of the new tab page, drawn once for the window's size and kept.
-    pub(super) fn backdrop(&self, chosen: Backdrop) -> Option<iced::widget::image::Handle> {
+    pub(super) fn backdrop(
+        &self,
+        chosen: Backdrop,
+    ) -> Option<crate::backdrop_view::BackdropPicture> {
         let pixels = |length: f32| (length * self.pixel_scale()).round().max(0.0) as u32;
         let size = (
             pixels(self.window_width),
@@ -243,10 +246,10 @@ impl App {
             let (width, height, rgba) = chosen.draw(size.0, size.1)?;
             *kept = Some((
                 (size, chosen),
-                iced::widget::image::Handle::from_rgba(width, height, rgba),
+                crate::backdrop_view::BackdropPicture::new(width, height, &rgba),
             ));
         }
-        kept.as_ref().map(|(_, handle)| handle.clone())
+        kept.as_ref().map(|(_, picture)| picture.clone())
     }
 }
 

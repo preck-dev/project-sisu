@@ -123,10 +123,10 @@ pub enum PaintMessage {
     PipelineExited(WebViewId, PipelineId, PipelineExitSource),
     /// Inform WebRender of the existence of this pipeline.
     SendInitialTransaction(WebViewId, WebRenderPipelineId),
-    /// Scroll the given node ([`ExternalScrollId`]) by the provided delta. This
+    /// Scroll the given node ([`ExternalScrollId`]) to the provided offset. This
     /// will only adjust the node's scroll position and will *not* do panning in
     /// the pinch zoom viewport.
-    ScrollNodeByDelta(
+    ScrollNodeToOffset(
         WebViewId,
         WebRenderPipelineId,
         LayoutVector2D,
@@ -500,21 +500,21 @@ impl CrossProcessPaintApi {
         }
     }
 
-    /// Scroll the given node ([`ExternalScrollId`]) by the provided delta. This
+    /// Scroll the given node ([`ExternalScrollId`]) to the provided offset. This
     /// will only adjust the node's scroll position and will *not* do panning in
     /// the pinch zoom viewport.
-    pub fn scroll_node_by_delta(
+    pub fn scroll_node_to_offset(
         &self,
         webview_id: WebViewId,
         pipeline_id: WebRenderPipelineId,
-        delta: LayoutVector2D,
-        scroll_id: ExternalScrollId,
+        offset: LayoutVector2D,
+        external_scroll_id: ExternalScrollId,
     ) {
-        if let Err(error) = self.0.send(PaintMessage::ScrollNodeByDelta(
+        if let Err(error) = self.0.send(PaintMessage::ScrollNodeToOffset(
             webview_id,
             pipeline_id,
-            delta,
-            scroll_id,
+            offset,
+            external_scroll_id,
         )) {
             warn!("Error scrolling node: {error}");
         }
@@ -1224,6 +1224,8 @@ pub trait WebViewTrait {
     /// or pinch zoom, or HiDPI scale — so it can refresh geometry, such as the accessibility root
     /// node, that the embedder derives from the viewport rather than from a pipeline update.
     fn notify_viewport_updated(&self);
+    /// Make the pointer an arrow: it is on something that is `Paint`'s own, a scroll bar.
+    fn set_default_cursor(&self);
 }
 
 /// What entity is reporting that a `Pipeline` has exited. Only when all have

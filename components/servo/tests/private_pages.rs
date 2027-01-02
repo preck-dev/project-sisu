@@ -1165,6 +1165,11 @@ fn keep_for_the_embedder(page: &Page, private: bool) {
     );
 }
 
+/// What [`keep_for_the_embedder`] stores that the list of sites names: nothing of IndexedDB.
+fn kept_by_the_pages() -> StorageType {
+    StorageType::all() - StorageType::IndexedDB
+}
+
 /// The kinds of data listed for `kind`, and the cached files and cookies.
 fn listed(servo_test: &ServoTest, url: &Url, kind: PageKind) -> (StorageType, usize, Vec<String>) {
     let site_data = servo_test.servo().site_data_manager();
@@ -1228,7 +1233,7 @@ fn test_clearing_one_kind_leaves_the_other() {
             "cleared: {cleared:?}"
         );
         let (types, cached, cookies) = listed(&servo_test, &url, left);
-        assert_eq!(types, StorageType::all(), "left: {left:?}");
+        assert_eq!(types, kept_by_the_pages(), "left: {left:?}");
         assert!(cached > 0, "left: {left:?}");
         assert!(
             cookies.contains(&left_name.to_owned()),
@@ -1297,7 +1302,7 @@ fn test_site_data_listed_and_cleared_as_a_private_session_ends() {
     spin(&servo_test, "every callback", || done.get() == asked);
 
     let (types, cached, cookies) = listed(&servo_test, &url, PageKind::Ordinary);
-    assert_eq!(types, StorageType::all());
+    assert_eq!(types, kept_by_the_pages());
     assert!(cached > 0);
     assert_eq!(cookies, ["ordinary"]);
 }

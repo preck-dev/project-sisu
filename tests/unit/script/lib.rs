@@ -23,6 +23,13 @@ mod held_responses;
 mod htmlareaelement;
 #[cfg(test)]
 mod idle_period;
+#[cfg(all(
+    test,
+    feature = "boa",
+    not(feature = "spidermonkey"),
+    target_pointer_width = "64"
+))]
+mod isolated_worlds;
 #[cfg(test)]
 mod media_players;
 #[cfg(test)]

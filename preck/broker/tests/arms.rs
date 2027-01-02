@@ -129,6 +129,7 @@ fn named(channel: &str, name: &str, message: Message) -> Arm {
 /// ones with a bottle name is `bottle`.
 fn arms_with_an_origin(of: &ImmutableOrigin, bottle: i64) -> Vec<Arm> {
     let o = || of.clone();
+    let key = || StorageKey::new(of.clone()).expect("a storage key");
     let db = || "d".to_owned();
     let mut arms = vec![
         // Web storage: 7.
@@ -218,7 +219,10 @@ fn arms_with_an_origin(of: &ImmutableOrigin, bottle: i64) -> Vec<Arm> {
         )
     };
     arms.extend([
-        sync("GetDatabases", SyncOperation::GetDatabases(callback(), o())),
+        sync(
+            "GetDatabases",
+            SyncOperation::GetDatabases(callback(), key()),
+        ),
         sync(
             "UpgradeVersion",
             SyncOperation::UpgradeVersion(sender(), o(), db(), 1, 2),
@@ -279,11 +283,11 @@ fn arms_with_an_origin(of: &ImmutableOrigin, bottle: i64) -> Vec<Arm> {
         ),
         sync(
             "OpenDatabase",
-            SyncOperation::OpenDatabase(callback(), o(), db(), None, Uuid::nil(), proxy(bottle)),
+            SyncOperation::OpenDatabase(callback(), key(), db(), None, Uuid::nil(), proxy(bottle)),
         ),
         sync(
             "DeleteDatabase",
-            SyncOperation::DeleteDatabase(callback(), o(), db(), proxy(bottle), Uuid::nil()),
+            SyncOperation::DeleteDatabase(callback(), key(), db(), Uuid::nil(), proxy(bottle)),
         ),
         sync("Version", SyncOperation::Version(sender(), o(), db())),
         sync(
@@ -291,7 +295,6 @@ fn arms_with_an_origin(of: &ImmutableOrigin, bottle: i64) -> Vec<Arm> {
             SyncOperation::AbortPendingUpgrades {
                 pending_upgrades: HashMap::new(),
                 origin: o(),
-                proxy_map: proxy(bottle),
             },
         ),
         sync(
@@ -346,74 +349,48 @@ fn arms_with_an_origin(of: &ImmutableOrigin, bottle: i64) -> Vec<Arm> {
         ),
     ]);
 
-    // Client storage: 4 of its 8 (`CreateDatabase` and `DeleteDatabase` name a bottle only, and
-    // `NewConnection` and `Exit` are the first process's).
-    arms.extend([
-        named(
-            "client-storage",
-            "ObtainBottleMap",
-            Message::Client(ClientStorageThreadMessage::ObtainBottleMap {
-                storage_type: StorageType::Local,
-                webview: None,
-                storage_identifier: StorageIdentifier::LocalStorage,
-                origin: o(),
-                sender: sender(),
-            }),
-        ),
-        named(
-            "client-storage",
-            "Persisted",
-            Message::Client(ClientStorageThreadMessage::Persisted {
-                origin: o(),
-                sender: blocking(),
-            }),
-        ),
-        named(
-            "client-storage",
-            "Persist",
-            Message::Client(ClientStorageThreadMessage::Persist {
-                origin: o(),
-                permission_granted: false,
-                sender: blocking(),
-            }),
-        ),
-        named(
-            "client-storage",
-            "Estimate",
-            Message::Client(ClientStorageThreadMessage::Estimate {
-                origin: o(),
-                sender: blocking(),
-            }),
-        ),
-    ]);
+    // Client storage: one (`CreateDatabase` and `DeleteDatabase` name a bottle only, and the
+    // others are the first process's).
+    arms.push(named(
+        "client-storage",
+        "ObtainBottleMap",
+        Message::Client(ClientStorageThreadMessage::ObtainBottleMap {
+            storage_type: StorageType::Local,
+            webview: None,
+            storage_key: key(),
+            storage_identifier: StorageIdentifier::LocalStorage,
+            sender: sender(),
+        }),
+    ));
 
-    // The Cache API: 4 of its 5 (the 5th is `Exit`).
+    // The Cache API: 3. `OpenCache` and `CachesForMatch` are refused for every origin, and the
+    // others are the first process's.
     arms.extend([
         named(
             "cache-storage",
             "HasCache",
             Message::Cache(CacheStorageThreadMessage::HasCache {
-                cache_name: "c".to_owned(),
-                callback: blocking(),
+                storage_key: key(),
+                cache_name: "c".encode_utf16().collect(),
                 proxy: proxy(bottle),
-                origin: o(),
+                callback: blocking(),
             }),
         ),
         named(
             "cache-storage",
             "DeleteCache",
             Message::Cache(CacheStorageThreadMessage::DeleteCache {
-                cache_name: "c".to_owned(),
-                callback: blocking(),
+                storage_key: key(),
+                cache_name: "c".encode_utf16().collect(),
                 proxy: proxy(bottle),
-                origin: o(),
+                callback: blocking(),
             }),
         ),
         named(
             "cache-storage",
             "CacheNames",
             Message::Cache(CacheStorageThreadMessage::CacheNames {
-                origin: o(),
+                storage_key: key(),
                 callback: blocking(),
             }),
         ),
@@ -429,7 +406,6 @@ fn arms_with_a_bottle(bottle: i64) -> Vec<Arm> {
             arm.0.as_str(),
             "indexed-db::OpenDatabase" |
                 "indexed-db::DeleteDatabase" |
-                "indexed-db::AbortPendingUpgrades" |
                 "cache-storage::HasCache" |
                 "cache-storage::DeleteCache"
         )
@@ -511,6 +487,28 @@ fn storage_arms_of_the_first_process() -> Vec<Arm> {
             "indexed-db",
             "CollectMemoryReport",
             Message::IndexedDb(IndexedDBThreadMsg::CollectMemoryReport(reports())),
+        ),
+        named(
+            "indexed-db",
+            "ClearDataForSites",
+            Message::IndexedDb(IndexedDBThreadMsg::ClearDataForSites {
+                sites: vec!["own.example".to_owned()],
+                client_storage: ClientStorageThreadHandle::new(sender()),
+                sender: sender(),
+            }),
+        ),
+        named(
+            "client-storage",
+            "DatabaseOrigins",
+            Message::Client(ClientStorageThreadMessage::DatabaseOrigins { sender: sender() }),
+        ),
+        named(
+            "client-storage",
+            "DeleteDatabasesOfSites",
+            Message::Client(ClientStorageThreadMessage::DeleteDatabasesOfSites {
+                sites: vec!["own.example".to_owned()],
+                sender: sender(),
+            }),
         ),
         named(
             "client-storage",
@@ -629,7 +627,7 @@ fn check_2_every_arm_that_carries_an_origin_is_refused_for_another_site() {
 
     let foreign = arms_with_an_origin(&other(), 41);
     // 7 of web storage, 16 + 3 of IndexedDB, 4 of client storage, 3 of the Cache API.
-    assert_eq!(foreign.len(), 7 + 16 + 3 + 4 + 3);
+    assert_eq!(foreign.len(), 7 + 16 + 3 + 1 + 3);
     for (name, message) in &foreign {
         let refused = message
             .check(&record)
@@ -658,7 +656,7 @@ fn check_3_every_arm_that_names_a_bottle_is_refused_for_one_that_was_not_given()
     let record = holding_one_site();
 
     // 3 of IndexedDB, 2 of the Cache API, 2 of client storage.
-    assert_eq!(arms_with_a_bottle(41).len(), 3 + 2 + 2);
+    assert_eq!(arms_with_a_bottle(41).len(), 2 + 2 + 2);
     for (name, message) in &arms_with_a_bottle(41) {
         let refused = message.check(&record).expect_err(&format!(
             "{name} for a bottle it was not given must be refused"
@@ -696,8 +694,8 @@ fn check_6_every_arm_that_only_the_first_process_sends_is_refused() {
     record.grant_bottle(41);
 
     let storage = storage_arms_of_the_first_process();
-    // 5 of web storage, 3 of IndexedDB, 3 of client storage, 2 of the Cache API.
-    assert_eq!(storage.len(), 5 + 3 + 3 + 2);
+    // 5 of web storage, 4 of IndexedDB, 5 of client storage, 2 of the Cache API.
+    assert_eq!(storage.len(), 5 + 4 + 5 + 2);
     for (name, message) in &storage {
         let refused = message
             .check(&record)
@@ -741,10 +739,10 @@ fn check_2_no_handle_to_a_cache_is_given_with_service_workers_on() {
     record.grant_bottle(41);
     let (callback, answers) = GenericCallback::new_blocking().expect("a callback");
     let open = || CacheStorageThreadMessage::OpenCache {
-        cache_name: "c".to_owned(),
-        callback: callback.clone(),
+        storage_key: StorageKey::new(own()).expect("a storage key"),
+        cache_name: "c".encode_utf16().collect(),
         proxy: proxy(41),
-        origin: own(),
+        callback: callback.clone(),
         writer: Default::default(),
     };
 
@@ -757,6 +755,21 @@ fn check_2_no_handle_to_a_cache_is_given_with_service_workers_on() {
         answers.recv(),
         Ok(CacheStorageThreadResponse::OpenCacheResult(Err(_)))
     ));
+
+    // Nor the handles to all of them at once (`caches.match()`).
+    let (callback, answers) = GenericCallback::new_blocking().expect("a callback");
+    let all = || CacheStorageThreadMessage::CachesForMatch {
+        storage_key: StorageKey::new(own()).expect("a storage key"),
+        cache_name: None,
+        callback: callback.clone(),
+        writer: Default::default(),
+    };
+    let refused = storage::check_cache_storage(&record, &all()).expect_err("no gate looks at it");
+    assert_eq!(refused.message, "CachesForMatch");
+    assert!(!refused.counts, "an honest page asks this");
+    assert!(storage::cache_storage_rule(&record, all()).is_none());
+    assert_eq!(record.refused(), 2);
+    assert!(matches!(answers.recv(), Ok(Err(_))));
 
     // Nor is an answer kept for a cache (check 12): with the mark, the network would give the
     // process a handle that reads the body past the gate.

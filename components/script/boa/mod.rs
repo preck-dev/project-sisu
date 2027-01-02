@@ -23,6 +23,7 @@
 //! | `scripting` | 7 | `scripting/` |
 //! | `promise` | 8 | `dom/promise/`, `dom/bindings/function.rs`, the streams, the custom element registry |
 //! | `bindings` | 9 | `dom/bindings/` |
+//! | `isolated_world` | 2752 on GitHub | (no file: a second world beside a page, for extensions) |
 //! | `test_window` | 18 | (no file: a real `Window` for the tests of the generated glue, `tests/unit/script/glue.rs`) |
 //!
 //! The names that these files need from `js` and that Boa lacks are in `preck/js/src/boa/script/<area>.rs`
@@ -30,6 +31,7 @@
 
 pub(crate) mod bindings;
 mod globals;
+pub(crate) mod isolated_world;
 pub(crate) mod promise;
 pub(crate) mod runtime;
 pub(crate) mod scripting;

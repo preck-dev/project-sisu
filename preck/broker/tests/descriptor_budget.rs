@@ -45,7 +45,7 @@ use servo_default_resources as _;
 use servo_url::ServoUrl;
 use storage_traits::StorageThreads;
 use storage_traits::client_storage::{
-    ClientStorageThreadMessage, StorageIdentifier, StorageProxyMap, StorageType,
+    ClientStorageThreadMessage, StorageIdentifier, StorageKey, StorageProxyMap, StorageType,
 };
 use uuid::Uuid;
 use webrender_api::{IdNamespace, ImageKey};
@@ -918,8 +918,8 @@ fn check_532_what_a_full_budget_refuses_never_ends_a_process() {
         let message = ClientStorageThreadMessage::ObtainBottleMap {
             storage_type: StorageType::Local,
             webview: None,
+            storage_key: StorageKey::new(own_url().origin()).expect("a storage key"),
             storage_identifier: StorageIdentifier::LocalStorage,
-            origin: own_url().origin(),
             sender,
         };
         assert!(storage::client_storage_rule(record, message).is_none());

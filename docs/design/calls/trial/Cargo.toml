@@ -16,7 +16,7 @@ publish = false
 
 [workspace]
 resolver = "3"
-members = ["encoders", "with-rtc", "with-str0m"]
+members = ["encoders", "with-browser", "with-rtc", "with-str0m"]
 
 [workspace.dependencies]
 trial-common = { path = "." }

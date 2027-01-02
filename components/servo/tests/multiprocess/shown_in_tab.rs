@@ -24,8 +24,8 @@ use servo_config::opts;
 
 use crate::common::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
 use crate::{
-    CONTENT_PROCESS_LIST_VARIABLE, FIRST_PAGE_LIMIT, content_processes, first_page_seen, kill,
-    page_limit, spin_for_at_most,
+    CONTENT_PROCESS_LIST_VARIABLE, FIRST_PAGE_LIMIT, content_processes, content_processes_since,
+    first_page_seen, kill, page_limit, spin_for_at_most,
 };
 
 tests![test_records_are_told_what_a_tab_shows];
@@ -292,17 +292,16 @@ fn test_records_are_told_what_a_tab_shows() {
     let [lost] = trail.pages(|told| told.step == Step::MadeActive)[..] else {
         panic!("one page should have become the tab's: {:#?}", trail.0);
     };
-    let after = content_processes(&list);
-    let new: Vec<&u32> = after.iter().filter(|pid| !before.contains(pid)).collect();
+    let new = content_processes_since(&list, &before);
     let [process] = new[..] else {
-        panic!("the page should have a process of its own: {before:?} then {after:?}");
+        panic!("the page should have a process of its own: {before:?} then {new:?}");
     };
     // Nothing that these pages did was refused, also while they were left.
     assert_eq!(trail::refusals(), Vec::<String>::new());
     let lost_process = process_of(lost);
     trail.begin();
     step("its process is lost");
-    kill(*process);
+    kill(process);
     let next = || {
         trail.read();
         trail.pages(|told| told.step == Step::MadeActive)

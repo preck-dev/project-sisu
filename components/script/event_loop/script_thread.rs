@@ -514,6 +514,21 @@ pub struct ScriptThread {
     /// change that requires a rendering update.
     needs_rendering_update: Arc<AtomicBool>,
 
+    /// The tab pages discarded since the last collection made for them (issue #2638).
+    pages_to_collect: Cell<usize>,
+
+    /// Set by a timer: it is time to look whether they can be collected.
+    pages_to_collect_due: Arc<AtomicBool>,
+
+    /// When input last reached a page of this thread, or a tab's page was last discarded in it.
+    last_use: Cell<Option<Instant>>,
+
+    /// When input last reached a page of this thread.
+    last_input: Cell<Option<Instant>>,
+
+    /// Since when so many discarded pages wait that a page in use no longer holds them back.
+    many_pages_since: Cell<Option<Instant>>,
+
     #[cfg(feature = "devtools")]
     debugger_global: Option<Dom<DebuggerGlobalScope>>,
 
@@ -1230,6 +1245,11 @@ impl ScriptThread {
                     idle_period_end: Default::default(),
                     last_scroll: Default::default(),
                     needs_rendering_update: Arc::new(AtomicBool::new(false)),
+                    pages_to_collect: Default::default(),
+                    pages_to_collect_due: Default::default(),
+                    last_use: Default::default(),
+                    last_input: Default::default(),
+                    many_pages_since: Default::default(),
                     #[cfg(feature = "devtools")]
                     debugger_global: debugger_global
                         .map(|debugger_global| debugger_global.as_traced()),
@@ -1258,9 +1278,12 @@ impl ScriptThread {
     }
 
     /// Runs the tasks that are queued, and the tasks that they queue, as a turn of the event loop does but
-    /// without waiting for one, for `boa/test_window.rs`.
+    /// without waiting for one, for `boa/test_window.rs`. Those of the timers that are due are among them.
     #[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
     pub(crate) fn run_tasks_for_a_test(&self, cx: &mut JSContext) {
+        self.timer_scheduler
+            .borrow_mut()
+            .dispatch_completed_timers();
         loop {
             let fully_active = self.get_fully_active_document_ids();
             let Ok(message) = self.task_queue.take_tasks_and_recv(&fully_active) else {
@@ -1333,6 +1356,76 @@ impl ScriptThread {
 
         let _guard = ScriptUserInteractingGuard::new(self.is_user_interacting.clone());
         document.event_handler().handle_pending_input_events(cx);
+    }
+
+    /// Counts a discarded tab page whose garbage is to be collected (issue #2638). Neither engine
+    /// does so by itself soon: much of what a document holds is outside its heap, which alone
+    /// says when it is time. Without this, pages stay that nothing can show again.
+    fn collect_garbage_of_a_page_later(&self) {
+        self.last_use.set(Some(Instant::now()));
+        let waiting = self.pages_to_collect.get();
+        self.pages_to_collect.set(waiting + 1);
+        if waiting == 0 {
+            self.look_at_pages_to_collect_later(Duration::from_secs(1));
+        }
+    }
+
+    fn look_at_pages_to_collect_later(&self, duration: Duration) {
+        let due = self.pages_to_collect_due.clone();
+        self.schedule_timer(TimerEventRequest {
+            callback: Box::new(move || due.store(true, Ordering::Relaxed)),
+            duration,
+        });
+    }
+
+    /// A collection stops every page of this thread, for some hundred milliseconds with large
+    /// pages. A thread that shows nothing (hidden tabs, kept pages) is collected at once: nobody
+    /// waits for it. One with a page on view waits until that has been at rest for a while, and
+    /// then one collection does for all the pages left since. The bound keeps a page in use
+    /// without an end from keeping them all; then the collection still waits for a moment without
+    /// input, so that it does not begin in the middle of a scroll.
+    fn collect_garbage_of_a_page_if_due(&self, cx: &mut JSContext) {
+        const REST: Duration = Duration::from_secs(30);
+        const MOST_PAGES_WAITING: usize = 10;
+        const PAUSE: Duration = Duration::from_secs(1);
+        const LONGEST_WAIT_FOR_A_PAUSE: Duration = Duration::from_secs(10);
+
+        if !self.pages_to_collect_due.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        let on_view =
+            self.documents.borrow().iter().any(|(_, document)| {
+                document.is_fully_active() && !document.window().webview_hidden()
+            });
+        let at_rest = self
+            .last_use
+            .get()
+            .is_none_or(|last_use| last_use.elapsed() >= REST);
+        if on_view && !at_rest {
+            if self.pages_to_collect.get() < MOST_PAGES_WAITING {
+                self.look_at_pages_to_collect_later(PAUSE);
+                return;
+            }
+            let since = self.many_pages_since.get().unwrap_or_else(Instant::now);
+            self.many_pages_since.set(Some(since));
+            let pause_left = self
+                .last_input
+                .get()
+                .and_then(|last_input| PAUSE.checked_sub(last_input.elapsed()));
+            if let Some(pause_left) = pause_left &&
+                since.elapsed() < LONGEST_WAIT_FOR_A_PAUSE
+            {
+                self.look_at_pages_to_collect_later(pause_left);
+                return;
+            }
+        }
+        self.pages_to_collect.set(0);
+        self.many_pages_since.set(None);
+        #[expect(unsafe_code)]
+        unsafe {
+            JS_GC(cx, GCReason::API);
+        }
+        servo_allocator::give_free_memory_back_later();
     }
 
     fn cancel_scheduled_update_the_rendering(&self) {
@@ -1856,6 +1949,8 @@ impl ScriptThread {
         script_bindings::refcounted::sweep_trusted();
         // The same for promises, which neither engine looks for.
         LivePromiseReferences::prune_promises_dropped_elsewhere();
+
+        self.collect_garbage_of_a_page_if_due(cx);
 
         debug!("Processing {} messages", sequential.len());
         let batch_start = Instant::now();
@@ -2660,6 +2755,8 @@ impl ScriptThread {
                 self.handle_media_session_action(cx, pipeline_id, action)
             },
             ScriptThreadMessage::SendInputEvent(webview_id, id, event) => {
+                self.last_use.set(Some(Instant::now()));
+                self.last_input.set(Some(Instant::now()));
                 self.handle_input_event(webview_id, id, event)
             },
             #[cfg(feature = "webgpu")]
@@ -4125,7 +4222,7 @@ impl ScriptThread {
         cx: &mut JSContext,
         webview_id: WebViewId,
         pipeline_id: PipelineId,
-        metadata: Option<&Metadata>,
+        metadata: &Metadata,
         origin: MutableOrigin,
         inherited_cookie_url: Option<ServoUrl>,
     ) -> Option<DomRoot<Document>> {
@@ -4147,10 +4244,7 @@ impl ScriptThread {
         // 2. If response's status is 204 or 205, then abort these steps.
         //
         // TODO: The specification has been updated and we no longer should abort.
-        let is_204_205 = match metadata {
-            Some(metadata) => metadata.status.in_range(204..=205),
-            _ => false,
-        };
+        let is_204_205 = metadata.status.in_range(204..=205);
 
         if is_204_205 {
             // A download is answered to its page like this (`net/download.rs`). The pipeline
@@ -4183,7 +4277,7 @@ impl ScriptThread {
         };
 
         let load = self.incomplete_loads.borrow_mut().remove(idx);
-        metadata.map(|meta| self.load(cx, meta, load, origin, inherited_cookie_url))
+        Some(self.load(cx, metadata, load, origin, inherited_cookie_url))
     }
 
     /// The load of `pipeline_id` was cancelled before any answer came, by the embedder (a content
@@ -4309,6 +4403,9 @@ impl ScriptThread {
             document.script_animations().clear();
 
             if !document.window_detached() {
+                // Asked before the browsing context goes.
+                let was_a_tabs_page = window.is_top_level();
+
                 // We discard the browsing context after requesting layout shut down,
                 // to avoid running layout on detached iframes.
                 if discard_browsing_context == DiscardBrowsingContext::Yes {
@@ -4329,6 +4426,12 @@ impl ScriptThread {
                 window.clear_js_runtime();
                 // What the page held is free now.
                 servo_allocator::give_free_memory_back_later();
+
+                // Not for a frame, which pages make and drop all the time, and not in a
+                // thread with no page left, which ends and frees all.
+                if was_a_tabs_page && self.documents.borrow().iter().next().is_some() {
+                    self.collect_garbage_of_a_page_later();
+                }
             }
         }
 
@@ -5074,7 +5177,7 @@ impl ScriptThread {
         document
             .window()
             .layout()
-            .handle_accessibility_action(action_request);
+            .add_pending_accessibility_action(action_request);
     }
 
     /// Handle a "navigate an iframe" message from the constellation.
@@ -5249,13 +5352,12 @@ impl ScriptThread {
             return;
         }
 
-        let url_str = incomplete.load_data.url.as_str();
+        let url = &incomplete.load_data.url;
         // The page shown for a crash is fetched, whatever the page that crashed was made of:
         // what is parsed here and now is that page's own content.
         let is_crash_page = incomplete.load_data.crash.is_some();
         if !is_crash_page &&
-            (incomplete.load_data.url.matches_about_blank() ||
-                incomplete.load_data.js_eval_result.is_some())
+            (url.matches_about_blank() || incomplete.load_data.js_eval_result.is_some())
         {
             let (source_origin, cookie_url) = preserved_origin_and_cookie_url().unzip();
             let source_origin = source_origin.or_else(origin_from_snapshot);
@@ -5264,7 +5366,7 @@ impl ScriptThread {
         }
         // Only the `srcdoc` attribute makes an `about:srcdoc` page, which may then be loaded
         // again. A navigation by `location`, a link or a form is fetched: a network error.
-        let is_srcdoc = url_str == "about:srcdoc";
+        let is_srcdoc = url.is_about_srcdoc();
         if !is_crash_page &&
             is_srcdoc &&
             incomplete.parent_info.is_some() &&
@@ -5416,6 +5518,10 @@ impl ScriptThread {
         }
     }
 
+    #[expect(
+        clippy::redundant_clone,
+        reason = "False positive: the copy gets another type"
+    )]
     fn handle_fetch_eof(
         &self,
         cx: &mut JSContext,
@@ -5457,11 +5563,7 @@ impl ScriptThread {
                 let mut resource_timing = timing.clone();
                 resource_timing.timing_type = ResourceTimingType::Resource;
                 // The frame's own document has all the times of its answer; the page around
-                // it has not, when the timing allow check failed.
-                if !resource_timing.timing_check_passed {
-                    resource_timing.mark_timing_check_failed();
-                    resource_timing.clear_secure_connection_start();
-                }
+                // it has not, when the timing allow check failed: `submit_timing` hides them.
                 submit_timing(
                     cx,
                     &frame_element.owner_global(),
