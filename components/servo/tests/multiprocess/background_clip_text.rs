@@ -71,11 +71,12 @@ const PAGE: &str = "<!DOCTYPE html><title>loading</title><style>\
     <span style='display: block; width: 100px; overflow: hidden'>\
     <span class=turned style='transform: translate(75px, 0)'>X</span></span></div>\
     <div id=deep style='left: 250px; top: 250px'></div>\
+    <div style='left: 250px; top: 320px'></div>\
     <script>let box = document.getElementById('deep'); \
     for (let i = 0; i < 100; i++) box = box.appendChild(document.createElement('p')); \
     box.style.backgroundImage = 'linear-gradient(blue, blue)'; \
-    box.innerHTML = 'X<span style=\'font-size: 1px\'>' + 'X'.repeat(1200) + '</span>' \
-    + '<b style=\'display: inline-block\'></b>'.repeat(4000); \
+    box.innerHTML = 'X<span style=\"font-size: 1px\">' + 'X'.repeat(1200) + '</span>' \
+    + '<b style=\"display: inline-block\"></b>'.repeat(4000); \
     document.fonts.ready.then(() => { \
     document.getElementById('scroller').scrollTop = 50; \
     requestAnimationFrame(() => requestAnimationFrame(() => document.title = 'done')); });\
@@ -130,6 +131,7 @@ const POINTS: &[(u32, u32, [u8; 3], &str)] = &[
         LIME,
         "the innermost of the boxes, whose mask is over the bound",
     ),
+    (275, 345, YELLOW, "a box without text"),
 ];
 
 /// The points whose colour is not the one that they are to have.
