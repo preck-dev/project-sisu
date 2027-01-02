@@ -39,7 +39,7 @@ after(L, "            .set_all_scroll_offsets(scroll_states);\n",
       "if let Some(at) = scroll_states.get(&self.id.root_scroll_id()) { " + line("L-offset", " y={}", ", at.y") + " }")
 before(L, "        let built_display_list = DisplayListBuilder::build(\n",
        "let trace_started = Instant::now();\n" + line("L-begin", " cut={}",
-       ", self.last_list.cuts_next(reflow_request.viewport_gliding)"))
+       ", self.last_list.cuts_next(gliding)"))
 before(L, "        if send {\n            self.paint_api.send_display_list(\n",
        line("L-end", " epoch={} send={} us={}",
             ", stacking_context_tree.paint_info.epoch.0, send, trace_started.elapsed().as_micros()")
