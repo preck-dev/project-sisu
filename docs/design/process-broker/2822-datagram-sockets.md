@@ -34,18 +34,18 @@ These are in `components/net/datagrams.rs`, for the first process is the one tha
 | A page sends 2 MiB in a second and is given 2 MiB, however often it opens a socket anew; all pages 8 MiB. Each datagram counts 48 bytes of headers beside what it carries | `TooManyBytes` |
 | A datagram has at most 1,500 bytes | `TooLarge` |
 | The address can be one computer's and is of the socket's family | `NoSuchAddress` |
-| To an address of the local network nothing goes until a connection check has come from it | `LocalAddress` |
+| To an address of the local network nothing goes until a connection check has come from it. This computer's own addresses, public ones too, count as such, and so does an IPv6 address in the /64 of the one that a datagram to it would leave from, and an address for which the system does not say that one | `LocalAddress` |
 | To an address that has not answered only connection checks go: STUN Binding and Allocate requests of at most 576 bytes, and one Binding answer for each check that came from it | `NotAnswered` |
 | A socket sends 16 checks to an address that does not answer, and 16 more after a check from it. In a minute, 64 without an answer go to one computer and 1,200 to all | `TooManyChecks` |
 
 An address has **answered** a socket when a STUN response came from it with the transaction of a check that the socket sent to it. A check from the address is not that. Until then the page is given nothing from it but checks and such answers.
 
-**No local address of this computer is told to a page.** The socket's own address is in no event. A STUN message whose `MAPPED-ADDRESS` or `XOR-MAPPED-ADDRESS` says an address of the local network is dropped, whichever of this computer's networks it is of. So is a datagram whose sender is an address of the local network that the system would also send from, on the way to it (a router may send a page's own datagram back so). A public address is told, as a STUN server's answer has to.
+**No local address of this computer is told to a page.** The socket's own address is in no event. A STUN message whose `MAPPED-ADDRESS` or `XOR-MAPPED-ADDRESS` says an address of the local network is dropped, whichever of this computer's networks it is of. So is a datagram whose sender is an address of the local network that the system would also send from, on the way to it (a router may send a page's own datagram back so), or for which the system does not say from where it would send. A public address is told, as a STUN server's answer has to.
 
 ## What this does not do
 
 - **A direct call to a computer of the same local network never connects:** its answer says the local address at which it saw this computer, and is dropped. [Calls](../calls.md), section 4, accepts that.
-- "The local network" is read from the address alone. A computer of the local network that has a public address (usual with IPv6) counts as one of the internet.
+- A computer of the local network that has a public address counts as one of the internet, unless it is an IPv6 one in this computer's /64 as above (another /64 of the same home, say).
 - An answer is not lost with time: an address that answered once stays open as long as the socket. Consent to go on sending ([RFC 7675](https://www.rfc-editor.org/rfc/rfc7675)) is the library's.
 - A datagram that was already chosen may still leave just after a proxy is set.
 - One page can use up the 1,200 checks of all, and the limits for all pages let pages, private ones too, notice each other.

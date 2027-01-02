@@ -13,7 +13,8 @@
 //! * to an address that has not answered, only connection checks (STUN) go, and few;
 //! * an address has **answered** a socket when a STUN response came from it for a request that
 //!   the socket sent to it;
-//! * nothing goes to an address of the local network unless a check has come from it;
+//! * nothing goes to an address of the local network (this computer and its IPv6 /64 among
+//!   them) unless a check has come from it;
 //! * sockets, addresses and bytes have limits, for one page and for all;
 //! * no address of the local network is told to a page as one that this computer was seen at;
 //! * nothing at all with a proxy, and everything ends with its page.
@@ -377,6 +378,17 @@ impl Datagrams {
         &SHARED
     }
 
+    /// Whether `to` is near, though its address alone does not say so: this computer, or over
+    /// IPv6 one of the same /64, where a home network has public addresses. So is an address
+    /// for which the system does not say.
+    fn is_near(&self, to: SocketAddr) -> bool {
+        match ((self.around.own)(to), to.ip()) {
+            (Some(IpAddr::V6(own)), IpAddr::V6(to)) => own.segments()[..4] == to.segments()[..4],
+            (Some(own), to) => own == to,
+            (None, _) => true,
+        }
+    }
+
     /// A place for one more socket of `page`: its number, and what is cancelled with the page.
     pub fn add(
         &self,
@@ -443,6 +455,11 @@ impl Datagrams {
         if data.len() > LARGEST_DATAGRAM {
             return Err(TooLarge);
         }
+        let known =
+            (self.ledger.lock().sockets.get(&id)).is_some_and(|s| s.peers.contains_key(&to));
+        // Asked of the system, so not while the ledger is held. A known address was asked about
+        // when it was new, or has sent a check.
+        let near = (!known).then(|| self.is_near(to));
         let mut ledger = self.ledger.lock();
         let ledger = &mut *ledger;
         let socket = ledger.sockets.get(&id).ok_or(PageGone)?;
@@ -454,7 +471,9 @@ impl Datagrams {
             return Err(NoSuchAddress);
         }
         let peer = socket.peers.get(&to);
-        if (self.around.is_local)(to.ip()) && !peer.is_some_and(|peer| peer.heard) {
+        // One that was forgotten since it was looked up counts as near.
+        let local = (self.around.is_local)(to.ip()) || near.unwrap_or(peer.is_none());
+        if local && !peer.is_some_and(|peer| peer.heard) {
             return Err(LocalAddress);
         }
         let forgotten = match peer {
@@ -539,7 +558,10 @@ impl Datagrams {
         }
         // Nor is one told as the sender: a router may send a page's own datagram back so. Each
         // network has its own way there, so the system is asked about this one.
-        if (self.around.is_local)(from.ip()) && (self.around.own)(from) == Some(from.ip()) {
+        // Where the system does not say, it counts as this computer's.
+        if (self.around.is_local)(from.ip()) &&
+            (self.around.own)(from).is_none_or(|own| own == from.ip())
+        {
             return false;
         }
 

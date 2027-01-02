@@ -102,6 +102,11 @@ fn start_network() -> (
     networks
 }
 
+/// This computer's address where it is none of those that a test sends to.
+fn elsewhere(_: SocketAddr) -> Option<IpAddr> {
+    Some(Ipv4Addr::new(192, 0, 2, 1).into())
+}
+
 /// A local network of 10.0.0.0/8, in which this computer is 10.0.0.1.
 fn rules() -> Arc<Datagrams> {
     Datagrams::new(Surroundings {
@@ -358,6 +363,69 @@ fn test_datagrams_no_address_of_this_computer_is_told() {
         let public = stun(ANSWER, number, &mapped(kind, [93, 0, 0, 1]));
         assert!(rules.received(id, peer, &public, now));
     }
+}
+
+/// A router may send a page's own datagram back: where the system does not say which address
+/// is this computer's, no local sender is taken.
+#[test]
+fn test_datagrams_a_local_sender_is_dropped_when_the_system_does_not_say() {
+    let rules = Datagrams::new(Surroundings {
+        is_local: |address| matches!(address, IpAddr::V4(a) if a.octets()[0] == 10),
+        own: |_| None,
+    });
+    let now = Instant::now();
+    let id = socket(&rules, pages::<1>()[0], now);
+    let neighbour = address("10.0.0.2:5000");
+    assert!(!rules.received(id, neighbour, &check(1), now));
+    assert_eq!(
+        rules.may_send(id, neighbour, &check(1), now),
+        Err(LocalAddress)
+    );
+    // Nor is anything sent to an address that it does not say this of.
+    assert_eq!(
+        rules.may_send(id, server(1), &check(1), now),
+        Err(LocalAddress)
+    );
+}
+
+/// This computer's public addresses, and over IPv6 the computers of its /64.
+#[test]
+fn test_datagrams_public_addresses_that_are_near() {
+    let rules = Datagrams::new(Surroundings {
+        is_local: |_| false,
+        own: |to| match to.ip() {
+            IpAddr::V4(_) => Some(Ipv4Addr::new(93, 184, 216, 9).into()),
+            IpAddr::V6(to) if to.segments()[..4] == [0x2001, 0xdb8, 1, 2] => {
+                "2001:db8:1:2::10".parse().ok()
+            },
+            IpAddr::V6(_) => "2001:db8:ff::10".parse().ok(),
+        },
+    });
+    let (now, [page]) = (Instant::now(), pages());
+    let four = socket(&rules, page, now);
+    let (six, _) = rules.add(page, true, now).unwrap();
+    for (id, to) in [
+        (six, "[2001:db8:1:2::10]:5353"),
+        (six, "[2001:db8:1:2::1]:53"),
+        (four, "93.184.216.9:1900"),
+    ] {
+        assert_eq!(
+            rules.may_send(id, address(to), &check(1), now),
+            Err(LocalAddress),
+            "{to}"
+        );
+    }
+    for (id, to) in [(six, "[2001:db8:9::1]:3478"), (four, "93.184.216.1:3478")] {
+        assert_eq!(
+            rules.may_send(id, address(to), &check(1), now),
+            Ok(()),
+            "{to}"
+        );
+    }
+    // As one of the local network: once a check has come from there.
+    let neighbour = address("[2001:db8:1:2::1]:53");
+    assert!(rules.received(six, neighbour, &check(2), now));
+    assert_eq!(rules.may_send(six, neighbour, &check(3), now), Ok(()));
 }
 
 #[test]
@@ -676,7 +744,7 @@ fn test_datagrams_go_and_come() {
     network();
     let rules = Datagrams::new(Surroundings {
         is_local: |_| false,
-        own: |_| None,
+        own: elsewhere,
     });
     let other = UdpSocket::bind("127.0.0.1:0").unwrap();
     other.set_read_timeout(Some(WAIT)).unwrap();
@@ -742,7 +810,7 @@ fn open_and_ask(other: &UdpSocket) -> (Open, SocketAddr) {
     network();
     let rules = Datagrams::new(Surroundings {
         is_local: |_| false,
-        own: |_| None,
+        own: elsewhere,
     });
     other.set_read_timeout(Some(WAIT)).unwrap();
     let open = open_on(&rules, pages::<1>()[0], &Gate::default());
