@@ -13,8 +13,8 @@
 //! first process nor a page's process is one, so the hostile bytes of a page never reach Windows'
 //! decoders there. The media process of `SystemDecoderLockdown` (`preck-process`) is one.
 //!
-//! What does not call Windows (the parameter sets of H.264, the layout of a picture) is built and
-//! tested on every system.
+//! What does not call Windows (the parameter sets of H.264, the layout of a picture) is plain
+//! Rust that builds on every system. CI runs its tests on Windows only.
 
 pub mod avc;
 pub mod nv12;

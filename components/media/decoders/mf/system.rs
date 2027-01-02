@@ -10,6 +10,7 @@
 use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::mem::{ManuallyDrop, size_of};
+use std::ops::ControlFlow;
 use std::{fmt, ptr};
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -67,8 +68,11 @@ pub enum Error {
     Input,
     /// What the decoder says it gives is more than the limit, or makes no sense.
     Output,
-    /// A call of Windows that failed.
-    Windows(windows::core::Error),
+    /// The caller asked for no more.
+    Stopped,
+    /// A call of Windows that failed. Only its code is kept: the COM object that can come with
+    /// it must not outlive COM on this thread.
+    Windows(HRESULT),
 }
 
 impl fmt::Display for Error {
@@ -79,7 +83,15 @@ impl fmt::Display for Error {
             },
             Error::Input => write!(formatter, "the decoder does not take this input"),
             Error::Output => write!(formatter, "the decoder's output is over a limit"),
-            Error::Windows(error) => write!(formatter, "Windows' decoder: {error}"),
+            Error::Stopped => write!(formatter, "the caller stopped the decoder"),
+            Error::Windows(code) => {
+                write!(
+                    formatter,
+                    "Windows' decoder: {} ({:#010x})",
+                    code.message(),
+                    code.0
+                )
+            },
         }
     }
 }
@@ -88,7 +100,7 @@ impl std::error::Error for Error {}
 
 impl From<windows::core::Error> for Error {
     fn from(error: windows::core::Error) -> Error {
-        Error::Windows(error)
+        Error::Windows(error.code())
     }
 }
 
@@ -108,10 +120,11 @@ impl MediaFoundation {
         // SAFETY: a plain call; each success is matched by `CoUninitialize` on this thread.
         unsafe { CoInitializeEx(ptr::null(), COINIT_MULTITHREADED.0 as u32) }.ok()?;
         // SAFETY: a plain call; a success is matched by `MFShutdown`.
-        if let Err(error) = unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) } {
+        let started = unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) }.map_err(Error::from);
+        if let Err(error) = started {
             // SAFETY: COM was started above.
             unsafe { CoUninitialize() };
-            return Err(error.into());
+            return Err(error);
         }
         Ok(MediaFoundation(PhantomData))
     }
@@ -175,6 +188,12 @@ impl Transform {
         // SAFETY: a message without an argument.
         unsafe { self.0.ProcessMessage(message, 0) }?;
         Ok(())
+    }
+
+    /// Forgets all that the transform holds.
+    fn flush(&self) -> Result<(), Error> {
+        self.tell(MFT_MESSAGE_COMMAND_FLUSH)?;
+        self.tell(MFT_MESSAGE_NOTIFY_START_OF_STREAM)
     }
 
     /// Takes the first output type of `subtype` that the decoder offers.
@@ -360,14 +379,18 @@ impl<'a> H264Decoder<'a> {
         })
     }
 
-    /// Takes one sample of the file, with its time in units of 100 ns, and appends the pictures
-    /// that are ready. A picture can come some samples later: [`H264Decoder::finish`] gives the
-    /// last ones.
+    /// Takes one sample of the file, with the time at which its picture is to be shown (the
+    /// presentation time, not the decode time that our MP4 reader gives) in units of 100 ns.
+    /// A picture can come some samples later: [`H264Decoder::finish`] gives the last ones.
+    ///
+    /// `ready` gets each picture as it comes, so that no more than one is held here: one sample
+    /// of a hostile file can hold very many. If it says [`ControlFlow::Break`], the call fails
+    /// with [`Error::Stopped`] and the decoder is flushed.
     pub fn decode(
         &mut self,
         sample: &[u8],
         time: i64,
-        pictures: &mut Vec<Picture>,
+        mut ready: impl FnMut(Picture) -> ControlFlow<()>,
     ) -> Result<(), Error> {
         let stream = self
             .config
@@ -376,31 +399,42 @@ impl<'a> H264Decoder<'a> {
         let Self {
             transform, layout, ..
         } = self;
-        transform.send(&stream, time, || picture(transform, layout, pictures))?;
+        let sent = transform.send(&stream, time, || picture(transform, layout, &mut ready));
         self.started = true;
-        Ok(())
+        self.flush_if_stopped(sent)
     }
 
-    /// Appends the pictures that the decoder still holds.
-    pub fn finish(&mut self, pictures: &mut Vec<Picture>) -> Result<(), Error> {
+    /// Gives `ready` the pictures that the decoder still holds, as [`H264Decoder::decode`] does.
+    pub fn finish(
+        &mut self,
+        mut ready: impl FnMut(Picture) -> ControlFlow<()>,
+    ) -> Result<(), Error> {
         let Self {
             transform, layout, ..
         } = self;
-        transform.drain(|| picture(transform, layout, pictures))
+        let drained = transform.drain(|| picture(transform, layout, &mut ready));
+        self.flush_if_stopped(drained)
     }
 
     /// Forgets what it holds, for a seek. The next sample must be a key frame.
     pub fn flush(&mut self) -> Result<(), Error> {
         self.started = false;
-        self.transform.tell(MFT_MESSAGE_COMMAND_FLUSH)
+        self.transform.flush()
+    }
+
+    fn flush_if_stopped(&mut self, result: Result<(), Error>) -> Result<(), Error> {
+        if let Err(Error::Stopped) = result {
+            self.flush()?;
+        }
+        result
     }
 }
 
-/// Appends one picture if the decoder has one.
+/// Gives `ready` one picture if the decoder has one.
 fn picture(
     transform: &Transform,
     layout: &mut Layout,
-    pictures: &mut Vec<Picture>,
+    ready: &mut impl FnMut(Picture) -> ControlFlow<()>,
 ) -> Result<bool, Error> {
     let sample = transform.take(|| {
         *layout = choose_picture(transform)?;
@@ -412,8 +446,10 @@ fn picture(
     // SAFETY: a plain call.
     let time = unsafe { sample.GetSampleTime() }?;
     let picture = read_sample(&sample, |data| layout.picture(data, time))?;
-    pictures.push(picture.ok_or(Error::Output)?);
-    Ok(true)
+    match ready(picture.ok_or(Error::Output)?) {
+        ControlFlow::Continue(()) => Ok(true),
+        ControlFlow::Break(()) => Err(Error::Stopped),
+    }
 }
 
 fn choose_picture(transform: &Transform) -> Result<Layout, Error> {
@@ -454,10 +490,10 @@ fn choose_picture(transform: &Transform) -> Result<Layout, Error> {
     }
 }
 
-/// Decoded sound.
-#[derive(Debug, Default)]
+/// One piece of decoded sound.
+#[derive(Debug)]
 pub struct Pcm {
-    /// Samples a second and channels, as the decoder says them; 0 until it gave something.
+    /// Samples a second and channels, as the decoder says them.
     pub rate: u32,
     pub channels: u32,
     /// The samples, the channels in turns.
@@ -512,40 +548,56 @@ impl<'a> AacDecoder<'a> {
         })
     }
 
-    /// Takes one raw frame of the file, and appends the samples that are ready.
-    pub fn decode(&mut self, frame: &[u8], time: i64, pcm: &mut Pcm) -> Result<(), Error> {
+    /// Takes one raw frame of the file. `ready` gets each piece of sound as it comes; if it
+    /// says [`ControlFlow::Break`], the call fails with [`Error::Stopped`] and the decoder is
+    /// flushed.
+    pub fn decode(
+        &mut self,
+        frame: &[u8],
+        time: i64,
+        mut ready: impl FnMut(Pcm) -> ControlFlow<()>,
+    ) -> Result<(), Error> {
         let Self {
             transform,
             rate,
             channels,
             ..
         } = self;
-        transform.send(frame, time, || sound(transform, rate, channels, pcm))
+        let sent = transform.send(frame, time, || sound(transform, rate, channels, &mut ready));
+        self.flush_if_stopped(sent)
     }
 
-    /// Appends the samples that the decoder still holds.
-    pub fn finish(&mut self, pcm: &mut Pcm) -> Result<(), Error> {
+    /// Gives `ready` the sound that the decoder still holds, as [`AacDecoder::decode`] does.
+    pub fn finish(&mut self, mut ready: impl FnMut(Pcm) -> ControlFlow<()>) -> Result<(), Error> {
         let Self {
             transform,
             rate,
             channels,
             ..
         } = self;
-        transform.drain(|| sound(transform, rate, channels, pcm))
+        let drained = transform.drain(|| sound(transform, rate, channels, &mut ready));
+        self.flush_if_stopped(drained)
     }
 
     /// Forgets what it holds, for a seek.
     pub fn flush(&mut self) -> Result<(), Error> {
-        self.transform.tell(MFT_MESSAGE_COMMAND_FLUSH)
+        self.transform.flush()
+    }
+
+    fn flush_if_stopped(&mut self, result: Result<(), Error>) -> Result<(), Error> {
+        if let Err(Error::Stopped) = result {
+            self.flush()?;
+        }
+        result
     }
 }
 
-/// Appends one piece of sound if the decoder has one.
+/// Gives `ready` one piece of sound if the decoder has one.
 fn sound(
     transform: &Transform,
     rate: &mut u32,
     channels: &mut u32,
-    pcm: &mut Pcm,
+    ready: &mut impl FnMut(Pcm) -> ControlFlow<()>,
 ) -> Result<bool, Error> {
     let sample = transform.take(|| {
         (*rate, *channels) = choose_sound(transform)?;
@@ -554,16 +606,22 @@ fn sound(
     let Some(sample) = sample else {
         return Ok(false);
     };
-    (pcm.rate, pcm.channels) = (*rate, *channels);
-    read_sample(&sample, |data| {
-        pcm.samples.extend(
-            data.as_chunks::<4>()
-                .0
-                .iter()
-                .map(|bytes| f32::from_le_bytes(*bytes)),
-        );
+    let samples = read_sample(&sample, |data| {
+        data.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| f32::from_le_bytes(*bytes))
+            .collect()
     })?;
-    Ok(true)
+    let pcm = Pcm {
+        rate: *rate,
+        channels: *channels,
+        samples,
+    };
+    match ready(pcm) {
+        ControlFlow::Continue(()) => Ok(true),
+        ControlFlow::Break(()) => Err(Error::Stopped),
+    }
 }
 
 /// The rate and the channels of the floating-point output that was chosen.

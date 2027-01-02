@@ -19,6 +19,7 @@ fn main() {
 #[cfg(windows)]
 mod windows {
     use std::io::Cursor;
+    use std::ops::ControlFlow;
     use std::path::Path;
     use std::process::Command;
     use std::sync::Arc;
@@ -55,8 +56,25 @@ mod windows {
     #[derive(Deserialize, Serialize)]
     struct Job {
         clips: Vec<Clip>,
-        report: IpcSender<Result<Vec<Decoded>, String>>,
+        report: IpcSender<Report>,
     }
+
+    /// What a caller that stops a decoder gets.
+    #[derive(Debug, Deserialize, Serialize)]
+    struct Stops {
+        /// For pictures in `decode`, pictures in `finish` and sound: how often the decoder
+        /// called when it was told to stop at once (once is right), and whether the call said
+        /// so.
+        stopped: [(usize, bool); 3],
+        /// The pictures and the samples of each channel that the same decoders give for the
+        /// whole clip afterwards.
+        pictures_after: usize,
+        samples_after: usize,
+        /// The pictures from one sample that holds all packets of the clip.
+        joined: usize,
+    }
+
+    type Report = Result<(Vec<Decoded>, Stops), String>;
 
     /// What came out of one clip.
     #[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -65,6 +83,8 @@ mod windows {
         /// means of the three planes of the last of them (the first green picture of the clip
         /// with two sizes is black).
         pictures: Vec<(usize, usize, usize, [u32; 3])>,
+        /// The time of every picture, in units of 100 ns.
+        times: Vec<i64>,
         /// Whether the planes of every picture have the size that its width and height give.
         planes_fit: bool,
         rate: u32,
@@ -113,27 +133,27 @@ mod windows {
         clip
     }
 
-    fn note(decoded: &mut Decoded, pictures: &mut Vec<Picture>) {
-        for picture in pictures.drain(..) {
-            let (width, height) = (picture.width, picture.height);
-            let chroma = width.div_ceil(2) * height.div_ceil(2);
-            decoded.planes_fit &= picture.planes[0].len() == width * height &&
-                picture.planes[1].len() == chroma &&
-                picture.planes[2].len() == chroma;
-            let mean = |plane: &Vec<u8>| {
-                let sum: u64 = plane.iter().map(|byte| u64::from(*byte)).sum();
-                (sum / plane.len().max(1) as u64) as u32
-            };
-            let [luma, blue, red] = &picture.planes;
-            let means = [mean(luma), mean(blue), mean(red)];
-            match decoded.pictures.last_mut() {
-                Some(run) if (run.0, run.1) == (width, height) => {
-                    run.2 += 1;
-                    run.3 = means;
-                },
-                _ => decoded.pictures.push((width, height, 1, means)),
-            }
+    fn note(decoded: &mut Decoded, picture: Picture) -> ControlFlow<()> {
+        let (width, height) = (picture.width, picture.height);
+        let chroma = width.div_ceil(2) * height.div_ceil(2);
+        decoded.planes_fit &= picture.planes[0].len() == width * height &&
+            picture.planes[1].len() == chroma &&
+            picture.planes[2].len() == chroma;
+        decoded.times.push(picture.time);
+        let mean = |plane: &Vec<u8>| {
+            let sum: u64 = plane.iter().map(|byte| u64::from(*byte)).sum();
+            (sum / plane.len().max(1) as u64) as u32
+        };
+        let [luma, blue, red] = &picture.planes;
+        let means = [mean(luma), mean(blue), mean(red)];
+        match decoded.pictures.last_mut() {
+            Some(run) if (run.0, run.1) == (width, height) => {
+                run.2 += 1;
+                run.3 = means;
+            },
+            _ => decoded.pictures.push((width, height, 1, means)),
         }
+        ControlFlow::Continue(())
     }
 
     fn decode(media_foundation: &MediaFoundation, clip: &Clip) -> Result<Decoded, Error> {
@@ -143,30 +163,114 @@ mod windows {
         };
         if let Some((avcc, width, height, packets)) = &clip.video {
             let mut decoder = H264Decoder::new(media_foundation, avcc, *width, *height)?;
-            let mut pictures = Vec::new();
             for (packet, time) in packets {
-                decoder.decode(packet, *time, &mut pictures)?;
-                note(&mut decoded, &mut pictures);
+                decoder.decode(packet, *time, |picture| note(&mut decoded, picture))?;
             }
-            decoder.finish(&mut pictures)?;
-            note(&mut decoded, &mut pictures);
+            decoder.finish(|picture| note(&mut decoded, picture))?;
         }
         if let Some((config, rate, channels, packets)) = &clip.audio {
             let mut decoder = AacDecoder::new(media_foundation, config, *rate, *channels)?;
-            let mut pcm = Pcm::default();
+            let mut take = |pcm: Pcm| {
+                (decoded.rate, decoded.channels) = (pcm.rate, pcm.channels);
+                decoded.samples += pcm.samples.len() / pcm.channels as usize;
+                decoded.loudest = pcm
+                    .samples
+                    .iter()
+                    .fold(decoded.loudest, |loudest, s| s.abs().max(loudest));
+                ControlFlow::Continue(())
+            };
             for (packet, time) in packets {
-                decoder.decode(packet, *time, &mut pcm)?;
+                decoder.decode(packet, *time, &mut take)?;
             }
-            decoder.finish(&mut pcm)?;
-            decoded.rate = pcm.rate;
-            decoded.channels = pcm.channels;
-            decoded.samples = pcm.samples.len() / pcm.channels.max(1) as usize;
-            decoded.loudest = pcm
-                .samples
-                .iter()
-                .fold(0., |loudest, s| s.abs().max(loudest));
+            decoder.finish(&mut take)?;
         }
         Ok(decoded)
+    }
+
+    /// Stops the decoders of a clip with both tracks, uses them again, and gives one decoder
+    /// the whole video track as one sample.
+    fn stops(media_foundation: &MediaFoundation, clip: &Clip) -> Result<Stops, Error> {
+        let (avcc, width, height, packets) = clip.video.as_ref().expect("video");
+        let mut stopped = [(0, false); 3];
+        let mut decoder = H264Decoder::new(media_foundation, avcc, *width, *height)?;
+
+        // At the first picture that `decode` gives.
+        let mut calls = 0;
+        for (packet, time) in packets {
+            let result = decoder.decode(packet, *time, |_| {
+                calls += 1;
+                ControlFlow::Break(())
+            });
+            if calls > 0 {
+                stopped[0] = (calls, matches!(result, Err(Error::Stopped)));
+                break;
+            }
+            result?;
+        }
+
+        // At the first picture that `finish` gives.
+        decoder.flush()?;
+        for (packet, time) in packets {
+            decoder.decode(packet, *time, |_| ControlFlow::Continue(()))?;
+        }
+        let mut calls = 0;
+        let result = decoder.finish(|_| {
+            calls += 1;
+            ControlFlow::Break(())
+        });
+        stopped[1] = (calls, matches!(result, Err(Error::Stopped)));
+
+        let mut pictures_after = 0;
+        let mut count = |_| {
+            pictures_after += 1;
+            ControlFlow::Continue(())
+        };
+        for (packet, time) in packets {
+            decoder.decode(packet, *time, &mut count)?;
+        }
+        decoder.finish(&mut count)?;
+
+        let (config, rate, channels, frames) = clip.audio.as_ref().expect("audio");
+        let mut sound = AacDecoder::new(media_foundation, config, *rate, *channels)?;
+        let mut calls = 0;
+        for (frame, time) in frames {
+            let result = sound.decode(frame, *time, |_| {
+                calls += 1;
+                ControlFlow::Break(())
+            });
+            if calls > 0 {
+                stopped[2] = (calls, matches!(result, Err(Error::Stopped)));
+                break;
+            }
+            result?;
+        }
+        let mut samples_after = 0;
+        let mut count = |pcm: Pcm| {
+            samples_after += pcm.samples.len() / pcm.channels as usize;
+            ControlFlow::Continue(())
+        };
+        for (frame, time) in frames {
+            sound.decode(frame, *time, &mut count)?;
+        }
+        sound.finish(&mut count)?;
+
+        // A length goes before each unit, so samples can be put one after the other.
+        let all: Vec<u8> = packets.iter().flat_map(|packet| packet.0.clone()).collect();
+        let mut decoder = H264Decoder::new(media_foundation, avcc, *width, *height)?;
+        let mut joined = 0;
+        let mut count = |_| {
+            joined += 1;
+            ControlFlow::Continue(())
+        };
+        decoder.decode(&all, 0, &mut count)?;
+        decoder.finish(&mut count)?;
+
+        Ok(Stops {
+            stopped,
+            pictures_after,
+            samples_after,
+            joined,
+        })
     }
 
     /// Bytes that are no H.264 and no AAC, then the clip again: the decoders say no or give
@@ -175,21 +279,21 @@ mod windows {
         let noise: Vec<u8> = (0..4096u32).map(|i| (i * 131 % 251) as u8).collect();
         if let Some((avcc, width, height, _)) = &clip.video {
             let mut decoder = H264Decoder::new(media_foundation, avcc, *width, *height)?;
-            let mut pictures = Vec::new();
-            if decoder.decode(&noise, 0, &mut pictures).is_ok() {
+            let ignore = |_| ControlFlow::Continue(());
+            if decoder.decode(&noise, 0, ignore).is_ok() {
                 return Err(Error::Output);
             }
             // A unit of the right length with nothing in it that a decoder knows.
             let mut unit = (noise.len() as u32).to_be_bytes().to_vec();
             unit.extend_from_slice(&noise);
-            let _ = decoder.decode(&unit, 0, &mut pictures);
-            let _ = decoder.finish(&mut pictures);
+            let _ = decoder.decode(&unit, 0, ignore);
+            let _ = decoder.finish(ignore);
         }
         if let Some((config, rate, channels, _)) = &clip.audio {
             let mut decoder = AacDecoder::new(media_foundation, config, *rate, *channels)?;
-            let mut pcm = Pcm::default();
-            let _ = decoder.decode(&noise[..512], 0, &mut pcm);
-            let _ = decoder.finish(&mut pcm);
+            let ignore = |_| ControlFlow::Continue(());
+            let _ = decoder.decode(&noise[..512], 0, ignore);
+            let _ = decoder.finish(ignore);
         }
         Ok(())
     }
@@ -204,10 +308,13 @@ mod windows {
             for clip in &job.clips {
                 broken(&media_foundation, clip)?;
             }
-            job.clips
+            let decoded = job
+                .clips
                 .iter()
                 .map(|clip| decode(&media_foundation, clip))
-                .collect::<Result<Vec<_>, _>>()
+                .collect::<Result<Vec<_>, _>>()?;
+            // The clip with sound.
+            Ok((decoded, stops(&media_foundation, &job.clips[1])?))
         });
         job.report
             .send(decoded.map_err(|error| error.to_string()))
@@ -244,8 +351,13 @@ mod windows {
         let folder = tempfile::tempdir().expect("a folder");
         let program = copy_for_app_containers(folder.path());
         let clips = vec![demux(RESIZED), demux(WITH_SOUND)];
-        let resized_packets = clips[0].video.as_ref().expect("video").3.len();
-        let sound_pictures = clips[1].video.as_ref().expect("video").3.len();
+        let times = |clip: &Clip| -> Vec<i64> {
+            let packets = &clip.video.as_ref().expect("video").3;
+            packets.iter().map(|packet| packet.1).collect()
+        };
+        // Neither clip puts its pictures in another order than its packets.
+        let (resized_times, sound_times) = (times(&clips[0]), times(&clips[1]));
+        let (resized_packets, sound_pictures) = (resized_times.len(), sound_times.len());
         let (_, rate, channels, sound) = clips[1].audio.as_ref().expect("audio");
         let (rate, channels, frames) = (*rate, *channels, sound.len());
 
@@ -263,13 +375,25 @@ mod windows {
             .try_recv_timeout(Duration::from_secs(60))
             .expect("the decoder's process answers");
         process.kill();
-        let decoded = decoded.expect("the clips are decoded");
+        let (decoded, stops) = decoded.expect("the clips are decoded");
         println!("{decoded:?}");
+        println!("{stops:?}");
 
         let [resized, with_sound] = decoded.as_slice() else {
             panic!("two clips");
         };
         assert!(resized.planes_fit && with_sound.planes_fit);
+        assert_eq!(resized.times, resized_times);
+        assert_eq!(with_sound.times, sound_times);
+
+        // Told to stop, a decoder gives nothing more, says so, and can be used again.
+        assert_eq!(stops.stopped, [(1, true); 3]);
+        assert_eq!(stops.pictures_after, sound_pictures);
+        assert!(
+            stops.samples_after.abs_diff(sound.len() * 1024) <= 2048,
+            "{} samples after a stop",
+            stops.samples_after
+        );
 
         // Both sizes, each cropped out of the decoder's frame, every packet a picture.
         let sizes: Vec<_> = resized.pictures.iter().map(|run| (run.0, run.1)).collect();
