@@ -61,7 +61,7 @@ where
 
 /// Writes `data` beside the file and renames it into place, so that the file is never left half
 /// written. A file that cannot be written is logged and left as it was: the program goes on.
-pub fn write_json_to_file<T>(data: &T, config_dir: &Path, filename: &str)
+pub fn write_json_to_file<T>(data: &T, config_dir: &Path, filename: &str) -> bool
 where
     T: Serialize,
 {
@@ -73,12 +73,23 @@ where
         let mut writer = BufWriter::new(file);
         serde_json::to_writer_pretty(&mut writer, data)?;
         writer.into_inner()?.sync_all()?;
-        std::fs::rename(&temporary, &path)
+        std::fs::rename(&temporary, &path)?;
+        Ok::<_, std::io::Error>(())
     });
-    match written {
+    match &written {
         Ok(()) => trace!("successfully wrote to {display}"),
         Err(why) => warn!("couldn't write {display}: {why}"),
     }
+    // The change of name is on the disk once the folder is. Windows has no call for it. Some
+    // file systems cannot sync a folder: the file is in place all the same, so it counts as
+    // written.
+    #[cfg(unix)]
+    if written.is_ok() &&
+        let Err(why) = File::open(config_dir).and_then(|folder| folder.sync_all())
+    {
+        warn!("couldn't sync the folder of {display}: {why}");
+    }
+    written.is_ok()
 }
 
 /// A struct for denoting the age of messages; prevents race conditions.
