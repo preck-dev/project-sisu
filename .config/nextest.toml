@@ -134,6 +134,13 @@ slow-timeout = { period = "20s", terminate-after = 4 }
 filter = 'package(servo) & binary(=engine) & (test(/^engine::crash::/) | test(/^engine::form_resubmission::.*_notice_crashed_/))'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
+# Crashes itself and writes the trace with names, which reads the debug symbols: more than 15
+# seconds on a Linux runner, and sometimes more than the 20 of the default (issue #2887). On Windows
+# in CI the last rule of the `ci` profile gives every test the same 60 seconds.
+[[profile.default.overrides]]
+filter = 'package(servoshell) & test(=crash_handler::tests::a_crash_writes_the_stack_from_a_signal_stack)'
+slow-timeout = { period = "15s", terminate-after = 4 }
+
 # The broker's tests in the Linux unit test part (issue #2232): nextest runs the test programs side by
 # side. `cargo test`, which ran them before, ends no test, and some send 100 MiB through debug
 # builds, so a test is ended only after 10 minutes, to say which one stood still.
