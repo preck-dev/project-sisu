@@ -48,6 +48,13 @@ docker run --rm \
 unpacked="$(mktemp -d)"
 tar -xzf "${out_dir}/${asset}.tar.gz" -C "${unpacked}"
 python3 "${tools_dir}/../release_engine.py" holds "${engine}" "${unpacked}/${asset}/preck-shell.bin"
+# The notices of the Wayland protocol files and the text of their licence (issue #2734).
+for file in licences/wayland/blur.xml licences/LGPL-2.1.txt; do
+    if [[ ! -s "${unpacked}/${asset}/${file}" ]]; then
+        echo "The archive does not hold ${file}"
+        exit 1
+    fi
+done
 rm -rf "${unpacked}"
 
 bash "${tools_dir}/test.sh" "${out_dir}" "${asset}" "${tag#v}"
