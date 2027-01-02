@@ -864,6 +864,11 @@ fn a_window_proxy_is_not_cloned() {
     });
 }
 
+#[test]
+fn a_port_that_is_gone_is_started_and_posted_to_without_a_panic() {
+    in_a_window(|page| page.use_ports_that_are_gone());
+}
+
 /// A transferred buffer and port arrive, and the sender's are detached (issue #916).
 #[test]
 fn an_object_is_transferred() {

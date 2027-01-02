@@ -9,7 +9,8 @@
 //! driver that is not on the list they are drawn in software, unless `--card-for-pages` is
 //! given. A driver on the list is not taken either when the person turned the card off in
 //! Settings, when the program ended last time while the card drew (`card_mark.rs`), or with
-//! `--multiprocess`. Nothing here asks a driver anything.
+//! `--sandbox`. Content processes without the lockdown do not hold it back (issue #2646).
+//! Nothing here asks a driver anything.
 
 use std::fmt;
 
@@ -252,9 +253,10 @@ pub struct Asks {
     pub ended_early: bool,
     /// It has ended so more than once with this driver (`card_start.rs`).
     pub ended_often: bool,
-    /// Pages run in content processes (the default on Windows): the card's driver would run
-    /// beside what content processes are kept from, so the card is not taken by itself.
-    pub multiprocess: bool,
+    /// `--sandbox`: the card's driver would run in the first process, which the lockdown of
+    /// content processes does not cover, so the card is not taken by itself. Content processes
+    /// without the lockdown do not count: the driver runs there either way.
+    pub sandbox: bool,
 }
 
 impl Asks {
@@ -263,7 +265,7 @@ impl Asks {
     fn holds_back(self, switch_helps: bool) -> Option<&'static str> {
         if self.turned_off {
             Some("the graphics card is turned off in Settings")
-        } else if self.ended_often && switch_helps && !self.multiprocess {
+        } else if self.ended_often && switch_helps && !self.sandbox {
             // The switch is advised only where it can bring the card back.
             Some(
                 "the browser ended more than once while the card drew them; turn \"Draw pages \
@@ -273,8 +275,8 @@ impl Asks {
             Some("the browser ended more than once while the card drew them")
         } else if self.ended_early {
             Some("the browser ended last time while the card drew them")
-        } else if self.multiprocess {
-            Some("with pages in content processes the card is not taken by itself")
+        } else if self.sandbox {
+            Some("with --sandbox the card is not taken by itself")
         } else {
             None
         }
@@ -552,10 +554,10 @@ mod tests {
             ),
             (
                 Asks {
-                    multiprocess: true,
+                    sandbox: true,
                     ..none
                 },
-                "content processes",
+                "--sandbox",
             ),
         ]
     }
@@ -587,14 +589,14 @@ mod tests {
             ended_often: true,
             ..Asks::default()
         };
-        let multiprocess = Asks {
-            multiprocess: true,
+        let sandbox = Asks {
+            sandbox: true,
             ..often
         };
         for (list, asks, advised) in [
             (LIST, often, true),
             (TRIED, often, false),
-            (LIST, multiprocess, false),
+            (LIST, sandbox, false),
         ] {
             let why = decide(list, system, asks, &Asked::Not).why;
             assert!(why.contains("more than once"), "{why}");

@@ -86,6 +86,7 @@ An element inside an inline SVG counts as shown while its `<svg>` is (issue #849
 A CSS animation that the style drops must reject `finished` on a page that stands still, and an animation that changes nothing visible must still run to its end.
 200 elements that are made, animated and removed must be collected, and of 1000 filled animations on one element one must stay and the others must be collected.
 The time for a frame must grow in line with the number of animations (issue #1043): 800 of them, each on its own element, may take at most 11 times as long as 100 when one is sought or all are, and at most 5 times as long in rendering updates with filled ones; a ratio does not depend on the speed of the machine.
+Each time is the best of three, 100 and 800 are measured in turns, and a pair over its limit is measured once more before the test fails (issue #2694).
 It needs no display.
 If it fails, the printed lines say which case; the code is `components/script/dom/animations/` and `document/script_animations.rs`.
 

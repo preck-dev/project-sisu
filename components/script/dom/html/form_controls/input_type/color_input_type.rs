@@ -43,21 +43,25 @@ pub(crate) struct ColorInputType {
 pub(crate) struct ColorInputActivation;
 
 impl ColorInputType {
+    /// Takes the dialog's answer and says whether the value changed. Fires no event: the caller
+    /// holds a borrow of the element's `input_type` here.
     pub(crate) fn handle_color_picker_response(
         &self,
         cx: &mut js::context::JSContext,
         input: &HTMLInputElement,
         response: Option<RgbColor>,
-    ) {
+    ) -> bool {
         let Some(selected_color) = response else {
-            return;
+            return false;
         };
 
         let formatted_color = format!(
             "#{:0>2x}{:0>2x}{:0>2x}",
             selected_color.red, selected_color.green, selected_color.blue
         );
+        let before = input.Value();
         let _ = input.set_value(cx, formatted_color.into(), true);
+        input.Value() != before
     }
 
     /// <https://html.spec.whatwg.org/multipage/#update-a-color-well-control-color>

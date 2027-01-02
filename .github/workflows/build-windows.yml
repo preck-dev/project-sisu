@@ -992,7 +992,8 @@ jobs:
           # program draws itself, opened by its address with a profile folder of its own. Its tree
           # is below the group `Page` and is compared with the file, as the window's controls are
           # (the file holds the first category, General); then the seven categories are read, and
-          # a category is chosen through UI Automation, as a screen reader's user does, to read
+          # a category is chosen through UI Automation, as a screen reader's user does, to open and
+          # close the details of a search engine under Search (issue #2689) and to read
           # the controls of three more: the two modes and the switches of Privacy and protection,
           # the list of the text size, and the zoom.
           $settingsProfile = Join-Path $env:RUNNER_TEMP 'uia-settings-profile'
@@ -1017,6 +1018,19 @@ jobs:
             'expect', 'ListItem', 'About',
             'expect', 'Button', 'Put all settings back',
             'expect', 'ComboBox', 'When the browser starts, open',
+            # Issue #2706: the list is opened and closed as a screen reader's user does it; the
+            # tree is then the one of before.
+            'expand', 'When the browser starts, open', 'sleep', '1500',
+            'expect', 'ListItem', 'The tabs of last time',
+            'collapse', 'When the browser starts, open', 'sleep', '1500',
+            'check-tree', 'preck\shell\uia-expected-settings-tree.txt',
+            'select', 'Search',
+            'expect', 'Button', 'Details of Brave Search',
+            'forbid', 'Privacy policy of Brave Search',
+            'expand', 'Details of Brave Search', 'sleep', '1500',
+            'expect', 'Button', 'Privacy policy of Brave Search',
+            'collapse', 'Details of Brave Search', 'sleep', '1500',
+            'forbid', 'Privacy policy of Brave Search',
             'select', 'Privacy and protection',
             'expect', 'RadioButton', 'User-friendly',
             'expect', 'RadioButton', 'Privacy first',
@@ -1075,6 +1089,36 @@ jobs:
             'expect', 'Edit', 'Search history',
             'expect-focused', 'Edit', 'Search history',
             'expect-bounds', 'Document', 'History',
+            'dump'
+          )
+
+          # A folder and the dots of a row, opened and closed through UI Automation (issue #2706),
+          # with a folder and a page that are kept from before.
+          $rowsProfile = Join-Path $env:RUNNER_TEMP 'uia-rows-profile'
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $rowsProfile
+          New-Item -ItemType Directory -Force $rowsProfile | Out-Null
+          [IO.File]::WriteAllText((Join-Path $rowsProfile 'bookmarks.json'),
+            '{"form": 1, "items": [{"type": "folder", "name": "Kitchen", "added": 1, "items": [{"type": "link", "title": "Bread", "url": "https://example.org/bread", "added": 2}]}]}')
+          $visited = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          [IO.File]::WriteAllText((Join-Path $rowsProfile 'history.json'),
+            "{`"form`": 1, `"pages`": [{`"url`": `"https://example.org/soup`", `"title`": `"Soup`", `"visits`": [$visited]}]}")
+          Read-Window 'bookmark-rows' @('--profile', $rowsProfile, 'about:bookmarks') @(
+            'expect', 'Button', 'Bread',
+            'collapse', 'Kitchen', 'sleep', '1500',
+            'forbid', 'Bread',
+            'expand', 'Kitchen', 'sleep', '1500',
+            'expect', 'Button', 'Bread',
+            'expand', 'More for Bread', 'sleep', '1500',
+            'expect', 'Button', 'Edit: Bread',
+            'collapse', 'More for Bread', 'sleep', '1500',
+            'forbid', 'Edit: Bread',
+            'dump'
+          )
+          Read-Window 'history-rows' @('--profile', $rowsProfile, 'about:history') @(
+            'expand', 'More for Soup', 'sleep', '1500',
+            'expect', 'Button', 'Open in a new tab: Soup',
+            'collapse', 'More for Soup', 'sleep', '1500',
+            'forbid', 'Open in a new tab: Soup',
             'dump'
           )
 

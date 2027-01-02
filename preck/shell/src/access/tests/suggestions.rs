@@ -8,8 +8,8 @@
 
 use super::*;
 
-const LINE: &str = "Enter: search with Qwant for “tab”";
-const SAID: &str = "Enter: search with Qwant for “tab”. 1 suggestion";
+const LINE: &str = "Enter: search with Brave Search for “tab”";
+const SAID: &str = "Enter: search with Brave Search for “tab”. 1 suggestion";
 
 fn open(announced: &str, rows: &[&str]) -> State {
     let mut state = state();

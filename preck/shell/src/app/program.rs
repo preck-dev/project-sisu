@@ -19,6 +19,7 @@ use super::*;
 use crate::bookmarks::model::Bookmarks;
 use crate::history::model::History;
 use crate::permission::Answers;
+use crate::sites::kept::Kept as Sites;
 use crate::zoom::Memory as ZoomMemory;
 
 #[derive(Clone)]
@@ -41,6 +42,8 @@ pub(super) struct Program {
     /// The choices of blocking; [`SiteState::another`] is a window's.
     pub(super) site: Rc<SiteState>,
     pub(super) blocked_days: Rc<RefCell<BlockedDays>>,
+    /// The pinned and removed sites of the new tab page, and their icons.
+    pub(super) sites: Rc<RefCell<Sites>>,
     pub(super) blocker_failed: Option<Arc<AtomicBool>>,
     /// How many windows there are, and how many of them are private.
     windows: Rc<Cell<usize>>,
@@ -102,6 +105,7 @@ impl Program {
                 options.profile.as_deref(),
                 counts_blocked,
             ))),
+            sites: Rc::new(RefCell::new(Sites::open(options.profile.as_deref()))),
             blocker_failed,
             windows: Rc::default(),
             private_windows: Rc::default(),

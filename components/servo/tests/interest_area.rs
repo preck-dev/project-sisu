@@ -14,7 +14,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use dpi::PhysicalSize;
-use servo::{JSValue, Preferences, Scroll, WebView, WebViewBuilder};
+use servo::{
+    InputEvent, JSValue, Key, KeyState, KeyboardEvent, NamedKey, Preferences, Scroll, WebView,
+    WebViewBuilder,
+};
 use url::Url;
 use webrender_api::units::{DevicePoint, DeviceVector2D};
 
@@ -326,4 +329,145 @@ fn test_lists_are_cut_while_the_person_scrolls_too() {
         assert!(Instant::now() < deadline, "The page never scrolled");
     }
     assert_eq!(number(&test, &webview, BURST), 3.0);
+}
+
+/// 4,000 rows. `change()` changes one of them and has the page listed again.
+const ROWS: &str = "<!DOCTYPE html><style>body { margin: 0 } div { height: 20px } \
+    #box { height: 100px; overflow: auto } #box div { height: 400px } \
+    </style><div id=box><div></div></div><div id=row></div>\
+    <script>\
+    for (let i = 0; i < 3999; i++) { document.body.append(document.createElement('div')); } \
+    function change() { \
+        row.style.color = row.style.color == 'red' ? 'blue' : 'red'; \
+        ServoTestUtils.forceLayout(); \
+        return ServoTestUtils.leftOutOfLastList(); \
+    } \
+    </script>";
+
+/// Waits until lists that follow each other quickly are cut again.
+fn wait_until_cut_again(test: &ServoTest, webview: &WebView) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while number(test, webview, BURST) == 0.0 {
+        assert!(
+            Instant::now() < deadline,
+            "The lists stay whole after the glide"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn wait_for(test: &ServoTest, webview: &WebView, script: &str, reached: impl Fn(f64) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !reached(number(test, webview, script)) {
+        assert!(Instant::now() < deadline, "{script} never got there");
+    }
+}
+
+fn press(webview: &WebView, key: NamedKey) {
+    for state in [KeyState::Down, KeyState::Up] {
+        webview.notify_input_event(InputEvent::Keyboard(KeyboardEvent::from_state_and_key(
+            state,
+            Key::Named(key),
+        )));
+    }
+}
+
+/// Presses the key and waits until the page has had it.
+fn press_and_wait(test: &ServoTest, webview: &WebView, key: NamedKey) {
+    evaluate_javascript(
+        test,
+        webview.clone(),
+        "window.keys = 0; onkeyup = () => keys++",
+    )
+    .unwrap();
+    press(webview, key);
+    wait_for(test, webview, "keys", |keys| keys == 1.0);
+}
+
+/// Issue #2714.
+#[test]
+fn test_lists_are_cut_again_after_a_key_has_moved_the_page() {
+    let (test, webview) = open(ROWS, "burst");
+    evaluate_javascript(
+        &test,
+        webview.clone(),
+        "onkeydown = () => { change(); window.before = change(); }; \
+         addEventListener('keyup', () => window.after = ServoTestUtils.leftOutOfLastList())",
+    )
+    .unwrap();
+    press_and_wait(&test, &webview, NamedKey::PageDown);
+    // Cut before the key, whole once the glide is asked for.
+    assert!(number(&test, &webview, "before") > 0.0);
+    assert_eq!(number(&test, &webview, "after"), 0.0);
+    evaluate_javascript(&test, webview.clone(), "onkeydown = null").unwrap();
+    wait_for(&test, &webview, "scrollY", |y| y > 0.0);
+    wait_until_cut_again(&test, &webview);
+
+    // A second key, from a cut list. At the top the key for up has no way to go, and no
+    // picture ever moves.
+    evaluate_javascript(&test, webview.clone(), "scrollTo(0, 0)").unwrap();
+    press_and_wait(&test, &webview, NamedKey::ArrowUp);
+    wait_until_cut_again(&test, &webview);
+}
+
+/// Issue #2714.
+#[test]
+fn test_lists_are_cut_again_after_a_smooth_scroll() {
+    let (test, webview) = open(ROWS, "burst");
+    // Whole before the glide starts, and while it goes on.
+    let script = format!(
+        "{BURST}; scrollTo({{ top: 2000, behavior: 'smooth' }}); \
+         const first = ServoTestUtils.leftOutOfLastList(); change(); first + change()"
+    );
+    assert_eq!(number(&test, &webview, &script), 0.0);
+    wait_for(&test, &webview, "scrollY", |y| y == 2000.0);
+    wait_until_cut_again(&test, &webview);
+}
+
+/// Issue #2714. A box that glides is stopped by a scroll that jumps, also one to where it is,
+/// and the stop is heard as a scroll. A box that stands has nothing to stop.
+#[test]
+fn test_a_box_glides_no_more_once_it_has_arrived() {
+    let (test, webview) = open(ROWS, "burst");
+    let run = |script: &str| evaluate_javascript(&test, webview.clone(), script).unwrap();
+    run(
+        "window.heard = 0; box.addEventListener('scroll', () => heard++); \
+         box.scrollTo({ top: 200, behavior: 'smooth' })",
+    );
+    wait_for(&test, &webview, "box.scrollTop", |top| top == 200.0);
+    // Long enough for the last report of the glide.
+    let pause = || {
+        let until = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < until {
+            run("0");
+        }
+    };
+    pause();
+    run("heard = 0; box.scrollTop = 200");
+    pause();
+    assert_eq!(number(&test, &webview, "heard"), 0.0);
+}
+
+/// Issue #2714. The end of a glide can be heard after the next one has been asked for, and
+/// says nothing about that one: a scroll that jumps still has to stop it.
+#[test]
+fn test_the_late_end_of_a_glide_does_not_end_the_next_one() {
+    let (test, webview) = open(ROWS, "burst");
+    let run = |script: &str| evaluate_javascript(&test, webview.clone(), script).unwrap();
+    // The first glide ends while the script is busy.
+    run("box.scrollTo({ top: 200, behavior: 'smooth' }); \
+         const until = performance.now() + 600; while (performance.now() < until) {} \
+         box.scrollTo({ top: 0, behavior: 'smooth' })");
+    // A jump to where script knows the box to be: nothing tells painting of it but the stop.
+    let at = number(
+        &test,
+        &webview,
+        "const at = box.scrollTop; box.scrollTop = at; at",
+    );
+    assert!(at > 0.0, "The second glide has already arrived");
+    let until = Instant::now() + Duration::from_millis(800);
+    while Instant::now() < until {
+        run("0");
+    }
+    assert_eq!(number(&test, &webview, "box.scrollTop"), at);
 }
