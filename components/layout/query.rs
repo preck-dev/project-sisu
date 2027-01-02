@@ -207,7 +207,16 @@ pub(crate) fn process_content_box_mapping_request(
         let content_box = fragments
             .first()?
             .cumulative_box_area_rect(BoxAreaType::Content, layout_thread.into())?;
-        let origin = content_box.origin.to_vector();
+        let origin = match direction {
+            ContentBoxMapping::FromDocumentToPaddingEdge => fragments
+                .first()?
+                .cumulative_box_area_rect(BoxAreaType::Padding, layout_thread.into())?
+                .origin
+                .to_vector(),
+            ContentBoxMapping::ToDocument | ContentBoxMapping::FromDocument => {
+                content_box.origin.to_vector()
+            },
+        };
         let scroll_tree = &stacking_context_tree.paint_info.scroll_tree;
         let transform = match root_transform_for_fragments(scroll_tree, fragments)? {
             FastLayoutTransform::Offset(offset) => {
@@ -226,7 +235,7 @@ pub(crate) fn process_content_box_mapping_request(
                 au_rect_to_f32_rect(rect.translate(origin)),
                 &transform,
             )),
-            ContentBoxMapping::FromDocument => {
+            ContentBoxMapping::FromDocument | ContentBoxMapping::FromDocumentToPaddingEdge => {
                 // From the document back to the plane of the box, which is not the same
                 // as inverting `transform` when the box is turned in space.
                 let plane = LayoutTransform {

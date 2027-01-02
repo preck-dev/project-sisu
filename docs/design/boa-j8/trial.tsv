@@ -1,0 +1,15 @@
+program	engine	instructions
+calls-empty	rb-trial	7575993
+calls	rb-trial	1495812585
+decode-empty	rb-trial	7741330
+decode	rb-trial	3673130348
+loop-empty	rb-trial	7567490
+loop	rb-trial	2297569102
+mixing-empty	rb-trial	7568145
+mixing	rb-trial	783221274
+objects-empty	rb-trial	7928558
+objects	rb-trial	4578701420
+sha256-empty	rb-trial	7711931
+sha256	rb-trial	1277895138
+steps-empty	rb-trial	7565427
+steps	rb-trial	3140536164

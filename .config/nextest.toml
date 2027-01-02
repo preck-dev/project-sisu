@@ -90,6 +90,11 @@ slow-timeout = { period = "15s", terminate-after = 4 }
 filter = 'test(test_sandboxed_page_with_many_workers)'
 slow-timeout = { period = "15s", terminate-after = 4 }
 
+# It waits out ten seconds of input without a pause, after ten pages (issue #2638).
+[[profile.default.overrides]]
+filter = 'package(servo) & binary(=engine) & test(=engine::webview::test_many_discarded_pages_are_collected_while_a_page_is_in_use)'
+slow-timeout = { period = "15s", terminate-after = 4 }
+
 # It waits out the ten seconds before freed memory is given back (issue #2528).
 [[profile.default.overrides]]
 filter = 'package(servo) & binary(=engine) & test(/^engine::memory_trim::/)'
@@ -125,6 +130,12 @@ slow-timeout = { period = "15s", terminate-after = 4 }
 [[profile.default.overrides]]
 filter = 'test(check_1617_) | test(test_a_large_data_address)'
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+# A server reads nothing for 12 seconds, then up to 200 MiB pass through a debug build: 20 to 60
+# seconds on a busy machine (issue #2845). Each wait of the test ends itself after 120 seconds.
+[[profile.default.overrides]]
+filter = 'test(/a_streamed_body_waits_for_a_slow_server/) | test(test_what_the_connection_holds_of_streamed_bodies_counts)'
+slow-timeout = { period = "30s", terminate-after = 6 }
 
 # Makes a page again in a new content process after a crash: over 15 seconds on a busy Linux runner,
 # and once over the 20 of the default.
@@ -199,6 +210,11 @@ slow-timeout = { period = "60s", terminate-after = 4 }
 platform = 'cfg(windows)'
 filter = 'test(check_1617_)'
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+[[profile.ci.overrides]]
+platform = 'cfg(windows)'
+filter = 'test(/a_streamed_body_waits_for_a_slow_server/) | test(test_what_the_connection_holds_of_streamed_bodies_counts)'
+slow-timeout = { period = "30s", terminate-after = 6 }
 
 [[profile.ci.overrides]]
 platform = 'cfg(windows)'

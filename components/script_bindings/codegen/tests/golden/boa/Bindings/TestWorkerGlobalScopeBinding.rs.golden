@@ -53,22 +53,26 @@ pub fn Wrap<D: DomTypes>(
 
     let mut cx = AutoRealm::new_from_handle(cx, obj.handle());
     let cx = &mut cx;
+    FillGlobal::<D>(cx, obj.handle());
 
-    define_all_exposed_interfaces::<D>(cx, obj.handle());
+    root
+}
+
+/// Gives `global`, the global object of the current realm, its interfaces, prototype and own properties.
+fn FillGlobal<D: DomTypes>(cx: &mut JSContext, global: HandleObject) {
+    defer_all_exposed_interfaces::<D>(cx, global);
 
     rooted!(&in(cx) let mut canonical_proto = ptr::null_mut::<JSObject>());
-    GetProtoObject::<D>(cx, obj.handle(), canonical_proto.handle_mut());
-    set_global_prototype(cx, obj.handle(), canonical_proto.handle());
+    GetProtoObject::<D>(cx, global, canonical_proto.handle_mut());
+    set_global_prototype(cx, global, canonical_proto.handle());
 
     define_global_properties(
         cx,
-        obj.handle(),
+        global,
         BindingTables::<D>::MEMBERS,
         &[],
         &[],
     );
-
-    root
 }
 
 pub trait TestWorkerGlobalScopeMethods<D: DomTypes> {

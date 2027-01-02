@@ -6,7 +6,7 @@ use std::cell::{Cell, LazyCell, RefCell};
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
@@ -74,6 +74,7 @@ use crate::refresh_driver::{
 use crate::render_notifier::RenderNotifier;
 use crate::resource_record::ResourceRecord;
 use crate::screenshot::ScreenshotTaker;
+use crate::scroll_bar::{self, BAR_KEYS, BarKeys};
 use crate::web_content_animation::WebContentAnimator;
 #[cfg(feature = "webgl")]
 use crate::webrender_external_images::WebGLExternalImages;
@@ -477,6 +478,41 @@ impl Painter {
         PropertyBindingKey::<T>::new(value)
     }
 
+    /// Keep a block of binding numbers free for the scroll bars of a `WebView`.
+    fn generate_bar_keys(&self) -> BarKeys {
+        let first = self.property_binding_key_counter.get();
+        self.property_binding_key_counter
+            .update(|counter| counter + BAR_KEYS);
+        BarKeys(first)
+    }
+
+    /// Whether the display list of `Paint` has a scroll bar, whose place then goes with
+    /// every transaction that moves a page.
+    fn has_scroll_bars(&self) -> bool {
+        self.webview_renderers
+            .values()
+            .any(|webview_renderer| webview_renderer.drawn_bars.get().is_some())
+    }
+
+    /// Whether a page has other bars than the display list of `Paint`: they are new, gone,
+    /// or of another length, and only then the list is made again.
+    fn scroll_bars_are_outdated(&self) -> bool {
+        self.webview_renderers.values().any(|webview_renderer| {
+            !webview_renderer.hidden() &&
+                webview_renderer.page_bars() != webview_renderer.drawn_bars.get()
+        })
+    }
+
+    pub(crate) fn set_fullscreen(&mut self, webview_id: WebViewId, fullscreen: bool) {
+        let changed = self
+            .webview_renderer_mut(webview_id)
+            .is_some_and(|webview_renderer| webview_renderer.set_fullscreen(fullscreen));
+        if changed && self.scroll_bars_are_outdated() {
+            self.send_root_pipeline_display_list();
+            self.set_needs_repaint(RepaintReason::Resize);
+        }
+    }
+
     pub(crate) fn perform_updates(&mut self) {
         let now = Instant::now();
         for webview_renderer in self.webview_renderers.values_mut() {
@@ -484,6 +520,7 @@ impl Painter {
         }
 
         let mut need_zoom = false;
+        let mut bars_changed = false;
         let script_wait_timer = &self.script_wait_timer;
         let scroll_offset_updates: Vec<_> = self
             .webview_renderers
@@ -496,12 +533,16 @@ impl Painter {
                     script_wait_timer.schedule(wait);
                 }
                 need_zoom = need_zoom || (zoom == PinchZoomResult::DidPinchZoom);
-                scroll_results
+                // A held thumb of a scroll bar comes last, on top of what else moved.
+                let (zoom, dragged) = webview_renderer.follow_scroll_bar_drag();
+                need_zoom = need_zoom || (zoom == PinchZoomResult::DidPinchZoom);
+                bars_changed |= webview_renderer.bar_pointer.take_changed();
+                scroll_results.into_iter().chain(dragged)
             })
             .collect();
 
         let dynamic_properties_updated =
-            self.web_content_animator.update(&self.webview_renderers) || need_zoom;
+            self.web_content_animator.update(&self.webview_renderers) || need_zoom || bars_changed;
         self.maybe_send_scroll_and_dynamic_property_updates_transaction(
             dynamic_properties_updated,
             scroll_offset_updates,
@@ -1208,7 +1249,23 @@ impl Painter {
             .collect();
         let mut transforms = transforms;
         let mut floats = Vec::new();
+        let mut colors = colors;
         for webview_renderer in self.webview_renderers.values() {
+            if let Some(bars) = webview_renderer.drawn_bars.get() &&
+                let Some(pipeline_id) = webview_renderer.root_pipeline_id &&
+                let Some(details) = webview_renderer.pipelines.get(&pipeline_id)
+            {
+                scroll_bar::values(
+                    &bars,
+                    webview_renderer.bar_keys,
+                    &webview_renderer.bar_pointer,
+                    &details.scroll_tree,
+                    scroll_bar::root_node(pipeline_id),
+                    webview_renderer.zoomed_view(),
+                    &mut transforms,
+                    &mut colors,
+                );
+            }
             for (pipeline_id, details) in &webview_renderer.pipelines {
                 let pipeline_id: WebRenderPipelineId = (*pipeline_id).into();
                 let updated = &details.updated_values;
@@ -1313,6 +1370,31 @@ impl Painter {
             );
         }
 
+        // The scroll bars, over the pages and outside of what two fingers zoom.
+        for webview_renderer in self.webview_renderers.values() {
+            let bars = webview_renderer
+                .page_bars()
+                .filter(|_| !webview_renderer.hidden());
+            webview_renderer.drawn_bars.set(bars);
+            if let Some(bars) = bars &&
+                let Some(pipeline_id) = webview_renderer.root_pipeline_id &&
+                let Some(details) = webview_renderer.pipelines.get(&pipeline_id)
+            {
+                scroll_bar::build(
+                    &mut builder,
+                    root_reference_frame,
+                    clip_chain_id,
+                    LayoutPoint::new(webview_renderer.rect.min.x, webview_renderer.rect.min.y),
+                    &bars,
+                    webview_renderer.bar_keys,
+                    &webview_renderer.bar_pointer,
+                    &details.scroll_tree,
+                    scroll_bar::root_node(pipeline_id),
+                    webview_renderer.zoomed_view(),
+                );
+            }
+        }
+
         let built_display_list = builder.end();
 
         // NB: We are always passing 0 as the epoch here, but this doesn't seem to
@@ -1370,12 +1452,16 @@ impl Painter {
         dynamic_properties_updated: bool,
         scroll_offset_updates: Vec<ScrollResult>,
     ) {
-        if scroll_offset_updates.is_empty() && !dynamic_properties_updated {
+        let bars_outdated = self.scroll_bars_are_outdated();
+        if scroll_offset_updates.is_empty() && !dynamic_properties_updated && !bars_outdated {
             return;
         }
 
         let mut transaction = Transaction::new();
-        if dynamic_properties_updated {
+        if bars_outdated {
+            // This adds the values too.
+            self.send_root_pipeline_display_list_in_transaction(&mut transaction);
+        } else if dynamic_properties_updated || self.has_scroll_bars() {
             self.add_dynamic_properties_to_transaction(&mut transaction);
         }
 
@@ -1599,6 +1685,11 @@ impl Painter {
                 generation: 0,
             }],
         );
+        if self.scroll_bars_are_outdated() {
+            self.send_root_pipeline_display_list_in_transaction(&mut transaction);
+        } else if self.has_scroll_bars() {
+            self.add_dynamic_properties_to_transaction(&mut transaction);
+        }
 
         self.generate_frame(&mut transaction, RenderReasons::APZ);
         self.send_transaction(transaction);
@@ -1649,6 +1740,7 @@ impl Painter {
         external_scroll_id: webrender_api::ExternalScrollId,
         delta: LayoutVector2D,
         repeat: bool,
+        glide: u32,
     ) {
         let Some(webview_renderer) = self.webview_renderers.get_mut(&webview_id) else {
             return;
@@ -1660,6 +1752,7 @@ impl Painter {
             repeat,
             Instant::now(),
         );
+        webview_renderer.answer_glide(pipeline_id, external_scroll_id, glide);
         self.maybe_send_scroll_and_dynamic_property_updates_transaction(false, scroll_results);
     }
 
@@ -1669,12 +1762,14 @@ impl Painter {
         pipeline_id: PipelineId,
         external_scroll_id: webrender_api::ExternalScrollId,
         offset: LayoutVector2D,
+        glide: u32,
     ) {
         let Some(webview_renderer) = self.webview_renderers.get_mut(&webview_id) else {
             return;
         };
         let scroll_results =
             webview_renderer.smooth_scroll_node(pipeline_id, external_scroll_id, offset);
+        webview_renderer.answer_glide(pipeline_id, external_scroll_id, glide);
         self.maybe_send_scroll_and_dynamic_property_updates_transaction(false, scroll_results);
     }
 
@@ -1698,12 +1793,14 @@ impl Painter {
         webview_id: WebViewId,
         delta: LayoutVector2D,
         repeat: bool,
+        glide: u32,
     ) {
         let Some(webview_renderer) = self.webview_renderers.get_mut(&webview_id) else {
             return;
         };
         let (pinch_zoom_result, scroll_results) =
             webview_renderer.scroll_viewport_by_key(delta, repeat);
+        webview_renderer.answer_viewport_glide(glide);
         let did_pinch_zoom = pinch_zoom_result == PinchZoomResult::DidPinchZoom;
         self.maybe_send_scroll_and_dynamic_property_updates_transaction(
             did_pinch_zoom,
@@ -1926,7 +2023,11 @@ impl Painter {
 
         let mut transaction = Transaction::new();
         let is_root_pipeline = Some(pipeline_id.into()) == webview_renderer.root_pipeline_id;
-        if is_root_pipeline && old_scale != webview_renderer.device_pixels_per_page_pixel() {
+        let scale_changed =
+            is_root_pipeline && old_scale != webview_renderer.device_pixels_per_page_pixel();
+        // A new length of a scroll bar's thumb goes in one transaction with the page's list.
+        let new_root_list = scale_changed || self.scroll_bars_are_outdated();
+        if new_root_list {
             self.send_root_pipeline_display_list_in_transaction(&mut transaction);
         }
 
@@ -1943,7 +2044,7 @@ impl Painter {
         }
 
         self.update_transaction_with_all_scroll_offsets(&mut transaction);
-        if had_updated_values {
+        if had_updated_values || self.has_scroll_bars() {
             self.add_dynamic_properties_to_transaction(&mut transaction);
         }
         self.send_transaction(transaction);
@@ -2179,6 +2280,7 @@ impl Painter {
         viewport_details: ViewportDetails,
     ) {
         let property_binding_key = self.generate_property_binding_key();
+        let bar_keys = self.generate_bar_keys();
         self.webview_renderers
             .entry(webview.id())
             .or_insert(WebViewRenderer::new(
@@ -2188,6 +2290,7 @@ impl Painter {
                 self.refresh_driver.clone(),
                 self.webrender_document,
                 property_binding_key,
+                bar_keys,
                 self.drawing.clone(),
             ));
     }
@@ -2255,6 +2358,7 @@ impl Painter {
             self.webrender_document,
             self.drawing.clone(),
             property_binding_key,
+            self.generate_bar_keys(),
         );
         let size = self.rendering_context.size();
         let rect = Rect::from(Size2D::new(size.width as f32, size.height as f32)).to_box2d();
@@ -2394,6 +2498,10 @@ impl Painter {
                     &self.needs_repaint,
                     event,
                 );
+                // What is under a pointer on a scroll bar is not asked for its cursor.
+                if webview_renderer.bar_pointer.has_the_pointer() {
+                    self.last_mouse_move_position = None;
+                }
                 if let Some(wait) = webview_renderer.take_new_script_wait() {
                     script_wait_timer.schedule(wait);
                 }
@@ -2767,6 +2875,9 @@ fn is_loss(error: gleam::gl::GLenum) -> bool {
 
 /// Hook implementation to boost webrender thread priority.
 struct BoostWebRenderThread;
+/// How many scenes the scene builders of this process have built, for tests of what needs a
+/// new frame and no new scene.
+pub(crate) static SCENES_BUILT: AtomicUsize = AtomicUsize::new(0);
 
 /// The hooks of the scene builder, which owns them: so this hears of its end (#968).
 struct SceneBuilderThreadHooks(DrawingWatch);
@@ -2798,6 +2909,7 @@ impl SceneBuilderHooks for SceneBuilderThreadHooks {
         _info: webrender::PipelineInfo,
         _schedule_frame: bool,
     ) {
+        SCENES_BUILT.fetch_add(1, Ordering::Relaxed);
     }
 
     fn post_resource_update(&self, _document_ids: &Vec<DocumentId>) {}

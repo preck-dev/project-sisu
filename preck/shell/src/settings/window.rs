@@ -31,9 +31,11 @@ use super::proxy;
 use super::store::Store;
 use super::tree::Build;
 use crate::address::parse_address;
+use crate::backdrop::Backdrop;
 use crate::commands::Command;
 use crate::look::Scheme;
 use crate::search_engines;
+use crate::start_page::Shows;
 use crate::strings::settings as words;
 use crate::tab::saved::SavedTabs;
 use crate::window_kind::WindowKind;
@@ -41,7 +43,11 @@ use crate::window_kind::WindowKind;
 /// The things of the page that this browser carries out today.
 pub const SHOWN: &[&str] = &[
     "startup.open",
+    "new_tab.sites",
     "new_tab.sites_often",
+    "new_tab.search",
+    "new_tab.cards",
+    "new_tab.background",
     "network.proxy",
     "network.proxy_server",
     "network.proxy_bypass",
@@ -120,7 +126,7 @@ const FIXED_COMMANDS: [Command; 4] = [
 ];
 
 /// What this copy of the browser is (rule EE10). The search engines are those of
-/// [`search_engines::ENGINES`], and Qwant is the default (decision 2 of the UX direction).
+/// [`search_engines::ENGINES`], and Brave Search is the default (decision 2 of the UX direction).
 pub fn context() -> Context {
     Context {
         build: Build::only(SHOWN),
@@ -467,6 +473,18 @@ pub fn keeps_history(profile: &Profile, context: &Context) -> bool {
 /// Whether the new tab page adds the sites visited often (the switch `new_tab.sites_often`).
 pub fn shows_sites_often(profile: &Profile, context: &Context) -> bool {
     profile.in_force(context, "new_tab.sites_often") != "off"
+}
+
+/// What the new tab page has on it (the settings `new_tab.*`).
+pub fn new_tab_shows(profile: &Profile, context: &Context) -> Shows {
+    let on = |id| profile.in_force(context, id) != "off";
+    Shows {
+        sites: on("new_tab.sites"),
+        often: shows_sites_often(profile, context),
+        search: on("new_tab.search"),
+        cards: on("new_tab.cards"),
+        background: Backdrop::from_id(&profile.in_force(context, "new_tab.background")),
+    }
 }
 
 /// Whether each download waits for the person to choose Save (the switch `downloads.ask`).

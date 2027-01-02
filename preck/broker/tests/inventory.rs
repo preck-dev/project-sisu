@@ -102,8 +102,9 @@ inventory! {
     Checked("13, 15") => [BroadcastStorageEvent, NavigatedToFragment, PushHistoryState, ReplaceHistoryState, SetDocumentOriginDetails],
     Checked("13, 16") => [SetFinalUrl],
     Checked("13, 61") => [FinishJavaScriptEvaluation],
+    Checked("13, 71") => [FinishSaveAsPdf],
     Checked("2, 13, 69") => [NewClientStorageConnection],
-    Checked("13") => [RegisterInterest, UnregisterInterest, ChangeRunningAnimationsState, LoadFinished, AbortLoadUrl, Stopped, JointSessionHistoryLength, ActivateDocument, TopLevelHeadParsed, PostRedirectedToGet, ResendForm, DiscardDocument, DiscardLeftPage, LeftScrolledAt, FireBeforeUnloadInFrames, PipelineExited, ReportMemory, RespondToScreenshotReadinessRequest, TriggerGarbageCollection, AcquireWakeLock, ReleaseWakeLock, AddTupleToUpgradeInsecureNavigationsSet, SetDocumentTreeChildren],
+    Checked("13") => [RegisterInterest, UnregisterInterest, ChangeRunningAnimationsState, LoadFinished, AbortLoadUrl, StopNavigationForDocumentOpen, Stopped, JointSessionHistoryLength, ActivateDocument, TopLevelHeadParsed, PostRedirectedToGet, ResendForm, DiscardDocument, DiscardLeftPage, LeftScrolledAt, KeepEntryScroll, FireBeforeUnloadInFrames, PipelineExited, ReportMemory, RespondToScreenshotReadinessRequest, TriggerGarbageCollection, AcquireWakeLock, ReleaseWakeLock, AddTupleToUpgradeInsecureNavigationsSet, SetDocumentTreeChildren],
     Checked("13, 33") => [CreateCanvasPaintThread],
     Partly("13", "F35") => [#[cfg(feature = "webgpu")] RequestAdapter, #[cfg(feature = "webgpu")] GetWebGPUChan],
     Checked("13, 17") => [FocusAncestorBrowsingContextsForFocusingSteps, GetTopForBrowsingContext, GetBrowsingContextInfo, GetChildBrowsingContextCount, GetChildBrowsingContextId, GetDocumentOrigin, IsCurrentlyFullyActive, GetDocumentOriginDetails, RemoveIFrame, SetFrameTargetSnapshotParams, IFrameSizes, DiscardTopLevelBrowsingContext],
@@ -185,7 +186,7 @@ inventory! {
     indexed_db: storage_traits::indexeddb::IndexedDBThreadMsg;
     Checked("the sync operations, below") => [Sync],
     Checked("2") => [Async, AsyncSchemaOperation, EngineTxnBatchComplete],
-    Refused("6") => [EndPrivateSession, CollectMemoryReport],
+    Refused("6") => [EndPrivateSession, CollectMemoryReport, ClearDataForSites],
 }
 
 inventory! {
@@ -200,7 +201,7 @@ inventory! {
     Checked("2, 30") => [ObtainBottleMap],
     Checked("3") => [CreateDatabase, DeleteDatabase],
     Checked("2") => [Persisted, Persist, Estimate],
-    Refused("6") => [EndPrivateSession, NewConnection, Exit],
+    Refused("6") => [EndPrivateSession, NewConnection, Exit, DatabaseOrigins, DeleteDatabasesOfSites],
 }
 
 // On a connection to client storage.
@@ -232,7 +233,7 @@ inventory! {
 
 inventory! {
     painting: paint_api::PaintMessage;
-    Refused("18") => [ChangeRunningAnimationsState, SetFrameTreeForWebView, SetThrottled, NewWebRenderFrameReady, CollectMemoryReport, ScreenshotReadinessReponse, GenerateFontKeys, AddSystemFont, DisplayListReceived, FontsOfEndedProcess],
+    Refused("18") => [ChangeRunningAnimationsState, SetFrameTreeForWebView, SetThrottled, NewWebRenderFrameReady, CollectMemoryReport, ScreenshotReadinessReponse, GenerateFontKeys, AddSystemFont, DisplayListReceived, FontsOfEndedProcess, TakenByPainting],
     Checked("18, 44, 59") => [SendDisplayList],
     Checked("18, 44") => [SendInitialTransaction, ScrollNodeByDelta, ScrollNodeByKey, SmoothScrollNode, StopScrollGlide, ScrollViewportByKey, GenerateFrame],
     Checked("18") => [PipelineExited, UpdateEpoch, UpdateProperties, GenerateImageKey, GenerateImageKeysForPipeline, UpdateImages, DelayNewFrameForCanvas, AddFont, AddFontInstance, RemoveFonts, Viewport],

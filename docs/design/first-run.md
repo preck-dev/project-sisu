@@ -108,6 +108,23 @@ The owner's design of the main window (21 December 2026) draws the two steps, an
 
 **Not built yet:** step 1 shown again (FR11), the files and pages of the full texts and the public address with "Copy address" (FN7), the list of versions (FN13) and the installer's hand-over (section 3.2). Ctrl+A and Ctrl+C in a full text (section 10.1): the text cannot be selected or copied.
 
+## Changed for the choice of the search engine
+
+The owner's wish of 1 January 2027 (issue [#2667](https://github.com/preck-dev/project-sisu/issues/2667)) changes his decision 2 in one point: the person chooses the search engine on the screen. The rules below are not rewritten; this list says what holds in addition, or in their place.
+
+| Where | What holds |
+| --- | --- |
+| The step | "Choose your search engine", after the two (FR3): with them it is "Step 3 of 3", and "Start browsing" of step 2 reads "Continue". **While the two wait for approved texts, an ordinary first start shows it alone**, with no step number, no "Quit" and no "Back". The check of a release for placeholders still guards the other two |
+| What it shows | "… is set unless you choose another.", with the name of the default engine and neither "recommended" nor "best"; "You can change this in Settings."; whose words the short sentences are, and the engines of [the list](ux/search-engines.md) as in Settings, each with its level, its short sentence and "Details", one open at a time. All are drawn alike. There is no button to a policy, since nothing may leave to a website from here (FR2). Under the list, "How we decide" is folded up; one press shows the three questions |
+| The window (FL) | With the list it opens 760 by 800 logical pixels, in the middle, and lower on a lower screen, so that all engines are seen at once, each on one line. In a window narrower than the column (640) the badge stands under the sentence. The step opens with the engine that is set in view |
+| What is chosen | The default engine of [the list](ux/search-engines.md), in advance: one press of "Start browsing" goes on. FM2 and FM8 are about the mode only |
+| When (FR1) | Only for a new profile (a data folder that is empty or not there yet), once. Not for a profile of an older version, a private window, a run that keeps nothing, an engine that the file beside the program sets, a run that ends by itself, a start with `--sandbox`, `--welcome` or `--licences`, or a start that names its folder (`--profile`), as tests and scripts do. With `--first-run` a named new folder is asked too |
+| Closing it (FN10) | Alone, closing the window leaves the default engine in use and opens the browser; it is not asked again. After the two steps, closing quits and nothing is written, as before |
+| What is written (FR5, FR9) | The setting `search.engine`, when the person goes on. A window closed alone writes the settings file without it, so no engine counts as chosen. Alone, no record of the screen is written, since nothing was accepted |
+| If the screen fails | Alone, the browser opens all the same |
+| Keys (10.1, 10.2) | Tab: the list (one stop), "Details" of each engine, then the buttons. Arrows choose an engine while the list has the keyboard, and else scroll, as do Page Up, Page Down, Home and End. Enter or Space on "Details" opens or closes. Escape does nothing |
+| A screen reader (11) | A `RadioGroup` "Search engine"; each engine a `RadioButton` described by its level and short sentence, and by its details while they are open; after each a `Button` "Details of …", expanded or not |
+
 ## 1. What issue #129 asks for, and where it is
 
 | Issue #129 and its ticket ask for | Where |
@@ -197,7 +214,7 @@ Names such as `example.org`, `example.net` and `tracker.example` are reserved fo
 - **Changes that matter should be rare,** since each one makes every person stop and read before they can go on. That is for the writers of the texts to know.
 - **An installer that updates the browser does not ask this step.** The browser asks it at its first start afterwards. Whether an installer may ask it is for the installer's design ([follow-up 7](#17-proposed-follow-ups)).
 
-**FR12. One screen for a profile.** While the screen is open, a second start with the same profile shows no screen: it asks the open one to come to the front, says on its standard error that the screen is already open, and ends with exit code 0. An address that the second start was given is not kept. Where the system lets no program take the front, the window is marked as asking for attention. Nothing is written for this (FR2).
+**FR12. One screen for a profile.** While the screen is open, a second start with the same profile shows no screen: it asks the open one to come to the front, says on its standard error that the screen is already open, and ends with exit code 0. An address that the second start was given is kept, in memory only, and opened when the screen is finished, each in a tab of its own, in the order in which they came: behind the welcome page's tab or the window's first, and after the address of the first start (FR8). At most 20 such addresses are kept; a later one is dropped. No request is made for any of them while the screen is open (FR2). Closing a screen that asks only for the search engine goes on to the browser, and opens them too; "Quit" and closing at step 1 or 2 drop them, as they drop the address of the first start (FN10). (Changed with #2745: the address of a second start used to be dropped.) Where the system lets no program take the front, the window is marked as asking for attention. Nothing is written for this (FR2).
 
 ### 3.2 The installer
 
@@ -387,10 +404,10 @@ This is not wording. It is a list of what the product does, taken from [the road
 | --- | --- |
 | The browser sends no telemetry. A crash report is sent only if the person says yes to that report | The roadmap; [section 5.12 of the UX direction](ux-direction.md#512-updates-and-attention); #177, which is to specify the report |
 | The interface itself sends nothing: opening a window, a tab, the settings or the address field causes no request | [Principle 4 of the UX direction](ux-direction.md#51-principles) |
-| A search sends the text to the search engine that is set, when the person presses Enter: Brave Search, or another that the person chose from the list in Settings. Brave Search as the one set at first was decided on 1 January 2027 and is built with #2711; until then the builds use Qwant. No address carries a code of a partner. Suggestions from a search engine are not built, and nothing is sent while the person types (changed with #172, January 2027) | [The search engines](ux/search-engines.md); [the address field](ux/address-field.md#55-what-a-search-sends), section 5.5 |
-| The level that Settings shows for a search engine is a summary of what the engine's own privacy policy said on the day shown there. What the company does is not checked (changed with #172, January 2027) | [The search engines](ux/search-engines.md#how-an-engine-gets-its-level) |
+| A search sends the text to the search engine that is set, when the person presses Enter: Brave Search, or another that the person chose from the list in Settings or at the first start. Brave Search as the one set at first was decided on 1 January 2027 (#2711). No address carries a code of a partner. Suggestions from a search engine are not built, and nothing is sent while the person types (changed with #172, January 2027) | [The search engines](ux/search-engines.md); [the address field](ux/address-field.md#55-what-a-search-sends), section 5.5 |
+| The level that Settings shows for a search engine is a summary of what the engine's own privacy policy and the help pages it points to said on the day shown there. What the company does is not checked (changed with #172, January 2027) | [The search engines](ux/search-engines.md#how-an-engine-gets-its-level) |
 | Every site a person visits sees their IP address, the kind of system, and the name and version of the browser and of its engine. Two words of Firefox's name stand beside them, for compatibility (changed with #172, January 2027) | [The user agent](user-agent.md#4-the-choice) |
-| A site that is embedded in another one gets no cookies and keeps nothing on the computer, in both modes. The person can allow it for a site or for all; a private window always refuses. The HTTP cache and connections are not kept apart yet (changed with #172, January 2027) | [Embedded sites](third-party.md) |
+| A site that is embedded in another one gets no cookies and keeps nothing on the computer, in both modes. The person can allow it for a site or for all; a private window always refuses. The HTTP cache and connections are kept apart by the site in the address field (#2738; changed with #172, January 2027) | [Embedded sites](third-party.md) |
 | What is kept of a person's browsing is in one folder of their account and is not encrypted. Nothing of it is sent to the makers of the browser; cookies go back to the sites they belong to. What it holds, and for how long, is a list of its own (changed with #172, January 2027) | [The data folder](ux/data-folder.md#5-what-is-kept-of-websites-and-for-how-long) |
 | Not built yet, so a notice for today's browser must not say that they happen: the checks for updates, the fetching of lists, and crash reports. The downloads hold no blocking lists, so nothing is blocked unless the person gives a list of their own (changed with #172, January 2027) | [Limitations](../limitations.md#the-window) |
 | Pages in processes of their own change nothing in what is sent or kept, and are no protection against a harmful page. No text may present them as one (changed with #172, January 2027) | [The window](../shell.md#pages-in-content-processes-issue-2584) |
@@ -549,7 +566,7 @@ So that it can be seen what the choice does not touch. These are the commitments
 | Setting | In both modes | What leaves the computer | Specified in |
 | --- | --- | --- | --- |
 | `blocking.enabled` | on | Nothing because of the setting: a blocked request is not sent | [The site button](ux/site-button.md#13-settings-this-specification-needs), section 13 |
-| `search.engine` | Brave Search, until the person chooses another; the builds use Qwant until #2711 is built (changed with #172, January 2027) | The text of a search, to the engine that is set, when the person presses Enter | [The address field](ux/address-field.md#53-the-engine-is-a-setting), sections 5.3 and 5.5; [the search engines](ux/search-engines.md) |
+| `search.engine` | Brave Search, until the person chooses another (changed with #172, January 2027) | The text of a search, to the engine that is set, when the person presses Enter | [The address field](ux/address-field.md#53-the-engine-is-a-setting), sections 5.3 and 5.5; [the search engines](ux/search-engines.md) |
 | `search.suggestions` | off | Nothing until the person turns it on | [The address field](ux/address-field.md#6-the-switch-for-suggestions-from-the-search-engine), section 6 |
 | The interface itself | sends nothing: opening a window, a tab, the settings or the address field causes no request | Nothing | [The UX direction](ux-direction.md#51-principles), principle 4 |
 | Telemetry | there is none, and no setting for it | Nothing | The roadmap's privacy commitments |
@@ -703,7 +720,7 @@ The welcome page is #78's. [Section 5.13 of the UX direction](ux-direction.md#51
 
 **FH3. An address the browser was started with opens in a second tab, in front.** The person asked for that page, so it is the one they see; the welcome page is the first tab, behind it. This is a judgement, and #78 may put it the other way round (run 12 of section 10.3).
 
-**FH4. The welcome page does not ask again.** The terms are accepted and the mode is chosen. The welcome page does not show the terms, does not offer the modes, has no choice of search engine (decision 2), and does not mention donations (decision 4). It may say in one sentence which mode is on and where it is changed; whether it does is #78's ([follow-up 2](#17-proposed-follow-ups)).
+**FH4. The welcome page does not ask again.** The terms are accepted and the mode is chosen. The welcome page does not show the terms, does not offer the modes, has no choice of search engine (decision 2; [the screen has one](#changed-for-the-choice-of-the-search-engine)), and does not mention donations (decision 4). It may say in one sentence which mode is on and where it is changed; whether it does is #78's ([follow-up 2](#17-proposed-follow-ups)).
 
 **FH5. The screen does not ask what the welcome page asks.** Bringing bookmarks in and becoming the default browser are not on the screen (FN12). The line between the two is: the screen holds what must be answered before the browser can be used at all; the welcome page holds what is offered once and can be ignored.
 

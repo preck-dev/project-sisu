@@ -23,7 +23,8 @@ use embedder_traits::user_contents::{
 use embedder_traits::{
     EmbedderControlId, EmbedderControlResponse, InputEventAndId, InputEventId,
     JavaScriptEvaluationId, MediaSessionActionType, NewWebViewDetails, PaintHitTestResult,
-    PermissionFeature, Theme, TraversalId, UrlRequest, ViewportDetails, WebDriverCommandMsg,
+    PaperSize, PdfRequestId, PermissionFeature, Theme, TraversalId, UrlRequest, ViewportDetails,
+    WebDriverCommandMsg,
 };
 pub use from_script_message::*;
 use malloc_size_of_derive::MallocSizeOf;
@@ -34,7 +35,7 @@ use profile_traits::mem::{MemoryReportResult, ReportsChan};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use servo_base::cross_process_instant::CrossProcessInstant;
-use servo_base::generic_channel::GenericCallback;
+use servo_base::generic_channel::{self, GenericCallback, RoutedReceiver};
 use servo_base::id::{
     ContainerTimingID, LCPCandidateID, MessagePortId, PipelineId, ScriptEventLoopId, WebViewId,
 };
@@ -120,6 +121,8 @@ pub enum EmbedderToConstellationMessage {
     /// Evaluate a JavaScript string in the context of a `WebView`. When execution is complete or an
     /// error is encountered, a correpsonding message will be sent to the embedding layer.
     EvaluateJavaScript(WebViewId, JavaScriptEvaluationId, String),
+    /// Ask the page of a `WebView` for itself as a PDF, on sheets of this size.
+    SaveAsPdf(WebViewId, PdfRequestId, PaperSize),
     /// Create a memory report and return it via the [`GenericCallback`]
     CreateMemoryReport(GenericCallback<MemoryReportResult>),
     /// Sends the generated image key to the image cache associated with this pipeline.
@@ -326,4 +329,23 @@ pub struct ScrollStateUpdate {
     /// Whether this answers a script that stopped a glide of the node. What was reported
     /// of the node before this answer is older than what the script did.
     pub stopped: bool,
+    /// The number of the last glide of the node that painting had heard of when this was
+    /// made, if the node was on its way since; else zero.
+    pub glide: u32,
+    /// Whether this only says that the node stands: nothing scrolled, so no event is due.
+    pub answer_only: bool,
+}
+
+/// The channel on which service worker managers speak to the constellation. With several
+/// processes, a manager waits while the constellation is behind (#719). `None` if the channel,
+/// or the thread that reads it, cannot be made.
+pub fn service_worker_manager_channel(
+    several_processes: bool,
+) -> Option<(
+    GenericSender<ServiceWorkerManagerMsg>,
+    RoutedReceiver<ServiceWorkerManagerMsg>,
+)> {
+    let (sender, receiver) = generic_channel::channel()?;
+    let receiver = embedder_traits::route_for_processes(receiver, several_processes)?;
+    Some((sender, receiver))
 }

@@ -21,13 +21,171 @@ use net::test_util::{make_body, make_server};
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{CacheMode, Referrer, RequestBuilder};
 use net_traits::response::{Response, ResponseBody};
+use net_traits::third_party::{self, Above, NetworkPartition};
 use net_traits::{ResourceFetchTiming, ResourceTimingType};
 use parking_lot::Mutex;
-use servo_base::id::TEST_PIPELINE_ID;
+use servo_base::id::{Index, PipelineId, PipelineNamespaceId};
 use servo_config::prefs::Preferences;
-use servo_url::ServoUrl;
+use servo_url::{ImmutableOrigin, ServoUrl};
 
-use crate::{fetch_with_context, new_fetch_context_with_cache};
+use crate::{fetch_with_context, new_fetch_context_with_cache, noted_page};
+
+/// The key of what the test page asks of `url`, its own site.
+fn key_of(url: &ServoUrl) -> CacheKey {
+    let page = noted_page().expect("a page");
+    let partition = NetworkPartition::of_page(page, Some(&url.origin()), url);
+    CacheKey::from_url(url.clone(), &partition)
+}
+
+/// What a key with an opaque site names is gone with the run, so it is not written. And a file of
+/// a version before, whose table had addresses as keys, is taken over empty.
+#[test]
+fn only_what_a_later_run_can_ask_for_is_written_to_disk() {
+    let _runtime = async_runtime::init_async_runtime();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("cache.sqlite3");
+    {
+        let database = rusqlite::Connection::open(&file).unwrap();
+        database
+            .execute_batch(
+                "CREATE TABLE disk_cache (key TEXT NOT NULL PRIMARY KEY, data BLOB NOT NULL, \
+                 size INTEGER NOT NULL, insertion_timestamp INTEGER NOT NULL); \
+                 INSERT INTO disk_cache VALUES ('https://www.servo.org/', x'00', 1, 1);",
+            )
+            .unwrap();
+    }
+    servo_config::prefs::set(Preferences {
+        network_http_disk_cache_enabled: true,
+        ..Default::default()
+    });
+    let path = folder.path().to_owned();
+    let state = new_fetch_context_with_cache(None, None, None, Some(path)).state;
+    let disk_cache = state.http_cache.disk_cache().expect("a disk cache");
+    assert!(disk_cache.keys_in_database().is_empty());
+    let tables: i64 = rusqlite::Connection::open(&file)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'disk_cache'",
+            (),
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 0, "the old table is still there");
+
+    let url = ServoUrl::parse("https://www.servo.org/kept").unwrap();
+    let request = |page, origin| {
+        RequestBuilder::new(
+            None,
+            UrlWithBlobClaim::new(url.clone(), None),
+            Referrer::NoReferrer,
+        )
+        .pipeline_id(page)
+        .origin(origin)
+        .build()
+    };
+    // The test page, one with an opaque origin, and the browser itself.
+    let requests = [
+        request(noted_page(), url.origin()),
+        request(noted_page(), ImmutableOrigin::new_opaque()),
+        request(None, url.origin()),
+    ];
+    spawn_blocking_task(async move {
+        for request in requests {
+            let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
+            let mut response = Response::new(request.current_url(), timing);
+            response
+                .headers
+                .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
+            *response.body.lock() = ResponseBody::Done(vec![0; 100]);
+            state.http_cache.store(&request, &response).await;
+        }
+        assert_eq!(state.http_cache.len(), 3);
+        state.http_cache.drain_to_disk().await;
+    });
+    assert_eq!(
+        disk_cache.keys_in_database(),
+        ["https://servo.org  https://www.servo.org/kept"]
+    );
+}
+
+/// Clearing one site deletes what it keeps as its own, with what it embeds, what it keeps embedded
+/// below another one, and what another site has of its address.
+#[test]
+fn clearing_a_site_deletes_what_it_has_on_disk() {
+    const A: &str = "https://www.a.test/";
+    const B: &str = "https://b.test/";
+
+    let _runtime = async_runtime::init_async_runtime();
+    let folder = tempfile::tempdir().unwrap();
+    servo_config::prefs::set(Preferences {
+        network_http_disk_cache_enabled: true,
+        ..Default::default()
+    });
+    let path = folder.path().to_owned();
+    let state = new_fetch_context_with_cache(None, None, None, Some(path)).state;
+    let disk_cache = state.http_cache.disk_cache().expect("a disk cache");
+
+    // Who asks for a file of a and one of c: a page of a and one of b, and a frame of each below
+    // the other.
+    let urls = ["https://www.a.test/file", "https://c.test/?https://a.test/"]
+        .map(|url| ServoUrl::parse(url).unwrap());
+    let origin = |address| ServoUrl::parse(address).unwrap().origin();
+    let requests = [
+        (Above::Nothing, A),
+        (Above::Nothing.with(&origin(A)), B),
+        (Above::Nothing, B),
+        (Above::Nothing.with(&origin(B)), A),
+    ]
+    .into_iter()
+    .zip(1..)
+    .flat_map(|((above, document), index)| {
+        let page = PipelineId {
+            namespace_id: PipelineNamespaceId(2869),
+            index: Index::new(index).unwrap(),
+        };
+        third_party::note_page(page, above, false);
+        urls.clone().map(|url| {
+            RequestBuilder::new(None, UrlWithBlobClaim::new(url, None), Referrer::NoReferrer)
+                .pipeline_id(Some(page))
+                .origin(origin(document))
+                .build()
+        })
+    })
+    .collect::<Vec<_>>();
+    let cache = state.clone();
+    spawn_blocking_task(async move {
+        for request in requests {
+            let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
+            let mut response = Response::new(request.current_url(), timing);
+            response
+                .headers
+                .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
+            *response.body.lock() = ResponseBody::Done(vec![0; 100]);
+            cache.http_cache.store(&request, &response).await;
+        }
+        cache.http_cache.drain_to_disk().await;
+    });
+    let keys = || {
+        let mut keys = disk_cache.keys_in_database();
+        keys.sort();
+        keys
+    };
+    let all = [
+        "https://a.test  https://c.test/?https://a.test/",
+        "https://a.test  https://www.a.test/file",
+        "https://a.test https://b.test https://c.test/?https://a.test/",
+        "https://a.test https://b.test https://www.a.test/file",
+        "https://b.test  https://c.test/?https://a.test/",
+        "https://b.test  https://www.a.test/file",
+        "https://b.test https://a.test https://c.test/?https://a.test/",
+        "https://b.test https://a.test https://www.a.test/file",
+    ];
+    assert_eq!(keys(), all);
+    state.http_cache.clear_sites(&["test".to_owned()]);
+    assert_eq!(keys(), all);
+    state.http_cache.clear_sites(&["a.test".to_owned()]);
+    assert_eq!(keys(), [all[4]]);
+}
 
 #[test]
 fn simple_disk_restore() {
@@ -71,11 +229,11 @@ fn simple_disk_restore() {
             .method(Method::GET)
             .cache_mode(CacheMode::ForceCache)
             .origin(url.origin())
-            .pipeline_id(Some(TEST_PIPELINE_ID))
+            .pipeline_id(noted_page())
             .policy_container(Default::default())
             .build();
 
-        key_to_bytes.insert(CacheKey::from_url(url.url()), bytes.to_vec());
+        key_to_bytes.insert(key_of(&url.url()), bytes.to_vec());
 
         let _response = fetch_with_context(request, &mut fetch_context);
         server.close();
@@ -97,8 +255,14 @@ fn simple_disk_restore() {
 
     let values_in_database = disk_cache.keys_in_database();
     assert_eq!(values_in_database.len(), 3);
-    let value1 = values_in_database[0].clone();
-    let value2 = values_in_database[1].clone();
+    let key_in_database = |text: &String| {
+        let mut keys = key_to_bytes.keys();
+        keys.find(|key| key.on_disk().as_ref() == Some(text))
+            .expect("a key that was not asked for")
+            .clone()
+    };
+    let value1 = key_in_database(&values_in_database[0]);
+    let value2 = key_in_database(&values_in_database[1]);
 
     let (sender1, receiver1) = crossbeam_channel::unbounded();
     let (sender2, receiver2) = crossbeam_channel::unbounded();
@@ -169,7 +333,7 @@ fn find_current_serialized_cache_size(body_size: usize, sender: Sender<usize>) {
         .method(Method::GET)
         .cache_mode(CacheMode::ForceCache)
         .origin(url.origin())
-        .pipeline_id(Some(TEST_PIPELINE_ID))
+        .pipeline_id(noted_page())
         .policy_container(Default::default())
         .build();
 
@@ -177,10 +341,7 @@ fn find_current_serialized_cache_size(body_size: usize, sender: Sender<usize>) {
     server.close();
     let state = fetch_context.state.clone();
     spawn_task(async move {
-        let mut guard = state
-            .http_cache
-            .get_or_guard(CacheKey::from_url(url.url()))
-            .await;
+        let mut guard = state.http_cache.get_or_guard(key_of(&url.url())).await;
         let response = guard.try_as_mut().unwrap();
         let length = postcard::to_stdvec(response).unwrap().len();
         assert!(sender.send(length).is_ok());
@@ -242,12 +403,12 @@ fn disk_cache_evict_oldest_entry_first() {
             .method(Method::GET)
             .cache_mode(CacheMode::ForceCache)
             .origin(url.origin())
-            .pipeline_id(Some(TEST_PIPELINE_ID))
+            .pipeline_id(noted_page())
             .policy_container(Default::default())
             .build();
 
-        key_to_bytes.insert(CacheKey::from_url(url.url()), bytes_clone);
-        keys_in_order.push(CacheKey::from_url(url.url()));
+        key_to_bytes.insert(key_of(&url.url()), bytes_clone);
+        keys_in_order.push(key_of(&url.url()).on_disk().unwrap());
 
         let _response = fetch_with_context(request, &mut fetch_context);
         server.close();
@@ -317,7 +478,7 @@ fn a_cut_off_answer_is_not_sent_to_disk() {
     )
     .method(Method::GET)
     .origin(url.origin())
-    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .pipeline_id(noted_page())
     .policy_container(Default::default())
     .build();
     let response = fetch_with_context(request, &mut fetch_context);
@@ -328,7 +489,7 @@ fn a_cut_off_answer_is_not_sent_to_disk() {
     );
 
     let state = fetch_context.state.clone();
-    let key = CacheKey::from_url(url);
+    let key = key_of(&url);
     let kept = spawn_blocking_task(async move {
         state.http_cache.drain_to_disk().await;
         let mut value = state.http_cache.get_or_guard(key).await;
@@ -365,7 +526,7 @@ fn a_body_from_the_disk_cache_is_counted() {
                 UrlWithBlobClaim::new(url.clone(), None),
                 Referrer::NoReferrer,
             )
-            .pipeline_id(Some(TEST_PIPELINE_ID))
+            .pipeline_id(noted_page())
             .origin(url.origin())
             .build()
         };
@@ -398,7 +559,7 @@ fn a_body_from_the_disk_cache_is_counted() {
         drop(
             later
                 .http_cache
-                .get_or_guard(CacheKey::new(&request("disk")))
+                .get_or_guard(CacheKey::of_request(&request("disk")))
                 .await,
         );
 

@@ -19,7 +19,7 @@ The flags are the ones `./mach test-tidy` passes, so that the two never disagree
 
 - names the package that needs the licence (and the comment says so);
 - says that the licence allows commercial use and does not ask for the source of the whole program (as MIT, Apache-2.0, MPL-2.0 and the licences of fonts do not), and says how it knows, with a link to the licence text;
-- for a licence of the GPL family (GPL, LGPL, AGPL), has a decision record in `docs/decisions/` first, because such a licence may ask for more than a notice. A package that offers one of these next to a permissive licence (`MIT OR GPL-2.0-only`) does not need an entry: `cargo deny` takes the permissive choice.
+- for a licence of the GPL family (GPL, LGPL, AGPL), has a decision record in `docs/decisions/` first, because such a licence may ask for more than a notice. A package that offers one of these next to a permissive licence (`MIT OR GPL-2.0-only`) does not need an entry: `cargo deny` takes the permissive choice. `cargo deny` sees the licence of a package only; `licence_pages.py check` also reads the files of each program's packages, and fails on one that names a licence of this family and is not in `GPL_REVIEWED` in `etc/ci/licence_sources.py` with its reason.
 
 An entry that no package needs any more is taken out in the same way, in both files.
 
@@ -32,6 +32,8 @@ An entry that no package needs any more is taken out in the same way, in both fi
 - **fails when `cargo-about` is not the version the tree is written for** (`CARGO_ABOUT_VERSION` in the script), because another version can write another page;
 - **downloads no licence file** (issue #1950). The entries of `about.toml` for the packages of Iced name a copy in the repository, and `cargo about` runs with `--offline`. The script fails when a copy is missing or does not have its checksum, and when `cargo about` warns that it could not use an entry (it exits with 0 then, and writes the licence's standard wording without the copyright notice). How a copy is renewed: [Licence pages](../checks.md#licence-pages);
 - **needs no build.** It reads `Cargo.lock` and the manifests, and the crates in Cargo's cache; `cargo-deny` has put them there just before.
+
+Since issue #2733 every page, also those that are only written for the check, is held to two more rules: a package of one of our forks (`github.com/Preckster`, read from `Cargo.lock`) has the fork's address on the page, and no package stands under a licence text with `<year>`, `<owner>` or `<copyright holders>` in place of its notice, except those of `UNFILLED_REVIEWED`, each with its reason. The step also runs the self-tests of `etc/ci/check_fonts.py` and `etc/ci/rust_notices.py`, which the builds of the downloads run: the first fails on a font in the built program that its page does not name, the second without the notices of the Rust standard library of `rust-toolchain.toml` (a raised toolchain needs its checksum there).
 
 A pull request that adds or updates a dependency, changes a feature of a published program, or changes `about.toml` or `etc/about.hbs`, and does not write the pages again, fails here. **Run it yourself:** `python3 etc/ci/licence_pages.py check`. **To make it pass,** `python3 etc/ci/licence_pages.py write` and commit the three pages. `python3 etc/ci/licence_pages.py fill <tag>` is not part of the check: a release build runs it to put its tag into the pages before it compiles (docs/releasing.md, step 2).
 

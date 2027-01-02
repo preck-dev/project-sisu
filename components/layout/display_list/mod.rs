@@ -179,6 +179,9 @@ pub(crate) struct DisplayListBuilder<'a> {
     /// Whether the innermost WebRender stacking context that is open is a 3D rendering context.
     directly_in_a_3d_rendering_context: bool,
 
+    /// Whether the document is in a frame.
+    in_a_frame: bool,
+
     /// The [`wr::DisplayListBuilder`] for this Servo [`DisplayListBuilder`].
     pub webrender_display_list_builder: &'a mut wr::DisplayListBuilder,
 
@@ -269,19 +272,13 @@ fn left_out_of_this_list<'a>(
     highlighted_dom_node: Option<OpaqueNode>,
     image_resolver: &Arc<ImageResolver>,
     moving: &'a MovingBoxes,
+    around: (i32, i32),
 ) -> Option<interest::LeftOut<'a>> {
     // The inspector's box can be anywhere, so then everything is listed.
     if highlighted_dom_node.is_some() {
         return None;
     }
-    let (viewport, content) = interest::view_of_page(paint_info, paint_info.viewport_details.size)?;
-    let area = interest::area_around(viewport, content)?;
-    Some(interest::LeftOut::new(
-        area,
-        paint_info.root_scroll_node_id,
-        image_resolver.clone(),
-        moving,
-    ))
+    interest::LeftOut::new(paint_info, around, image_resolver.clone(), moving)
 }
 
 /// The number of a clip chain in its display list, or none for "no clip".
@@ -343,6 +340,7 @@ impl DisplayListBuilder<'_> {
         cut: bool,
         last_list: &interest::LastList,
         blocked_nodes: &FxHashMap<OpaqueNode, ScriptBlocks>,
+        in_a_frame: bool,
     ) -> BuiltDisplayList {
         // Build the rest of the display list which inclues all of the WebRender primitives.
         let paint_info = &mut stacking_context_tree.paint_info;
@@ -379,6 +377,7 @@ impl DisplayListBuilder<'_> {
                     highlighted_dom_node,
                     &image_resolver,
                     &stacking_context_tree.moving,
+                    last_list.viewports_around_next(),
                 )
             })
             .flatten();
@@ -387,6 +386,7 @@ impl DisplayListBuilder<'_> {
             fragment_tree,
             current_reference_frame_scroll_node_id: paint_info.root_reference_frame_id,
             directly_in_a_3d_rendering_context: false,
+            in_a_frame,
             webrender_display_list_builder: &mut webrender_display_list_builder,
             paint_info,
             previous_hit_test_items: Default::default(),
@@ -842,7 +842,15 @@ impl DisplayListBuilder<'_> {
                     .iter()
                     .filter(|child| child.is_for_root_element())
                     .any(StackingContext::has_child_with_mix_blend_mode);
-                if !is_blend_container {
+                // The document is a backdrop root: a `backdrop-filter` in a frame does not
+                // see the page around the frame. The view's own page needs no surface for this.
+                // https://drafts.fxtf.org/filter-effects-2/#BackdropRoot
+                if self.in_a_frame && stacking_context.has_descendant_with_backdrop_filter() {
+                    stacking_context_flags.insert(StackingContextFlags::FORCED_ISOLATION);
+                }
+                if !is_blend_container &&
+                    !stacking_context_flags.contains(StackingContextFlags::FORCED_ISOLATION)
+                {
                     return 0;
                 }
                 mix_blend_mode = MixBlendMode::Normal;
@@ -855,7 +863,8 @@ impl DisplayListBuilder<'_> {
         }
 
         let mask_clip = self.create_mask_clip(stacking_context);
-        let pushed_flat_context = (mask_clip.is_some() || is_blend_container) &&
+        let isolated = stacking_context_flags.contains(StackingContextFlags::FORCED_ISOLATION);
+        let pushed_flat_context = (mask_clip.is_some() || is_blend_container || isolated) &&
             self.push_flat_webrender_stacking_context_if_necessary(
                 stacking_context.scroll_tree_node_id,
             );

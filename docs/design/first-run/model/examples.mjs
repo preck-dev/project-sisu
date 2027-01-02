@@ -26,6 +26,7 @@ import {
   firstStart,
   press,
   run,
+  secondStart,
   switchMode,
 } from "./model.mjs";
 
@@ -411,6 +412,17 @@ runs.forEach(([what, keys, extra, expected], index) => {
   check(state.view !== "done" || MODES.includes(state.record.mode), `run ${index + 1} ended without a mode`);
   check(state.view !== "quit" || state.held === null, `run ${index + 1} kept the address after quitting`);
 });
+
+// FR12: second starts while the screen is open. Not a table of the document.
+const startedWith = "https://example.org/";
+const later = ["https://example.org/a", "https://example.net/b"];
+const called = later.reduce(secondStart, fresh({ address: startedWith }));
+const finished = run(called, runs[11][1]);
+check(finished.view === "done" && finished.opened.join() === ["the welcome page", startedWith, ...later].join(), "the addresses of second starts are not opened after the screen, in their order");
+check(called.sent.length === 0 && called.record === null, "a second start sent or wrote something");
+check(run(called, ["Close"]).later.length === 0, "quitting kept the address of a second start");
+const many = Array.from({ length: 25 }, (_, n) => `https://example.org/${n}`).reduce(secondStart, fresh());
+check(many.later.length === 20 && many.later[19] === "https://example.org/19", "not the first 20 addresses of second starts are kept");
 
 // ---------- Section 12: every word ----------
 

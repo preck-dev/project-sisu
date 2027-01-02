@@ -19,7 +19,7 @@ use log::{debug, trace};
 use malloc_size_of_derive::MallocSizeOf;
 use net_traits::blob_url_store::{BlobTokenCommunicator, parse_blob_url};
 use net_traits::filemanager_thread::{FileManagerThreadMsg, FileTokenCheck};
-use net_traits::pub_domains::public_suffix_list_size_of;
+use net_traits::pub_domains::{public_suffix_list_size_of, registered_domain_name};
 use net_traits::request::{
     BackpressureMode, Destination, PreloadEntry, PreloadId, RequestBuilder, RequestId, RequestMode,
     RequestPurpose,
@@ -513,6 +513,8 @@ fn create_public_http_state(
         override_manager,
         embedder_proxy,
         is_private: false,
+        #[cfg(feature = "test-util")]
+        partitions_asked: Default::default(),
     })
 }
 
@@ -533,6 +535,8 @@ fn create_private_http_state(
         override_manager,
         embedder_proxy,
         is_private: true,
+        #[cfg(feature = "test-util")]
+        partitions_asked: Default::default(),
     })
 }
 
@@ -884,6 +888,7 @@ impl ResourceChannelManager {
                     .cookie_jar
                     .write()
                     .delete_cookies_for_sites(&sites);
+                http_state.forget_sites(&sites);
                 let _ = sender.send(());
             },
             CoreResourceMsg::DeleteSessionCookies(sender) => {
@@ -895,6 +900,10 @@ impl ResourceChannelManager {
                     .cookie_jar
                     .write()
                     .clear_storage(request.as_ref());
+                if request.is_none() {
+                    http_state.forget_preflights_and_connections();
+                    *http_state.auth_cache.write() = AuthCache::default();
+                }
                 if let Some(sender) = sender {
                     let _ = sender.send(());
                 }
@@ -1027,6 +1036,8 @@ impl ResourceChannelManager {
             },
             CoreResourceMsg::EmbedderClearCookies(operation_id) => {
                 http_state.cookie_jar.write().clear_storage(None);
+                http_state.forget_preflights_and_connections();
+                *http_state.auth_cache.write() = AuthCache::default();
                 http_state
                     .embedder_proxy
                     .send(NetToEmbedderMsg::EmbedderCookieOperationResponse(
@@ -1087,6 +1098,7 @@ impl ResourceChannelManager {
             },
             CoreResourceMsg::ClearCache(sender) => {
                 http_state.http_cache.clear();
+                http_state.forget_preflights_and_connections();
                 if let Some(sender) = sender {
                     sender.send_or_ignore(());
                 }
@@ -1174,7 +1186,20 @@ impl Default for AuthCache {
 #[derive(Clone, Debug, Deserialize, Serialize, MallocSizeOf)]
 pub struct AuthCache {
     pub version: u32,
+    /// By the origin of the server, as [`ImmutableOrigin::ascii_serialization`] writes it.
     pub entries: HashMap<String, AuthCacheEntry>,
+}
+
+impl AuthCache {
+    /// Forget the passwords for the servers of the sites that are named `names`.
+    pub fn clear_sites(&mut self, names: &[String]) {
+        self.entries.retain(|origin, _| {
+            ServoUrl::parse(origin)
+                .ok()
+                .and_then(|url| registered_domain_name(&url))
+                .is_none_or(|site| !names.contains(&site.to_string()))
+        });
+    }
 }
 
 #[cfg(feature = "devtools")]
@@ -1364,7 +1389,7 @@ impl CoreResourceManager {
                     let response = Response::from_init(res_init, timing_type);
 
                     let timing = ResourceFetchTiming::new(request.timing_type()).into();
-                    let mut fetch_params = FetchParams::new(request, timing);
+                    let mut fetch_params = FetchParams::new(request, timing, None);
                     // A redirect that the page's process follows does not come through `fetch`.
                     let record = track_keep_alive_request(&fetch_params.request, &context);
                     let mut request_body_stream_closer =

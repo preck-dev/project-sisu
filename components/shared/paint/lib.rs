@@ -139,14 +139,16 @@ pub enum PaintMessage {
         ExternalScrollId,
         LayoutVector2D,
         bool,
+        u32,
     ),
-    /// A script scrolls a node to this offset smoothly.
-    SmoothScrollNode(WebViewId, PipelineId, ExternalScrollId, LayoutVector2D),
+    /// A script scrolls a node to this offset smoothly. The number here, and in the two
+    /// requests for a key, says which glide this is; the reports of the node hand it back.
+    SmoothScrollNode(WebViewId, PipelineId, ExternalScrollId, LayoutVector2D, u32),
     /// A script scrolls a node, which may be gliding, to this offset at once.
     StopScrollGlide(WebViewId, PipelineId, ExternalScrollId, LayoutVector2D),
     /// A scrolling key moves the viewport of a `WebView` by this much, as
     /// [`PaintMessage::ScrollNodeByKey`].
-    ScrollViewportByKey(WebViewId, LayoutVector2D, bool),
+    ScrollViewportByKey(WebViewId, LayoutVector2D, bool, u32),
     /// Update the rendering epoch of the given `Pipeline`.
     UpdateEpoch {
         /// The [`WebViewId`] that this display list belongs to.
@@ -249,6 +251,15 @@ pub enum PaintMessage {
     /// Let `Paint` know that the given WebView is ready to have a screenshot taken
     /// after the given pipeline's epochs have been rendered.
     ScreenshotReadinessReponse(WebViewId, FxHashMap<PipelineId, Epoch>),
+    /// Not a message. The gate of a content process puts it behind every batch that it passes
+    /// on, and does not put the next one before painting has taken this one, or the queue is
+    /// gone: either drops the sender (#719). It is never serialized, so no process can send one.
+    ///
+    /// **Keep it last.** serde writes a variant with its place among all variants and reads the
+    /// number as a place among those that are not skipped: a variant behind a skipped one would
+    /// be read as the next one.
+    #[serde(skip)]
+    TakenByPainting(Sender<()>),
 }
 
 impl Debug for PaintMessage {
@@ -517,6 +528,7 @@ impl CrossProcessPaintApi {
         scroll_id: ExternalScrollId,
         delta: LayoutVector2D,
         repeat: bool,
+        glide: u32,
     ) {
         if let Err(error) = self.0.send(PaintMessage::ScrollNodeByKey(
             webview_id,
@@ -524,6 +536,7 @@ impl CrossProcessPaintApi {
             scroll_id,
             delta,
             repeat,
+            glide,
         )) {
             warn!("Error scrolling node: {error}");
         }
@@ -536,12 +549,14 @@ impl CrossProcessPaintApi {
         pipeline_id: PipelineId,
         scroll_id: ExternalScrollId,
         offset: LayoutVector2D,
+        glide: u32,
     ) {
         if let Err(error) = self.0.send(PaintMessage::SmoothScrollNode(
             webview_id,
             pipeline_id,
             scroll_id,
             offset,
+            glide,
         )) {
             warn!("Error scrolling node: {error}");
         }
@@ -575,11 +590,11 @@ impl CrossProcessPaintApi {
         webview_id: WebViewId,
         delta: LayoutVector2D,
         repeat: bool,
+        glide: u32,
     ) {
-        if let Err(error) = self
-            .0
-            .send(PaintMessage::ScrollViewportByKey(webview_id, delta, repeat))
-        {
+        if let Err(error) = self.0.send(PaintMessage::ScrollViewportByKey(
+            webview_id, delta, repeat, glide,
+        )) {
             warn!("Error scroll viewport: {error}");
         }
     }
@@ -1209,6 +1224,8 @@ pub trait WebViewTrait {
     /// or pinch zoom, or HiDPI scale — so it can refresh geometry, such as the accessibility root
     /// node, that the embedder derives from the viewport rather than from a pipeline update.
     fn notify_viewport_updated(&self);
+    /// Make the pointer an arrow: it is on something that is `Paint`'s own, a scroll bar.
+    fn set_default_cursor(&self);
 }
 
 /// What entity is reporting that a `Pipeline` has exited. Only when all have

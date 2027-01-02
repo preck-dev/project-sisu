@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::iter::FromIterator;
 use std::net::TcpListener;
@@ -37,7 +38,7 @@ use net::connector::CACertificates;
 use net::fetch::cors_cache::CorsCache;
 use net::fetch::methods::{self, FetchContext};
 use net::filemanager_thread::FileManager;
-use net::hsts::HstsEntry;
+use net::hsts::{HstsEntry, HstsPreloadList};
 use net::protocols::ProtocolRegistry;
 use net::request_interceptor::RequestInterceptor;
 use net_traits::blob_url_store::{BlobTokenCommunicator, UrlWithBlobClaim};
@@ -48,6 +49,7 @@ use net_traits::request::{
     RedirectMode, Referrer, Request, RequestBody, RequestBuilder, RequestClient, RequestMode,
 };
 use net_traits::response::{CacheState, Response, ResponseBody, ResponseType};
+use net_traits::third_party::{self, Above, NetworkPartition};
 use net_traits::{
     FetchTaskTarget, IncludeSubdomains, NetworkError, ReferrerPolicy, get_current_locale,
 };
@@ -63,7 +65,7 @@ use crate::http_loader::{devtools_response_with_body, expect_devtools_http_reque
 use crate::{
     DEFAULT_USER_AGENT, create_generic_embedder_proxy, create_generic_embedder_proxy_and_receiver,
     create_http_state, fetch, fetch_with_context, fetch_with_cors_cache, make_body, make_server,
-    make_ssl_server, mock_origin, new_fetch_context,
+    make_ssl_server, mock_origin, new_fetch_context, replace_host_table,
 };
 
 // TODO write a struct that impls Handler for storing test values
@@ -525,9 +527,16 @@ fn test_cors_preflight_cache_fetch() {
     // The response from the CORS-preflight cache was used
     assert_eq!(1, counter.load(Ordering::SeqCst));
 
-    // The entry exists in the CORS-preflight cache
-    assert_eq!(true, cache.match_method(&wrapped_request2, &Method::GET));
-    assert_eq!(true, cache.match_method(&wrapped_request3, &Method::GET));
+    // The entry exists in the CORS-preflight cache, in the part of requests that name no page
+    let partition = NetworkPartition::of_the_browser();
+    assert_eq!(
+        true,
+        cache.match_method(&wrapped_request2, &partition, &Method::GET)
+    );
+    assert_eq!(
+        true,
+        cache.match_method(&wrapped_request3, &partition, &Method::GET)
+    );
 
     match *fetch_response0.body.lock() {
         ResponseBody::Done(ref body) => assert_eq!(&**body, ACK),
@@ -537,6 +546,69 @@ fn test_cors_preflight_cache_fetch() {
         ResponseBody::Done(ref body) => assert_eq!(&**body, ACK),
         _ => panic!(),
     };
+}
+
+#[test]
+fn test_cors_preflight_max_age() {
+    // What the server sends, what is kept, and how many preflights two requests need.
+    let two_hours = 2 * 60 * 60;
+    for (sent, kept, preflights) in [
+        (0, 0, 2),
+        (600, 600, 1),
+        (two_hours + 1, two_hours, 1),
+        (u64::MAX, two_hours, 1),
+    ] {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let asked = counter.clone();
+        let handler =
+            move |request: HyperRequest<Incoming>,
+                  response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+                if request.method() == Method::OPTIONS {
+                    asked.fetch_add(1, Ordering::SeqCst);
+                    response
+                        .headers_mut()
+                        .typed_insert(AccessControlAllowMethods::from_iter(vec![Method::PUT]));
+                    response
+                        .headers_mut()
+                        .typed_insert(AccessControlMaxAge::from(Duration::from_secs(sent)));
+                }
+                response
+                    .headers_mut()
+                    .typed_insert(AccessControlAllowOrigin::ANY);
+            };
+        let (server, url) = make_server(handler);
+
+        let mut request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url, Referrer::NoReferrer)
+            .method(Method::PUT)
+            .policy_container(Default::default())
+            .origin(mock_origin())
+            .build();
+        request.use_cors_preflight = true;
+        request.mode = RequestMode::CorsMode;
+
+        let mut cache = CorsCache::default();
+        let first = fetch_with_cors_cache(request.clone(), &mut cache);
+        assert!(!first.is_network_error(), "{sent}");
+        assert_eq!(cache.max_ages(), [Duration::from_secs(kept)], "{sent}");
+        let second = fetch_with_cors_cache(request, &mut cache);
+        assert!(!second.is_network_error(), "{sent}");
+        assert_eq!(counter.load(Ordering::SeqCst), preflights, "{sent}");
+        let _ = server.close();
+    }
+}
+
+#[test]
+fn test_cors_preflight_cache_with_the_largest_max_age() {
+    let url = ServoUrl::parse("http://example.org/").unwrap();
+    let url = UrlWithBlobClaim::from_url_without_having_claimed_blob(url);
+    let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url, Referrer::NoReferrer)
+        .policy_container(Default::default())
+        .origin(mock_origin())
+        .build();
+    let mut cache = CorsCache::default();
+    let partition = NetworkPartition::of_the_browser();
+    cache.match_method_and_update(&request, &partition, &Method::PUT, Duration::MAX);
+    assert!(!cache.match_method(&request, &partition, &Method::PUT));
 }
 
 #[test]
@@ -935,6 +1007,8 @@ fn test_load_adds_host_to_hsts_list_when_url_is_https() {
         context.state.override_manager.add_override(certificate);
     }
 
+    // What a host asks for itself is only taken from the page of a tab that is known.
+    third_party::note_page(TEST_PIPELINE_ID, Above::Nothing, false);
     let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
         .method(Method::GET)
         .body(None)
@@ -2473,4 +2547,125 @@ fn a_file_answers_ranges_as_fetch_says() {
 
     let context = new_fetch_context(None, None, None);
     assert_local_ranges(&context, url.clone(), url.origin());
+}
+
+/// Fetches a navigation to `host` from a TLS server on this machine and returns the
+/// `Upgrade-Insecure-Requests` header that the server received.
+fn upgrade_insecure_requests_header_of_navigation(
+    host: &str,
+    scheme: &str,
+    destination: Destination,
+    learned_from_header: bool,
+) -> Option<String> {
+    let received = Arc::new(Mutex::new(None));
+    let received_by_server = received.clone();
+    let handler =
+        move |request: HyperRequest<Incoming>,
+              response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            *received_by_server.lock().unwrap() = Some(
+                request
+                    .headers()
+                    .get("Upgrade-Insecure-Requests")
+                    .map(|value| value.to_str().unwrap().to_owned()),
+            );
+            *response.body_mut() = make_body(b"Yay!".to_vec());
+        };
+    let (server, server_url) = make_ssl_server(handler);
+
+    let ip = "127.0.0.1".parse().unwrap();
+    replace_host_table(HashMap::from([(host.to_owned(), ip)]));
+    let port = server_url.port().unwrap();
+    let url = ServoUrl::parse(&format!("{scheme}://{host}:{port}/")).unwrap();
+
+    let mut context = new_fetch_context(None, None, None);
+    for certificate in server.certificates.as_ref().unwrap().iter() {
+        context.state.override_manager.add_override(certificate);
+    }
+    if learned_from_header {
+        context
+            .state
+            .hsts_list
+            .write()
+            .push(HstsEntry::new(host.to_owned(), IncludeSubdomains::NotIncluded, None).unwrap());
+    }
+
+    let origin = url.origin();
+    let request = RequestBuilder::new(
+        Some(TEST_WEBVIEW_ID),
+        UrlWithBlobClaim::from_url_without_having_claimed_blob(url),
+        Referrer::NoReferrer,
+    )
+    .method(Method::GET)
+    .destination(destination)
+    .origin(origin)
+    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .policy_container(Default::default())
+    .build();
+    let response = fetch_with_context(request, &mut context);
+    let _ = server.close();
+
+    assert!(
+        response.get_network_error().is_none(),
+        "{:?}",
+        response.get_network_error()
+    );
+    received
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the server got no request")
+}
+
+const PRELOADED_HOST: &str = "accounts.google.com";
+
+#[test]
+fn test_upgrade_insecure_requests_header_is_not_sent_to_a_preloaded_host() {
+    assert!(HstsPreloadList::from_servo_preload().is_host_secure(PRELOADED_HOST));
+    for destination in [Destination::Document, Destination::IFrame] {
+        let header = upgrade_insecure_requests_header_of_navigation(
+            PRELOADED_HOST,
+            "https",
+            destination,
+            false,
+        );
+        assert_eq!(header, None, "{destination:?}");
+    }
+}
+
+#[test]
+fn test_upgrade_insecure_requests_header_is_sent_to_an_http_address_of_a_preloaded_host() {
+    // The header is set while the address is still `http`; HSTS upgrades it afterwards.
+    let header = upgrade_insecure_requests_header_of_navigation(
+        PRELOADED_HOST,
+        "http",
+        Destination::Document,
+        false,
+    );
+    assert_eq!(header.as_deref(), Some("1"));
+}
+
+#[test]
+fn test_upgrade_insecure_requests_header_is_sent_to_a_host_that_is_not_preloaded() {
+    for destination in [Destination::Document, Destination::IFrame] {
+        let header = upgrade_insecure_requests_header_of_navigation(
+            "unlisted.test",
+            "https",
+            destination,
+            false,
+        );
+        assert_eq!(header.as_deref(), Some("1"), "{destination:?}");
+    }
+}
+
+#[test]
+fn test_upgrade_insecure_requests_header_is_sent_to_a_host_learned_from_a_header() {
+    for destination in [Destination::Document, Destination::IFrame] {
+        let header = upgrade_insecure_requests_header_of_navigation(
+            "learned.test",
+            "https",
+            destination,
+            true,
+        );
+        assert_eq!(header.as_deref(), Some("1"), "{destination:?}");
+    }
 }

@@ -131,6 +131,7 @@ mod conversions;
 mod handle;
 mod inherit;
 pub mod interface;
+mod late_interfaces;
 mod live;
 mod macros;
 mod mutable;
@@ -150,6 +151,7 @@ mod wrap;
 pub use self::cell::{DomRefCell, Ref, RefCell, RefMut};
 pub use self::handle::{Dom, DomRoot, MAX_ALIGN};
 pub use self::inherit::{DomStruct, Inherits};
+pub use self::late_interfaces::{LateInterfaces, defer_interfaces};
 pub use self::live::{live_objects, live_wrappers};
 pub use self::mutable::{DomOnceCell, MutDom, MutNullableDom, UnrootedDom};
 pub use self::named_properties::{WindowNamedGetter, new_named_properties_object};
@@ -184,14 +186,17 @@ pub(crate) use self::window_proxy::{
 };
 pub use self::world::{
     ContextAccess, install_world, set_world_document, set_world_exposure,
-    set_world_interface_object, set_world_principals, set_world_prototype,
+    set_world_interface_object, set_world_policy, set_world_principals, set_world_prototype,
     set_world_unforgeable_holder, world_document, world_exposure, world_interface_object,
-    world_number, world_principals, world_prototype, world_proxy_handler, world_unforgeable_holder,
+    world_number, world_policy, world_principals, world_prototype, world_proxy_handler,
+    world_unforgeable_holder,
 };
 pub use self::wrap::{
-    MaybeUnreflectedDom, existing_wrapper, reflect_dom_object, reflect_dom_object_with_proto,
-    unwrap_dom, unwrap_dom_of_script, unwrap_dom_value, wrap, wrap_object, wrap_object_with_proto,
-    wrap_with_proto, wrapper_realm, wrapper_world,
+    MaybeUnreflectedDom, existing_wrapper, isolated_global_of, reflect_dom_object,
+    reflect_dom_object_with_proto, unwrap_dom, unwrap_dom_of_script, unwrap_dom_value, wrap,
+    wrap_object, wrap_object_with_proto, wrap_with_proto, wrapper_realm, wrapper_world,
 };
 #[cfg(target_pointer_width = "64")]
-pub(crate) use self::wrap::{PendingGlobal, global_object, is_error_wrapper};
+pub(crate) use self::wrap::{
+    PendingGlobal, error_stack, global_object, is_error_wrapper, set_error_stack,
+};

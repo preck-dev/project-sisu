@@ -225,9 +225,10 @@ pub struct Options {
     pub check_first_run: bool,
     /// This program is the first-run screen. The program adds the option when it starts itself.
     pub first_run_screen: bool,
-    /// The address that waits for the first-run screen (rule FR8), to be opened in a tab in
-    /// front of the welcome page. Set at the start.
-    pub then_open: Option<String>,
+    /// The addresses that waited for the first-run screen, to be opened each in a tab in front,
+    /// in this order: the one given at the start where it goes behind the welcome page (rule
+    /// FR8), and those of later starts (rule FR12). Set at the start.
+    pub then_open: Vec<String>,
     /// The mode that the first-run screen ended with, for a run that keeps nothing. Set at the
     /// start.
     pub mode: Option<Mode>,
@@ -324,7 +325,7 @@ impl Default for Options {
             first_run: false,
             check_first_run: false,
             first_run_screen: false,
-            then_open: None,
+            then_open: Vec::new(),
             mode: None,
             check_start_pages: false,
             check_tabs: false,
@@ -457,7 +458,7 @@ impl Options {
     pub fn for_another_window(&self) -> Options {
         Options {
             address: None,
-            then_open: None,
+            then_open: Vec::new(),
             welcome: false,
             check: false,
             check_start_pages: false,

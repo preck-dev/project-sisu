@@ -77,6 +77,10 @@ pub fn set(preferences: Preferences) {
         preferences.layout_css_masking_enabled
     );
     stylo_static_prefs::set_pref!(
+        "layout.css.word-break.break-word.enabled",
+        preferences.layout_css_word_break_break_word_enabled
+    );
+    stylo_static_prefs::set_pref!(
         "layout.css.scroll-behavior.enabled",
         preferences.layout_css_scroll_behavior_enabled
     );
@@ -283,8 +287,14 @@ pub struct Preferences {
     pub dom_geolocation_test_speed: f64,
     // feature: Screen Wake Lock API | #43615 | Web/API/Screen_Wake_Lock_API
     pub dom_wakelock_enabled: bool,
+    /// Media Source Extensions (issue #2699). Off until sound and pictures work together.
+    pub dom_mediasource_enabled: bool,
     // feature: IndexedDB | #6963 | Web/API/IndexedDB_API
     pub dom_indexeddb_enabled: bool,
+    /// For tests: the bytes that one site may keep in IndexedDB. 0 for the limit of the browser.
+    pub dom_indexeddb_site_limit_bytes: i64,
+    /// The same for all sites together. For tests.
+    pub dom_indexeddb_total_limit_bytes: i64,
     // feature: IntersectionObserver | #35767 | Web/API/Intersection_Observer_API
     pub dom_intersection_observer_enabled: bool,
     pub dom_microdata_testing_enabled: bool,
@@ -328,6 +338,8 @@ pub struct Preferences {
     pub dom_testutils_enabled: bool,
     /// <https://w3c.github.io/touch-events/#conditionally-exposing-legacy-touch-event-apis>
     pub dom_touch_events_legacy_apis_enabled: bool,
+    /// Set at the start if the computer has a touch screen (`docs/design/idle-and-touch.md`).
+    pub dom_touch_screen_present: bool,
     /// <https://html.spec.whatwg.org/multipage/#transient-activation-duration>
     pub dom_transient_activation_duration_ms: i64,
     // feature: Web Animations | #36950 | Web/API/Web_Animations_API
@@ -370,6 +382,10 @@ pub struct Preferences {
     /// useful when modifying the shaders, to ensure they all compile after each change is
     /// made.
     pub gfx_precache_shaders: bool,
+    /// Whether a page that can be scrolled has a scroll bar that lies over it. Off in the
+    /// engine, as tests compare pictures; the browser's window has it on. The name begins
+    /// with `gfx_` so that no content process gets it.
+    pub gfx_scroll_bars_enabled: bool,
     /// Whether or not antialiasing is enabled for text rendering.
     pub gfx_text_antialiasing_enabled: bool,
     /// Whether or not subpixel antialiasing is enabled for text rendering.
@@ -467,6 +483,8 @@ pub struct Preferences {
     /// Enable the `scroll-behavior` property.
     pub layout_css_scroll_behavior_enabled: bool,
     pub layout_css_text_overflow_enabled: bool,
+    /// Enable the value `break-word` of the `word-break` property.
+    pub layout_css_word_break_break_word_enabled: bool,
     pub layout_css_webkit_text_fill_color_enabled: bool,
     // feature: CSS writing modes | #2560 | Web/CSS/Guides/Writing_modes
     pub layout_css_writing_mode_enabled: bool,
@@ -519,6 +537,10 @@ pub struct Preferences {
     pub media_process_enabled: bool,
     /// Enable a non-standard event handler for verifying behavior of media elements during tests.
     pub media_testing_enabled: bool,
+    /// What the network keeps is kept apart by site (`docs/design/kept-apart.md`). Off, every
+    /// request has the same partition. It is there to measure one build both ways, and is not in
+    /// Settings.
+    pub network_apart_enabled: bool,
     /// The default timeout set for establishing a network connection in seconds. This amount
     /// if for the entire process of connecting to an address. For instance, if a particular host is
     /// associated with multiple IP addresses, this timeout will be divided equally among
@@ -576,8 +598,11 @@ pub struct Preferences {
     pub session_history_max_length: i64,
     /// The number of left pages that the histories of all `WebView`s together keep alive. Beyond
     /// it, the one that was left longest ago is discarded, and loaded again if it is gone back to.
-    /// 8 is what stays inside the memory limit of the process split with ten tabs
-    /// (`docs/measurements/process-split.md`): a page kept there costs about 17 MiB.
+    /// A kept page holds its document and the script engine of its thread, with those of its
+    /// frames and workers: about 17 MiB for a small page on Linux
+    /// (`docs/measurements/process-split.md`), but about 170 MB for a page of a large site on
+    /// Windows, so that 8 of them took more than a gigabyte (issue #2638). The larger figure is
+    /// an estimate from one run with two sites in one tab and one process.
     pub session_history_max_kept_pages: i64,
     /// The background color of shell's viewport. This will be used by OpenGL's `glClearColor`.
     pub shell_background_color_rgba: [f64; 4],
@@ -649,7 +674,10 @@ impl Preferences {
             dom_geolocation_test_longitude: -12.3111,
             dom_geolocation_test_speed: 0.0,
             dom_wakelock_enabled: false,
+            dom_mediasource_enabled: false,
             dom_indexeddb_enabled: false,
+            dom_indexeddb_site_limit_bytes: 0,
+            dom_indexeddb_total_limit_bytes: 0,
             dom_intersection_observer_enabled: false,
             dom_microdata_testing_enabled: false,
             dom_navigator_protocol_handlers_enabled: false,
@@ -684,6 +712,7 @@ impl Preferences {
             // Additionally, enabling it in ohos for compatibility as well.
             dom_touch_events_legacy_apis_enabled: cfg!(target_os = "android") |
                 cfg!(target_env = "ohos"),
+            dom_touch_screen_present: false,
             dom_transient_activation_duration_ms: 5000,
             dom_web_animations_enabled: false,
             dom_webassembly_boa_enabled: true,
@@ -709,7 +738,7 @@ impl Preferences {
             dom_worklet_enabled: false,
             dom_worklet_testing_enabled: false,
             dom_worklet_timeout_ms: 10,
-            dom_visual_viewport_enabled: false,
+            dom_visual_viewport_enabled: true,
             accessibility_enabled: false,
             expensive_accessibility_test_assertions_enabled: false,
             fonts_default: String::new(),
@@ -719,6 +748,7 @@ impl Preferences {
             fonts_sans_serif: String::new(),
             fonts_serif: String::new(),
             gfx_precache_shaders: false,
+            gfx_scroll_bars_enabled: false,
             gfx_text_antialiasing_enabled: true,
             gfx_subpixel_text_antialiasing_enabled: true,
             gfx_texture_swizzling_enabled: true,
@@ -778,6 +808,7 @@ impl Preferences {
             layout_css_masking_enabled: true,
             layout_css_scroll_behavior_enabled: true,
             layout_css_text_overflow_enabled: true,
+            layout_css_word_break_break_word_enabled: true,
             layout_css_webkit_text_fill_color_enabled: true,
             layout_css_writing_mode_enabled: false,
             layout_display_list_interest_area: String::new(),
@@ -793,6 +824,7 @@ impl Preferences {
             media_process_audio_sink: String::new(),
             media_process_enabled: false,
             media_testing_enabled: false,
+            network_apart_enabled: true,
             network_connection_timeout: 15,
             network_cookies_third_party_blocked: true,
             network_cookies_third_party_allowed_sites: Vec::new(),
@@ -814,7 +846,7 @@ impl Preferences {
             network_max_content_length: 5 * 1024 * 1024,
             perf_thread_boost_enabled: true,
             session_history_max_length: 20,
-            session_history_max_kept_pages: 8,
+            session_history_max_kept_pages: 3,
             shell_background_color_rgba: [1.0, 1.0, 1.0, 1.0],
             log_filter: String::new(),
             thread_pool_workers_max: 4,

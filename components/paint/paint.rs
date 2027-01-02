@@ -610,14 +610,28 @@ impl Paint {
                     );
                 }
             },
-            PaintMessage::ScrollNodeByKey(webview_id, pipeline_id, scroll_id, delta, repeat) => {
+            PaintMessage::ScrollNodeByKey(
+                webview_id,
+                pipeline_id,
+                scroll_id,
+                delta,
+                repeat,
+                glide,
+            ) => {
                 if let Some(mut painter) = self.maybe_painter_of_mut(webview_id) {
-                    painter.scroll_node_by_key(webview_id, pipeline_id, scroll_id, delta, repeat);
+                    painter.scroll_node_by_key(
+                        webview_id,
+                        pipeline_id,
+                        scroll_id,
+                        delta,
+                        repeat,
+                        glide,
+                    );
                 }
             },
-            PaintMessage::SmoothScrollNode(webview_id, pipeline_id, scroll_id, offset) => {
+            PaintMessage::SmoothScrollNode(webview_id, pipeline_id, scroll_id, offset, glide) => {
                 if let Some(mut painter) = self.maybe_painter_of_mut(webview_id) {
-                    painter.smooth_scroll_node(webview_id, pipeline_id, scroll_id, offset);
+                    painter.smooth_scroll_node(webview_id, pipeline_id, scroll_id, offset, glide);
                 }
             },
             PaintMessage::StopScrollGlide(webview_id, pipeline_id, scroll_id, offset) => {
@@ -625,9 +639,9 @@ impl Paint {
                     painter.stop_scroll_glide(webview_id, pipeline_id, scroll_id, offset);
                 }
             },
-            PaintMessage::ScrollViewportByKey(webview_id, delta, repeat) => {
+            PaintMessage::ScrollViewportByKey(webview_id, delta, repeat, glide) => {
                 if let Some(mut painter) = self.maybe_painter_of_mut(webview_id) {
-                    painter.scroll_viewport_by_key(webview_id, delta, repeat);
+                    painter.scroll_viewport_by_key(webview_id, delta, repeat, glide);
                 }
             },
             PaintMessage::UpdateEpoch {
@@ -756,6 +770,8 @@ impl Paint {
                     painter.remove_fonts(keys.clone(), instance_keys.clone());
                 }
             },
+            // Dropping it is the answer.
+            PaintMessage::TakenByPainting(..) => {},
             PaintMessage::FontsOfEndedProcess(painter_id, pipelines, keys, instance_keys) => {
                 for mut painter in self.painters_of(painter_id) {
                     painter.fonts_of_an_ended_process(
@@ -995,6 +1011,16 @@ impl Paint {
     pub fn hide_webview(&self, webview_id: WebViewId) -> Result<(), UnknownWebView> {
         self.painter_of_mut(webview_id)
             .set_webview_hidden(webview_id, true)
+    }
+
+    /// The release of a press that stands on this web view will not come (issue #2688).
+    pub fn cancel_press(&self, webview_id: WebViewId) {
+        if let Some(webview_renderer) = self
+            .painter_of_mut(webview_id)
+            .webview_renderer_mut(webview_id)
+        {
+            webview_renderer.cancel_press();
+        }
     }
 
     pub fn set_hidpi_scale_factor(
@@ -1267,6 +1293,20 @@ impl Paint {
         }
         self.painter_of_mut(webview_id)
             .adjust_pinch_zoom(webview_id, pinch_zoom_delta, center);
+    }
+
+    /// How many scenes have been built in this process.
+    pub fn scenes_built_for_testing(&self) -> usize {
+        crate::painter::SCENES_BUILT.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// A part of the page fills the screen, or no longer does.
+    pub fn set_fullscreen(&self, webview_id: WebViewId, fullscreen: bool) {
+        if self.shutdown_state() != ShutdownState::NotShuttingDown {
+            return;
+        }
+        self.painter_of_mut(webview_id)
+            .set_fullscreen(webview_id, fullscreen);
     }
 
     pub fn pinch_zoom(&self, webview_id: WebViewId) -> f32 {

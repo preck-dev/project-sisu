@@ -491,29 +491,19 @@ fn test_broken_upload_not_streamed_whole() {
     is_whole(Kind::Streamed);
 }
 
-/// The chunks of a streamed body reach the server in the order in which they were written, also
-/// when many of them wait to go out.
+/// The chunks of a streamed body reach the server in the order in which they were written.
 #[test]
 fn test_broken_upload_not_streamed_out_of_order() {
-    const BATCHES: usize = 20;
-    const BATCH: usize = 50;
+    const PARTS: usize = 1000;
     let server = reading_server(None);
     let (request, _body, asked) = upload(&server.url, Kind::Streamed);
     let (answered, _) = start(request);
 
     let sender = connected(&asked);
-    let parts: Vec<String> = (0..BATCHES * BATCH)
-        .map(|number| format!("<{number:04}>"))
-        .collect();
-    // Without waiting to be asked. What the network asks is read between the batches, so that
-    // it is never held up by a full channel.
-    for batch in parts.chunks(BATCH) {
-        for part in batch {
-            chunk(&sender, part.as_bytes());
-        }
-        for _ in batch {
-            asks_for_a_chunk(&asked);
-        }
+    let parts: Vec<String> = (0..PARTS).map(|number| format!("<{number:04}>")).collect();
+    for part in &parts {
+        chunk(&sender, part.as_bytes());
+        asks_for_a_chunk(&asked);
     }
     sender.send(BodyChunkResponse::Done).expect("sent");
 

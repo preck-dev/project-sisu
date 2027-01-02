@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 
 use http::Method;
 use http::header::HeaderName;
-use net_traits::request::{CredentialsMode, NetworkPartitionKey, Origin, Request};
+use net_traits::pub_domains::is_address_of_sites;
+use net_traits::request::{CredentialsMode, Origin, Request};
+use net_traits::third_party::NetworkPartition;
 use servo_url::ServoUrl;
 
 /// Union type for CORS cache entries
@@ -57,7 +59,10 @@ pub struct CorsCacheEntry {
     pub header_or_method: HeaderOrMethod,
     /// <https://fetch.spec.whatwg.org/#cors-preflight-cache>
     /// <https://fetch.spec.whatwg.org/#concept-cache-key>
-    pub network_partition_key: NetworkPartitionKey,
+    ///
+    /// What the first process worked out for the request (`docs/design/kept-apart.md`), and not
+    /// the key in the request's client, which the page's process writes.
+    pub network_partition_key: NetworkPartition,
     created: Instant,
 }
 
@@ -68,7 +73,7 @@ impl CorsCacheEntry {
         max_age: Duration,
         credentials: bool,
         header_or_method: HeaderOrMethod,
-        network_partition_key: NetworkPartitionKey,
+        network_partition_key: NetworkPartition,
     ) -> CorsCacheEntry {
         CorsCacheEntry {
             origin,
@@ -82,28 +87,15 @@ impl CorsCacheEntry {
     }
 }
 
-/// <https://fetch.spec.whatwg.org/#request-determine-the-network-partition-key>
-fn network_partition_key_for_request(request: &Request) -> NetworkPartitionKey {
-    // Step 1. If request’s reserved client is non-null,
-    // then return the result of determining the network partition key
-    // given request’s reserved client.
-    // TODO
-
-    // Step 2. If request’s client is non-null,
-    // then return the result of determining the network partition key
-    // given request’s client.
-    // Step 3. Return null.
-    request
-        .client
-        .as_ref()
-        .and_then(|c| c.network_partition_key.clone())
-}
-
-fn match_headers(cors_cache: &CorsCacheEntry, cors_req: &Request) -> bool {
+fn match_headers(
+    cors_cache: &CorsCacheEntry,
+    cors_req: &Request,
+    partition: &NetworkPartition,
+) -> bool {
     cors_cache.origin == cors_req.origin &&
         cors_cache.url == cors_req.current_url() &&
         (cors_cache.credentials || cors_req.credentials_mode != CredentialsMode::Include) &&
-        cors_cache.network_partition_key == network_partition_key_for_request(cors_req)
+        cors_cache.network_partition_key == *partition
 }
 
 /// A simple, vector-based CORS Cache
@@ -114,36 +106,55 @@ impl CorsCache {
     fn find_entry_by_header<'a>(
         &'a mut self,
         request: &Request,
+        partition: &NetworkPartition,
         header_name: &HeaderName,
     ) -> Option<&'a mut CorsCacheEntry> {
         self.cleanup();
-        self.0
-            .iter_mut()
-            .find(|e| match_headers(e, request) && e.header_or_method.match_header(header_name))
+        self.0.iter_mut().find(|e| {
+            match_headers(e, request, partition) && e.header_or_method.match_header(header_name)
+        })
     }
 
     fn find_entry_by_method<'a>(
         &'a mut self,
         request: &Request,
+        partition: &NetworkPartition,
         method: &Method,
     ) -> Option<&'a mut CorsCacheEntry> {
         // we can take the method from CorSRequest itself
         self.cleanup();
-        self.0
-            .iter_mut()
-            .find(|e| match_headers(e, request) && e.header_or_method.match_method(method))
+        self.0.iter_mut().find(|e| {
+            match_headers(e, request, partition) && e.header_or_method.match_method(method)
+        })
     }
 
     /// Remove old entries
     pub fn cleanup(&mut self) {
         let now = Instant::now();
-        self.0.retain(|entry| now < entry.created + entry.max_age);
+        self.0.retain(|entry| {
+            entry
+                .created
+                .checked_add(entry.max_age)
+                .is_some_and(|end| now < end)
+        });
+    }
+
+    /// The max-age of each entry that the cache holds.
+    #[cfg(feature = "test-util")]
+    pub fn max_ages(&self) -> Vec<Duration> {
+        self.0.iter().map(|entry| entry.max_age).collect()
     }
 
     /// Returns true if an entry with a
     /// [matching header](https://fetch.spec.whatwg.org/#concept-cache-match-header) is found
-    pub fn match_header(&mut self, request: &Request, header_name: &HeaderName) -> bool {
-        self.find_entry_by_header(request, header_name).is_some()
+    pub fn match_header(
+        &mut self,
+        request: &Request,
+        partition: &NetworkPartition,
+        header_name: &HeaderName,
+    ) -> bool {
+        self.find_entry_by_header(request, partition, header_name)
+            .is_some()
     }
 
     /// Updates max age if an entry for a
@@ -153,11 +164,12 @@ impl CorsCache {
     pub fn match_header_and_update(
         &mut self,
         request: &Request,
+        partition: &NetworkPartition,
         header_name: &HeaderName,
         new_max_age: Duration,
     ) -> bool {
         match self
-            .find_entry_by_header(request, header_name)
+            .find_entry_by_header(request, partition, header_name)
             .map(|e| e.max_age = new_max_age)
         {
             Some(_) => true,
@@ -168,7 +180,7 @@ impl CorsCache {
                     new_max_age,
                     request.credentials_mode == CredentialsMode::Include,
                     HeaderOrMethod::HeaderData(header_name.clone()),
-                    network_partition_key_for_request(request),
+                    partition.clone(),
                 ));
                 false
             },
@@ -177,8 +189,14 @@ impl CorsCache {
 
     /// Returns true if an entry with a
     /// [matching method](https://fetch.spec.whatwg.org/#concept-cache-match-method) is found
-    pub fn match_method(&mut self, request: &Request, method: &Method) -> bool {
-        self.find_entry_by_method(request, method).is_some()
+    pub fn match_method(
+        &mut self,
+        request: &Request,
+        partition: &NetworkPartition,
+        method: &Method,
+    ) -> bool {
+        self.find_entry_by_method(request, partition, method)
+            .is_some()
     }
 
     /// Updates max age if an entry for
@@ -188,11 +206,12 @@ impl CorsCache {
     pub fn match_method_and_update(
         &mut self,
         request: &Request,
+        partition: &NetworkPartition,
         method: &Method,
         new_max_age: Duration,
     ) -> bool {
         match self
-            .find_entry_by_method(request, method)
+            .find_entry_by_method(request, partition, method)
             .map(|e| e.max_age = new_max_age)
         {
             Some(_) => true,
@@ -203,7 +222,7 @@ impl CorsCache {
                     new_max_age,
                     request.credentials_mode == CredentialsMode::Include,
                     HeaderOrMethod::MethodData(method.clone()),
-                    network_partition_key_for_request(request),
+                    partition.clone(),
                 ));
                 false
             },
@@ -216,15 +235,32 @@ impl CorsCache {
         self.0.push(entry);
     }
 
+    /// Forget what is kept for the sites that are named `names`
+    /// ([`NetworkPartition::is_of_sites`]), and what their servers answered to any other.
+    pub(crate) fn clear_sites(&mut self, names: &[String]) {
+        self.0.retain(|entry| {
+            !entry.network_partition_key.is_of_sites(names) &&
+                !is_address_of_sites(&entry.url, names)
+        });
+    }
+
     /// <https://fetch.spec.whatwg.org/#concept-cache-clear>
-    pub(crate) fn clear_entries_for_origin_and_url(&mut self, origin: &Origin, url: &ServoUrl) {
+    pub(crate) fn clear_entries_for_origin_and_url(
+        &mut self,
+        origin: &Origin,
+        url: &ServoUrl,
+        partition: &NetworkPartition,
+    ) {
         // > To clear cache entries, given a request,
         // > remove any cache entries in the user agent’s CORS-preflight cache
         // > whose key equals the result of determining the network partition key
         // > given request, byte-serialized origin is the result of byte-serializing
         // > a request origin with request, and URL equals request’s current URL.
         self.cleanup();
-        self.0
-            .retain(|cache_entry| !(cache_entry.origin == *origin && cache_entry.url == *url));
+        self.0.retain(|cache_entry| {
+            !(cache_entry.network_partition_key == *partition &&
+                cache_entry.origin == *origin &&
+                cache_entry.url == *url)
+        });
     }
 }

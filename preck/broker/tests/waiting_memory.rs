@@ -26,12 +26,14 @@ use embedder_traits::{
 };
 use net_traits::ResourceThreads;
 use pixels::PixelFormat;
-use preck_broker::{ProcessRecord, admit_with, gate};
-use servo_base::generic_channel::{GenericSharedMemory, channel};
+use preck_broker::{ProcessRecord, admit_service_worker_manager, admit_with, gate};
+use servo_base::generic_channel::{GenericSharedMemory, channel, refuse_reader_threads};
 use servo_base::id::{
-    CursorId, Index, PainterId, PipelineId, PipelineNamespace, PipelineNamespaceId, WebViewId,
+    CursorId, Index, PainterId, PipelineId, PipelineNamespace, PipelineNamespaceId,
+    ServiceWorkerRegistrationId, WebViewId,
 };
 use servo_config::opts::{self, Opts};
+use servo_constellation_traits::{ServiceWorkerManagerMsg, service_worker_manager_channel};
 // The list of public suffixes is read through the resource reader, as in the engine.
 use servo_default_resources as _;
 use servo_url::ServoUrl;
@@ -84,7 +86,7 @@ fn flood<T>(
     let record = ProcessRecord::quiet(label);
     let (target, port) = channel::<T>().expect("a channel");
     // The reader of the first process, which does not take anything for now.
-    let waiting = route_for_processes(port, true);
+    let waiting = route_for_processes(port, true).expect("a reading thread");
     let gate = gate(&record, "test", target, |_, message| Some(message));
     let sent = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&sent);
@@ -153,7 +155,7 @@ fn large_shared_memory_waits_for_the_constellation_by_its_bytes() {
 fn a_reader_that_waits_for_room_goes_on_when_its_queue_is_dropped() {
     several_processes();
     let (target, port) = channel::<String>().expect("a channel");
-    let waiting = route_for_processes(port, true);
+    let waiting = route_for_processes(port, true).expect("a reading thread");
     let sender = thread::spawn(move || {
         for _ in 0..8 {
             if target.send("x".repeat(LARGE)).is_err() {
@@ -490,6 +492,57 @@ fn a_gate_that_waits_for_the_window_goes_on_when_the_windows_queue_is_dropped() 
         thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(sent.load(Ordering::SeqCst), MESSAGES);
+}
+
+#[test]
+fn what_a_service_worker_manager_says_does_not_pile_up() {
+    const SAID: usize = 4096;
+    several_processes();
+    PipelineNamespace::install(PipelineNamespaceId(78));
+    let record = ProcessRecord::quiet("manager");
+    let origin = ServoUrl::parse("https://www.own.example/")
+        .expect("an address")
+        .origin();
+    let (target, waiting) = service_worker_manager_channel(true).expect("a channel");
+    let gate = admit_service_worker_manager(&record, &origin, target);
+    let registration_id = ServiceWorkerRegistrationId::new();
+    let sender = thread::spawn(move || {
+        for _ in 0..SAID {
+            gate.send(ServiceWorkerManagerMsg::UpdateFound {
+                registration_id,
+                origin: origin.clone(),
+            })
+            .expect("the gate takes it");
+        }
+    });
+    thread::sleep(Duration::from_secs(3));
+    assert!(!waiting.is_empty(), "nothing arrived");
+    assert!(
+        waiting.len() <= WAITING_FOR_THE_CONSTELLATION,
+        "{} messages wait for the constellation",
+        waiting.len()
+    );
+    for _ in 0..SAID {
+        waiting
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the next message")
+            .expect("a message that reads");
+    }
+    sender.join().expect("the sender");
+    assert_eq!(record.refused(), 0);
+}
+
+#[test]
+fn a_manager_channel_that_cannot_be_read_is_not_made() {
+    several_processes();
+    refuse_reader_threads(true);
+    let refused = service_worker_manager_channel(true);
+    refuse_reader_threads(false);
+    assert!(
+        refused.is_none(),
+        "a channel that nothing reads was handed out"
+    );
+    assert!(service_worker_manager_channel(true).is_some());
 }
 
 #[test]

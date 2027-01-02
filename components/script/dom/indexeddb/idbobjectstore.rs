@@ -17,10 +17,9 @@ use script_bindings::codegen::GenericUnionTypes::StringOrStringSequence;
 use script_bindings::domstring::TracedDOMString;
 use script_bindings::error::ErrorResult;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
-use servo_base::generic_channel::{GenericSend, GenericSender};
 use storage_traits::indexeddb::{
     self, AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, AsyncSchemaOperation,
-    IndexedDBKeyType, IndexedDBThreadMsg,
+    IndexKeys, IndexedDBKeyType, IndexedDBThreadMsg,
 };
 
 use crate::dom::bindings::codegen::Bindings::IDBCursorBinding::IDBCursorDirection;
@@ -44,11 +43,11 @@ use crate::dom::indexeddb::idbcursor::{
 };
 use crate::dom::indexeddb::idbcursorwithvalue::IDBCursorWithValue;
 use crate::dom::indexeddb::idbindex::IDBIndex;
-use crate::dom::indexeddb::idbrequest::IDBRequest;
+use crate::dom::indexeddb::idbrequest::{IDBRequest, record_bytes};
 use crate::dom::indexeddb::idbtransaction::IDBTransaction;
 use crate::dom::indexeddb::key::{
     ExtractionResult, can_inject_key_into_value, convert_value_to_key, convert_value_to_key_range,
-    extract_key, inject_key_into_value, is_valid_key_path,
+    extract_index_keys, extract_key, inject_key_into_value, is_valid_key_path,
 };
 
 #[derive(Clone, JSTraceable, MallocSizeOf)]
@@ -233,10 +232,6 @@ impl IDBObjectStore {
 
     pub(crate) fn transaction(&self) -> DomRoot<IDBTransaction> {
         self.transaction.as_rooted()
-    }
-
-    fn get_idb_thread(&self) -> GenericSender<IndexedDBThreadMsg> {
-        self.global().storage_threads().sender()
     }
 
     /// <https://www.w3.org/TR/IndexedDB-3/#clone>
@@ -428,7 +423,7 @@ impl IDBObjectStore {
             Some(key_path) => {
                 // Step 11.1. Let kpk be the result of extracting a key from a value using a key
                 // path with clone and store’s key path. Rethrow any exceptions.
-                match extract_key(cx, cloned_js_value.handle(), key_path, None)? {
+                match extract_key(cx, cloned_js_value.handle(), key_path)? {
                     // Step 11.2. If kpk is invalid, throw a "DataError" DOMException.
                     ExtractionResult::Invalid => return Err(Error::Data(None)),
                     // Step 11.3. If kpk is not failure, let key be kpk.
@@ -474,9 +469,10 @@ impl IDBObjectStore {
             },
             None => structuredclone::write(cx, cloned_js_value.handle(), None)?,
         };
-        let Ok(serialized_value) = postcard::to_stdvec(&cloned_value) else {
+        let Some(serialized_value) = record_bytes(&cloned_value) else {
             return Err(Error::InvalidState(None));
         };
+        let index_keys = self.index_keys(cx, cloned_js_value.handle())?;
         // Step 12. Let operation be an algorithm to run store a record into an object store with
         // store, clone, key, and no-overwrite flag.
         let request = IDBRequest::execute_async(
@@ -489,6 +485,7 @@ impl IDBObjectStore {
                     value: serialized_value,
                     should_overwrite: !no_overwrite,
                     key_generator_current_number: key_generator_current_number_for_put,
+                    index_keys,
                 })
             },
             None,
@@ -502,6 +499,29 @@ impl IDBObjectStore {
         // Step 13. Return the result (an IDBRequest) of running asynchronously execute a request
         // with handle and operation.
         Ok(request)
+    }
+
+    /// The keys of a record with this value in the indexes of the store.
+    pub(crate) fn index_keys(
+        &self,
+        cx: &mut JSContext,
+        value: HandleValue,
+    ) -> Fallible<Vec<IndexKeys>> {
+        let indexes: Vec<(String, DomRoot<IDBIndex>)> = self
+            .index_set
+            .borrow()
+            .iter()
+            .map(|(name, index)| (name.to_string(), index.as_rooted()))
+            .collect();
+        indexes
+            .into_iter()
+            .map(|(index_name, index)| {
+                Ok(IndexKeys {
+                    index_name,
+                    keys: extract_index_keys(cx, value, index.key_path(), index.is_multi_entry())?,
+                })
+            })
+            .collect()
     }
 
     /// <https://www.w3.org/TR/IndexedDB-3/#dom-idbobjectstore-opencursor>
@@ -622,14 +642,17 @@ impl IDBObjectStore {
         };
 
         if self
-            .get_idb_thread()
-            .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
-                database_name: self.db_name.to_string(),
-                store_name: self.name.borrow().clone().into(),
-                operation,
-                transaction_serial_number: self.transaction.get_serial_number(),
-            })
+            .transaction
+            .send_in_order(
+                IndexedDBThreadMsg::AsyncSchemaOperation {
+                    origin: self.global().origin().immutable().clone(),
+                    database_name: self.db_name.to_string(),
+                    store_name: self.name.borrow().clone().into(),
+                    operation,
+                    transaction_serial_number: self.transaction.get_serial_number(),
+                },
+                false,
+            )
             .is_err()
         {
             warn!("Could not send AsyncSchemaOperation");
@@ -964,14 +987,17 @@ impl IDBObjectStoreMethods<crate::DomTypeHolder> for IDBObjectStore {
             new_name: name.to_string(),
         };
         if self
-            .get_idb_thread()
-            .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
-                database_name: self.db_name.to_string(),
-                store_name: old_name.to_string(),
-                operation,
-                transaction_serial_number: transaction.get_serial_number(),
-            })
+            .transaction
+            .send_in_order(
+                IndexedDBThreadMsg::AsyncSchemaOperation {
+                    origin: self.global().origin().immutable().clone(),
+                    database_name: self.db_name.to_string(),
+                    store_name: old_name.to_string(),
+                    operation,
+                    transaction_serial_number: transaction.get_serial_number(),
+                },
+                false,
+            )
             .is_err()
         {
             warn!("Could not send AsyncSchemaOperation");
@@ -1066,21 +1092,25 @@ impl IDBObjectStoreMethods<crate::DomTypeHolder> for IDBObjectStore {
         };
 
         if self
-            .get_idb_thread()
-            .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
-                database_name: self.db_name.to_string(),
-                store_name: self.name.borrow().clone().into(),
-                operation,
-                transaction_serial_number: self.transaction.get_serial_number(),
-            })
+            .transaction
+            .send_in_order(
+                IndexedDBThreadMsg::AsyncSchemaOperation {
+                    origin: self.global().origin().immutable().clone(),
+                    database_name: self.db_name.to_string(),
+                    store_name: self.name.borrow().clone().into(),
+                    operation,
+                    transaction_serial_number: self.transaction.get_serial_number(),
+                },
+                false,
+            )
             .is_err()
         {
             return Err(Error::Operation(None));
         }
 
         // Step 12. Add index to this object store handle's index set.
-        let index = self.add_index(cx, name, options, key_path);
+        let index = self.add_index(cx, name.clone(), options, key_path);
+        IDBIndex::fill(&index, name.to_string())?;
 
         // Step 13. Return a new index handle associated with index and this object store handle.
         Ok(index)
@@ -1109,14 +1139,17 @@ impl IDBObjectStoreMethods<crate::DomTypeHolder> for IDBObjectStore {
             index_name: name.to_string(),
         };
         if self
-            .get_idb_thread()
-            .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
-                database_name: self.db_name.to_string(),
-                store_name: self.name.borrow().clone().into(),
-                operation,
-                transaction_serial_number: self.transaction.get_serial_number(),
-            })
+            .transaction
+            .send_in_order(
+                IndexedDBThreadMsg::AsyncSchemaOperation {
+                    origin: self.global().origin().immutable().clone(),
+                    database_name: self.db_name.to_string(),
+                    store_name: self.name.borrow().clone().into(),
+                    operation,
+                    transaction_serial_number: self.transaction.get_serial_number(),
+                },
+                false,
+            )
             .is_err()
         {
             return Err(Error::Operation(None));

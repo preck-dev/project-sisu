@@ -667,6 +667,16 @@ macro_rules! global_event_handlers(
         event_handler!(pointerdown, GetOnpointerdown, SetOnpointerdown);
         event_handler!(pointerenter, GetOnpointerenter, SetOnpointerenter);
         event_handler!(pointerleave, GetOnpointerleave, SetOnpointerleave);
+        event_handler!(
+            gotpointercapture,
+            GetOngotpointercapture,
+            SetOngotpointercapture
+        );
+        event_handler!(
+            lostpointercapture,
+            GetOnlostpointercapture,
+            SetOnlostpointercapture
+        );
         event_handler!(pointermove, GetOnpointermove, SetOnpointermove);
         event_handler!(pointerout, GetOnpointerout, SetOnpointerout);
         event_handler!(pointerover, GetOnpointerover, SetOnpointerover);

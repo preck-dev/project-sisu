@@ -7,7 +7,7 @@
 # The places that etc/ci/check_channel_unwraps.py allows: `file | number | reason`.
 # A place in the first process that runs after the start does not belong here.
 components/bluetooth/lib.rs | 2 | made when the browser starts
-components/constellation/constellation.rs | 7 | made when the browser starts (`Constellation::start`)
+components/constellation/constellation.rs | 5 | made when the browser starts (`Constellation::start`)
 components/fonts/system_font_service.rs | 1 | made when the browser starts
 components/media/backends/gstreamer/player.rs | 2 | a player: in a media or content process, where only that one ends
 components/media/backends/ohos/player.rs | 1 | as the player above, on a system that is not shipped

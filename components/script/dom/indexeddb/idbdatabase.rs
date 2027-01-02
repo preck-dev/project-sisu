@@ -22,9 +22,10 @@ use crate::dom::bindings::codegen::UnionTypes::StringOrStringSequence;
 use crate::dom::bindings::error::{Error, Fallible};
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::reflector::DomGlobal;
-use crate::dom::bindings::root::{DomRoot, MutNullableDom};
+use crate::dom::bindings::root::{Dom, DomRoot, MutNullableDom};
 use crate::dom::bindings::str::DOMString;
 use crate::dom::domstringlist::DOMStringList;
+use crate::dom::event::{Event, EventBubbles, EventCancelable};
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::indexeddb::idbobjectstore::{IDBObjectStore, IDBObjectStoreAbortState};
@@ -50,6 +51,15 @@ pub struct IDBDatabase {
     // Flags
     /// <https://w3c.github.io/IndexedDB/#connection-close-pending-flag>
     close_pending: Cell<bool>,
+
+    /// The open request of this connection has succeeded.
+    opened: Cell<bool>,
+
+    /// Closed with the forced flag, because its data was cleared.
+    force_closed: Cell<bool>,
+    close_event_fired: Cell<bool>,
+    /// The transactions that the `close` event waits for.
+    aborted_by_force: DomRefCell<Vec<Dom<IDBTransaction>>>,
 }
 
 impl IDBDatabase {
@@ -69,6 +79,10 @@ impl IDBDatabase {
             ),
             upgrade_transaction: Default::default(),
             close_pending: Cell::new(false),
+            opened: Cell::new(false),
+            force_closed: Cell::new(false),
+            close_event_fired: Cell::new(false),
+            aborted_by_force: Default::default(),
         }
     }
 
@@ -174,6 +188,78 @@ impl IDBDatabase {
         );
 
         self.upgrade_transaction.set(None);
+    }
+
+    pub(crate) fn id(&self) -> Uuid {
+        self.id
+    }
+
+    pub(crate) fn is_opened(&self) -> bool {
+        self.opened.get()
+    }
+
+    pub(crate) fn set_opened(&self) {
+        self.opened.set(true);
+    }
+
+    pub(crate) fn is_upgrading(&self) -> bool {
+        self.upgrade_transaction.get().is_some()
+    }
+
+    pub(crate) fn is_force_closed(&self) -> bool {
+        self.force_closed.get()
+    }
+
+    /// <https://w3c.github.io/IndexedDB/#close-a-database-connection> with the forced flag,
+    /// for a connection with the `transactions`, besides an upgrade transaction.
+    pub(crate) fn force_close(
+        &self,
+        cx: &mut JSContext,
+        mut transactions: Vec<DomRoot<IDBTransaction>>,
+    ) {
+        if self.force_closed.replace(true) {
+            return;
+        }
+        // Step 1.
+        self.close_pending.set(true);
+        if let Some(upgrade) = self.upgrade_transaction.get() {
+            transactions.push(upgrade);
+        }
+        transactions.retain(|transaction| !transaction.is_finished());
+        *self.aborted_by_force.borrow_mut() = transactions
+            .iter()
+            .map(|transaction| Dom::from_ref(&**transaction))
+            .collect();
+        // Step 2.
+        for transaction in transactions {
+            transaction.set_active_flag(false);
+            transaction.initiate_abort(cx, Error::Abort(Some("The connection was closed".into())));
+            transaction.request_backend_abort();
+        }
+        self.fire_close_if_forced(cx);
+    }
+
+    /// Steps 3 and 4: once the transactions of a connection that was closed by force have
+    /// ended, it gets a `close` event.
+    pub(crate) fn fire_close_if_forced(&self, cx: &mut JSContext) {
+        if !self.force_closed.get() ||
+            self.close_event_fired.get() ||
+            self.aborted_by_force
+                .borrow()
+                .iter()
+                .any(|transaction| !transaction.is_finished())
+        {
+            return;
+        }
+        self.close_event_fired.set(true);
+        let event = Event::new(
+            cx,
+            &self.global(),
+            Atom::from("close"),
+            EventBubbles::DoesNotBubble,
+            EventCancelable::NotCancelable,
+        );
+        event.fire(cx, self.upcast());
     }
 
     /// <https://w3c.github.io/IndexedDB/#eventdef-idbdatabase-versionchange>
@@ -371,14 +457,17 @@ impl IDBDatabaseMethods<crate::DomTypeHolder> for IDBDatabase {
             auto_increment,
         };
 
-        self.get_idb_thread()
-            .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
-                database_name: self.name.to_string(),
-                store_name: name.to_string(),
-                operation,
-                transaction_serial_number: transaction.get_serial_number(),
-            })
+        transaction
+            .send_in_order(
+                IndexedDBThreadMsg::AsyncSchemaOperation {
+                    origin: self.global().origin().immutable().clone(),
+                    database_name: self.name.to_string(),
+                    store_name: name.to_string(),
+                    operation,
+                    transaction_serial_number: transaction.get_serial_number(),
+                },
+                false,
+            )
             .map_err(|_| Error::Operation(Some("The storage thread has left.".to_owned())))?;
 
         self.object_store_names
@@ -421,14 +510,17 @@ impl IDBDatabaseMethods<crate::DomTypeHolder> for IDBDatabase {
         let operation = AsyncSchemaOperation::DeleteObjectStore {
             callback: transaction.create_abort_callback(),
         };
-        self.get_idb_thread()
-            .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
-                database_name: self.name.to_string(),
-                store_name: name.to_string(),
-                operation,
-                transaction_serial_number: transaction.get_serial_number(),
-            })
+        transaction
+            .send_in_order(
+                IndexedDBThreadMsg::AsyncSchemaOperation {
+                    origin: self.global().origin().immutable().clone(),
+                    database_name: self.name.to_string(),
+                    store_name: name.to_string(),
+                    operation,
+                    transaction_serial_number: transaction.get_serial_number(),
+                },
+                false,
+            )
             .map_err(|_| Error::Operation(Some("The storage thread has left.".to_owned())))?;
 
         Ok(())

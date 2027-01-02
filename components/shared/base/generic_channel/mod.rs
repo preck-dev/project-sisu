@@ -4,6 +4,7 @@
 
 //! Enum wrappers to be able to select different channel implementations at runtime.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fmt::Display;
 use std::marker::PhantomData;
@@ -595,18 +596,25 @@ where
         T: Send + 'static,
     {
         self.route_waiting(bound, None)
+            .unwrap_or_else(|closed| closed)
     }
 
     /// As [`route_bounded`](Self::route_bounded), and **at most `bytes` wait in the queue**, shared
     /// memory counted (#719). One message that is larger waits alone, so none is refused.
-    pub fn route_bounded_bytes(self, bound: usize, bytes: usize) -> RoutedReceiver<T>
+    /// `None` if the thread that reads the channel cannot be started.
+    pub fn route_bounded_bytes(self, bound: usize, bytes: usize) -> Option<RoutedReceiver<T>>
     where
         T: Send + 'static,
     {
-        self.route_waiting(bound, Some(bytes))
+        self.route_waiting(bound, Some(bytes)).ok()
     }
 
-    fn route_waiting(self, bound: usize, bytes: Option<usize>) -> RoutedReceiver<T>
+    /// `Err` if the reading thread cannot be started: it holds a receiver that is closed.
+    fn route_waiting(
+        self,
+        bound: usize,
+        bytes: Option<usize>,
+    ) -> Result<RoutedReceiver<T>, RoutedReceiver<T>>
     where
         T: Send + 'static,
     {
@@ -620,60 +628,75 @@ where
                     Some(_) => crossbeam_channel::unbounded(),
                     None => crossbeam_channel::bounded(bound),
                 };
-                let spawned = std::thread::Builder::new()
-                    .name("RouteBounded".to_owned())
-                    .spawn(move || {
-                        // The sizes of what was put into the queue last. This thread alone puts
-                        // into it, so the last `len` of them are of what waits there.
-                        let mut sizes = VecDeque::new();
-                        loop {
-                            let mut size = 0;
-                            let message = match ipc_receiver.recv_sized() {
-                                Ok((message, its_size)) => {
-                                    size = its_size;
-                                    Ok(message)
-                                },
-                                // Every sender is gone, or the socket is: the end.
-                                Err(IpcError::Disconnected | IpcError::Io(_)) => break,
-                                // A message that does not read as what the channel carries is
-                                // passed on as the error that it is, as `route_preserving_errors`
-                                // does, and the next one is read.
-                                Err(error) => Err(error.into()),
-                            };
-                            if let Some(bytes) = bytes {
-                                // A queue that is dropped discards what waits in it, so this ends.
-                                let mut pause = Duration::from_micros(20);
-                                loop {
-                                    while sizes.len() > crossbeam_sender.len() {
-                                        sizes.pop_front();
-                                    }
-                                    let waiting: usize = sizes.iter().sum();
-                                    let full_of_bytes =
-                                        waiting != 0 && waiting.saturating_add(size) > bytes;
-                                    if sizes.len() < bound && !full_of_bytes {
-                                        break;
-                                    }
-                                    std::thread::sleep(pause);
-                                    // A reader takes a few small messages in a moment, and waits
-                                    // for more if this thread sleeps long.
-                                    let longest = if full_of_bytes { 16_000 } else { 1_000 };
-                                    pause = (pause * 2).min(Duration::from_micros(longest));
+                let mut builder = std::thread::Builder::new().name("RouteBounded".to_owned());
+                if REFUSE_READER_THREADS.get() {
+                    // No system has room for such a stack, so the start fails as a real one does.
+                    builder = builder.stack_size(usize::MAX >> 1);
+                }
+                let spawned = builder.spawn(move || {
+                    // The sizes of what was put into the queue last. This thread alone puts
+                    // into it, so the last `len` of them are of what waits there.
+                    let mut sizes = VecDeque::new();
+                    loop {
+                        let mut size = 0;
+                        let message = match ipc_receiver.recv_sized() {
+                            Ok((message, its_size)) => {
+                                size = its_size;
+                                Ok(message)
+                            },
+                            // Every sender is gone, or the socket is: the end.
+                            Err(IpcError::Disconnected | IpcError::Io(_)) => break,
+                            // A message that does not read as what the channel carries is
+                            // passed on as the error that it is, as `route_preserving_errors`
+                            // does, and the next one is read.
+                            Err(error) => Err(error.into()),
+                        };
+                        if let Some(bytes) = bytes {
+                            // A queue that is dropped discards what waits in it, so this ends.
+                            let mut pause = Duration::from_micros(20);
+                            loop {
+                                while sizes.len() > crossbeam_sender.len() {
+                                    sizes.pop_front();
                                 }
-                                sizes.push_back(size);
+                                let waiting: usize = sizes.iter().sum();
+                                let full_of_bytes =
+                                    waiting != 0 && waiting.saturating_add(size) > bytes;
+                                if sizes.len() < bound && !full_of_bytes {
+                                    break;
+                                }
+                                std::thread::sleep(pause);
+                                // A reader takes a few small messages in a moment, and waits
+                                // for more if this thread sleeps long.
+                                let longest = if full_of_bytes { 16_000 } else { 1_000 };
+                                pause = (pause * 2).min(Duration::from_micros(longest));
                             }
-                            if crossbeam_sender.send(message).is_err() {
-                                break;
-                            }
+                            sizes.push_back(size);
                         }
-                    });
+                        if crossbeam_sender.send(message).is_err() {
+                            break;
+                        }
+                    }
+                });
                 if let Err(error) = spawned {
                     log::error!("Could not start a thread to read a channel ({error})");
+                    return Err(crossbeam_receiver);
                 }
-                crossbeam_receiver
+                Ok(crossbeam_receiver)
             },
-            GenericReceiverVariants::Crossbeam(receiver) => receiver,
+            GenericReceiverVariants::Crossbeam(receiver) => Ok(receiver),
         }
     }
+}
+
+thread_local! {
+    static REFUSE_READER_THREADS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// For tests: while set, the calling thread cannot start the thread that reads a channel for
+/// [`GenericReceiver::route_bounded`] and [`GenericReceiver::route_bounded_bytes`].
+#[doc(hidden)]
+pub fn refuse_reader_threads(refuse: bool) {
+    REFUSE_READER_THREADS.set(refuse);
 }
 
 impl<T> Serialize for GenericReceiver<T>
