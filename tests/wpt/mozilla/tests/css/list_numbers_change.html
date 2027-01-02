@@ -22,7 +22,7 @@ p { margin: 0; }
 .own::before { content: counter(own) " "; }
 .box { overflow: hidden; }
 /* The marker gets another counter after it was first counted. */
-#marked { counter-reset: extra 7; }
+#marked { counter-reset: extra 7 list-item; }
 #marked.other li::marker { content: counter(extra) "-" counter(list-item) " "; }
 </style>
 <body>
