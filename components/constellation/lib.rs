@@ -32,6 +32,7 @@ mod keyboard_focus;
 mod left_page;
 mod load_checks;
 mod logging;
+mod manager_sender;
 #[cfg(feature = "multiprocess")]
 mod media_processes;
 #[cfg(feature = "multiprocess")]

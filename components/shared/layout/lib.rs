@@ -1033,9 +1033,9 @@ pub struct ReflowRequest {
     pub viewport_details: ViewportDetails,
     /// The goal of this reflow.
     pub reflow_goal: ReflowGoal,
-    /// Whether the viewport is on its way somewhere, gliding where the page is drawn, or a
-    /// glide of it or of a box is about to start.
-    pub gliding: bool,
+    /// The viewport and the boxes that are on their way somewhere, gliding where the page is
+    /// drawn, or about to start.
+    pub gliding: Vec<ExternalScrollId>,
     /// Whether layout has asked for pictures that are content and that are not there yet.
     pub box_images_outstanding: bool,
     /// The current window origin

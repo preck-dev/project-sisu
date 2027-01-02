@@ -187,7 +187,7 @@ where
         let _ = &*ASYNC_RUNTIME;
     }
     let handler = Arc::new(handler);
-    let listener = StdTcpListener::bind("[::0]:0").unwrap();
+    let listener = StdTcpListener::bind("0.0.0.0:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let listener = spawn_blocking_task(async move { TcpListener::from_std(listener).unwrap() });
 

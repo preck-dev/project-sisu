@@ -268,9 +268,9 @@ impl App {
 
     /// Something an assistive tool asked of an item of the bookmarks page.
     pub(super) fn bookmarks_node_action(&mut self, request: &ActionRequest) -> Task<Message> {
-        let Some(stop) = access::bookmarks_item_of(request.target_node)
+        let Some((stop, expanded)) = access::bookmarks_item_of(request.target_node)
             .and_then(|index| self.bookmarks_items.get(index))
-            .and_then(|item| item.stop.clone())
+            .and_then(|item| Some((item.stop.clone()?, item.expanded)))
         else {
             return Task::none();
         };
@@ -280,6 +280,14 @@ impl App {
         );
         match request.action {
             AccessAction::Click => self.bookmarks_act(stop),
+            // A folder or the dots of a row: pressed only where that gives what was asked for.
+            AccessAction::Expand | AccessAction::Collapse => {
+                if expanded == Some(request.action == AccessAction::Collapse) {
+                    self.bookmarks_act(stop)
+                } else {
+                    Task::none()
+                }
+            },
             _ => {
                 if self.bookmarks.stops().contains(&stop) {
                     self.bookmarks.focus = stop;

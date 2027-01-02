@@ -41,6 +41,7 @@ mod drag;
 mod engine;
 mod event_loop;
 pub mod layout_dom;
+mod local_time;
 pub(crate) mod messaging;
 pub(crate) mod mime;
 mod navigation;

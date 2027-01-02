@@ -11,8 +11,9 @@
 
 .DESCRIPTION
   Run from the root of a checkout, after the programs have been built. It puts into -Stage:
-  the programs from target\<TargetDir>, every *.dll beside them, the resources, LICENSE,
-  SOURCE.txt and the folder licences. It then fails (throws) if any of the licence files is
+  the programs from target\<TargetDir>, every *.dll beside them, LICENSE, SOURCE.txt and the
+  folder licences; with servoshell.exe also the pages it reads from resources\resource_protocol.
+  It then fails (throws) if any other file is under resources, if any of the licence files is
   missing, if the index names a text that is missing or empty, if a DLL has no line in
   licences\index.txt, or if anything of GStreamer is in the download. The downloads are built
   without GStreamer (`mach build --media-stack dummy`, issues #191 and #269): the script lists
@@ -44,9 +45,7 @@ $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Stage | Out-Null
 
 # `.\mach build --media-stack dummy` has put the DLLs that the programs load (ANGLE and the
-# Visual C++ runtime) next to them. It puts no GStreamer DLL there. The resources are laid
-# out as `.\mach package` lays them out: the repository's `resources`, and the engine's own
-# as `named_resources`.
+# Visual C++ runtime) next to them. It puts no GStreamer DLL there.
 foreach ($program in $Programs) {
   Copy-Item "target\$TargetDir\$program" -Destination $Stage
 }
@@ -64,8 +63,14 @@ if ($BoaCompilerPage) {
   Copy-Item $BoaCompilerPage -Destination "$Stage\LICENCES-preck-wasm-compiler.html"
 }
 Copy-Item "target\$TargetDir\*.dll" -Destination $Stage
-Copy-Item resources -Destination "$Stage\resources" -Recurse
-Copy-Item components\default-resources\resources -Destination "$Stage\resources\named_resources" -Recurse
+# The window reads no file of `resources`: what the engine needs is compiled into it (the
+# feature `bundled`). servoshell reads its own pages (`resource:` addresses) from
+# resources\resource_protocol. Servo's logos there stay out, as does everything else of the
+# folder (Servo's other logos, a certificate and settings for tests). Issue #2736.
+if ($Programs -contains 'servoshell.exe') {
+  New-Item -ItemType Directory -Force "$Stage\resources\resource_protocol" | Out-Null
+  Copy-Item resources\resource_protocol\*.html, resources\resource_protocol\*.css -Destination "$Stage\resources\resource_protocol"
+}
 
 # What the licences of the programs and of the libraries require of a download: the licence of
 # the programs, where their source is, and the licence text of every DLL. The texts are in
@@ -77,6 +82,10 @@ Copy-Item LICENSE -Destination "$Stage\LICENSE"
 Copy-Item docs\third-party-licences\windows-build\*.txt -Destination $licenceDir
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
 Copy-Item "$vs\Licenses\1033\Redist.txt" -Destination "$licenceDir\Microsoft-VC-Redist.txt"
+# The notices of Rust's standard library, which is compiled into the programs: the script fails
+# without the file of the version in rust-toolchain.toml.
+python etc\ci\rust_notices.py $licenceDir
+if ($LASTEXITCODE -ne 0) { throw 'the notices of the Rust standard library are not in the download' }
 
 # The address of the repository is the one the run belongs to, so that no name is written here.
 $repo = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
@@ -102,7 +111,7 @@ GStreamer file is in this folder.
 # The download fails here if any of this is missing, so that a later change to the libraries
 # (a new GStreamer, a new plug-in) cannot leave one without its licence.
 $problems = @()
-foreach ($name in 'LICENSE', 'SOURCE.txt', 'licences\index.txt') {
+foreach ($name in 'LICENSE', 'SOURCE.txt', 'licences\index.txt', 'licences\COPYRIGHT-library.html') {
   if (-not (Test-Path "$Stage\$name")) { $problems += "$name is not in the download" }
 }
 if ((Get-Item "$Stage\LICENSE").Length -lt 10000) { $problems += 'LICENSE is too short to be the Mozilla Public Licence 2.0' }
@@ -112,11 +121,22 @@ foreach ($program in ($Programs | Where-Object { $pages.ContainsKey($_) })) {
   if (-not (Test-Path $pagePath)) { $problems += "$pageName, the page of third-party licences of $program, is not in the download"; continue }
   if ((Get-Item $pagePath).Length -lt 10000) { $problems += "$pageName is too short to be a licence page" }
   if (Select-String -Path $pagePath -SimpleMatch 'PLACEHOLDER' -Quiet) { $problems += "$pageName still holds the word PLACEHOLDER" }
+  # Every font inside the program is named on its page (etc/ci/check_fonts.py says which it lacks).
+  python etc\ci\check_fonts.py $pagePath "$Stage\$program"
+  if ($LASTEXITCODE -ne 0) { $problems += "$program holds a font that $pageName does not name" }
 }
 if ($BoaCompilerPage) {
   $compilerPage = Join-Path $Stage 'LICENCES-preck-wasm-compiler.html'
   if ((Get-Item $compilerPage).Length -lt 10000) { $problems += 'LICENCES-preck-wasm-compiler.html is too short to be a licence page' }
   if (Select-String -Path $compilerPage -SimpleMatch 'PLACEHOLDER' -Quiet) { $problems += 'LICENCES-preck-wasm-compiler.html still holds the word PLACEHOLDER' }
+}
+# Nothing else of `resources` travels (issue #2736): no folder at all without servoshell.exe.
+if ($Programs -notcontains 'servoshell.exe') {
+  if (Test-Path "$Stage\resources") { $problems += 'the folder resources is in a download without servoshell.exe, and the window reads nothing from it' }
+} else {
+  foreach ($file in @(Get-ChildItem "$Stage\resources" -Recurse -File)) {
+    if ($file.Directory.Name -ne 'resource_protocol' -or $file.Extension -notin '.html', '.css') { $problems += "$($file.FullName) is not a page that servoshell reads" }
+  }
 }
 $index = Get-Content "$licenceDir\index.txt" | Where-Object { $_.Trim() -and -not $_.StartsWith('#') }
 $rows = foreach ($line in $index) {

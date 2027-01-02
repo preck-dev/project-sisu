@@ -114,7 +114,8 @@ pub fn page_for(referrer: Option<&str>, page: Option<&str>, tab: Option<&str>) -
 
 /// The page of a request for which no page is known: an address of no site (`.invalid` is
 /// reserved for that, RFC 6761). A rule `$third-party` therefore matches, so that what is not
-/// known stops and does not let go.
+/// known stops and does not let go. The first process of a browser with content processes writes
+/// the same address into a request for which it knows no page (`preck-broker`, check 45).
 pub const UNKNOWN_PAGE: &str = "https://unknown-page.invalid/";
 
 /// The address of the tab's page, for the site button's switch (rules SW1 and SE4): whether

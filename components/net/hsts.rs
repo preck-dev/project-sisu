@@ -112,6 +112,11 @@ impl MallocSizeOf for HstsPreloadList {
 static PRELOAD_LIST_ENTRIES: LazyLock<HstsPreloadList> =
     LazyLock::new(HstsPreloadList::from_servo_preload);
 
+/// Whether the host is on the preloaded list, whatever was learned from response headers.
+pub(crate) fn is_host_preloaded(host: &str) -> bool {
+    PRELOAD_LIST_ENTRIES.is_host_secure(host)
+}
+
 pub fn hsts_preload_size_of(ops: &mut MallocSizeOfOps) -> usize {
     PRELOAD_LIST_ENTRIES.size_of(ops)
 }
@@ -137,29 +142,20 @@ impl HstsPreloadList {
         })
     }
 
+    /// Whether the list asks for HTTPS for `host`: by an entry for the host itself, or by
+    /// an entry with its subdomains for any name above it, up to a whole ending like `dev`.
     pub fn is_host_secure(&self, host: &str) -> bool {
-        let base_domain = reg_suffix(host);
-        let parts = host[..host.len() - base_domain.len()].rsplit_terminator('.');
-        let mut domain_to_test = base_domain.to_owned();
-
-        if self.get(&domain_to_test).is_some_and(|id| {
-            // The FST map ids were constructed such that the parity represents the includeSubdomain flag
-            id % 2 == 1 || domain_to_test == host
-        }) {
-            return true;
-        }
-
-        // Check all further subdomains up to the passed host
-        for part in parts {
-            domain_to_test = format!("{}.{}", part, domain_to_test);
-            if self.get(&domain_to_test).is_some_and(|id| {
-                // The FST map ids were constructed such that the parity represents the includeSubdomain flag
-                id % 2 == 1 || domain_to_test == host
-            }) {
-                return true;
-            }
-        }
-        false
+        // The names from the last label up to the whole host: "dev", "example.dev", ...
+        host.rmatch_indices('.')
+            .map(|(dot, _)| &host[dot + 1..])
+            .chain(std::iter::once(host))
+            .any(|domain| {
+                self.get(domain).is_some_and(|id| {
+                    // The FST map ids were constructed such that the parity represents the
+                    // includeSubdomain flag
+                    id % 2 == 1 || domain == host
+                })
+            })
     }
 }
 

@@ -1196,6 +1196,17 @@ impl LayoutThread {
         }
     }
 
+    /// Whether the page or a box that is still in it is on its way somewhere.
+    fn is_gliding(&self, reflow_request: &ReflowRequest) -> bool {
+        let tree = self.stacking_context_tree.borrow();
+        tree.as_ref().is_some_and(|tree| {
+            reflow_request.gliding.iter().any(|&id| {
+                let scroll_tree = &tree.paint_info.scroll_tree;
+                scroll_tree.node_with_external_scroll_node_id(id).is_some()
+            })
+        })
+    }
+
     /// Asks for a new list if the last one was cut and does not hold what is about to be seen.
     fn need_a_list_for_the_view(&self, reflow_request: &ReflowRequest) {
         let areas = self.last_list.areas();
@@ -1203,7 +1214,7 @@ impl LayoutThread {
             return;
         }
         // On its way somewhere the page or a box can pass any place.
-        if reflow_request.gliding {
+        if self.is_gliding(reflow_request) {
             self.need_new_display_list.set(true);
             return;
         }
@@ -2171,7 +2182,7 @@ impl LayoutThread {
             paint_timing_handler,
             reflow_statistics,
             reflow_request.frame_focused,
-            self.last_list.cuts_next(reflow_request.gliding),
+            self.last_list.cuts_next(self.is_gliding(reflow_request)),
             &self.last_list,
             blocked_nodes,
         );

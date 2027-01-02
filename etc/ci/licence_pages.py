@@ -80,6 +80,7 @@ BOA_PACKAGES = [
     "boa_ast",
     "boa_engine",
     "boa_gc",
+    "boa_icu_provider",
     "boa_interner",
     "boa_macros",
     "boa_parser",
@@ -161,6 +162,67 @@ INTER_LINES = [
     "SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007",
 ]
 
+# The parts for what travels in the programs and is no package (issue #2733): the fonts inside crates,
+# and three lists from other projects. The fonts are named as etc/ci/check_fonts.py looks for them.
+FONT_LINES = [
+    '<h3 id="CANTARELL">The Cantarell typeface</h3>',
+    '<b class="font-family">Cantarell</b>',
+    "Copyright (c) 2009-2011, Understanding Limited (dave@understandinglimited.com),",
+    "Copyright (c) 2010-2011, Jakub Steiner (jimmac@gmail.com).",
+    '<b class="font-family">Iced-Icons</b>',
+    '<b class="font-family">Inter</b>',
+]
+LISTS_HEADING = '<h3 id="LISTS">Lists from other projects</h3>'
+LIST_LINES = [
+    LISTS_HEADING,
+    "https://publicsuffix.org/list/public_suffix_list.dat",
+    "https://chromium.googlesource.com/chromium/src/+/main/net/http/transport_security_state_static.json",
+    "Copyright 2015 The Chromium Authors",
+    "https://github.com/WebBluetoothCG/registries/blob/master/gatt_blocklist.txt",
+]
+RUST_HEADING = '<h3 id="RUST">The Rust standard library</h3>'
+
+# The notices that cargo-about does not find without an entry in about.toml (issue #2733).
+MISSING_NOTICES = [
+    ("sha1_smol", "Copyright (c) 2018, the respective contributors, as shown by the AUTHORS file."),
+    ("sha1_smol", "Armin Ronacher"),
+    ("dpi", "Copyright (c) 2018 Jorge Aparicio"),
+    ("libm", "Copyright (c) 2018 Jorge Aparicio"),
+    ("taffy", "Copyright (c) 2018 Visly Inc."),
+    ("wuff", "Copyright (c) 2025 by Nico Burns."),
+    ("wuff-capi", "Copyright (c) 2025 by Nico Burns."),
+    ("void", "Copyright (c) 2015 The rust-void Developers"),
+    ("alloc-stdlib", "Copyright (c) 2016 Dropbox, Inc."),
+    ("nom-language", "Copyright (c) 2014-2019 Geoffroy Couprie"),
+]
+
+# What a licence's standard wording has where the notice belongs. A page must not list a package under
+# such a text: it is what cargo-about writes when it finds no notice. (The "[yyyy]" in the appendix
+# of the Apache licence is part of that licence's text and is not one of these.)
+UNFILLED = re.compile(r"<(?:year|owner|copyright holders?)>", re.IGNORECASE)
+
+# Packages that may stand under such a text, each with the reason: package name -> reason.
+APPLE_ONLY = "built on Apple's systems only, which no program is published for"
+OHOS_ONLY = "built for OpenHarmony only, which no program is published for"
+UNFILLED_REVIEWED: dict = {
+    **dict.fromkeys(
+        ["block", "block2", "dispatch", "malloc_buf", "objc-sys", "objc2", "objc2-app-kit", "objc2-encode"],
+        APPLE_ONLY,
+    ),
+    **dict.fromkeys(["objc2-foundation", "objc2-ui-kit"], APPLE_ONLY),
+    **dict.fromkeys(
+        ["napi-build-ohos", "napi-derive-backend-ohos", "napi-derive-ohos", "napi-ohos", "napi-sys-ohos"], OHOS_ONLY
+    ),
+    "rsqlite-vfs": "built for WebAssembly only, so not in the programs",
+    "gstreamer-play-sys": "built with GStreamer only, which no download is",
+    "servo-script-bindings": "its BSD part is PLY (third_party), which writes code during the build and is not "
+    "built into the programs; the package itself is ours and Servo's, under the MPL",
+    "aws-lc-rs": "the notice is in the part of the page about AWS-LC",
+    "aws-lc-sys": "the notice is in the part of the page about AWS-LC",
+    # Issue H of the licence review: the notices of the Wayland protocol files.
+    "wayland-protocols-plasma": "its notices are those of its protocol file, which another issue adds",
+}
+
 # The programs that are published. A program that is added gets a row here. A page that is checked in is
 # the page of the engine of a release (.github/workflows/release-build.yml, RELEASE_ENGINE), which is
 # SpiderMonkey and not the default one (issue #2209): so the engine is named.
@@ -172,7 +234,7 @@ PAGES = [
         features="default_engine,spidermonkey,js_jit,media-gstreamer",
         default_features=False,
         packages=["servo", "servoshell", "mozjs_sys"],
-        holds=["Libraries that are not Rust crates", "It is built on the "],
+        holds=["Libraries that are not Rust crates", "It is built on the ", *LIST_LINES, RUST_HEADING],
         # FreeType left the build in issue #108, and libpng, which came with it, too. A page may
         # hold neither again until a crate that carries it is added to the build.
         # A page of a SpiderMonkey build lists nothing of Boa either.
@@ -186,8 +248,20 @@ PAGES = [
         features="window,spidermonkey",
         default_features=False,
         packages=["servo", "preck-shell", "iced"],
-        holds=["Libraries that are not Rust crates", "It is built on the ", TOWNS_HEADING, *TOWNS_LINES, *INTER_LINES],
-        notices=[(name, "Copyright 2019 Héctor Ramón, Iced contributors") for name in ICED_PACKAGES],
+        holds=[
+            "Libraries that are not Rust crates",
+            "It is built on the ",
+            TOWNS_HEADING,
+            *TOWNS_LINES,
+            *INTER_LINES,
+            *FONT_LINES,
+            *LIST_LINES,
+            RUST_HEADING,
+        ],
+        notices=[
+            *[(name, "Copyright 2019 Héctor Ramón, Iced contributors") for name in ICED_PACKAGES],
+            *MISSING_NOTICES,
+        ],
         no_packages=["freetype-sys", "freetype", "boa_engine", "wasmtime"],
         lacks=["FreeType", "libpng", "Unicode CLDR data"],
     ),
@@ -199,7 +273,7 @@ PAGES = [
         "preck/headless/LICENCES.html",
         packages=["preck-headless"],
         no_packages=["servo", "mozjs_sys", "freetype-sys", "aws-lc-sys", "mozangle", "libsqlite3-sys"],
-        holds=["This program starts the "],
+        holds=["This program starts the ", RUST_HEADING],
         lacks=[
             "Libraries that are not Rust crates",
             "It is built on the ",
@@ -208,6 +282,7 @@ PAGES = [
             "The list of towns",
             "GeoNames",
             "The Inter typeface",
+            LISTS_HEADING,
         ],
     ),
 ]
@@ -442,6 +517,56 @@ def mistakes_in(
     return problems
 
 
+def fork_packages(lock: str) -> dict:
+    """The packages of Cargo.lock that come from a repository of github.com/Preckster, which holds
+    our changed versions of other projects: package name -> repository address."""
+    import tomllib
+
+    found = {}
+    for package in tomllib.loads(lock)["package"]:
+        match = re.match(r"git\+(https://github\.com/Preckster/[^?#]+)", package.get("source", ""))
+        if match:
+            found[package["name"]] = match.group(1).removesuffix(".git")
+    return found
+
+
+def source_mistakes(name: str, text: str, forks: dict) -> list:
+    """The changed projects that the page lists a package of and does not give the address of."""
+    missing: dict = {}
+    for package, address in forks.items():
+        if has_package(text, package) and f">{address}</a>" not in text:
+            missing.setdefault(address, []).append(package)
+    return [
+        f"{name}: the page lists {', '.join(sorted(packages))} and does not give the address {address}, where "
+        f"the source of our changed version is (MPL 2.0, section 3.2(a)): add it to etc/about.hbs"
+        for address, packages in sorted(missing.items())
+    ]
+
+
+def unfilled_mistakes(name: str, text: str) -> list:
+    """The packages under a licence text that has no notice, only the place for one."""
+    found = set()
+    for part in text.split('<li class="license">')[1:]:
+        used_by, _, rest = part.partition('<pre class="license-text">')
+        if not UNFILLED.search(html.unescape(rest.partition("</pre>")[0])):
+            continue
+        for package in re.findall(r'<a href="[^"]*">([A-Za-z0-9_-]+) [0-9][^<]*</a>', used_by):
+            if package not in UNFILLED_REVIEWED:
+                found.add(package)
+    return [
+        f"{name}: {package} stands under a licence text without its copyright notice (<year>, <owner> or "
+        f"<copyright holders>): name the file that holds it in about.toml (with a copy in etc/licences if "
+        f"the package has none), or add the package to UNFILLED_REVIEWED with the reason"
+        for package in sorted(found)
+    ]
+
+
+def text_mistakes(name: str, text: str) -> list:
+    """What is checked on every page, whatever program it is of."""
+    forks = fork_packages((ROOT / "Cargo.lock").read_text(encoding="utf-8"))
+    return source_mistakes(name, text, forks) + unfilled_mistakes(name, text)
+
+
 def expectations(page: Page | Variant) -> dict:
     """What a page has to hold and what it must not, as the arguments of mistakes_in."""
     return {
@@ -598,6 +723,7 @@ def check() -> int:
         print(f"{page.program}: generating the page for {page.manifest}")
         fresh = generate(page.manifest, page.features, default_features=page.default_features)
         problems += mistakes_in(page.program, fresh, **expectations(page))
+        problems += text_mistakes(page.program, fresh)
         problems += notice_problems(page.program, fresh, page.manifest, page.features, page.default_features)
         path = ROOT / page.path
         have = path.read_text(encoding="utf-8") if path.exists() else ""
@@ -642,6 +768,7 @@ def write() -> int:
     for page in PAGES:
         text = generate(page.manifest, page.features, default_features=page.default_features)
         problems = mistakes_in(page.program, text, **expectations(page))
+        problems += text_mistakes(page.program, text)
         problems += notice_problems(page.program, text, page.manifest, page.features, page.default_features)
         if problems:
             print("\n".join(problems), file=sys.stderr)
@@ -655,6 +782,7 @@ def variant_page(variant: Variant) -> tuple:
     """The page of a variant, and what is wrong with it."""
     text = generate(variant.manifest, variant.features, default_features=variant.default_features)
     problems = mistakes_in(variant.name, text, **expectations(variant))
+    problems += text_mistakes(variant.name, text)
     problems += notice_problems(variant.name, text, variant.manifest, variant.features, variant.default_features)
     return text, problems
 
@@ -786,11 +914,53 @@ def self_test() -> int:
     assert CLDR_LINES[0] not in select(template_text)
     assert LEAD + CHECKED_IN_REF + "." not in sample
     assert check_pins() == [], check_pins()
+    changed_sources_self_test(template_text)
+    unfilled_self_test()
     notice_self_test()
     clarify_self_test()
     copies_self_test()
     print("licence_pages.py self-test: ok")
     return 0
+
+
+def changed_sources_self_test(template_text: str) -> None:
+    """The address of each changed project: on a made-up page, and in the template."""
+    lock = (
+        '[[package]]\nname = "a"\nsource = "git+https://github.com/Preckster/x?rev=1#1"\n'
+        '[[package]]\nname = "b"\nsource = "git+https://github.com/Preckster/x?rev=1#1"\n'
+        '[[package]]\nname = "c"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n'
+    )
+    forks = fork_packages(lock)
+    assert forks == {"a": "https://github.com/Preckster/x", "b": "https://github.com/Preckster/x"}, forks
+    listed = '<a href="y">a 1.0</a>'
+    address = '<a href="https://github.com/Preckster/x">https://github.com/Preckster/x</a>'
+    assert source_mistakes("p", listed + address, forks) == []
+    # The address of another project that only begins the same does not count.
+    for wrong in ("", address.replace("/x", "/x-y")):
+        assert len(source_mistakes("p", listed + wrong, forks)) == 1
+    assert source_mistakes("p", "no package", forks) == []
+    # The template: a page that lists any one package of a changed project gets the project's address,
+    # and a page that lists none does not.
+    tree = fork_packages((ROOT / "Cargo.lock").read_text(encoding="utf-8"))
+    for package, url in tree.items():
+        page = select(template_text + f'\n<a href="y">{package} 1.0</a>')
+        assert source_mistakes("p", page, {package: url}) == [], (package, url)
+        if not url.endswith("/boa"):
+            assert f">{url}</a>" not in select(template_text), url
+
+
+def unfilled_self_test() -> None:
+    def part(package: str, text: str) -> str:
+        return (
+            f'<li class="license"><h3>BSD 3-Clause</h3><a href="x">{package} 1.0</a>'
+            f'<pre class="license-text">{text}</pre></li>'
+        )
+
+    for text in ("(c) &lt;year&gt; X", "&lt;copyright holders&gt;", "&lt;owner&gt;"):
+        found = unfilled_mistakes("p", part("pkg", text))
+        assert len(found) == 1 and "p: pkg stands" in found[0], found
+    assert unfilled_mistakes("p", part("pkg", "Copyright [yyyy] [name of copyright owner]")) == []
+    assert unfilled_mistakes("p", part("aws-lc-sys", "&lt;year&gt;")) == []
 
 
 def clarify_self_test() -> None:

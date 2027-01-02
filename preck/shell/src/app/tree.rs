@@ -10,9 +10,39 @@
 use super::*;
 
 #[cfg(test)]
+mod expand_tests;
+#[cfg(test)]
 mod tests;
 
 impl App {
+    /// The new tab page for the tree. `None` where it has nothing to press or to read but the
+    /// words of a private window, which have nodes of their own.
+    fn start_for_tree(&self) -> Option<access::StartTree> {
+        if self.kind.is_private() || self.tabs.active().content != Content::Start(StartPage::NewTab)
+        {
+            return None;
+        }
+        let controls = self.tile_controls();
+        let page = access::StartTree {
+            stops: controls
+                .iter()
+                .map(|control| {
+                    let name = new_tab_view::label(*control, &self.tiles).to_owned();
+                    (name, self.tile_field_text(*control))
+                })
+                .collect(),
+            tiles: controls
+                .iter()
+                .filter(|control| matches!(control, crate::sites::edit::Control::Tile(_)))
+                .count(),
+            note: new_tab_view::note(&self.tile_edit),
+            blocked: self.blocked_card(),
+            closed: self.closed_names(),
+        };
+        (!page.stops.is_empty() || !page.closed.is_empty() || page.blocked.is_some())
+            .then_some(page)
+    }
+
     /// What the window shows, as far as a screen reader is concerned. The window is drawn from
     /// this, and so is its accessibility tree, so that the two cannot disagree about it.
     pub(super) fn access_state(&self) -> access::State {
@@ -31,6 +61,7 @@ impl App {
             private: self.kind.is_private(),
             private_page: self.kind.is_private() &&
                 tab.content == Content::Start(StartPage::NewTab),
+            start: self.start_for_tree(),
             tabs,
             active_tab: self.tabs.active_index(),
             groups: self.group_facts(),
@@ -166,6 +197,7 @@ impl App {
         wanted.extend(question_view::wanted(&self.surveyable_state()));
         wanted.extend(notification_view::wanted(&self.surveyable_state()));
         wanted.extend(report_view::wanted(&self.surveyable_state()));
+        wanted.extend(new_tab_view::wanted(&self.surveyable_state()));
         wanted.extend(private::close_question_wanted(
             self.close_question.is_some(),
         ));
@@ -434,19 +466,28 @@ impl App {
         if request.target_tree != TreeId::ROOT {
             return self.page_action(request);
         }
-        if matches!(request.action, AccessAction::Click | AccessAction::Focus) &&
+        // What an item of a page of the window's own is asked: to be pressed, to take the
+        // keyboard, or to open or close what it keeps (issue #2706).
+        let for_item = matches!(
+            request.action,
+            AccessAction::Click |
+                AccessAction::Focus |
+                AccessAction::Expand |
+                AccessAction::Collapse
+        );
+        if for_item &&
             self.settings.is_some() &&
             access::settings_item_of(request.target_node).is_some()
         {
             return self.settings_node_action(&request);
         }
-        if matches!(request.action, AccessAction::Click | AccessAction::Focus) &&
+        if for_item &&
             self.tabs.active().content == Content::Bookmarks &&
             access::bookmarks_item_of(request.target_node).is_some()
         {
             return self.bookmarks_node_action(&request);
         }
-        if matches!(request.action, AccessAction::Click | AccessAction::Focus) &&
+        if for_item &&
             self.tabs.active().content == Content::History &&
             access::history_item_of(request.target_node).is_some()
         {
@@ -501,6 +542,9 @@ impl App {
                 },
                 (AccessAction::Click, crate::page_message::Stop::Tick, _) => {
                     return self.message_ticked();
+                },
+                (AccessAction::Click, crate::page_message::Stop::Swatch(at), _) => {
+                    return self.message_swatch(at);
                 },
                 (
                     AccessAction::SetValue,
@@ -742,6 +786,28 @@ impl App {
                 }
                 note!("preck-shell: an assistive tool pressed stop {index} of the report");
                 self.handle(Message::ReportPressed(index))
+            },
+            // The stops of the new tab page: a button is pressed, and a field of its form takes
+            // what an assistive tool writes in it.
+            AccessAction::Click | AccessAction::SetValue
+                if matches!(self.tabs.active().content, Content::Start(_)) &&
+                    self.ours().is_none() &&
+                    access::ours_button_of(request.target_node).is_some() =>
+            {
+                let index = access::ours_button_of(request.target_node).unwrap_or_default();
+                match (request.action, request.data) {
+                    (AccessAction::Click, _) => {
+                        note!("preck-shell: an assistive tool pressed stop {index} of the page");
+                        self.activate(index)
+                    },
+                    (_, Some(ActionData::Value(value))) => {
+                        if let Some(field) = self.tile_controls().get(index).copied() {
+                            self.write_in_tile_field(field, value.to_string());
+                        }
+                        Task::none()
+                    },
+                    _ => Task::none(),
+                }
             },
             // The buttons of a page of ours: "Details" and "More" keep a state, so that
             // UI Automation gives them Expand and Collapse as well as Invoke.

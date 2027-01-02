@@ -439,7 +439,7 @@ impl GlobalScope {
     }
 
     /// Which `blob:` URLs the ones that this global makes and revokes belong to.
-    pub(crate) fn blob_partition(&self) -> third_party::BlobPartition {
+    pub(crate) fn blob_partition(&self) -> third_party::Partition {
         third_party::blob_partition(self.pipeline_id(), self.origin().immutable())
     }
 
