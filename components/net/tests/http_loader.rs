@@ -935,6 +935,9 @@ fn repeatable_body(content: &'static [u8], source: BodySource) -> RequestBody {
                         BodyChunkResponse::Chunk(GenericSharedMemory::from_bytes(content))
                     };
                     sent = true;
+                    if std::env::var_os("PROBE_LATE_BODY").is_some() {
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
                     let _ = chunks.as_ref().unwrap().send(chunk);
                 },
             }

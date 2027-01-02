@@ -46,7 +46,10 @@ fn browser(multiprocess: bool, stall_limit: Duration) -> ServoTest {
         opts.ignore_certificate_errors = true;
         let mut preferences = Preferences::default();
         preferences.network_proxy_mode = "none".into();
-        preferences.network_request_body_timeout = stall_limit.as_secs();
+        preferences.network_request_body_timeout = std::env::var("PROBE_STALL")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(stall_limit.as_secs());
         builder.opts(opts).preferences(preferences)
     })
 }

@@ -796,6 +796,8 @@ fn watch_for_a_stalled_body(limit: Duration, stalled: CancellationToken) -> Unbo
     let (word, mut words) = unbounded_channel();
     spawn_task(async move {
         let mut asked = false;
+        let mut since = std::time::Instant::now();
+        let mut most = Duration::ZERO;
         loop {
             let next = if asked {
                 match tokio::time::timeout(limit, words.recv()).await {
@@ -806,11 +808,23 @@ fn watch_for_a_stalled_body(limit: Duration, stalled: CancellationToken) -> Unbo
                 words.recv().await
             };
             match next {
-                Some(next) => asked = next,
+                Some(next) => {
+                    if next && !asked {
+                        since = std::time::Instant::now();
+                    }
+                    if !next && asked && since.elapsed() > most {
+                        most = since.elapsed();
+                        if most > Duration::from_secs(1) {
+                            eprintln!("PROBE an ask was answered after {most:?}");
+                        }
+                    }
+                    asked = next;
+                },
                 None => return,
             }
         }
         warn!("Nothing more of a request body came for {limit:?}.");
+        eprintln!("PROBE stalled: nothing for {limit:?}");
         stalled.cancel();
     });
     word
@@ -2998,7 +3012,10 @@ async fn http_network_fetch(
                         }
                         break (road, response_stream, msg);
                     },
-                    Err(error) => error,
+                    Err(error) => {
+                        eprintln!("PROBE client error: {error:?}");
+                        error
+                    },
                 };
                 // A server may close an idle connection just as a request is put on it. A GET or
                 // HEAD without a body is safe to send again: once, over a new connection, the
