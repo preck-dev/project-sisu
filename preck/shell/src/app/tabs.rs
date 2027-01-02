@@ -555,6 +555,30 @@ impl App {
         let Some(closed) = self.tabs.take_closed() else {
             return Task::none();
         };
+        self.open_closed(closed)
+    }
+
+    /// A page of "Recently closed" on the new tab page: it opens again as a tab, in its place.
+    pub(super) fn reopen_page(&mut self, number: usize) -> Task<Message> {
+        match self.tabs.take_closed_page(number) {
+            Some(closed) => self.open_closed(closed),
+            None => Task::none(),
+        }
+    }
+
+    /// The names of the pages that the new tab page offers again. A private window offers none,
+    /// and nor does a page without cards.
+    pub(super) fn closed_names(&self) -> Vec<String> {
+        if self.kind.is_private() || !self.new_tab_shows().cards {
+            return Vec::new();
+        }
+        self.tabs
+            .closed_pages(3)
+            .map(|closed| closed.title.clone())
+            .collect()
+    }
+
+    fn open_closed(&mut self, closed: Closed) -> Task<Message> {
         match closed.content {
             Content::Web => {
                 let Ok(url) = parse_address(&closed.address) else {

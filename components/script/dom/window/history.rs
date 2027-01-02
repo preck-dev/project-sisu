@@ -12,21 +12,22 @@ use js::jsval::{JSVal, NullValue, UndefinedValue};
 use js::rust::{HandleValue, MutableHandleValue};
 use net_traits::CoreResourceMsg;
 use profile_traits::generic_channel;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use script_bindings::cell::DomRefCell;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
 use script_traits::RestoredHistoryState;
 use servo_base::generic_channel::GenericSend;
 use servo_base::id::HistoryStateId;
 use servo_constellation_traits::{
-    HistoryTraversalSource, ScriptToConstellationMessage, SessionHistoryTraversalRequest,
-    StructuredSerializedData, TraversalDirection,
+    HistoryEntryKey, HistoryTraversalSource, KeptEntryScroll, ScriptToConstellationMessage,
+    SessionHistoryTraversalRequest, StructuredSerializedData, TraversalDirection,
 };
 use servo_url::ServoUrl;
+use webrender_api::units::LayoutPoint;
 
-use crate::dom::bindings::codegen::Bindings::HistoryBinding::HistoryMethods;
+use crate::dom::bindings::codegen::Bindings::HistoryBinding::{HistoryMethods, ScrollRestoration};
 use crate::dom::bindings::codegen::Bindings::LocationBinding::Location_Binding::LocationMethods;
-use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
+use crate::dom::bindings::codegen::Bindings::WindowBinding::{ScrollBehavior, WindowMethods};
 use crate::dom::bindings::error::{Error, ErrorResult, Fallible};
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::reflector::DomGlobal;
@@ -44,6 +45,27 @@ enum PushOrReplace {
     Replace,
 }
 
+/// What is kept of an entry that the document is not on. The constellation keeps a copy, which
+/// outlives the document.
+#[derive(Clone, Copy, JSTraceable, MallocSizeOf)]
+struct LeftEntry {
+    /// Where the viewport was scrolled to, if that is known.
+    #[no_trace]
+    place: Option<LayoutPoint>,
+    /// <https://html.spec.whatwg.org/multipage/#she-scroll-restoration-mode>
+    restoration: ScrollRestoration,
+}
+
+/// Where the viewport goes when history shows an entry of this document.
+enum ScrollOnArrival {
+    /// It stays where it is.
+    Stays,
+    /// Back to where it was when the entry was left.
+    Restore(LayoutPoint),
+    /// Nothing is kept of the entry: to what the fragment of its address names.
+    ToFragment,
+}
+
 /// <https://html.spec.whatwg.org/multipage/#the-history-interface>
 #[dom_struct]
 pub(crate) struct History {
@@ -57,6 +79,13 @@ pub(crate) struct History {
     /// state of the document before, which this one must neither replace nor remove.
     #[no_trace]
     own_states: DomRefCell<FxHashSet<HistoryStateId>>,
+    /// The entry that the document is on: `None` is the one that it was made for.
+    #[no_trace]
+    entry_key: Cell<Option<HistoryEntryKey>>,
+    /// The scroll restoration mode of that entry.
+    scroll_restoration: Cell<ScrollRestoration>,
+    #[no_trace]
+    left_entries: DomRefCell<FxHashMap<Option<HistoryEntryKey>, LeftEntry>>,
 }
 
 impl History {
@@ -67,6 +96,9 @@ impl History {
             state: Heap::default(),
             state_id: Cell::new(None),
             own_states: Default::default(),
+            entry_key: Cell::new(None),
+            scroll_restoration: Cell::new(ScrollRestoration::Auto),
+            left_entries: Default::default(),
         }
     }
 
@@ -96,12 +128,98 @@ impl History {
         Ok(())
     }
 
+    /// Tell the constellation what to keep of the entry that the document is on.
+    fn tell_of_entry(&self, place: Option<(f32, f32)>) {
+        self.window
+            .send_to_constellation(ScriptToConstellationMessage::KeepEntryScroll(
+                KeptEntryScroll {
+                    entry_key: self.entry_key.get(),
+                    place,
+                    manual: self.restores_no_scroll(),
+                },
+            ));
+    }
+
+    /// The document is left, scrolled to `place`.
+    pub(crate) fn tell_of_current_entry(&self, place: (f32, f32)) {
+        self.tell_of_entry(Some(place));
+    }
+
+    /// The entry that history loads the document for has the mode `manual`.
+    pub(crate) fn restore_manual_scroll_restoration(&self) {
+        self.scroll_restoration.set(ScrollRestoration::Manual);
+    }
+
+    /// What was kept of the entries of the documents of this page before. What this one keeps
+    /// already is newer.
+    pub(crate) fn restore_entry_scrolls(&self, entries: Vec<KeptEntryScroll>) {
+        let mut left_entries = self.left_entries.borrow_mut();
+        for kept in entries {
+            left_entries.entry(kept.entry_key).or_insert(LeftEntry {
+                place: kept.place.map(|(x, y)| LayoutPoint::new(x, y)),
+                restoration: if kept.manual {
+                    ScrollRestoration::Manual
+                } else {
+                    ScrollRestoration::Auto
+                },
+            });
+        }
+    }
+
+    /// Keep where the entry that the document is on is scrolled to.
+    fn keep_current_entry(&self) {
+        let place = self.window.scroll_offset_without_reflow();
+        self.left_entries.borrow_mut().insert(
+            self.entry_key.get(),
+            LeftEntry {
+                place: Some(LayoutPoint::new(place.x, place.y)),
+                restoration: self.scroll_restoration.get(),
+            },
+        );
+        self.tell_of_entry(Some((place.x, place.y)));
+    }
+
+    /// The document goes on to a new entry, which has the scroll restoration mode of the one
+    /// before. Returns its name.
+    pub(crate) fn leave_for_new_entry(&self) -> HistoryEntryKey {
+        self.keep_current_entry();
+        let entry_key = HistoryEntryKey::new();
+        self.entry_key.set(Some(entry_key));
+        entry_key
+    }
+
+    /// History shows the entry `entry_key` of this document.
+    fn arrive_at_entry(&self, entry_key: Option<HistoryEntryKey>) -> ScrollOnArrival {
+        // Told of the entry again: the page is where the person is.
+        if entry_key == self.entry_key.get() {
+            return ScrollOnArrival::Stays;
+        }
+        self.keep_current_entry();
+        self.entry_key.set(entry_key);
+        let kept = self.left_entries.borrow().get(&entry_key).copied();
+        if let Some(kept) = kept {
+            self.scroll_restoration.set(kept.restoration);
+        }
+        let place = kept.and_then(|kept| kept.place);
+        match (self.scroll_restoration.get(), place) {
+            (ScrollRestoration::Manual, _) => ScrollOnArrival::Stays,
+            (ScrollRestoration::Auto, Some(place)) => ScrollOnArrival::Restore(place),
+            (ScrollRestoration::Auto, None) => ScrollOnArrival::ToFragment,
+        }
+    }
+
+    /// Whether the page has said that it restores its scroll position itself.
+    pub(crate) fn restores_no_scroll(&self) -> bool {
+        self.scroll_restoration.get() == ScrollRestoration::Manual
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#history-traversal>
     /// Steps 5-16
     pub(crate) fn activate_state(
         &self,
         cx: &mut JSContext,
         state_id: Option<HistoryStateId>,
+        entry_key: Option<HistoryEntryKey>,
         url: ServoUrl,
         sent: Option<RestoredHistoryState>,
     ) {
@@ -119,9 +237,13 @@ impl History {
         // Step 6
         let hash_changed = old_url.fragment() != url.fragment();
 
+        // Before the page's own handlers, which may change it and scroll it.
+        let scroll = self.arrive_at_entry(entry_key);
+
         // Step 8
         if let Some(fragment) = url.fragment() {
-            document.scroll_to_the_fragment(cx, fragment);
+            let to_fragment = matches!(scroll, ScrollOnArrival::ToFragment);
+            document.scroll_to_the_fragment(cx, fragment, to_fragment);
         }
 
         // Step 11
@@ -154,6 +276,16 @@ impl History {
         // Step 16.1
         // Another entry is shown, also if neither this one nor the last one has a state.
         self.fire_popstate(cx);
+
+        // Restore persisted state: after `popstate`, in which the page may have built what the
+        // entry shows, and before `hashchange`. A handler that went on to another entry keeps
+        // the page where it is.
+        if let ScrollOnArrival::Restore(place) = scroll &&
+            self.entry_key.get() == entry_key
+        {
+            self.window
+                .scroll(cx, place.x, place.y, ScrollBehavior::Instant);
+        }
 
         // Step 16.3
         if hash_changed {
@@ -328,6 +460,7 @@ impl History {
                 state_id,
                 new_url.clone(),
                 document.url(),
+                self.leave_for_new_entry(),
             ),
             PushOrReplace::Replace => {
                 ScriptToConstellationMessage::ReplaceHistoryState(state_id, new_url.clone())
@@ -393,6 +526,24 @@ impl HistoryMethods<crate::DomTypeHolder> for History {
         recv.recv().map_err(|_| {
             Error::InvalidState(Some("Failed to receive session history length".into()))
         })
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#dom-history-scroll-restoration>
+    fn GetScrollRestoration(&self) -> Fallible<ScrollRestoration> {
+        if !self.window.Document().is_fully_active() {
+            return Err(Error::Security(Some("Document is not fully active".into())));
+        }
+        Ok(self.scroll_restoration.get())
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#dom-history-scroll-restoration>
+    fn SetScrollRestoration(&self, value: ScrollRestoration) -> ErrorResult {
+        if !self.window.Document().is_fully_active() {
+            return Err(Error::Security(Some("Document is not fully active".into())));
+        }
+        self.scroll_restoration.set(value);
+        self.tell_of_entry(None);
+        Ok(())
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-history-go>

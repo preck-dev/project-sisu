@@ -44,6 +44,7 @@ use url::Url;
 
 use crate::access::{self, Layout, Part};
 use crate::address::{AddressError, parse_address, refused_line};
+use crate::backdrop::Backdrop;
 use crate::blocked_days::{self, BlockedDays};
 use crate::bookmarks::describe::{self as bookmarks_describe, Item as BookmarkItem};
 use crate::bookmarks::page::{
@@ -90,7 +91,8 @@ use crate::settings::window::{self as settings_window, Loaded};
 use crate::sidebar::{Scrolls, Stands, scrolled_by};
 use crate::site::site_key;
 use crate::site_state::{PageSite, Pressed, Seen, SiteState};
-use crate::start_page::{self, Choice, Choices, PinnedSite, StartPage, Stop};
+use crate::sites::Tile;
+use crate::start_page::{self, Choice, Choices, StartPage, Stop};
 use crate::stats::Stats;
 use crate::suggest::{self as address_suggest, OpenTab, Panel as Suggestions};
 use crate::surfaces::Surfaces;
@@ -102,7 +104,7 @@ use crate::tab_row::Hand;
 use crate::watch::watched;
 use crate::{
     appearance, bookmarks, bookmarks_view, check_tabs, check_typing, download_view, fonts,
-    group_view, history, history_view, licences, limit, look, menu_view, notice_view,
+    group_view, history, history_view, licences, limit, look, menu_view, new_tab_view, notice_view,
     notification_view, private_mark, question_view, report_view, settings_view, sidebar_view,
     site_view, start_view, strings, suggest_view, tab_view,
 };
@@ -113,6 +115,7 @@ mod bookmarks_page;
 #[cfg(test)]
 mod card_tests;
 mod chrome;
+mod colour;
 mod command;
 mod downloads;
 #[cfg(test)]
@@ -127,10 +130,13 @@ mod history_page;
 mod kept_tests;
 #[cfg(test)]
 mod keyboard_tests;
+#[cfg(test)]
+mod large_list_tests;
 mod location;
 mod menu;
 mod motion;
 mod moved;
+mod new_tab;
 #[cfg(test)]
 mod new_tabs_tests;
 mod notices;
@@ -151,7 +157,7 @@ mod question_tests;
 mod report;
 #[cfg(test)]
 mod restart_tests;
-mod reveal;
+pub(crate) mod reveal;
 #[cfg(test)]
 mod row_menu_tests;
 #[cfg(test)]
@@ -160,11 +166,13 @@ mod select;
 mod settings_page;
 mod sidebar;
 mod site_panel;
+mod sites;
 mod smooth;
 mod startup;
 mod tab_drag;
 mod tab_menu;
 mod tabs;
+mod tile_edit;
 mod tree;
 mod view;
 mod windows;
@@ -600,8 +608,16 @@ enum Message {
     Choose(Choice),
     /// "Continue" on the welcome page.
     Proceed,
-    /// A pinned site of the new tab page was opened.
-    OpenSite(usize),
+    /// Something of the tiles of the new tab page.
+    Tiles(crate::sites::edit::Said),
+    /// A page of "Recently closed" on the new tab page, by its number there.
+    ReopenClosed(usize),
+    /// The search field and "Customise this page" of the new tab page.
+    NewTab(crate::new_tab_view::NewTabSaid),
+    /// Whether the search field of the new tab page has Iced's keyboard after a click.
+    SearchFocused(bool),
+    /// The window has had its size for a moment, after this many changes of it.
+    SizeRested(u64),
     /// A button of a page of ours (a failed load, a warning) was pressed, by its number.
     NoticePressed(usize),
     /// The field for the proxy's password was written in.
@@ -761,6 +777,14 @@ enum Message {
     LeaveSelect,
     /// The system's file window for the request with this number was closed.
     FilesChosen(u64, Option<Vec<std::path::PathBuf>>),
+    /// The system's colour dialog for the request with this number was closed.
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "only Windows has the dialog")
+    )]
+    ColourChosen(u64, Option<[u8; 3]>),
+    /// A colour of the window's own box for a colour field was pressed.
+    PageMessageSwatch(u8),
     /// The box of a page's message (`app/page_message.rs`): answered with OK or Cancel, typed
     /// into, ticked, and a press on the page beside it.
     PageMessageAnswer(bool),
@@ -811,6 +835,9 @@ struct Parked {
     question_from: Focus,
 }
 
+/// A drawn background, with the size and the choice it was drawn for.
+type DrawnBackdrop = (((u32, u32), Backdrop), iced::widget::image::Handle);
+
 /// One window. What it shares with other windows of the same profile is reached through
 /// `program`, and the fields that hold the same are handles to it.
 struct App {
@@ -828,8 +855,25 @@ struct App {
     /// The tabs of the window: one, for now. The page, its address and the message about the
     /// address belong to the tab.
     tabs: Tabs,
-    /// The sites on the new tab page. None are made by the browser.
-    pinned: Vec<PinnedSite>,
+    /// The tiles of the new tab page. None are made by the browser.
+    tiles: Vec<Tile>,
+    /// The background of the new tab page as it was last drawn, with the size it was drawn
+    /// for: drawn once for each size, and kept.
+    backdrop: RefCell<Option<DrawnBackdrop>>,
+    /// How many times the window's size has changed since a background was drawn, and whether
+    /// the last change is still fresh.
+    resizes: u64,
+    resizing: bool,
+    /// The tab whose new tab page has "Customise this page" open.
+    customising: Option<TabId>,
+    /// The panel of suggestions belongs to the search field of the new tab page.
+    suggestions_below: bool,
+    /// What of the profile the tiles were made from, and whether with sites visited often.
+    tiles_seen: Option<(u64, bool)>,
+    /// What is open under the tiles, and the tab it is open in.
+    tile_edit: crate::sites::edit::Edit,
+    tile_edit_tab: Option<TabId>,
+    sites: Rc<RefCell<crate::sites::kept::Kept>>,
     /// What is chosen on the welcome page. Neither is, in advance.
     choices: Choices,
     /// Whether the self-check wants the panel over the page to be shown.
@@ -1014,7 +1058,7 @@ struct App {
     /// the page, or Enter in the address field. Until the key is let go, that press goes to
     /// nobody else.
     key_used: Option<String>,
-    /// The request for a file whose system window is open.
+    /// The request for a file, or on Windows for a colour, whose system window is open.
     file_dialog: Option<u64>,
     /// Whether Shift is held down, wherever the keyboard is.
     shift_held: bool,
@@ -1170,6 +1214,7 @@ impl App {
         self.site.set_failed(self.ours().is_some());
         self.refresh_bookmarks();
         self.refresh_history();
+        self.refresh_tiles();
         // What the page answered to the find bar, and the zoom that each page has (`app/find.rs`,
         // `app/zoom.rs`).
         self.find_follow();
@@ -1183,6 +1228,7 @@ impl App {
         // The drop-down list that the shown page waits for (`app/select.rs`).
         let task = Task::batch([task, self.follow_select()]);
         let task = Task::batch([task, self.follow_files()]);
+        let task = Task::batch([task, self.follow_colour()]);
         let task = Task::batch([task, self.follow_page_message()]);
         // A control that had the keyboard may have gone (a button that was disabled).
         let task = match self.settle_focus() {
@@ -1450,6 +1496,8 @@ impl App {
             Message::SelectScrolled(offset) => self.select_scrolled(offset),
             Message::LeaveSelect => self.leave_select(),
             Message::FilesChosen(number, chosen) => self.files_chosen(number, chosen),
+            Message::ColourChosen(number, chosen) => self.colour_chosen(number, chosen),
+            Message::PageMessageSwatch(at) => self.message_swatch(at),
             Message::PageMessageAnswer(accept) => self.answer_shown_message(accept),
             Message::PageMessageTyped(value) => self.message_typed(&value),
             Message::PageMessageTicked => self.message_ticked(),
@@ -1526,6 +1574,16 @@ impl App {
                 // The find bar's field is Iced's own as well: a click on it gives it the keyboard.
                 let address = Task::batch([address, self.find_probe(), self.group_name_probe()]);
                 let address = Task::batch([address, self.message_probe()]);
+                // The search field of the new tab page is Iced's own too.
+                let address = if self.shows_new_tab() && self.new_tab_shows().search {
+                    Task::batch([
+                        address,
+                        operation::is_focused(new_tab_view::search_id())
+                            .map(Message::SearchFocused),
+                    ])
+                } else {
+                    address
+                };
                 // The description is Iced's own field too: a click on it gives it the keyboard.
                 if self.tabs.active().content == Content::Report {
                     Task::batch([
@@ -1573,7 +1631,17 @@ impl App {
                 Task::none()
             },
             Message::Proceed => self.proceed(),
-            Message::OpenSite(index) => self.open_site(index),
+            Message::Tiles(said) => self.tiles_said(said),
+            Message::ReopenClosed(number) => self.reopen_page(number),
+            Message::NewTab(said) => self.new_tab_said(said),
+            Message::SearchFocused(focused) => {
+                self.search_focused(focused);
+                Task::none()
+            },
+            Message::SizeRested(count) => {
+                self.size_rested(count);
+                Task::none()
+            },
             Message::NoticePressed(index) => {
                 // A click on a button of a page of ours puts the keyboard on it and presses it.
                 self.site.close_panel();
@@ -1730,6 +1798,11 @@ impl App {
             Message::Width(width, height) => {
                 let _ = self.set_minimised(false);
                 // The menu is never wider than the window, and Iced draws it again.
+                let background = if (width, height) == (self.window_width, self.window_height) {
+                    Task::none()
+                } else {
+                    self.background_resized()
+                };
                 self.window_width = width;
                 self.window_height = height;
                 // The keyboard's place in a question stays in view.
@@ -1737,9 +1810,9 @@ impl App {
                 // The buttons of the title bar stand at the right edge: their places in the
                 // tree are looked for again.
                 if self.chrome.is_some() && self.access.attached {
-                    Task::batch([shown, self.ask_maximised(), self.survey()])
+                    Task::batch([shown, background, self.ask_maximised(), self.survey()])
                 } else {
-                    Task::batch([shown, self.ask_maximised()])
+                    Task::batch([shown, background, self.ask_maximised()])
                 }
             },
             Message::Screenshot(screenshot) => {

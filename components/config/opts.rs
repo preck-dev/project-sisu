@@ -120,8 +120,14 @@ pub struct Opts {
 
     /// The system's time zone, as an IANA name such as `Europe/Stockholm`, which the first process
     /// finds out at its start. A content process is told it here: it is not to read a file or a
-    /// registry key for it. `Intl` and `Date` use it on Boa, and are in UTC with `None`.
+    /// registry key for it. `document.lastModified` uses it, and `Intl` and `Date` on Boa; with
+    /// `None` they are in UTC.
     pub time_zone: Option<String>,
+
+    /// The system's language, such as `sv-SE`, which the first process finds out at its start
+    /// (issue #1976). `navigator.language` and `Accept-Language` give it unless the preference
+    /// `intl_locale_override` is set; with `None` they give `en-US`.
+    pub system_locale: Option<String>,
 }
 
 /// The set of diagnostic options that can be enabled in Servo.
@@ -319,6 +325,7 @@ impl Opts {
             local_script_source_override,
             parallelism: _,
             time_zone,
+            system_locale,
         } = self;
         let debugging_aids = !*sandbox;
         Opts {
@@ -339,6 +346,7 @@ impl Opts {
                 .clone()
                 .filter(|_| debugging_aids),
             time_zone: time_zone.clone(),
+            system_locale: system_locale.clone(),
             ..Opts::default()
         }
     }
@@ -405,6 +413,7 @@ impl Default for Opts {
             unminification_output_directory: None,
             local_script_source_override: None,
             time_zone: None,
+            system_locale: None,
         }
     }
 }
@@ -500,6 +509,7 @@ fn a_content_process_is_given_only_the_options_on_the_list() {
         unminification_output_directory: Some("/unminified".into()),
         local_script_source_override: Some("/scripts".into()),
         time_zone: Some("Europe/Stockholm".into()),
+        system_locale: Some("sv-SE".into()),
         ..Opts::default()
     };
     opts.debug
@@ -538,6 +548,7 @@ fn a_content_process_is_given_only_the_options_on_the_list() {
         Some("/scripts")
     );
     assert_eq!(given.time_zone.as_deref(), Some("Europe/Stockholm"));
+    assert_eq!(given.system_locale.as_deref(), Some("sv-SE"));
     // What only the first process reads is not sent: no path, and no switch of the network.
     assert!(given.time_profiling.is_none() && given.time_profiler_trace_path.is_none());
     assert!(given.content_process_program.is_none());

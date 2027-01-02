@@ -106,8 +106,16 @@ strip "${stage}/preck-shell.bin"
 cp /tools/launcher "${stage}/preck-shell"
 chmod 755 "${stage}/preck-shell" "${stage}/preck-shell.bin"
 cp preck/shell/LICENCES.html LICENSE "${stage}/"
-cp -r resources "${stage}/resources"
-cp -r components/default-resources/resources "${stage}/resources/named_resources"
+
+# The notices of Rust's standard library, which is compiled into the program: it fails without the
+# file of the version in rust-toolchain.toml.
+python3 etc/ci/rust_notices.py "${stage}/licences"
+# Every font inside the program is named on its page.
+python3 etc/ci/check_fonts.py "${stage}/LICENCES.html" "${stage}/preck-shell.bin"
+
+# blur.xml and the text of the LGPL 2.1 travel with the program (issue #2734); it fails without them, and
+# when the program holds code of a protocol file that has no notice on the page.
+python3 etc/ci/licence_sources.py "${stage}"
 
 # The libraries that the program names must be the ones that the list says: a new one stops here.
 needed="$(readelf -d "${stage}/preck-shell.bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort)"
@@ -189,7 +197,11 @@ Source:      ${REPOSITORY}/tree/${SOURCE_REF}
 As a zip:    ${REPOSITORY}/archive/${commit}.zip
 
 The program is under the Mozilla Public Licence 2.0 (the file LICENSE). What it is built from is
-listed in LICENCES.html; the libraries of the system that it uses in licences/SYSTEM-LIBRARIES.txt.
+listed in LICENCES.html; the libraries of the system that it uses in licences/SYSTEM-LIBRARIES.txt;
+the copyright notices of Rust's standard library in licences/COPYRIGHT-library.html.
+
+One file that code of the program is made from is under the GNU Lesser General Public License 2.1
+or later: licences/wayland/blur.xml. The text of that licence is licences/LGPL-2.1.txt.
 
 It is built without GStreamer, so it plays no audio or video, and no GStreamer file is here.
 

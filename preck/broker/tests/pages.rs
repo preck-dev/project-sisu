@@ -38,9 +38,10 @@ use servo_base::id::{
     PipelineNamespaceId, ScriptEventLoopId, TEST_WEBVIEW_ID, WebViewId,
 };
 use servo_constellation_traits::{
-    BroadcastChannelMsg, HistoryTraversalSource, IFrameLoadInfo, IFrameLoadInfoWithData,
-    IFrameVisiblePart, KeyboardScroll, LoadData, LoadOrigin, NavigationHistoryBehavior,
-    ScriptToConstellationMessage as M, SessionHistoryTraversalRequest, TraversalDirection,
+    BroadcastChannelMsg, HistoryEntryKey, HistoryTraversalSource, IFrameLoadInfo,
+    IFrameLoadInfoWithData, IFrameVisiblePart, KeyboardScroll, LoadData, LoadOrigin,
+    NavigationHistoryBehavior, ScriptToConstellationMessage as M, SessionHistoryTraversalRequest,
+    TraversalDirection,
 };
 // The list of public suffixes is read through the resource reader, as in the engine.
 use servo_default_resources as _;
@@ -830,8 +831,8 @@ fn check_15_an_address_or_an_origin_that_a_message_names_is_of_a_site_the_proces
     for (name, same, foreign) in [
         (
             "PushHistoryState",
-            M::PushHistoryState(state, own(), own()),
-            M::PushHistoryState(state, other(), own()),
+            M::PushHistoryState(state, own(), own(), HistoryEntryKey::new()),
+            M::PushHistoryState(state, other(), own(), HistoryEntryKey::new()),
         ),
         (
             "ReplaceHistoryState",
@@ -840,8 +841,8 @@ fn check_15_an_address_or_an_origin_that_a_message_names_is_of_a_site_the_proces
         ),
         (
             "NavigatedToFragment",
-            M::NavigatedToFragment(own(), NavigationHistoryBehavior::Push, own()),
-            M::NavigatedToFragment(other(), NavigationHistoryBehavior::Push, own()),
+            M::NavigatedToFragment(own(), NavigationHistoryBehavior::Push, own(), None),
+            M::NavigatedToFragment(other(), NavigationHistoryBehavior::Push, own(), None),
         ),
         (
             "NewBroadcastChannelNameInRouter",
@@ -895,7 +896,7 @@ fn check_15_a_page_cannot_claim_another_origin_through_an_address_of_its_history
         for (name, message) in [
             (
                 "PushHistoryState",
-                M::PushHistoryState(state, claimed.clone(), own()),
+                M::PushHistoryState(state, claimed.clone(), own(), HistoryEntryKey::new()),
             ),
             (
                 "ReplaceHistoryState",
@@ -903,7 +904,12 @@ fn check_15_a_page_cannot_claim_another_origin_through_an_address_of_its_history
             ),
             (
                 "NavigatedToFragment",
-                M::NavigatedToFragment(claimed.clone(), NavigationHistoryBehavior::Push, own()),
+                M::NavigatedToFragment(
+                    claimed.clone(),
+                    NavigationHistoryBehavior::Push,
+                    own(),
+                    None,
+                ),
             ),
         ] {
             assert!(says(&world, message).is_err(), "{name} to {claimed}");
@@ -2546,22 +2552,23 @@ fn check_18_a_painting_message_names_only_the_pages_of_the_process() {
     assert_eq!(
         painting(
             &world,
-            PaintMessage::ScrollViewportByKey(world.webview, delta, false)
+            PaintMessage::ScrollViewportByKey(world.webview, delta, false, 1)
         ),
         Ok(())
     );
     assert!(
         painting(
             &world,
-            PaintMessage::ScrollViewportByKey(world.foreign_webview, delta, false)
+            PaintMessage::ScrollViewportByKey(world.foreign_webview, delta, false, 1)
         )
         .is_err()
     );
 
     // A node of a pipeline of a web view.
     let node = |page: PipelineId| webrender_api::ExternalScrollId(0, page.into());
-    let by_key = |view, page| PaintMessage::ScrollNodeByKey(view, page, node(page), delta, false);
-    let smooth = |view, page| PaintMessage::SmoothScrollNode(view, page, node(page), delta);
+    let by_key =
+        |view, page| PaintMessage::ScrollNodeByKey(view, page, node(page), delta, false, 1);
+    let smooth = |view, page| PaintMessage::SmoothScrollNode(view, page, node(page), delta, 1);
     let stop = |view, page| PaintMessage::StopScrollGlide(view, page, node(page), delta);
     assert_eq!(painting(&world, stop(world.webview, world.page)), Ok(()));
     assert!(painting(&world, stop(world.foreign_webview, world.page)).is_err());
@@ -2580,8 +2587,8 @@ fn check_18_a_painting_message_names_only_the_pages_of_the_process() {
     assert_eq!(painting(&world, by_delta(node(page))), Ok(()));
     assert!(painting(&world, by_delta(other)).is_err());
     for foreign in [
-        PaintMessage::ScrollNodeByKey(world.webview, page, other, delta, false),
-        PaintMessage::SmoothScrollNode(world.webview, page, other, delta),
+        PaintMessage::ScrollNodeByKey(world.webview, page, other, delta, false, 1),
+        PaintMessage::SmoothScrollNode(world.webview, page, other, delta, 1),
         PaintMessage::StopScrollGlide(world.webview, page, other, delta),
     ] {
         assert!(painting(&world, foreign).is_err());
@@ -2857,7 +2864,7 @@ fn check_15_the_address_of_a_history_entry_is_of_an_origin_that_the_page_was_at(
         ("another scheme of its own origin", other_scheme),
     ] {
         for message in [
-            M::PushHistoryState(state, address.clone(), own()),
+            M::PushHistoryState(state, address.clone(), own(), HistoryEntryKey::new()),
             M::ReplaceHistoryState(state, address.clone()),
         ] {
             let said = says(&world, message);
@@ -2865,14 +2872,17 @@ fn check_15_the_address_of_a_history_entry_is_of_an_origin_that_the_page_was_at(
         }
         let said = says(
             &world,
-            M::NavigatedToFragment(address.clone(), fragment(), own()),
+            M::NavigatedToFragment(address.clone(), fragment(), own(), None),
         );
         assert!(said.is_err(), "{name} address, a fragment: {said:?}");
     }
 
     // Its own origin: any address; a fragment of the address that it was at, and no other.
     assert_eq!(
-        says(&world, M::PushHistoryState(state, later.clone(), own())),
+        says(
+            &world,
+            M::PushHistoryState(state, later.clone(), own(), HistoryEntryKey::new())
+        ),
         Ok(())
     );
     assert_eq!(says(&world, M::ReplaceHistoryState(state, later)), Ok(()));
@@ -2882,7 +2892,8 @@ fn check_15_the_address_of_a_history_entry_is_of_an_origin_that_the_page_was_at(
             M::NavigatedToFragment(
                 url("http://www.own.example/page.html#top"),
                 fragment(),
-                own()
+                own(),
+                None
             )
         ),
         Ok(())
@@ -2893,7 +2904,8 @@ fn check_15_the_address_of_a_history_entry_is_of_an_origin_that_the_page_was_at(
             M::NavigatedToFragment(
                 url("http://www.own.example/else.html#top"),
                 fragment(),
-                own()
+                own(),
+                None
             )
         )
         .is_err(),
@@ -2907,7 +2919,7 @@ fn check_15_the_address_of_a_history_entry_is_of_an_origin_that_the_page_was_at(
         (
             world.webview,
             world.page,
-            M::PushHistoryState(state, pushed, own()),
+            M::PushHistoryState(state, pushed, own(), HistoryEntryKey::new()),
         ),
     );
     assert!(passed.is_some());
@@ -2917,7 +2929,8 @@ fn check_15_the_address_of_a_history_entry_is_of_an_origin_that_the_page_was_at(
             M::NavigatedToFragment(
                 url("http://www.own.example/pushed.html#a"),
                 fragment(),
-                own()
+                own(),
+                None
             )
         ),
         Ok(())
@@ -2933,7 +2946,8 @@ fn check_15_the_address_of_a_history_entry_is_of_an_origin_that_the_page_was_at(
             M::NavigatedToFragment(
                 url("http://www.own.example/pushed.html#a"),
                 fragment(),
-                own()
+                own(),
+                None
             )
         )
         .is_err(),
@@ -2948,7 +2962,7 @@ fn check_15_the_address_of_a_history_entry_is_of_an_origin_that_the_page_was_at(
             (
                 world.webview,
                 second,
-                M::PushHistoryState(state, at_second, own())
+                M::PushHistoryState(state, at_second, own(), HistoryEntryKey::new())
             )
         )
         .is_some()
@@ -2961,7 +2975,8 @@ fn check_15_the_address_of_a_history_entry_is_of_an_origin_that_the_page_was_at(
             M::NavigatedToFragment(
                 url("http://www.own.example/second.html#b"),
                 fragment(),
-                own()
+                own(),
+                None
             )
         ),
         Ok(())
@@ -2972,7 +2987,8 @@ fn check_15_the_address_of_a_history_entry_is_of_an_origin_that_the_page_was_at(
             M::NavigatedToFragment(
                 url("http://www.own.example/second.html#b"),
                 fragment(),
-                own()
+                own(),
+                None
             )
         )
         .is_err(),
@@ -2998,7 +3014,7 @@ fn check_15_the_address_of_a_history_entry_is_of_an_origin_that_the_page_was_at(
         .hold_pipeline(blank, world.webview, &url("about:blank"));
     for address in ["about:blank", "about:blank#newhash"] {
         for message in [
-            M::PushHistoryState(state, url(address), own()),
+            M::PushHistoryState(state, url(address), own(), HistoryEntryKey::new()),
             M::ReplaceHistoryState(state, url(address)),
         ] {
             assert_eq!(
@@ -3013,7 +3029,7 @@ fn check_15_the_address_of_a_history_entry_is_of_an_origin_that_the_page_was_at(
             &world,
             world.webview,
             blank,
-            M::PushHistoryState(state, own(), own())
+            M::PushHistoryState(state, own(), own(), HistoryEntryKey::new())
         )
         .is_err(),
         "a page at about:blank is not at an address of the web"
@@ -3023,7 +3039,7 @@ fn check_15_the_address_of_a_history_entry_is_of_an_origin_that_the_page_was_at(
             &world,
             world.webview,
             blank,
-            M::PushHistoryState(state, bank, own())
+            M::PushHistoryState(state, bank, own(), HistoryEntryKey::new())
         )
         .is_err()
     );
@@ -3033,7 +3049,7 @@ fn check_15_the_address_of_a_history_entry_is_of_an_origin_that_the_page_was_at(
             &world,
             world.webview,
             PipelineId::new(),
-            M::PushHistoryState(state, own(), own())
+            M::PushHistoryState(state, own(), own(), HistoryEntryKey::new())
         )
         .is_err()
     );
@@ -3340,14 +3356,20 @@ fn check_21_a_history_entry_names_no_state_of_another_process() {
     };
     for state in [taken, elsewhere] {
         for message in [
-            M::PushHistoryState(state, own(), own()),
+            M::PushHistoryState(state, own(), own(), HistoryEntryKey::new()),
             M::ReplaceHistoryState(state, own()),
         ] {
             assert!(says(&world, message).is_err(), "{state:?}");
         }
     }
     let new = HistoryStateId::new();
-    assert_eq!(says(&world, M::PushHistoryState(new, own(), own())), Ok(()));
+    assert_eq!(
+        says(
+            &world,
+            M::PushHistoryState(new, own(), own(), HistoryEntryKey::new())
+        ),
+        Ok(())
+    );
 }
 
 #[test]
@@ -3443,7 +3465,8 @@ fn replaces(world: &World, page: PipelineId, address: &ServoUrl) -> Result<(), S
 }
 
 fn goes_to_fragment(world: &World, page: PipelineId, address: &str) -> Result<(), String> {
-    let message = M::NavigatedToFragment(url(address), NavigationHistoryBehavior::Push, own());
+    let message =
+        M::NavigatedToFragment(url(address), NavigationHistoryBehavior::Push, own(), None);
     says_for(world, world.webview, page, message)
 }
 
@@ -3474,7 +3497,12 @@ fn check_15_a_blank_page_that_document_open_gave_its_makers_address_may_say_it()
             (
                 world.webview,
                 frame,
-                M::PushHistoryState(HistoryStateId::new(), elsewhere.clone(), own())
+                M::PushHistoryState(
+                    HistoryStateId::new(),
+                    elsewhere.clone(),
+                    own(),
+                    HistoryEntryKey::new()
+                )
             )
         )
         .is_some()

@@ -18,7 +18,7 @@ use servo_base::id::{BrowsingContextId, HistoryStateId, PipelineId, WebViewId, W
 #[cfg(feature = "multiprocess")]
 use servo_constellation_traits::TargetSnapshotParams;
 use servo_constellation_traits::{
-    LoadData, LoadOrigin, ServiceWorkerManagerFactory, determine_the_origin,
+    HistoryEntryKey, LoadData, LoadOrigin, ServiceWorkerManagerFactory, determine_the_origin,
 };
 use servo_url::{ImmutableOrigin, MutableOrigin, OriginSnapshot, ServoUrl};
 
@@ -139,6 +139,9 @@ pub struct Pipeline {
     /// When the document was last left, counted over all tabs: the pages that history keeps
     /// alive are let go of in this order (issue #1170).
     pub left_at: Option<u64>,
+
+    /// The entry of its own that the document is on, as `history_state_id` is its state.
+    pub history_entry_key: Option<HistoryEntryKey>,
 
     /// For a page that history loaded again: where the one before was scrolled to, until this
     /// one has loaded.
@@ -298,6 +301,7 @@ impl Pipeline {
             history_state_id: None,
             inherited_history_states: Default::default(),
             left_at: None,
+            history_entry_key: None,
             scroll_to_restore: None,
             sandboxing_flags,
             completely_loaded: false,
@@ -377,6 +381,7 @@ impl Pipeline {
     pub(crate) fn move_to_entry(
         &mut self,
         history_state_id: Option<HistoryStateId>,
+        history_entry_key: Option<HistoryEntryKey>,
         url: ServoUrl,
     ) -> bool {
         if !self.url.can_be_rewritten_to(&url) {
@@ -387,6 +392,7 @@ impl Pipeline {
             return false;
         }
         self.history_state_id = history_state_id;
+        self.history_entry_key = history_entry_key;
         self.set_url(url);
         true
     }

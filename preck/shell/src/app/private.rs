@@ -84,6 +84,7 @@ impl App {
             // What a field of Iced's says, and what Enter in one asks for.
             Message::AddressEdited(_) |
             Message::AddressSubmitted |
+            Message::NewTab(_) |
             Message::FindEdited(_) |
             Message::GroupNamed(_) |
             Message::ProxyPassword(_) |

@@ -39,11 +39,70 @@ impl App {
         look::variant(self.options.colours, &self.chosen_system())
     }
 
+    /// Which of the palettes the window is drawn in.
+    fn scheme(&self) -> look::Scheme {
+        self.options.palette.unwrap_or_else(|| {
+            settings_window::palette(&self.loaded.borrow().profile, &self.context)
+        })
+    }
+
+    /// The number of the new tab page's card of what was blocked. Nothing of a private window
+    /// is counted, and its page says no number.
+    pub(super) fn blocked_card(&self) -> Option<u64> {
+        if self.kind.is_private() || !self.new_tab_shows().cards {
+            return None;
+        }
+        self.blocked_days
+            .borrow()
+            .card(self.site.blocks_anything(), blocked_days::today())
+    }
+
+    /// The new tab page. It is drawn on a dark ground whatever the system says, except in high
+    /// contrast, where it has the system's colours and no picture.
+    fn new_tab_page(&self, focus: Option<usize>) -> Element<'_, Message> {
+        let private = self.kind.is_private();
+        let high_contrast = self.variant() == look::Variant::HighContrast;
+        let paint = if high_contrast {
+            self.paint
+        } else {
+            Paint::new(look::Colours::new(
+                self.scheme(),
+                look::Variant::Dark,
+                &self.system,
+            ))
+            .with_motion(self.paint.motion())
+            .with_rings(self.paint.rings())
+        };
+        let shows = self.new_tab_shows();
+        new_tab_view::view(
+            new_tab_view::NewTab {
+                paint,
+                private,
+                shows,
+                scale: self.pixel_scale(),
+                tiles: &self.tiles,
+                typed: &self.tabs.active().address,
+                engine: self.search_engine().name,
+                customising: self.customising(),
+                edit: &self.tile_edit,
+                stops: self.page_stops(),
+                blocked: self.blocked_card(),
+                closed: self.closed_names(),
+                backdrop: (!private && !high_contrast)
+                    .then(|| self.backdrop(shows.background))
+                    .flatten(),
+                focus,
+            },
+            Message::Tiles,
+            Message::ReopenClosed,
+            Message::NewTab,
+            self.suggestions_under_search(paint),
+        )
+    }
+
     /// Draws in the colours that `--colours`, `--palette`, Settings and the system now call for.
     pub(super) fn restyle(&mut self) {
-        let scheme = self.options.palette.unwrap_or_else(|| {
-            settings_window::palette(&self.loaded.borrow().profile, &self.context)
-        });
+        let scheme = self.scheme();
         self.paint = Paint::new(look::Colours::new(scheme, self.variant(), &self.system))
             .with_motion(!settings_window::reduces_motion(
                 &self.loaded.borrow().profile,
@@ -342,22 +401,7 @@ impl App {
                     page.into()
                 },
             },
-            Content::Start(StartPage::NewTab) => start_view::new_tab(
-                paint,
-                self.kind.is_private(),
-                &self.pinned,
-                // Nothing of a private window is counted, and its page says no number.
-                (!self.kind.is_private())
-                    .then(|| {
-                        self.blocked_days
-                            .borrow()
-                            .line(self.site.blocks_anything(), blocked_days::today())
-                    })
-                    .flatten(),
-                self.pixel_scale(),
-                stop,
-                Message::OpenSite,
-            ),
+            Content::Start(StartPage::NewTab) => self.new_tab_page(stop),
             Content::Start(StartPage::Welcome) => start_view::welcome(
                 paint,
                 self.site.blocks_anything(),
@@ -501,7 +545,7 @@ impl App {
             hung.push((Layer::DownloadsOutside, outside_of(Message::CloseDownloads)));
             hung.extend(come(Layer::Downloads, Surface::Downloads(screen)));
         }
-        if let Some(panel) = &self.suggestions {
+        if let Some(panel) = self.hung_suggestions() {
             hung.extend(come(
                 Layer::Suggestions,
                 Surface::Suggestions(panel.clone()),

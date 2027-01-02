@@ -46,12 +46,20 @@ docs/design/shaping-harfrust/measure/harfbuzz-side/Cargo.lock | lock file that C
 
 # Files from other projects, which keep the licence they came with (docs/licences.md).
 components/layout/relative_selectors.rs | from Servo's pull request 50554, taken before Servo merged it (issue #2202); it keeps Servo's header, and this line goes once a merge of Servo brings the file
+etc/licences/LGPL-2.1.txt | the text of the GNU LGPL 2.1, byte for byte (docs/licences.md)
 etc/licences/iced-LICENSE | Iced's licence file, byte for byte (docs/licences.md)
 etc/licences/accesskit-LICENSE* | AccessKit's licence files, byte for byte (docs/licences.md)
+etc/licences/alloc-stdlib-LICENSE | the licence file of rust-alloc-no-stdlib, byte for byte (docs/licences.md)
+etc/licences/nom-LICENSE | nom's licence file, byte for byte (docs/licences.md)
+etc/licences/seahash-LICENSE | seahash's licence file, byte for byte (docs/licences.md)
+etc/licences/taffy-LICENSE | taffy's licence file, byte for byte (docs/licences.md)
+etc/licences/void-LICENSE-MIT | rust-void's licence file, byte for byte (docs/licences.md)
+etc/licences/wuff-LICENSE | wuff's licence file, byte for byte (docs/licences.md)
 tests/wpt/meta/webrtc/RTCConfiguration-iceServers.html.ini | Servo's expectations, which Servo has deleted since; kept because our GStreamer builds refuse WebRTC (issue #569)
 tests/wpt/meta/webrtc/RTCConfiguration-validation.html.ini | Servo's expectations, which Servo has deleted since; kept because our GStreamer builds refuse WebRTC (issue #569)
 tests/wpt/meta/css/css-overflow/text-overflow-ellipsis-editable-div-with-caret.html.ini | expectations of a test of the web platform tests, in the form that `./mach update-wpt` writes, as the other files under tests/wpt/meta
 tests/wpt/meta/FileAPI/BlobURL/cross-partition-self-fetch.https.html.ini | expectations of a test of the web platform tests, in the form that `./mach update-wpt` writes, as the other files under tests/wpt/meta
+tests/wpt/meta/web-animations/* | expectations of web platform tests, in the form that `./mach update-wpt` writes, as the other files under tests/wpt/meta (issue #1230)
 tests/wpt/tests/html/canvas/*/2d.clearRect.transform.partial.* | web platform tests of Servo's commit 0528e6efb6, taken early (issue #1781), unchanged; the next merge of Servo brings them, and this line goes then
 components/fonts/tests/support/*/OFL.txt | licence text of the font project, unchanged
 preck/headless/tests/pages/variable-font-OFL.txt | licence text of the font project, unchanged
@@ -75,6 +83,9 @@ preck/headless/tests/pages/media-red.webm | a video for the media test pages (is
 # Results of a measurement.
 docs/measurements/boa-speed/*.tsv | the frozen list of scripts, the baseline and the runs of the steps of issue #561, written by bench.py beside them; tables of tab separated columns that the script reads back, so a header would be a row of them; the README there says how they are made
 docs/design/boa-swap/reftests-on-boa-differences.tsv | the 134 tests whose result differs between the two builds (issue #445), written by measure/reftest_compare.py and measure/reftest_causes.py from the raw logs; a table of tab separated columns that those scripts read back, so a header would be a row of it; the page reftests-on-boa.md says how it was made
+docs/design/boa-j8/*.tsv | measurements of the interpreters (times, instructions, cycles), written by measuring scripts; tables of tab separated columns, so a header would be a row of them; the page boa-j8.md says how they were made
+docs/design/extensions/calls.tsv | the functions that four extensions name (issue #2703), written by count_calls.py beside it; a table of tab separated columns, so a header would be a row of it; the page extensions.md says how they were counted
+docs/measurements/missing-functions/verdicts.tsv | the verdicts on 32 of the 200 sites that were set by hand from pictures (issue #2704), by position; a table of tab separated columns that count.py beside it reads back, so a header would be a row of it; the page missing-functions.md says how they were made
 preck/shell/data/fonts/LICENSE.txt | the licence of the Inter typeface (SIL Open Font License 1.1), as its project publishes it, byte for byte (preck/shell/data/fonts/README.md, docs/licences.md)
 
 # Iced's GPU renderer, taken into the tree with a change of ours (issue #1221).

@@ -122,6 +122,8 @@ pub struct Recorded {
     loads: u64,
     url: Option<String>,
     title: Option<String>,
+    /// Whether the icon of the visit has been taken.
+    icon_taken: bool,
 }
 
 /// What a tab's page gives the history (rule HI1).
@@ -320,6 +322,8 @@ impl Tab {
             self.recorded.loads = self.page.loads;
             let reload = self.recorded.url.as_deref() == Some(url.as_str());
             self.recorded.url = Some(url.clone());
+            // A reload is no visit, so it gives no further icon.
+            self.recorded.icon_taken &= reload;
             self.recorded.title.clone_from(&self.page.title);
             return (!reload).then(|| Visited::Visit {
                 url,
@@ -338,6 +342,22 @@ impl Tab {
             return Some(Visited::Retitled { url, title });
         }
         None
+    }
+
+    /// The icon of the page of the last visit, once for that visit, with the address: the first
+    /// that the page shows, which may be after it was counted as visited. A page can change its
+    /// icon as often as it likes, and what is taken here is written to the disk.
+    pub fn take_icon(&mut self) -> Option<(String, crate::site_icon::SiteIcon)> {
+        let url = self.recorded.url.as_ref()?;
+        if self.recorded.icon_taken ||
+            self.content != Content::Web ||
+            self.page.url.as_ref() != Some(url)
+        {
+            return None;
+        }
+        let icon = self.page.icon.clone()?;
+        self.recorded.icon_taken = true;
+        Some((url.clone(), icon))
     }
 
     /// Puts the page's own address back in the field.
@@ -368,6 +388,8 @@ pub const CLOSED_KEPT: usize = 10;
 pub struct Closed {
     pub content: Content,
     pub address: String,
+    /// The page's own name, or the address where it gave none.
+    pub title: String,
     pub place: usize,
     /// The group it was in (rule GR10).
     pub group: Option<GroupId>,
@@ -530,6 +552,8 @@ impl Tabs {
         if let Some(address) = tab.closed_address() {
             self.closed.push(Closed {
                 content: tab.content,
+                // The name of the tab, which never holds a password of the address.
+                title: tab.label(crate::strings::NO_TITLE),
                 address,
                 place: index,
                 group: tab.group,
@@ -567,6 +591,29 @@ impl Tabs {
     /// The tab that was closed last, no longer kept (rule TB8).
     pub fn take_closed(&mut self) -> Option<Closed> {
         self.closed.pop()
+    }
+
+    /// Up to `most` pages of the web that were closed, the last one first: what the new tab
+    /// page offers.
+    pub fn closed_pages(&self, most: usize) -> impl Iterator<Item = &Closed> {
+        self.closed
+            .iter()
+            .rev()
+            .filter(|closed| closed.content == Content::Web)
+            .take(most)
+    }
+
+    /// The page with this number in [`Tabs::closed_pages`], no longer kept.
+    pub fn take_closed_page(&mut self, number: usize) -> Option<Closed> {
+        let at = self
+            .closed
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, closed)| closed.content == Content::Web)
+            .nth(number)?
+            .0;
+        Some(self.closed.remove(at))
     }
 
     /// Forgets the closed tabs whose address is `gone`: their pages were taken out of the history
@@ -931,6 +978,48 @@ mod tests {
     }
 
     #[test]
+    fn the_new_tab_page_offers_closed_pages_of_the_web_and_takes_the_one_that_is_asked_for() {
+        let mut tabs = three();
+        let settings = tabs.open(Tab {
+            content: Content::Settings,
+            ..Tab::default()
+        });
+        tabs.close(settings);
+        tabs.close(1);
+        tabs.close(0);
+        let names = |tabs: &Tabs, most| {
+            tabs.closed_pages(most)
+                .map(|closed| closed.address.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(&tabs, 3),
+            ["https://one.example/", "https://two.example/"]
+        );
+        assert_eq!(names(&tabs, 1), ["https://one.example/"]);
+        assert!(tabs.take_closed_page(2).is_none());
+        let second = tabs.take_closed_page(1).expect("the second");
+        assert_eq!(second.address, "https://two.example/");
+        assert_eq!(names(&tabs, 3), ["https://one.example/"]);
+        // The page of settings is still kept for the keys that open a closed tab.
+        assert_eq!(tabs.closed_count(), 2);
+    }
+
+    #[test]
+    fn the_name_of_a_closed_page_never_holds_a_password() {
+        let mut tabs = Tabs::default();
+        let index = tabs.open(Tab {
+            content: Content::Web,
+            address: "https://ana:secret@example.org/a".to_owned(),
+            unloaded: Some("https://ana:secret@example.org/a".to_owned()),
+            ..Tab::default()
+        });
+        tabs.close(index);
+        let closed = tabs.closed_pages(3).next().expect("kept");
+        assert_eq!(closed.title, "example.org/a");
+    }
+
+    #[test]
     fn closed_tabs_are_forgotten_by_their_address_and_open_tabs_stay() {
         let mut tabs = Tabs::default();
         for address in [
@@ -1142,6 +1231,39 @@ mod tests {
         page.loaded = false;
         loading.adopt(page);
         assert_eq!(loading.take_visited(), None);
+    }
+
+    #[test]
+    fn the_icon_of_a_visit_is_given_once() {
+        let icon = |shade| crate::site_icon::SiteIcon::new(1, 1, &[shade; 4]);
+        let address = "https://one.example/";
+        let mut tab = on_the_web();
+        let mut page = loaded(address, "One", 1);
+        page.icon = icon(1);
+        tab.adopt(page);
+        assert_eq!(tab.take_icon(), None, "not visited yet");
+        tab.take_visited();
+        assert_eq!(
+            tab.take_icon().map(|(url, _)| url).as_deref(),
+            Some(address)
+        );
+        // However often the page changes it, and also after a reload.
+        for shade in 0..100 {
+            tab.page.icon = icon(shade);
+            assert_eq!(tab.take_icon(), None);
+        }
+        tab.adopt(loaded(address, "One", 2));
+        tab.take_visited();
+        tab.page.icon = icon(2);
+        assert_eq!(tab.take_icon(), None, "a reload is no visit");
+        // The next visit gives the icon again, and only of the page that was visited.
+        tab.adopt(loaded("https://two.example/", "Two", 3));
+        tab.take_visited();
+        tab.page.url = Some("https://three.example/".to_owned());
+        tab.page.icon = icon(3);
+        assert_eq!(tab.take_icon(), None, "not the page that was visited");
+        tab.page.url = Some("https://two.example/".to_owned());
+        assert_eq!(tab.take_icon().map(|(_, new)| new), icon(3));
     }
 
     #[test]

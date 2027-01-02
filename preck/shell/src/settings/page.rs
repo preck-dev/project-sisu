@@ -49,6 +49,8 @@ pub enum Stop {
     Thing(&'static str),
     /// "Put back" beside the mark of a setting (rule EE9).
     PutBack(&'static str),
+    /// "Details" in the row of a search engine, by the engine's value.
+    Details(&'static str),
     /// The link to the privacy policy of a search engine, by the engine's value.
     Policy(&'static str),
     /// A field of the proxy server (rule EG6).
@@ -253,6 +255,8 @@ pub struct Page {
     pub pressed: Vec<&'static str>,
     /// The policy that a press asked for, for the window to open: its address.
     pub policy: Option<&'static str>,
+    /// The search engine whose details are shown: one at a time.
+    pub details: Option<&'static str>,
     /// Counts every change of the profile, so that the window can write it and apply it.
     pub revision: u64,
 }
@@ -319,6 +323,7 @@ impl Page {
             new_view: false,
             pressed: Vec::new(),
             policy: None,
+            details: None,
             revision: 0,
         };
         // A place that the build does not show falls back to the first stop.
@@ -699,7 +704,11 @@ impl Page {
                         .engines
                         .iter()
                         .filter_map(|engine| search_engines::find(&engine.id))
-                        .map(|engine| Stop::Policy(engine.id)),
+                        .flat_map(|engine| {
+                            let policy = (self.details == Some(engine.id))
+                                .then_some(Stop::Policy(engine.id));
+                            std::iter::once(Stop::Details(engine.id)).chain(policy)
+                        }),
                 );
             }
             if thing.is_setting() && self.is_changed(thing) {
@@ -1032,6 +1041,9 @@ impl Page {
             },
             Stop::PutBack(id) => self.put_back_one(id),
             Stop::Field(_) => self.take_draft(),
+            Stop::Details(id) => {
+                self.details = (self.details != Some(id)).then_some(id);
+            },
             Stop::Policy(id) => {
                 self.policy = search_engines::find(id).map(|engine| engine.policy);
             },
@@ -1653,6 +1665,17 @@ impl Page {
         if self.stops().contains(&stop) && self.focus != stop {
             self.said.clear();
             self.set_focus(stop);
+        }
+    }
+
+    /// The list that is open is closed and nothing in it is chosen, as an assistive tool's
+    /// Collapse does: the keyboard stays, and is on the value in force again.
+    pub fn close_list(&mut self) {
+        if self.open &&
+            let Stop::Thing(id) = self.focus
+        {
+            self.open = false;
+            self.on = Some(self.value(id));
         }
     }
 

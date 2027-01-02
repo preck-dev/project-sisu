@@ -71,6 +71,21 @@ editing actions, gamepads) are still queued: nobody at the screen waits for them
   scroll from the next picture on. Chromium and Firefox are the same. A page that makes a map or
   a dialog adds the listener in the task that shows it, so both arrive together.
 
+## A box that is not laid out yet (#2627)
+
+Since the wheel no longer waits for script, it can meet a picture that is older than the page's
+content: a box whose pictures are content (`content: url()`) has nothing to scroll until they are
+there, also after `load`. The step would be lost, or would move what is behind the box.
+
+A display list therefore says whether such a picture is on its way
+(`PaintDisplayListInfo::layout_outstanding`; pictures that are only painted, such as backgrounds,
+do not count, and neither does the picture that the engine makes of an inline `<svg>`, whose size
+comes from its attributes). A step of the wheel over such a page is held if the innermost box that a
+person can scroll that way has no room at all, or if nothing would move. It is tried once more: when
+a new list has brought something to scroll or says that nothing is on its way, and after 100 ms at
+the latest (`input_wheel_layout_wait_ms`). Web fonts on their way do not count, and a finger and keys
+are not held.
+
 ## Frames and content processes
 
 A wheel event goes to the document under the pointer, and listeners of the documents around it
@@ -89,9 +104,25 @@ scrolls.
 
 ## What a person may notice
 
-`Paint` cuts a long list during a burst of scrolling to the part around the view (four viewports
-on each side). While script is busy no new list comes, so a person who scrolls further than that
-sees the background until one does. Before this change the page stood still instead.
+Layout cuts a long list during a burst of lists to the part around the view: four viewports on
+each side, eight while the person scrolls. While script is busy no new list comes, and what has
+piled up by then (scroll reports, events) is worked off before the next one. A person who scrolls
+further than the list reaches in that time sees the background until the next list. Before this
+change the page stood still instead.
+
+Measured on a Windows virtual machine with a virtual 60 Hz screen, a page of 4,000 rows whose
+script is busy for 300 ms every 700 ms, under a fast wheel, 8 runs of 18 s each in turns: with
+four viewports 180 of 6,549 pictures of the screen showed background, with eight none of 6,588
+(a build with timing lines, in which every cut list had the number).
+The wait between two lists was 421 ms in the median of the waits over 350 ms (303 ms the busy
+script), and 1,324 ms at the longest, so background can still be seen.
+
+That was with pages in the window's own process. Since #2623 they run on Windows in processes of
+their own by default, and there more background is left. Measured again on 1 and 2 January 2027
+with that default, on the same virtual screen and a busy host, 10 runs each in turns: four
+viewports 1,214 of 7,379 pictures, eight 249 of 7,731, Microsoft Edge 6 of 9,167. The same two
+programs with `--one-process`: 1,307 of 6,877 and 22 of 6,916. What the processes of their own
+add to the wait has not been traced.
 
 ## What was measured (31 December 2026)
 

@@ -1106,6 +1106,7 @@ impl ServoInner {
                     match &mut control {
                         EmbedderControl::FilePicker(picker) => picker.activation = activation,
                         EmbedderControl::ContextMenu(menu) => menu.activation = activation,
+                        EmbedderControl::ColorPicker(picker) => picker.activation = activation,
                         _ => {},
                     }
                     webview.delegate().show_embedder_control(webview, control);
@@ -1249,13 +1250,16 @@ impl Servo {
         let mut opts = builder.opts.map(|opts| *opts).unwrap_or_default();
         // Found out here, before any content process: one that is locked down cannot (issue #1932).
         opts.time_zone = time_zone::checked(opts.time_zone.or_else(time_zone::of_the_system));
+        opts.system_locale = opts.system_locale.or_else(net_traits::system_locale);
         opts::initialize_options(opts);
         let opts = opts::get();
 
         // Set the preferences globally.
         // TODO: It would be better to make these private to a particular Servo instance.
         let preferences = builder.preferences.map(|opts| *opts);
-        servo_config::prefs::set(preferences.unwrap_or_default());
+        let mut preferences = preferences.unwrap_or_default();
+        preferences.dom_touch_screen_present |= crate::touch_screen::present();
+        servo_config::prefs::set(preferences);
 
         use std::sync::atomic::Ordering;
 

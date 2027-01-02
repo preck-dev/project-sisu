@@ -345,7 +345,7 @@ pub enum PendingImageState {
 }
 
 /// The destination in layout where an image is needed.
-#[derive(Debug, MallocSizeOf)]
+#[derive(Debug, MallocSizeOf, PartialEq)]
 pub enum LayoutImageDestination {
     BoxTreeConstruction,
     DisplayListBuilding,
@@ -723,6 +723,8 @@ pub enum BoxAreaType {
 pub enum ContentBoxMapping {
     ToDocument,
     FromDocument,
+    /// As `FromDocument`, but from the origin of the padding box.
+    FromDocumentToPaddingEdge,
 }
 
 pub type CSSPixelRectVec = Vec<Rect<Au, CSSPixel>>;
@@ -1035,6 +1037,8 @@ pub struct ReflowRequest {
     pub reflow_goal: ReflowGoal,
     /// Whether the viewport is on its way somewhere, gliding where the page is drawn.
     pub viewport_gliding: bool,
+    /// Whether layout has asked for pictures that are content and that are not there yet.
+    pub box_images_outstanding: bool,
     /// The current window origin
     pub origin: ImmutableOrigin,
     /// The current animation timeline value.

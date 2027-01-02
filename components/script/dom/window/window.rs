@@ -60,7 +60,9 @@ use net_traits::image_cache::{
     ImageCache, ImageCacheResponseCallback, ImageCacheResponseMessage, ImageLoadListener,
     ImageResponse, PendingImageId, PendingImageResponse, RasterizationCompleteResponse,
 };
-use net_traits::request::{Origin, Referrer, RequestClient, UpgradeInsecureNavigations};
+use net_traits::request::{
+    InternalRequest, Origin, Referrer, RequestClient, UpgradeInsecureNavigations,
+};
 use net_traits::{ResourceFetchTiming, ResourceThreads};
 use num_traits::ToPrimitive;
 use paint_api::display_list::scroll_range_for_scrolling_area_and_scrollport;
@@ -135,8 +137,8 @@ use crate::dom::bindings::codegen::Bindings::ReportingObserverBinding::Report;
 use crate::dom::bindings::codegen::Bindings::RequestBinding::{RequestInfo, RequestInit};
 use crate::dom::bindings::codegen::Bindings::VoidFunctionBinding::VoidFunction;
 use crate::dom::bindings::codegen::Bindings::WindowBinding::{
-    self, DeferredRequestInit, ScrollBehavior, ScrollToOptions, WindowMethods,
-    WindowPostMessageOptions,
+    self, DeferredRequestInit, IdleRequestCallback, IdleRequestOptions, ScrollBehavior,
+    ScrollToOptions, WindowMethods, WindowPostMessageOptions,
 };
 use crate::dom::bindings::codegen::UnionTypes::{
     RequestOrUSVString, TrustedScriptOrString, TrustedScriptOrStringOrFunction,
@@ -309,6 +311,9 @@ struct PendingLayoutImageAncillaryData {
     node: Dom<Node>,
     #[no_trace]
     destination: LayoutImageDestination,
+    /// Whether the engine made the picture itself, as that of an inline `<svg>`.
+    #[no_trace]
+    is_internal_request: InternalRequest,
 }
 
 #[dom_struct]
@@ -403,10 +408,14 @@ pub(crate) struct Window {
     viewport_details: Cell<ViewportDetails>,
 
     /// The scroll nodes that were sent gliding, where painting may still have them on their
-    /// way. A scroll of one of them that is not smooth has to stop that.
+    /// way, each with the number of the last glide that was asked for it. A scroll of one of
+    /// them that is not smooth has to stop that.
     #[no_trace]
     #[ignore_malloc_size_of = "a few numbers"]
-    gliding: RefCell<HashSet<ExternalScrollId>>,
+    gliding: RefCell<FxHashMap<ExternalScrollId, u32>>,
+
+    /// The number of the last glide that was asked for.
+    last_glide: Cell<u32>,
 
     /// How many stops of a glide painting has yet to answer, for each node that has any.
     #[no_trace]
@@ -936,6 +945,18 @@ impl Window {
                 nodes.remove();
             },
         }
+    }
+
+    /// Whether layout has asked for a picture that will change the size of a box when it comes.
+    fn is_waiting_for_box_images(&self) -> bool {
+        self.pending_layout_images
+            .borrow()
+            .values()
+            .flatten()
+            .any(|data| {
+                data.destination == LayoutImageDestination::BoxTreeConstruction &&
+                    data.is_internal_request == InternalRequest::No
+            })
     }
 
     /// Whether layout has asked for an image for this node, or for the rasterization of one, that is
@@ -2184,6 +2205,26 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         Ok(())
     }
 
+    /// <https://w3c.github.io/requestidlecallback/#dom-window-requestidlecallback>
+    fn RequestIdleCallback(
+        &self,
+        callback: RootedCallback<IdleRequestCallback>,
+        options: &IdleRequestOptions,
+    ) -> u32 {
+        self.Document().idle_callbacks().request(
+            self.upcast(),
+            callback,
+            options.timeout.unwrap_or(0),
+        )
+    }
+
+    /// <https://w3c.github.io/requestidlecallback/#dom-window-cancelidlecallback>
+    fn CancelIdleCallback(&self, handle: u32) {
+        self.Document()
+            .idle_callbacks()
+            .cancel(self.upcast(), handle);
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#dom-window-postmessage>
     fn PostMessage(
         &self,
@@ -2761,6 +2802,14 @@ impl Window {
         self.scroll_offset_query_with_external_scroll_id(cx, self.pipeline_id().root_scroll_id())
     }
 
+    /// Where the viewport is scrolled to, as layout has it now: without a reflow, which a
+    /// `pushState` must not cost.
+    pub(crate) fn scroll_offset_without_reflow(&self) -> Vector2D<f32, LayoutPixel> {
+        self.scroll_offset_query_with_external_scroll_id_no_reflow(
+            self.pipeline_id().root_scroll_id(),
+        )
+    }
+
     // https://heycam.github.io/webidl/#named-properties-object
     /// <https://html.spec.whatwg.org/multipage/#named-access-on-the-window-object>
     pub(crate) fn create_named_properties_object(
@@ -2891,7 +2940,7 @@ impl Window {
             !self
                 .gliding
                 .borrow()
-                .contains(&self.pipeline_id().root_scroll_id())
+                .contains_key(&self.pipeline_id().root_scroll_id())
         {
             return;
         }
@@ -2948,18 +2997,13 @@ impl Window {
         // A smooth scroll is made where the page is drawn, which reports the offsets and so
         // fires the scroll events. With less motion every scroll is instant.
         if self.scrolls_smoothly(cx, behavior, element) {
-            self.prepare_to_glide(cx, scroll_id);
-            // A list that was cut does not hold all that a gliding page passes: with the page
-            // marked as gliding, this builds a whole one before the glide starts.
-            if scroll_id.is_root() && self.layout().whole_list_due_in().is_some() {
-                let here = self.scroll_offset(cx);
-                self.reflow_for_scroll(cx, scroll_id, here);
-            }
+            let glide = self.prepare_to_glide(cx, scroll_id);
             self.paint_api().smooth_scroll_node(
                 self.webview_id(),
                 self.pipeline_id(),
                 scroll_id,
                 Vector2D::new(x, y),
+                glide,
             );
             return;
         }
@@ -2967,7 +3011,7 @@ impl Window {
         let reflow_phases_run = self.reflow_for_scroll(cx, scroll_id, Vector2D::new(x, y));
         // Painting may have the node on its way somewhere else, also when the offset that
         // script knows did not change.
-        let was_gliding = self.gliding.borrow_mut().remove(&scroll_id);
+        let was_gliding = self.gliding.borrow_mut().remove(&scroll_id).is_some();
         if was_gliding || self.stops_unanswered.borrow().contains_key(&scroll_id) {
             *self
                 .stops_unanswered
@@ -3018,8 +3062,20 @@ impl Window {
 
     /// Wait for no answer to a stop any more. One that was asked for while the page was being
     /// left may have been dropped, and then none comes.
-    pub(crate) fn forget_scroll_stops(&self) {
+    /// The same for the end of a glide.
+    pub(crate) fn forget_scroll_glides(&self) {
         self.stops_unanswered.borrow_mut().clear();
+        self.gliding.borrow_mut().clear();
+    }
+
+    /// A report of painting says whether a node is still on its way, and which glide of it
+    /// was the last that painting had heard of. A node that stands after the last one that
+    /// was asked for glides no more.
+    pub(crate) fn hear_of_glide(&self, scroll_id: ExternalScrollId, glide: u32, unfinished: bool) {
+        let mut gliding = self.gliding.borrow_mut();
+        if !unfinished && gliding.get(&scroll_id) == Some(&glide) {
+            gliding.remove(&scroll_id);
+        }
     }
 
     /// Whether to take in a report of painting about this node. One that was made before
@@ -3042,10 +3098,20 @@ impl Window {
     }
 
     /// Give painting the page as it is now, before it is asked to move a node of it.
-    fn prepare_to_glide(&self, cx: &mut JSContext, scroll_id: ExternalScrollId) {
+    /// Returns the number of the glide, which the request to painting has to carry.
+    fn prepare_to_glide(&self, cx: &mut JSContext, scroll_id: ExternalScrollId) -> u32 {
         let offset = self.scroll_offset_query_with_external_scroll_id(cx, scroll_id);
         self.reflow_for_scroll(cx, scroll_id, offset);
-        self.gliding.borrow_mut().insert(scroll_id);
+        let glide = self.last_glide.get().wrapping_add(1);
+        self.last_glide.set(glide);
+        self.gliding.borrow_mut().insert(scroll_id, glide);
+        // A list that was cut does not hold all that a gliding page passes: with the page
+        // marked as gliding, this builds a whole one before the glide starts.
+        if scroll_id.is_root() && self.layout().whole_list_due_in().is_some() {
+            let here = self.scroll_offset(cx);
+            self.reflow_for_scroll(cx, scroll_id, here);
+        }
+        glide
     }
 
     /// Whether a scroll of the box of `element`, or of the viewport, with this behavior
@@ -3069,7 +3135,7 @@ impl Window {
     /// its way.
     pub(crate) fn is_gliding(&self, element: Option<&Element>) -> bool {
         let scroll_id = self.scroll_id_of_box(element);
-        self.gliding.borrow().contains(&scroll_id)
+        self.gliding.borrow().contains_key(&scroll_id)
     }
 
     /// The way that a box has yet to go after it was just asked to scroll to `position`:
@@ -3113,21 +3179,21 @@ impl Window {
         repeat: bool,
     ) {
         let scroll_id = self.scroll_id_of_box(element);
-        self.prepare_to_glide(cx, scroll_id);
+        let glide = self.prepare_to_glide(cx, scroll_id);
         self.paint_api().scroll_node_by_key(
             self.webview_id(),
             self.pipeline_id(),
             scroll_id,
             delta,
             repeat,
+            glide,
         );
     }
 
-    /// The viewport of this `WebView` was sent gliding by a key.
-    pub(crate) fn viewport_scrolled_by_key(&self) {
-        self.gliding
-            .borrow_mut()
-            .insert(self.pipeline_id().root_scroll_id());
+    /// The viewport of this `WebView` is about to be sent gliding by a key. Returns the
+    /// number of the glide, as [`Self::prepare_to_glide`].
+    pub(crate) fn prepare_viewport_key_glide(&self, cx: &mut JSContext) -> u32 {
+        self.prepare_to_glide(cx, self.pipeline_id().root_scroll_id())
     }
 
     /// The scroll node of the box of `element`, or of the viewport.
@@ -3303,10 +3369,11 @@ impl Window {
             viewport_details: self.viewport_details.get(),
             origin: self.origin().immutable().clone(),
             reflow_goal,
+            box_images_outstanding: self.is_waiting_for_box_images(),
             viewport_gliding: self
                 .gliding
                 .borrow()
-                .contains(&self.pipeline_id().root_scroll_id()),
+                .contains_key(&self.pipeline_id().root_scroll_id()),
             animation_timeline_value: document.current_animation_timeline_value(),
             animations: document.animation_manager().sets(),
             animating_images: document.animation_manager().animating_images(),
@@ -4181,6 +4248,11 @@ impl Window {
         self.pending_media_query_evaluation.set(true);
     }
 
+    /// Whether a `resize` event for the `VisualViewport` waits to be sent.
+    pub(crate) fn has_pending_visual_viewport_resize(&self) -> bool {
+        self.has_changed_visual_viewport_dimension.get()
+    }
+
     /// Returns true and clears the flag if a media-feature change has
     /// occurred since the last call.
     pub(crate) fn take_pending_media_query_evaluation(&self) -> bool {
@@ -4304,6 +4376,15 @@ impl Window {
             self.pipeline_id(),
         );
 
+        // The visual viewport of a frame is its layout viewport. `Paint` only reports the
+        // one of the top-level page, and a frame of another event loop hears of its size here.
+        if !self.is_top_level() {
+            self.maybe_update_visual_viewport(
+                cx,
+                PinchZoomInfos::new_from_viewport_size(current_viewport.size),
+            );
+        }
+
         // http://dev.w3.org/csswg/cssom-view/#resizing-viewports
         if size_type == WindowSizeType::Resize {
             let mut realm = enter_auto_realm(cx, self);
@@ -4331,22 +4412,13 @@ impl Window {
     pub(crate) fn run_the_resize_steps(&self, cx: &mut JSContext) -> bool {
         let layout_viewport_resized = self.run_resize_steps_for_layout_viewport(cx);
 
-        if self.has_changed_visual_viewport_dimension.get() {
+        // Cleared before the event: a handler can change the size again, which gets its own
+        // `resize`.
+        if self.has_changed_visual_viewport_dimension.replace(false) {
             let visual_viewport = self.get_or_init_visual_viewport(cx);
-
-            let uievent = UIEvent::new(
-                cx,
-                self,
-                atom!("resize"),
-                EventBubbles::DoesNotBubble,
-                EventCancelable::NotCancelable,
-                Some(self),
-                0i32,
-                0u32,
-            );
-            uievent.upcast::<Event>().fire(cx, visual_viewport.upcast());
-
-            self.has_changed_visual_viewport_dimension.set(false);
+            visual_viewport
+                .upcast::<EventTarget>()
+                .fire_event(cx, atom!("resize"));
         }
 
         layout_viewport_resized
@@ -4597,6 +4669,7 @@ impl Window {
                 nodes.push(PendingLayoutImageAncillaryData {
                     node: Dom::from_ref(&*node),
                     destination: image.destination,
+                    is_internal_request: image.is_internal_request,
                 });
             }
         }
@@ -4931,6 +5004,7 @@ impl Window {
             viewport_details_at_last_resize_steps: Cell::new(viewport_details),
             viewport_details: Cell::new(viewport_details),
             gliding: Default::default(),
+            last_glide: Default::default(),
             stops_unanswered: Default::default(),
             layout_blocker: Cell::new(LayoutBlocker::WaitingForParse),
             current_state: Cell::new(WindowState::Alive),

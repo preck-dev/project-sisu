@@ -28,14 +28,16 @@ use layout_api::{
     AccessibilityActionRequest, AccessibilityDamage, AxesOverflow, BoxAreaType, CSSPixelRectVec,
     ContainerTimingRecord, ContentBoxMapping, DangerousStyleNode, HitTestFlags, HitTestResult,
     IFrameSizes, LCPCandidate, Layout, LayoutConfig, LayoutDamage, LayoutElement, LayoutFactory,
-    LayoutNode, NodeRenderingType, OffsetParentResponse, PhysicalSides, QueryMsg, ReflowGoal,
-    ReflowPhasesRun, ReflowRequest, ReflowRequestAccessibility, ReflowRequestRestyle, ReflowResult,
-    ReflowStatistics, RelativeSelectorMutation, ScrollContainerQueryFlags, ScrollContainerResponse,
-    SegmentGranularity, TrustedNodeAddress, node_id_from_scroll_id, with_layout_state,
+    LayoutImageDestination, LayoutNode, NodeRenderingType, OffsetParentResponse, PhysicalSides,
+    QueryMsg, ReflowGoal, ReflowPhasesRun, ReflowRequest, ReflowRequestAccessibility,
+    ReflowRequestRestyle, ReflowResult, ReflowStatistics, RelativeSelectorMutation,
+    ScrollContainerQueryFlags, ScrollContainerResponse, SegmentGranularity, TrustedNodeAddress,
+    node_id_from_scroll_id, with_layout_state,
 };
 use log::{debug, warn};
 use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
 use net_traits::image_cache::ImageCache;
+use net_traits::request::InternalRequest;
 use paint_api::display_list::{
     AxesScrollSensitivity, PaintDisplayListInfo, ScriptBlocks, ScrollType, SpatialTreeNodeInfo,
 };
@@ -924,6 +926,9 @@ impl Layout for LayoutThread {
             .scroll_tree
             .set_all_scroll_offsets(scroll_states);
         self.last_hit_test.take();
+        if scroll_states.contains_key(&self.id.root_scroll_id()) {
+            self.last_list.scrolled_by_renderer();
+        }
 
         // Accessibility node bounds are relative to the viewport origin, so a renderer scroll
         // makes every one of them stale without any reflow occurring. Requesting an accessibility
@@ -2172,6 +2177,12 @@ impl LayoutThread {
         );
         stacking_context_tree.paint_info.paint_timing_report = paint_timing_report;
         stacking_context_tree.paint_info.blocks_everywhere = *blocks_everywhere;
+        // Those that were asked for before, and those that this layout found it needs.
+        stacking_context_tree.paint_info.layout_outstanding = reflow_request.box_images_outstanding ||
+            image_resolver.pending_images.lock().iter().any(|image| {
+                image.destination == LayoutImageDestination::BoxTreeConstruction &&
+                    image.is_internal_request == InternalRequest::No
+            });
 
         if let Some(candidate) = &lcp_candidate {
             stacking_context_tree.paint_info.lcp_candidate = Some((candidate.id, candidate.size));

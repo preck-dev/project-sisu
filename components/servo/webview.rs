@@ -1037,6 +1037,7 @@ impl WebView {
                     position,
                     constellation_proxy,
                     response_sent: false,
+                    activation: None,
                 })
             },
             EmbedderControlRequest::InputMethod(input_method_request) => {
@@ -1096,7 +1097,10 @@ impl WebView {
             },
         };
 
-        if matches!(embedder_control, EmbedderControl::ContextMenu(_)) {
+        if matches!(
+            embedder_control,
+            EmbedderControl::ContextMenu(_) | EmbedderControl::ColorPicker(_)
+        ) {
             self.servo().show_once_activation_is_known(embedder_control);
             return;
         }

@@ -1,0 +1,482 @@
+{
+ "screen": [
+  1024,
+  768
+ ],
+ "ours": {
+  "workers_answered": true,
+  "pixel_ratio": 1,
+  "frame_on_screen": [
+   100,
+   141
+  ],
+  "reports": [
+   {
+    "name": "frame",
+    "value": {
+     "origin": "http://127.0.0.1:53411",
+     "secure": true
+    }
+   },
+   {
+    "name": "work-blob",
+    "value": {
+     "n": 1646,
+     "ms": 26
+    }
+   },
+   {
+    "name": "work-file",
+    "value": {
+     "n": 1646,
+     "ms": 24
+    }
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     412,
+     243,
+     1
+    ]
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     200,
+     259,
+     1
+    ]
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     220,
+     259,
+     1
+    ]
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     240,
+     259,
+     1
+    ]
+   },
+   {
+    "name": "step",
+    "value": "pointer slider, released inside the frame"
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     75,
+     65,
+     1
+    ]
+   },
+   {
+    "name": "pointer-capture-lost",
+    "value": true
+   },
+   {
+    "name": "pointer",
+    "value": {
+     "solved": true,
+     "up": [
+      345,
+      65
+     ],
+     "pos": 250,
+     "moves": 30,
+     "trusted": true,
+     "ordered": true,
+     "got": 1,
+     "lost": 0,
+     "last": [
+      345,
+      65
+     ],
+     "type": "mouse",
+     "movementX": "undefined"
+    }
+   },
+   {
+    "name": "step",
+    "value": "pointer slider, released outside the frame"
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     75,
+     65,
+     1
+    ]
+   },
+   {
+    "name": "step",
+    "value": "mouse slider, released inside the frame"
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     75,
+     165,
+     1
+    ]
+   },
+   {
+    "name": "pointer-capture-lost",
+    "value": true
+   },
+   {
+    "name": "mouse",
+    "value": {
+     "solved": true,
+     "up": [
+      345,
+      165
+     ],
+     "pos": 250,
+     "moves": 30,
+     "trusted": true,
+     "ordered": true,
+     "got": 0,
+     "lost": 0,
+     "last": [
+      345,
+      165
+     ],
+     "movementX": "undefined"
+    }
+   },
+   {
+    "name": "pointer",
+    "value": {
+     "solved": true,
+     "up": [
+      345,
+      165
+     ],
+     "pos": 250,
+     "moves": 59,
+     "trusted": true,
+     "ordered": true,
+     "got": 1,
+     "lost": 0,
+     "last": [
+      345,
+      165
+     ],
+     "type": "mouse",
+     "movementX": "undefined"
+    }
+   },
+   {
+    "name": "step",
+    "value": "mouse slider, released outside the frame"
+   },
+   {
+    "name": "step",
+    "value": "box"
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     70,
+     250,
+     1
+    ]
+   },
+   {
+    "name": "box",
+    "value": {
+     "trusted": true,
+     "at": [
+      68,
+      248
+     ],
+     "detail": 1
+    }
+   },
+   {
+    "name": "mouse",
+    "value": {
+     "solved": false,
+     "up": [
+      70,
+      250
+     ],
+     "pos": 0,
+     "moves": 29,
+     "trusted": true,
+     "ordered": true,
+     "got": 0,
+     "lost": 0,
+     "last": [
+      70,
+      250
+     ],
+     "movementX": "undefined"
+    }
+   }
+  ],
+  "asked": [
+   "ask.html",
+   "favicon.ico",
+   "index.html",
+   "work.js"
+  ]
+ },
+ "edge": {
+  "workers_answered": true,
+  "pixel_ratio": 1,
+  "frame_on_screen": [
+   112,
+   130
+  ],
+  "reports": [
+   {
+    "name": "work-blob",
+    "value": {
+     "n": 1646,
+     "ms": 19
+    }
+   },
+   {
+    "name": "frame",
+    "value": {
+     "origin": "http://127.0.0.1:53411",
+     "secure": true
+    }
+   },
+   {
+    "name": "work-file",
+    "value": {
+     "n": 1646,
+     "ms": 11
+    }
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     58,
+     261,
+     1
+    ]
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     188,
+     270,
+     1
+    ]
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     208,
+     270,
+     1
+    ]
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     228,
+     270,
+     1
+    ]
+   },
+   {
+    "name": "step",
+    "value": "pointer slider, released inside the frame"
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     75,
+     65,
+     1
+    ]
+   },
+   {
+    "name": "pointer",
+    "value": {
+     "solved": true,
+     "up": [
+      345,
+      65
+     ],
+     "pos": 250,
+     "moves": 30,
+     "trusted": true,
+     "ordered": true,
+     "got": 1,
+     "lost": 0,
+     "last": [
+      345,
+      65
+     ],
+     "type": "mouse",
+     "movementX": "number"
+    }
+   },
+   {
+    "name": "pointer-capture-lost",
+    "value": true
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     345,
+     65,
+     1
+    ]
+   },
+   {
+    "name": "step",
+    "value": "pointer slider, released outside the frame"
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     75,
+     65,
+     1
+    ]
+   },
+   {
+    "name": "pointer",
+    "value": {
+     "solved": true,
+     "up": [
+      650,
+      65
+     ],
+     "pos": 250,
+     "moves": 30,
+     "trusted": true,
+     "ordered": true,
+     "got": 1,
+     "lost": 0,
+     "last": [
+      650,
+      65
+     ],
+     "type": "mouse",
+     "movementX": "number"
+    }
+   },
+   {
+    "name": "pointer-capture-lost",
+    "value": true
+   },
+   {
+    "name": "step",
+    "value": "mouse slider, released inside the frame"
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     75,
+     165,
+     1
+    ]
+   },
+   {
+    "name": "mouse",
+    "value": {
+     "solved": true,
+     "up": [
+      345,
+      165
+     ],
+     "pos": 250,
+     "moves": 30,
+     "trusted": true,
+     "ordered": true,
+     "got": 0,
+     "lost": 0,
+     "last": [
+      345,
+      165
+     ],
+     "movementX": "number"
+    }
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     345,
+     165,
+     1
+    ]
+   },
+   {
+    "name": "step",
+    "value": "mouse slider, released outside the frame"
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     75,
+     165,
+     1
+    ]
+   },
+   {
+    "name": "step",
+    "value": "box"
+   },
+   {
+    "name": "mouse-at",
+    "value": [
+     70,
+     250,
+     1
+    ]
+   },
+   {
+    "name": "mouse",
+    "value": {
+     "solved": false,
+     "up": [
+      70,
+      250
+     ],
+     "pos": 0,
+     "moves": 28,
+     "trusted": true,
+     "ordered": true,
+     "got": 0,
+     "lost": 0,
+     "last": [
+      70,
+      250
+     ],
+     "movementX": "number"
+    }
+   },
+   {
+    "name": "box",
+    "value": {
+     "trusted": true,
+     "at": [
+      18,
+      18
+     ],
+     "detail": 1
+    }
+   }
+  ],
+  "asked": [
+   "ask.html",
+   "favicon.ico",
+   "index.html",
+   "work.js"
+  ]
+ }
+}

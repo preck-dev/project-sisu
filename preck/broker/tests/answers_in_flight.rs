@@ -389,6 +389,59 @@ fn check_39_the_total_leaves_the_first_process_room_below_its_limit() {
     }
 }
 
+/// The limit of one process with the engine's own bounds (issue #2108): the answers stop at 192
+/// descriptors unread and each of the two ports at 32. The first process still sends a
+/// descriptor, and answers another process.
+#[test]
+fn check_39_one_process_has_192_in_answers_and_32_in_each_port() {
+    let budget = DescriptorBudget::for_limit(8_192);
+    let record = process(AnswerBounds::default().in_flight, &budget);
+    let answers = record.answers();
+    let (ours, unread) = answered(&record);
+    for _ in 0..80 {
+        ours.send(regions(3)).expect("sent");
+    }
+    let ports: Vec<_> = (0..2)
+        .map(|_| {
+            let (port, unread_port) = channel::<Sent>().expect("a channel");
+            let sender = ProcessSender::new(&record, "test-port", port);
+            for _ in 0..12 {
+                sender.send(regions(4)).expect("queued");
+            }
+            (sender, unread_port)
+        })
+        .collect();
+    wait_until("the three queues to be full", || answers.in_flight() == 256);
+    a_while();
+    assert_eq!(answers.in_flight(), 256);
+    assert_eq!(budget.in_flight(), 256);
+    assert_eq!(answers.written(), 64);
+    for (sender, _) in &ports {
+        assert_eq!(sender.written(), 8);
+    }
+
+    let (theirs, unread_first) = ipc::channel::<Sent>().expect("a channel");
+    let (sender, _receiver) = channel::<u8>().expect("a channel");
+    theirs
+        .send(Sent::Channel(sender))
+        .expect("the first process still sends a descriptor");
+    assert!(matches!(unread_first.recv(), Ok(Sent::Channel(_))));
+    let other = process(AnswerBounds::default().in_flight, &budget);
+    let (others, unread_other) = answered(&other);
+    others.send(regions(3)).expect("sent");
+    read_regions(&unread_other, 1);
+
+    read_regions(&unread, 80);
+    for (_, unread_port) in &ports {
+        for _ in 0..12 {
+            assert!(matches!(unread_port.recv(), Ok(Sent::Regions(_))));
+        }
+    }
+    wait_until("all to be given back", || {
+        answers.in_flight() == 0 && budget.in_flight() == 0
+    });
+}
+
 /// A process that ends while answers of its are unread and its writer waits: everything is
 /// given back, and the writer stops waiting.
 #[test]

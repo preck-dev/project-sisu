@@ -22,6 +22,8 @@ pub enum Stop {
     NewGroup,
     AddTo(GroupId),
     Remove,
+    /// "Pin to the new tab page" (issue #2662).
+    Pin,
     /// "Move to a new window" (rule WN5 of `docs/design/ux/windows.md`).
     MoveToNew,
     /// "Move to window: ...", the window with this number.
@@ -107,6 +109,20 @@ impl TabMenu {
         self
     }
 
+    /// The menu with the entry that pins the tab's page, above "Close tab".
+    pub fn with_pin(mut self) -> TabMenu {
+        if let Some(last) = self.sections.last_mut() {
+            last.insert(
+                0,
+                Item {
+                    stop: Stop::Pin,
+                    label: strings::TAB_MENU_PIN.to_owned(),
+                },
+            );
+        }
+        self
+    }
+
     pub fn items(&self) -> impl Iterator<Item = &Item> {
         self.sections.iter().flatten()
     }
@@ -181,8 +197,9 @@ pub fn choose(tabs: &mut Tabs, tab: TabId, stop: Stop) -> Done {
             moved: tabs.remove_from_group(index),
             ..Done::default()
         },
-        // Another window is not the list's to reach (`app/windows.rs`).
-        Stop::MoveToNew | Stop::MoveTo(_) | Stop::Close => Done::default(),
+        // Another window and the new tab page are not the list's to reach (`app/windows.rs`,
+        // `app/sites.rs`).
+        Stop::Pin | Stop::MoveToNew | Stop::MoveTo(_) | Stop::Close => Done::default(),
     }
 }
 

@@ -10,6 +10,15 @@
 pub const TITLE: &str = "Before you start";
 pub const STEP_1: &str = "Step 1 of 2";
 pub const STEP_2: &str = "Step 2 of 2";
+pub const STEP_1_OF_3: &str = "Step 1 of 3";
+pub const STEP_2_OF_3: &str = "Step 2 of 3";
+pub const STEP_3_OF_3: &str = "Step 3 of 3";
+pub const CONTINUE: &str = "Continue";
+pub const SEARCH_HEADING: &str = "Choose your search engine";
+pub const SEARCH_NOTE: &str = "You can change this in Settings.";
+/// Why one engine is marked when the step opens.
+pub const SEARCH_DEFAULT: &str = "{engine} is set unless you choose another.";
+pub const SEARCH_GROUP: &str = "Search engine";
 pub const PRIVACY_HEADING: &str = "Privacy notice";
 pub const TERMS_HEADING: &str = "Terms of use";
 pub const SHOW_FULL: &str = "Show the full text";

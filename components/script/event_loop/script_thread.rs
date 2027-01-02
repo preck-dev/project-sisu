@@ -45,9 +45,9 @@ use devtools_traits::{
 use embedder_traits::resources::{self, Resource};
 use embedder_traits::user_contents::{UserContentManagerId, UserContents, UserScript};
 use embedder_traits::{
-    EmbedderControlId, EmbedderControlResponse, EmbedderMsg, FocusSequenceNumber,
+    EmbedderControlId, EmbedderControlResponse, EmbedderMsg, FocusSequenceNumber, InputEvent,
     InputEventOutcome, JavaScriptEvaluationError, JavaScriptEvaluationId, MediaSessionActionType,
-    ViewportDetails, WebDriverScriptCommand,
+    TouchEventType, ViewportDetails, WebDriverScriptCommand,
 };
 use encoding_rs::Encoding;
 use euclid::Rect;
@@ -56,7 +56,7 @@ use headers::{HeaderMapExt, LastModified, ReferrerPolicy as ReferrerPolicyHeader
 use http::Method;
 use http::header::REFRESH;
 use hyper_serde::Serde;
-use jiff::ZonedDateTime;
+use jiff::Timestamp;
 use js::context::{JSContext, NoGC};
 #[cfg(feature = "spidermonkey")]
 use js::glue::GetWindowProxyClass;
@@ -106,15 +106,15 @@ use servo_base::{Epoch, generic_channel};
 use servo_canvas_traits::webgl::WebGLPipeline;
 use servo_config::opts::{self, DiagnosticsLoggingOption};
 use servo_config::{pref, prefs};
+use servo_constellation_traits::{
+    HistoryEntryKey, KeptEntryScroll, LoadData, LoadOrigin, NavigationHistoryBehavior,
+    PaintMetricEvent, RemoteFocusOperation, ScreenshotReadinessResponse, ScriptToConstellationChan,
+    ScriptToConstellationMessage, ScrollStateUpdate, ServiceWorkerState, StructuredSerializedData,
+    TargetSnapshotParams, WindowSizeType,
+};
 #[cfg(feature = "devtools")]
 use servo_constellation_traits::{
     HistoryTraversalSource, SessionHistoryTraversalRequest, TraversalDirection,
-};
-use servo_constellation_traits::{
-    LoadData, LoadOrigin, NavigationHistoryBehavior, PaintMetricEvent, RemoteFocusOperation,
-    ScreenshotReadinessResponse, ScriptToConstellationChan, ScriptToConstellationMessage,
-    ScrollStateUpdate, ServiceWorkerState, StructuredSerializedData, TargetSnapshotParams,
-    WindowSizeType,
 };
 use servo_url::{ImmutableOrigin, MutableOrigin, OriginSnapshot, ServoUrl};
 use storage_traits::StorageThreads;
@@ -174,6 +174,7 @@ use crate::event_loop::document_collection::DocumentCollection;
 use crate::event_loop::document_loader::DocumentLoader;
 use crate::event_loop::gathering;
 use crate::event_loop::held_responses::{HELD_TASK_LIMIT, HeldResponses};
+use crate::event_loop::idle_period::{Busy, Conditions, end_of_period, idle_deadline};
 use crate::event_loop::last_handler_limit::LastHandlerLimit;
 use crate::event_loop::picture_due::{INPUT_INTERVAL, picture_is_due};
 use crate::event_loop::script_mutation_observers::ScriptMutationObservers;
@@ -181,6 +182,7 @@ use crate::event_loop::script_window_proxies::ScriptWindowProxies;
 use crate::event_loop::svg_font::SvgFontResolver;
 use crate::event_loop::webdriver_handlers::{self, jsval_to_webdriver};
 use crate::fetch::network_listener::submit_timing;
+use crate::local_time;
 use crate::messaging::{
     CommonScriptMsg, MainThreadScriptMsg, MixedMessage, ScriptEventLoopSender,
     ScriptThreadReceivers, ScriptThreadSenders,
@@ -494,6 +496,12 @@ pub struct ScriptThread {
     /// also do this when animating. Renderer-based calls always take precedence.
     #[no_trace]
     scheduled_update_the_rendering: RefCell<Option<TimerId>>,
+
+    /// The end of the idle period that began last (issue #2760).
+    idle_period_end: Cell<Option<Instant>>,
+
+    /// The last sign of somebody scrolling.
+    last_scroll: Cell<Option<Instant>>,
 
     /// Whether an animation tick or ScriptThread-triggered rendering update is pending. This might
     /// either be because the Servo renderer is managing animations and the [`ScriptThread`] has
@@ -1216,6 +1224,8 @@ impl ScriptThread {
                     gpu_id_hub,
                     layout_factory,
                     scheduled_update_the_rendering: Default::default(),
+                    idle_period_end: Default::default(),
+                    last_scroll: Default::default(),
                     needs_rendering_update: Arc::new(AtomicBool::new(false)),
                     #[cfg(feature = "devtools")]
                     debugger_global: debugger_global
@@ -1693,6 +1703,108 @@ impl ScriptThread {
         }
     }
 
+    /// The next message. If none is waiting and the loop is idle, one idle callback is run
+    /// instead, and the turn goes on as if a timer had fired.
+    fn next_event(&self, cx: &mut JSContext, fully_active: &FxHashSet<PipelineId>) -> MixedMessage {
+        let mut wake_at = None;
+        let idle_callbacks_wait = self.can_continue_running_inner() &&
+            self.documents.borrow().iter().any(|(_, document)| {
+                document.is_fully_active() && document.idle_callbacks().any_waiting()
+            });
+        if idle_callbacks_wait {
+            if let Some(message) = self.receivers.try_recv(&self.task_queue, fully_active) {
+                return message;
+            }
+            match self.run_an_idle_callback(cx) {
+                Ok(()) => return MixedMessage::TimerFired,
+                Err(busy) => wake_at = busy.look_again,
+            }
+        }
+        self.receivers.recv(
+            &self.task_queue,
+            &self.timer_scheduler.borrow(),
+            fully_active,
+            wake_at,
+        )
+    }
+
+    /// The end of the idle period `end` as it stands now, for a callback that began at `began`.
+    pub(crate) fn idle_period_end_as_of_now(&self, end: Instant, began: Instant) -> Instant {
+        end_of_period(
+            end,
+            began,
+            self.timer_scheduler.borrow().next_deadline(),
+            self.has_running_animations()
+                .then(|| self.last_render_opportunity_time.get().unwrap_or(began)),
+        )
+    }
+
+    /// <https://w3c.github.io/requestidlecallback/#start-an-idle-period-algorithm>
+    fn run_an_idle_callback(&self, cx: &mut JSContext) -> Result<(), Busy> {
+        let now = Instant::now();
+        let rendering_waits = self.needs_rendering_update.load(Ordering::Relaxed) ||
+            self.documents
+                .borrow()
+                .iter()
+                .any(|(_, document)| document.needs_rendering_update(cx.no_gc()));
+        let deadline = idle_deadline(&Conditions {
+            now,
+            rendering_waits,
+            last_scroll: self.last_scroll.get(),
+            next_timer: self.timer_scheduler.borrow().next_deadline(),
+            last_frame_while_animating: self
+                .last_render_opportunity_time
+                .get()
+                .filter(|_| self.has_running_animations()),
+        })?;
+
+        let documents: Vec<_> = self
+            .documents
+            .borrow()
+            .iter()
+            .filter(|(_, document)| document.is_fully_active())
+            .map(|(_, document)| DomRoot::from_ref(&*document))
+            .collect();
+        let mut hidden_until = None;
+        let period_end = match self.idle_period_end.get() {
+            Some(end) if now < end => end,
+            _ => {
+                for document in &documents {
+                    let window = document.window();
+                    let hidden = window.webview_hidden() || window.throttled();
+                    let allowed = document.idle_callbacks().start_period(now, hidden);
+                    hidden_until = hidden_until.into_iter().chain(allowed).min();
+                }
+                self.idle_period_end.set(Some(deadline));
+                deadline
+            },
+        };
+
+        let Some(document) = documents
+            .iter()
+            .find(|document| document.idle_callbacks().any_runnable())
+        else {
+            // Callbacks that were asked for during this period wait for the next one.
+            return Err(Busy {
+                look_again: Some(hidden_until.unwrap_or(period_end)),
+            });
+        };
+        self.profile_event(
+            ScriptThreadEventCategory::TimerEvent,
+            Some(document.window().pipeline_id()),
+            || {
+                let mut realm = enter_auto_realm(cx, &**document);
+                let cx = &mut realm.current_realm();
+                document.idle_callbacks().run_next(
+                    cx,
+                    document.window().upcast(),
+                    period_end.min(deadline),
+                );
+            },
+        );
+        Ok(())
+    }
+
     /// Handle incoming messages from other tasks and the task queue.
     fn handle_messages(&self, cx: &mut JSContext) -> ControlFlow<()> {
         // Notify the background-hang-monitor we are waiting for an event.
@@ -1701,11 +1813,7 @@ impl ScriptThread {
         // Receive at least one message so we don't spinloop.
         debug!("Waiting for event.");
         let fully_active = self.get_fully_active_document_ids();
-        let event = self.receivers.recv(
-            &self.task_queue,
-            &self.timer_scheduler.borrow(),
-            &fully_active,
-        );
+        let event = self.next_event(cx, &fully_active);
 
         // Gather all that is waiting as `sequential`, what the first process has sent in front.
         let mut sequential = gathering::gather(
@@ -2438,9 +2546,23 @@ impl ScriptThread {
                 new_pipeline_id,
                 reason,
             ),
-            ScriptThreadMessage::UpdateHistoryState(pipeline_id, history_state_id, url, sent) => {
-                self.handle_update_history_state_msg(cx, pipeline_id, history_state_id, url, sent)
+            ScriptThreadMessage::RestoreEntryScrolls(pipeline_id, entries) => {
+                self.handle_restore_entry_scrolls(cx, pipeline_id, entries)
             },
+            ScriptThreadMessage::UpdateHistoryState(
+                pipeline_id,
+                history_state_id,
+                entry_key,
+                url,
+                sent,
+            ) => self.handle_update_history_state_msg(
+                cx,
+                pipeline_id,
+                history_state_id,
+                entry_key,
+                url,
+                sent,
+            ),
             ScriptThreadMessage::FocusDocumentAsPartOfFocusingSteps(
                 pipeline_id,
                 sequence,
@@ -2674,10 +2796,21 @@ impl ScriptThread {
     }
 
     fn handle_set_scroll_states(&self, pipeline_id: PipelineId, scroll_states: ScrollStateUpdate) {
+        self.last_scroll.set(Some(Instant::now()));
         let Some(window) = self.documents.borrow().find_window(pipeline_id) else {
             warn!("Received scroll states for closed pipeline {pipeline_id}");
             return;
         };
+
+        window.hear_of_glide(
+            scroll_states.scrolled_node,
+            scroll_states.glide,
+            scroll_states.unfinished,
+        );
+        // Nothing scrolled.
+        if scroll_states.answer_only {
+            return;
+        }
 
         if !window.hears_scroll_report(scroll_states.scrolled_node, scroll_states.stopped) {
             return;
@@ -3819,6 +3952,10 @@ impl ScriptThread {
             let window = document.window();
             if window.is_top_level() {
                 let offset = window.scroll_offset(cx);
+                // Before `LeftScrolledAt`: see `handle_keep_entry_scroll`.
+                window
+                    .History(cx)
+                    .tell_of_current_entry((offset.x, offset.y));
                 // Also at the top: that replaces the place of an earlier leaving.
                 let _ = self.senders.pipeline_to_constellation_sender.send((
                     window.webview_id(),
@@ -3839,6 +3976,10 @@ impl ScriptThread {
     ) {
         let window = self.documents.borrow().find_window(pipeline_id);
         if let Some(window) = window {
+            // The page puts itself where it wants to be.
+            if window.History(cx).restores_no_scroll() {
+                return;
+            }
             // A page that has been scrolled meanwhile stays where it is. Where the fragment of
             // its address took it by itself does not count.
             let offset = window.scroll_offset(cx);
@@ -3913,6 +4054,7 @@ impl ScriptThread {
         cx: &mut JSContext,
         pipeline_id: PipelineId,
         history_state_id: Option<HistoryStateId>,
+        entry_key: Option<HistoryEntryKey>,
         url: ServoUrl,
         sent: Option<RestoredHistoryState>,
     ) {
@@ -3921,7 +4063,18 @@ impl ScriptThread {
         };
         window
             .History(cx)
-            .activate_state(cx, history_state_id, url, sent);
+            .activate_state(cx, history_state_id, entry_key, url, sent);
+    }
+
+    fn handle_restore_entry_scrolls(
+        &self,
+        cx: &mut JSContext,
+        pipeline_id: PipelineId,
+        entries: Vec<KeptEntryScroll>,
+    ) {
+        if let Some(window) = self.documents.borrow().find_window(pipeline_id) {
+            window.History(cx).restore_entry_scrolls(entries);
+        }
     }
 
     /// The page that embeds `id`, which runs in another script thread, says what part of it
@@ -4552,9 +4705,8 @@ impl ScriptThread {
         let last_modified = metadata.headers.as_ref().and_then(|headers| {
             headers
                 .typed_get::<LastModified>()
-                .and_then(|last_modified| {
-                    ZonedDateTime::try_from(SystemTime::from(last_modified)).ok()
-                })
+                .and_then(|last_modified| Timestamp::try_from(SystemTime::from(last_modified)).ok())
+                .map(local_time::local)
                 .map(|date_time| date_time.strftime("%m/%d/%Y %H:%M:%S").to_string())
         });
 
@@ -4654,13 +4806,18 @@ impl ScriptThread {
 
         // Step 10. Set window's associated Document to document.
         window.init_document(&document);
-        // The state of the history entry is there before the first script runs. A redirect
-        // makes another document of the entry, which the state is not for.
-        if let Some(state) = incomplete.history_state.take() &&
-            final_url.as_url()[..Position::AfterQuery] ==
-                incomplete.load_data.url.as_url()[..Position::AfterQuery]
+        // The state of the history entry and its scroll restoration mode are there before the
+        // first script runs. A redirect makes another document of the entry, which they are
+        // not for.
+        if final_url.as_url()[..Position::AfterQuery] ==
+            incomplete.load_data.url.as_url()[..Position::AfterQuery]
         {
-            window.History(cx).restore_loaded_state(cx, state);
+            if incomplete.manual_scroll_restoration {
+                window.History(cx).restore_manual_scroll_restoration();
+            }
+            if let Some(state) = incomplete.history_state.take() {
+                window.History(cx).restore_loaded_state(cx, state);
+            }
         }
         // A frame below this page may ask for its origin before the list is set, and for good
         // where nothing is parsed (an initial `about:blank`).
@@ -4858,6 +5015,14 @@ impl ScriptThread {
                 ));
             return;
         };
+        let scrolls = match event.event.event {
+            InputEvent::Wheel(_) => true,
+            InputEvent::Touch(ref touch) => matches!(touch.event_type, TouchEventType::Move),
+            _ => false,
+        };
+        if scrolls {
+            self.last_scroll.set(Some(Instant::now()));
+        }
         document.event_handler().note_pending_input_event(event);
     }
 
