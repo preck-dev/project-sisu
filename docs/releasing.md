@@ -80,18 +80,23 @@ echo "$commit"                                                              # th
 [ "$commit" = "$(git rev-parse "$tag^{commit}")" ] && echo "same" || echo "NOT the same"    # must print: same (the clone has GitHub's tag)
 git rev-list --first-parent origin/main | grep -c "$commit"                 # must print: 1 (the tag is a commit of main itself)
 unzip -p "$zip" SOURCE.txt | grep -c "$commit"                              # must print: 1 or more (the build is of that commit)
-rev=$(git show "$tag:Cargo.lock" | sed -n 's|^source = "git+https://github.com/Preckster/boa?rev=.*#\(.*\)"$|\1|p' | sort -u)
-echo "$rev"                                                                 # one full commit id
-gh api "repos/Preckster/boa/compare/$rev...preck-0.22" --jq .status         # must print: ahead, or identical
+git show "$tag:Cargo.lock" | sed -n 's|^source = "git+https://github.com/\(Preckster/[^?]*\)?.*#\(.*\)"$|\1 \2|p' | sort -u |
+    while read -r fork rev; do
+        held="NOT on a preck- branch"
+        for branch in $(gh api "repos/$fork/branches?per_page=100" --jq '.[].name | select(startswith("preck-"))'); do
+            case $(gh api "repos/$fork/compare/$rev...$branch" --jq .status) in ahead | identical) held="on $branch" ;; esac
+        done
+        echo "$fork $rev: $held"
+    done                                                                    # a line for each fork; none may say NOT
 ```
 
 - **The first line** reads the tag from GitHub and not from the clone, where an old copy of a tag stays as it was. An annotated tag has two lines there, and the one that ends in `^{}` is its commit.
 - **The fourth line** asks for more than that `main` holds the commit somewhere in its history: every commit of `dev` gets there with the next release. It asks whether the tag is one of the commits that `main` itself has stood at, which a tag cut from `main` after the release pull request is.
-- **The last line** asks whether the fork's branch holds the pinned commit. `preck-0.22` is the branch for Boa 0.22; a later line of Boa has a branch of its own ([decision record 0003](decisions/0003-boa-and-wasmtime.md#2-boa)).
+- **The last command** asks, for each of our changed versions of other projects that `Cargo.lock` of the tag names (Boa, Stylo, WebRender, cssparser, ipc-channel and mozangle), whether a `preck-` branch of that fork holds the pinned commit. The licence page gives the address of each.
 
-Before the tag, the Boa commit is checked for what the tag will hold: the two lines that set and print `rev`, with `"$release:Cargo.lock"` in place of `"$tag:Cargo.lock"`, and then the last line.
+Before the tag, the commits are checked for what the tag will hold: the last command with `"$release:Cargo.lock"` in place of `"$tag:Cargo.lock"`.
 
-**What keeps it so.** In the Boa fork, rulesets: its `preck-*` branches only move forward, and its tags never move (`gh api repos/Preckster/boa/rulesets --jq '.[].name'`). In this repository nothing enforces it: `gh api repos/preck-dev/project-sisu/rulesets` lists three rulesets, all for branches, and none for tags. It is a rule for people: no `git tag -f`, no forced push of a tag, no `git push --delete origin <tag>`, and no `gh release delete --cleanup-tag`. A release that turns out wrong is followed by the next version. The commit id written down with the tick is how a later reader can tell that the tag is where it was.
+**What keeps it so.** In the other forks nothing yet. In the Boa fork, rulesets: its `preck-*` branches only move forward, and its tags never move (`gh api repos/Preckster/boa/rulesets --jq '.[].name'`). In this repository nothing enforces it: `gh api repos/preck-dev/project-sisu/rulesets` lists three rulesets, all for branches, and none for tags. It is a rule for people: no `git tag -f`, no forced push of a tag, no `git push --delete origin <tag>`, and no `gh release delete --cleanup-tag`. A release that turns out wrong is followed by the next version. The commit id written down with the tick is how a later reader can tell that the tag is where it was.
 
 ### 2. The licence page is generated for exactly this build and names its tag
 
@@ -194,7 +199,7 @@ The list of the package compares names, and not what the files hold. The files o
 
 Before the tag, for what the tag will hold: `git ls-tree -r --name-only "$release" components/default-resources/resources | grep -i -E '\.(ttf|otf|ttc|woff2?|pfb|bdf)$'` must print nothing, and the last command above, with `"$release"` in place of `"$tag"`, lists what the fork has added.
 
-**Today.** Not met. In 0.9.0 no font lies in the package as a file, but the program for Linux holds one that the licence page does not name. The 31 files under `resources` were read one by one; two are ours, the others came with Servo. What is missing on the page is in [licences-review-0.9.0.md](licences-review-0.9.0.md), fixes B and D. Since issue #2736 no download of a release holds the folder `resources`. Three of the files are data from other projects. For two, the commands that fetch them say so (`python/servo/bootstrap_commands.py`): `public_domains.txt`, the list of public suffixes from publicsuffix.org, and `hsts_preload.fstmap`, made from the Chromium project's list of sites that are reached over HTTPS only. The third, `gatt_blocklist.txt`, names in its own first lines the project it comes from and where that project's licence is.
+**Today.** Not met in 0.9.0. There no font lies in the package as a file, but the program for Linux holds one that its licence page does not name. The 31 files under `resources` were read one by one; two are ours, the others came with Servo. The review that found this is [licences-review-0.9.0.md](licences-review-0.9.0.md), fixes B, D and G. All three are made since, and the next release is the first that holds them: since issue #2733 the page names every font inside the two programs (the release builds fail otherwise, `etc/ci/check_fonts.py`) and, for `public_domains.txt`, `hsts_preload.fstmap` and `gatt_blocklist.txt`, their origin, licence and source; since issue #2736 no download of a release holds the folder `resources`. Three of the files are data from other projects. For two, the commands that fetch them say so (`python/servo/bootstrap_commands.py`): `public_domains.txt`, the list of public suffixes from publicsuffix.org, and `hsts_preload.fstmap`, made from the Chromium project's list of sites that are reached over HTTPS only. The third, `gatt_blocklist.txt`, names in its own first lines the project it comes from and where that project's licence is.
 
 ### 8. The release note says where the source of the release is
 
