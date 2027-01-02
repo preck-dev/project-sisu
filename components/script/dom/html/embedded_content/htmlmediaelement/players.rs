@@ -549,9 +549,9 @@ impl HTMLMediaElement {
         self.player_use.resume_seek_sent.set(false);
         self.player_use.quiet_fetch.set(true);
         self.video_renderer.lock().unwrap().freeze();
-        let Some(url) = self.fetched_url() else {
+        if self.fetched_url().is_none() {
             return;
-        };
+        }
         if self.create_media_player(StreamType::Seekable).is_err() {
             self.media_data_processing_fatal_steps(cx, MEDIA_ERR_NETWORK);
             return;

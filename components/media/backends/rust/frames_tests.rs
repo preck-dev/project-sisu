@@ -184,15 +184,17 @@ fn removed_frames_are_not_played_and_cut_ones_end_sooner() {
     let mut frames = silence(0..25);
     frames.iter_mut().for_each(|frame| frame.number += 100);
     source.player.append_frames(7, frames);
-    source
-        .player
-        .change_frames(7, &[FrameChange::Cut(124, 0.01)]);
-    source.player.set_duration(Some(0.49));
+    // The last frame goes, and the one before it ends sooner.
+    source.player.change_frames(
+        7,
+        &[FrameChange::Removed(124), FrameChange::Cut(123, 0.01)],
+    );
+    source.player.set_duration(Some(0.47));
     source.player.end_of_stream().unwrap();
     source.player.seek(0.).unwrap();
     source.player.play().unwrap();
     source.to_the_end();
-    source.heard_about(0.49);
+    source.heard_about(0.47);
 }
 
 #[test]
