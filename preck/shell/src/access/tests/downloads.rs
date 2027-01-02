@@ -93,8 +93,20 @@ fn a_page_of_thousands_of_downloads_has_no_node_twice() {
             Some(Focus::Stop(index))
         );
     }
-    // The buttons are numbered above every range that has an end.
-    assert!(ours_button_node(0).0 >= SELECT_OPTION + SELECT_SPAN);
+    // The buttons, the rows and their words are numbered above every range that has an end.
+    // Rows or words alone would meet another range only after far more downloads than here.
+    let bounded_end = SELECT_OPTION + SELECT_SPAN;
+    assert!(ours_button_node(0).0 >= bounded_end);
+    let mut rows = 0;
+    for (id, node) in &update.nodes {
+        if node.role() == accesskit::Role::ListItem {
+            rows += 1;
+            assert!(id.0 >= bounded_end, "the row {id:?}");
+            let words = node.children()[0];
+            assert!(words.0 >= bounded_end, "the words {words:?}");
+        }
+    }
+    assert_eq!(rows, 10_001);
 }
 
 /// A node that is there twice makes the whole update be left out.
