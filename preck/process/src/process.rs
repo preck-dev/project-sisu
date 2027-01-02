@@ -285,12 +285,13 @@ pub(crate) fn is_not_running(pid: u32) -> bool {
 
 /// From a snapshot of the system's processes, which holds the number of threads of each: the
 /// number of those of `pid`, or `Some(None)` if it is not in the snapshot. `None` if there is
-/// no snapshot.
+/// no snapshot, or if it could not be read to its end: a walk that fails gives 0 as the end of
+/// the list does, and only the last error tells them apart.
 #[cfg(windows)]
 fn listed(pid: u32) -> Option<Option<u64>> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Foundation::{ERROR_NO_MORE_FILES, GetLastError, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
@@ -321,7 +322,11 @@ fn listed(pid: u32) -> Option<Option<u64>> {
         let next = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
         there = next;
     }
-    Some(None)
+    // Asked before the snapshot's handle is closed, which may set another error.
+    // SAFETY: a plain call that takes nothing.
+    #[allow(unsafe_code)]
+    let ended_with = unsafe { GetLastError() };
+    (ended_with == ERROR_NO_MORE_FILES).then_some(None)
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
