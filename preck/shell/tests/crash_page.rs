@@ -188,19 +188,32 @@ fn crash_in(pid: u32) {
     assert!(status.expect("kill").success());
 }
 
-/// As above: a thread that the system starts in it runs into a breakpoint, which nothing there
-/// handles.
+/// As above: a thread is started in it at an address where there is no code. (The breakpoint of
+/// `DebugBreakProcess` does nothing in a process that no debugger watches.)
 #[cfg(target_os = "windows")]
 fn crash_in(pid: u32) {
     use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Diagnostics::Debug::DebugBreakProcess;
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_ALL_ACCESS};
+    use windows_sys::Win32::System::Threading::{
+        CreateRemoteThread, LPTHREAD_START_ROUTINE, OpenProcess, PROCESS_ALL_ACCESS,
+    };
 
-    // SAFETY: the calls take a number and the handle that the first of them gives.
+    // SAFETY: the calls take numbers, null pointers and the handles that they give. The
+    // address is not called in this process; in the other one the call of it is the fault.
     unsafe {
         let process = OpenProcess(PROCESS_ALL_ACCESS, 0, pid);
         assert!(!process.is_null(), "the content process cannot be opened");
-        assert_ne!(DebugBreakProcess(process), 0, "no breakpoint in it");
+        let nowhere = std::mem::transmute::<usize, LPTHREAD_START_ROUTINE>(1);
+        let thread = CreateRemoteThread(
+            process,
+            std::ptr::null(),
+            0,
+            nowhere,
+            std::ptr::null(),
+            0,
+            std::ptr::null_mut(),
+        );
+        assert!(!thread.is_null(), "no thread in it");
+        CloseHandle(thread);
         CloseHandle(process);
     }
 }
@@ -307,7 +320,7 @@ fn a_tab_whose_content_process_ends_shows_that_it_crashed_and_the_other_goes_on(
         .join(preck_shell::crash::file_name(1));
     let trace = || std::fs::read_to_string(&file).unwrap_or_default();
     let kind = if cfg!(windows) {
-        "exception 0x80000003"
+        "exception 0xc0000005"
     } else {
         "signal 11"
     };

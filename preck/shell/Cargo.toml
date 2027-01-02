@@ -178,7 +178,7 @@ clipboard-win = { version = "5.5", optional = true }
 accesskit_windows = { workspace = true, optional = true }
 servo = { workspace = true, optional = true, features = ["no-wgl"] }
 # The filter of a crash and what names a place in the program (`src/crash.rs`, issue #2797).
-windows-sys = { workspace = true, optional = true, features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Threading"] }
+windows-sys = { workspace = true, optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Threading"] }
 # What Windows says about contrast themes (`src/appearance.rs`): whether one is on, and its
 # colours. The same version and the same calls as the title-bar trial (issue #80) used.
 windows = { workspace = true, features = [
