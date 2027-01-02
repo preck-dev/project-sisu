@@ -684,3 +684,31 @@ fn test_only_indexeddb_databases_are_listed_and_unused_shelves_go() {
     engine.drop_unused_shelves().unwrap();
     assert_eq!(shelves(), ["https://cache.example", "https://idb.example"]);
 }
+
+#[test]
+fn test_a_directory_that_stayed_is_deleted_later() {
+    let storage_directory = tempfile::tempdir().unwrap();
+    let mut engine = SqliteEngine::new(storage_directory.path().to_owned()).unwrap();
+    let bottle = engine
+        .obtain_a_storage_bottle_map(
+            Shed::Local,
+            StorageIdentifier::IndexedDB,
+            "https://idb.example",
+        )
+        .unwrap();
+    let (path, _) = engine.create_database(bottle, "a".to_owned()).unwrap();
+
+    // The directory cannot be deleted: a file is in its place.
+    std::fs::remove_dir_all(&path).unwrap();
+    std::fs::write(&path, b"").unwrap();
+    assert!(engine.delete_database(bottle, "a".to_owned()).is_err());
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join(DATABASE_FILE), b"kept").unwrap();
+
+    // The next start.
+    drop(engine);
+    let mut engine = SqliteEngine::new(storage_directory.path().to_owned()).unwrap();
+    engine.remove_deleted_directories().unwrap();
+    assert!(!path.exists());
+}

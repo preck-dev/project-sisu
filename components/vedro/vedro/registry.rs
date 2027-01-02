@@ -54,6 +54,9 @@ pub trait RegistryEngine {
     /// Drop every shelf that has no database and is not persistent, with the origin that it
     /// names. Only while nobody holds the id of a bottle.
     fn drop_unused_shelves(&mut self) -> Result<(), String>;
+    /// Delete the directories of deleted databases that could not be deleted then: Windows
+    /// does not delete a file that is still open.
+    fn remove_deleted_directories(&mut self) -> Result<(), String>;
     /// Every origin that has a persistent bucket.
     fn persistent_origins(&mut self) -> Result<Vec<String>, String>;
     /// Make the buckets of every origin that `matches` best-effort again.
@@ -222,6 +225,12 @@ impl SqliteEngine {
                 path TEXT NOT NULL,
                 FOREIGN KEY (database_id) REFERENCES databases(id) ON DELETE CASCADE
             );"#,
+            [],
+        )?;
+
+        // The directories of deleted databases that are still on the disk.
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS deleted_directories (path TEXT PRIMARY KEY);",
             [],
         )?;
 
@@ -541,6 +550,14 @@ impl RegistryEngine for SqliteEngine {
         }
         // Note: directory deleted through SQL cascade.
 
+        // Noted until the directory is gone from the disk.
+        if self.in_memory.is_none() {
+            tx.execute(
+                "INSERT OR IGNORE INTO deleted_directories (path) VALUES (?1);",
+                [&path],
+            )?;
+        }
+
         tx.commit()?;
 
         // Delete the directory on disk.
@@ -550,8 +567,12 @@ impl RegistryEngine for SqliteEngine {
             Some(databases) => {
                 databases.remove(Path::new(&path));
             },
-            None => std::fs::remove_dir_all(&path)
-                .map_err(|_| ClientStorageError::DirectoryDeletionFailed)?,
+            None => {
+                std::fs::remove_dir_all(&path)
+                    .map_err(|_| ClientStorageError::DirectoryDeletionFailed)?;
+                self.connection
+                    .execute("DELETE FROM deleted_directories WHERE path = ?1;", [&path])?;
+            },
         }
 
         Ok(())
@@ -687,6 +708,32 @@ impl RegistryEngine for SqliteEngine {
             )
             .map(|_| ())
             .map_err(|error| error.to_string())
+    }
+
+    fn remove_deleted_directories(&mut self) -> Result<(), String> {
+        let paths = self
+            .connection
+            .prepare("SELECT path FROM deleted_directories;")
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|error| error.to_string())?;
+        let mut stayed = Ok(());
+        for path in paths {
+            match std::fs::remove_dir_all(&path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    stayed = Err(format!("A deleted database stays on the disk: {error}"));
+                },
+                _ => {
+                    self.connection
+                        .execute("DELETE FROM deleted_directories WHERE path = ?1;", [&path])
+                        .map_err(|error| error.to_string())?;
+                },
+            }
+        }
+        stayed
     }
 
     fn persistent_origins(&mut self) -> Result<Vec<String>, String> {

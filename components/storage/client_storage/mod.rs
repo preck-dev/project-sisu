@@ -284,6 +284,9 @@ where
         if let Err(error) = self.engine.drop_unused_shelves() {
             warn!("Unused shelves were not dropped: {error}");
         }
+        if let Err(error) = self.engine.remove_deleted_directories() {
+            warn!("Deleted databases were not all removed: {error}");
+        }
         self.sync_quota();
         loop {
             let message = match self.next_event() {
@@ -569,6 +572,42 @@ mod tests {
         // second time.
         drop(connection);
         assert!(thread.events.try_recv().is_err());
+    }
+
+    /// A private window keeps its databases in memory, and evicts them the same way.
+    #[test]
+    fn test_a_private_site_is_evicted() {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let engine = SqliteEngine::without_files().unwrap();
+        let quota = Arc::new(Quota::new(Limits {
+            site: 100,
+            total: 100,
+        }));
+        let mut thread = ClientStorageThread::new(sender, receiver, engine, quota);
+
+        let paths = ["https://a.test", "https://b.test"].map(|origin| {
+            let bottle = thread
+                .engine
+                .obtain_a_storage_bottle_map(Shed::Local, StorageIdentifier::IndexedDB, origin)
+                .unwrap();
+            thread
+                .engine
+                .create_database(bottle, "db".to_owned())
+                .unwrap()
+                .0
+        });
+        thread.sync_quota();
+        thread.quota.record(&paths[0], 80);
+        thread.quota.record(&paths[1], 80);
+        thread.quota.opened(&paths[0]);
+
+        let sites = thread.sites_to_evict(Vec::new());
+        assert_eq!(sites, ["b.test"]);
+        thread.delete_databases_of_sites(&sites);
+        let left = thread.engine.databases().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].origin, "https://a.test");
+        assert!(!thread.quota.is_over_total());
     }
 
     #[test]
