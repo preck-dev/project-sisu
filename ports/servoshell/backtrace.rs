@@ -116,11 +116,87 @@ impl fmt::Debug for Print {
     }
 }
 
+/// The file name of the program itself, which the loader's list leaves empty.
+#[cfg(target_os = "linux")]
+static PROGRAM: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+
+/// Keep the program's file name for [`place`], while it can still be asked for.
+#[cfg(target_os = "linux")]
+pub(crate) fn remember_program() {
+    use std::os::unix::ffi::OsStrExt;
+
+    if let Ok(path) = std::env::current_exe() &&
+        let Some(name) = path.file_name()
+    {
+        let _ = PROGRAM.set(name.as_bytes().to_vec());
+    }
+}
+
 /// Where `address` is in the program or library that it belongs to, written into `buffer` as
 /// `file+0x1234`: the name of the file without its directory, and the distance from where it was
 /// loaded. `None` for an address in no file, such as compiled script. It opens no file and does
 /// not allocate.
-#[cfg(unix)]
+///
+/// It asks with `dl_iterate_phdr`, not `dladdr`: `dladdr` waits for the lock that a thread
+/// holds while it loads a library, so a crash at that time would leave the process waiting for
+/// ever. The symbol lookup above takes the lock of `dl_iterate_phdr` already.
+#[cfg(target_os = "linux")]
+pub(crate) fn place(address: *mut c_void, buffer: &mut [u8; PLACE_CAPACITY]) -> Option<&[u8]> {
+    struct Search<'a> {
+        address: usize,
+        buffer: &'a mut [u8; PLACE_CAPACITY],
+        used: usize,
+    }
+
+    /// Called for one loaded file after another, until it answers other than zero.
+    unsafe extern "C" fn visit(
+        info: *mut libc::dl_phdr_info,
+        _size: libc::size_t,
+        search: *mut c_void,
+    ) -> libc::c_int {
+        // SAFETY: the loader's record of a loaded file, and the `Search` that was handed to
+        // `dl_iterate_phdr`, which nothing else uses meanwhile.
+        let (info, search) = unsafe { (&*info, &mut *search.cast::<Search>()) };
+        let base = info.dlpi_addr as usize;
+        // SAFETY: the file's program headers, as many as the record says.
+        let headers =
+            unsafe { std::slice::from_raw_parts(info.dlpi_phdr, usize::from(info.dlpi_phnum)) };
+        let holds_the_address = headers.iter().any(|header| {
+            header.p_type == libc::PT_LOAD &&
+                search
+                    .address
+                    .wrapping_sub(base.wrapping_add(header.p_vaddr as usize)) <
+                    header.p_memsz as usize
+        });
+        if !holds_the_address {
+            return 0;
+        }
+        // SAFETY: the loader's name of the file, which ends in a zero.
+        let path = unsafe { std::ffi::CStr::from_ptr(info.dlpi_name) }.to_bytes();
+        let file = match path.rsplit(|&byte| byte == b'/').next() {
+            Some(file) if !file.is_empty() => file,
+            // The program itself.
+            _ => PROGRAM.get().map_or(&[][..], Vec::as_slice),
+        };
+        let offset = search.address.wrapping_sub(base);
+        search.used = write_place(search.buffer, file, offset).map_or(0, <[u8]>::len);
+        1
+    }
+
+    let mut search = Search {
+        address: address.addr(),
+        buffer,
+        used: 0,
+    };
+    // SAFETY: `visit` takes what `dl_iterate_phdr` gives, does not unwind, and `search` lives
+    // until the call returns. Nothing at `address` is read.
+    unsafe { libc::dl_iterate_phdr(Some(visit), (&raw mut search).cast()) };
+    let Search { buffer, used, .. } = search;
+    (used != 0).then(|| &buffer[..used])
+}
+
+/// As above.
+#[cfg(all(unix, not(target_os = "linux")))]
 pub(crate) fn place(address: *mut c_void, buffer: &mut [u8; PLACE_CAPACITY]) -> Option<&[u8]> {
     // SAFETY: a `Dl_info` of zeros is a valid value, and `dladdr` only writes it. It reads no
     // memory at `address`.
