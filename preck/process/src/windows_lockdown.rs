@@ -28,9 +28,8 @@
 //! * `appcontainer`: an AppContainer of its own for each child, with no capabilities.
 //! * `lpac`: the same, as a less privileged AppContainer.
 //! * `on-restricted`, with `appcontainer`: the container is made on top of the token
-//!   `restricted`, so that both the container's checks and the restricted token's apply. The
-//!   child's first thread starts under a token of the same container that is not restricted,
-//!   and gives it up in `enter`.
+//!   `restricted`, so that both the container's checks and the restricted token's apply. In
+//!   the probe such a child did not start (access denied).
 //! * `lpac-com`, `lpac-media`, `registry-read`, with an AppContainer: the capabilities of
 //!   Windows that are called `lpacCom`, `lpacMedia` and `registryRead`. These four are for the
 //!   probe of issue #2850; no lockdown that is turned on names them.
@@ -107,11 +106,10 @@ use windows_sys::Win32::Security::Isolation::{
 use windows_sys::Win32::Security::{
     ACL, CreateRestrictedToken, CreateWellKnownSid, DeriveCapabilitySidsFromName, DuplicateTokenEx,
     EqualSid, FreeSid, GetTokenInformation, IsTokenRestricted, LUID_AND_ATTRIBUTES, PSID,
-    RevertToSelf, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, SecurityImpersonation,
-    SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ALL_ACCESS, TOKEN_APPCONTAINER_INFORMATION,
-    TOKEN_ASSIGN_PRIMARY, TOKEN_DEFAULT_DACL, TOKEN_DUPLICATE, TOKEN_GROUPS,
-    TOKEN_INFORMATION_CLASS, TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_TYPE, TOKEN_USER,
-    TokenAppContainerSid, TokenDefaultDacl, TokenGroups, TokenImpersonation,
+    RevertToSelf, SID_AND_ATTRIBUTES, SecurityImpersonation, SetTokenInformation,
+    TOKEN_ADJUST_DEFAULT, TOKEN_ALL_ACCESS, TOKEN_ASSIGN_PRIMARY, TOKEN_DEFAULT_DACL,
+    TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_PRIVILEGES, TOKEN_QUERY,
+    TOKEN_TYPE, TOKEN_USER, TokenDefaultDacl, TokenGroups, TokenImpersonation,
     TokenImpersonationLevel, TokenIsAppContainer, TokenPrimary, TokenPrivileges, TokenUser,
     WELL_KNOWN_SID_TYPE, WinBuiltinUsersSid, WinInteractiveSid, WinLowLabelSid, WinNullSid,
     WinRestrictedCodeSid, WinUntrustedLabelSid, WinWorldSid,
@@ -127,7 +125,6 @@ use windows_sys::Win32::System::JobObjects::{
     JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, QueryInformationJobObject,
     SetInformationJobObject,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
     PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect,
@@ -820,16 +817,6 @@ impl Lockdown for WindowsLockdown {
                 start_under_the_access_of_this_process(first_thread),
             )?;
         }
-        if self.has(Piece::OnRestricted) {
-            step(
-                "the child's first thread could not be given its starting token",
-                start_in_the_container_without_restriction(
-                    first_thread,
-                    &token,
-                    &self.capability_names(),
-                ),
-            )?;
-        }
         let job = if self.has(Piece::Job) {
             Some(put_in_a_job(process, self.has(Piece::JobUi), self.budget)?)
         } else {
@@ -897,7 +884,7 @@ impl Lockdown for WindowsLockdown {
             }
         }
 
-        if self.token == Token::Lockdown || self.has(Piece::OnRestricted) {
+        if self.token == Token::Lockdown {
             step(
                 "the starting token could not be given up",
                 give_up_the_starting_token(),
@@ -1720,63 +1707,6 @@ fn start_under_the_access_of_this_process(first_thread: RawHandle) -> io::Result
         return Err(io::Error::other(format!(
             "Windows says that the starting token holds {privileges} privileges"
         )));
-    }
-    Ok(())
-}
-
-/// [`start_under_the_access_of_this_process`] for a child whose token is an AppContainer's made
-/// of the restricted token (`on-restricted`): its first thread is given a token of the same
-/// container made of a token that is not restricted.
-fn start_in_the_container_without_restriction(
-    first_thread: RawHandle,
-    child: &OwnedHandle,
-    capabilities: &[&str],
-) -> io::Result<()> {
-    type Create =
-        unsafe extern "system" fn(RawHandle, *const SECURITY_CAPABILITIES, *mut RawHandle) -> i32;
-    let container = TokenInformation::of(child, TokenAppContainerSid)?;
-    // SAFETY: the buffer was filled in for `TokenAppContainerSid`, so it starts with that
-    // structure.
-    #[allow(unsafe_code)]
-    let identifier =
-        unsafe { (*container.pointer::<TOKEN_APPCONTAINER_INFORMATION>()).TokenAppContainer };
-    let capabilities = Capabilities::new(capabilities)?;
-    let security = SECURITY_CAPABILITIES {
-        AppContainerSid: identifier,
-        Capabilities: capabilities.list.as_ptr().cast_mut(),
-        CapabilityCount: capabilities.list.len() as u32,
-        Reserved: 0,
-    };
-    // SAFETY: a library of Windows and a name, each ending in a zero. The function is not in
-    // the import library, so it is asked for by name.
-    #[allow(unsafe_code)]
-    let found = unsafe {
-        let library = GetModuleHandleW(windows_sys::w!("kernelbase.dll"));
-        GetProcAddress(library, c"CreateAppContainerToken".as_ptr().cast())
-    };
-    let Some(found) = found else {
-        return Err(io::Error::other("Windows has no CreateAppContainerToken"));
-    };
-    // SAFETY: `CreateAppContainerToken` has the signature of `Create`.
-    #[allow(unsafe_code)]
-    let create: Create = unsafe { mem::transmute(found) };
-    let unrestricted = restricted_token(Shape::AccessOfThisProcess)?;
-    let mut token = ptr::null_mut();
-    // SAFETY: a token that this function owns, capabilities that live for the length of the
-    // call, and where the new handle is written.
-    #[allow(unsafe_code)]
-    let made = unsafe { create(unrestricted.as_raw_handle(), &security, &mut token) };
-    if made == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // What comes out is a token for a process. A thread takes a copy that is one for threads.
-    let token = copy_of(&owned(token), TokenImpersonation)?;
-    // SAFETY: `first_thread` is a valid thread handle with every right, and `token` a token
-    // for threads that this function owns.
-    #[allow(unsafe_code)]
-    let set = unsafe { SetThreadToken(&first_thread, token.as_raw_handle()) };
-    if set == 0 {
-        return Err(io::Error::last_os_error());
     }
     Ok(())
 }
