@@ -62,6 +62,8 @@ fn test_a_page_of_a_content_process_is_saved_as_a_pdf() {
     let pdf = String::from_utf8_lossy(&pdf);
     assert!(pdf.contains("/MediaBox[0 0 595.276 841.89]"), "{pdf}");
     assert!(pdf.contains("(saved)"), "{pdf}");
+    // The page's text, in a font that the locked process was sent.
+    assert!(pdf.contains("/ToUnicode"), "{pdf}");
 
     // A question that waits behind a script that never ends is answered when the process ends.
     tab.evaluate_javascript("for (;;) {}", |_| {});

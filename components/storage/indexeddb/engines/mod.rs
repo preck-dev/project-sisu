@@ -42,6 +42,9 @@ pub trait KvsEngine: MallocSizeOf {
 
     fn rename_store(&self, store_name: &str, new_name: &str) -> Result<(), Self::Error>;
 
+    /// Returns when no batch of requests is running.
+    fn wait_until_idle(&self);
+
     #[expect(dead_code)]
     fn close_store(&self, store_name: &str) -> Result<(), Self::Error>;
 
@@ -62,6 +65,7 @@ pub trait KvsEngine: MallocSizeOf {
     fn object_store_ids(&self) -> Result<Vec<(i64, String)>, Self::Error>;
     fn indexes(&self, store_name: &str) -> Result<Vec<IndexedDBIndex>, Self::Error>;
 
+    #[expect(clippy::fn_params_excessive_bools)]
     fn create_index(
         &self,
         store_name: &str,

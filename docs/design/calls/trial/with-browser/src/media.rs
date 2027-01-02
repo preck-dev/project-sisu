@@ -84,6 +84,12 @@ impl Camera {
         self.sizes[size].2.request_keyframe();
     }
 
+    pub fn request_all_keys(&mut self) {
+        for (_, _, encoder) in &mut self.sizes {
+            encoder.request_keyframe();
+        }
+    }
+
     /// The next picture in each size, and its time at 90 kHz.
     pub fn film(&mut self) -> (u32, Vec<(usize, Vec<u8>)>) {
         let bits = code(self.source, self.number);

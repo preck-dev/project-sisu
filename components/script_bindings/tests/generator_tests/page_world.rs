@@ -24,10 +24,12 @@
 //! without `gc-stress`.
 
 use std::ptr::NonNull;
+use std::rc::Rc;
 
 use js::context::JSContext;
 use js::dom::{
-    PAGE_WORLD, existing_wrapper, world_number, wrap_object, wrapper_realm, wrapper_world,
+    PAGE_WORLD, existing_wrapper, set_world_policy, unwrap_dom, world_number, world_policy,
+    wrap_object, wrapper_realm, wrapper_world,
 };
 use js::interop::object_to_pointer;
 use js::jsapi::GetScriptedCallerGlobal;
@@ -36,12 +38,13 @@ use js::rust::{get_object_class, is_dom_class};
 use js::{JSCLASS_IS_DOMJSCLASS, JSCLASS_IS_GLOBAL, rooted};
 use script_bindings::codegen::Globals::Globals;
 use script_bindings::principals::{ServoJSPrincipals, realm_principals, set_realm_principals};
-use script_bindings::reflector::{DomObject, reflect_dom_object};
+use script_bindings::reflector::{DomObject, reflect_dom_object, reflect_dom_object_with_proto};
 use script_bindings::root::MaybeUnreflectedDom;
 use servo_url::{Host, ImmutableOrigin, MutableOrigin};
 
 use crate::DomTypeHolder;
-use crate::dom::types::{Document, Element, Node, TestNoInterfaceObject, Window};
+use crate::dom::bindings::codegen::GenericBindings::WindowBinding::Window_Binding::WrapInIsolatedWorld;
+use crate::dom::types::{Document, Element, Event, Node, TestNoInterfaceObject, Window};
 use crate::harness::{Page, new_window, new_window_in, with_window_page, with_window_page_in};
 
 /// The global object of a window, as a pointer: what the window's wrapper is in the page world.
@@ -357,6 +360,112 @@ fn only_an_isolated_world_has_a_number_of_its_own() {
             existing_wrapper(&*first, PAGE_WORLD).map(NonNull::as_ptr)
         );
         drop((first, second));
+    });
+}
+
+#[test]
+fn an_isolated_world_beside_a_page_has_the_same_window() {
+    with_window_page(|page, window| {
+        let page_global = global_of(window);
+        {
+            let cx = page.cx();
+            rooted!(&in(cx) let mut global = std::ptr::null_mut::<js::jsapi::JSObject>());
+            WrapInIsolatedWorld::<DomTypeHolder>(cx, window, global.handle_mut());
+            assert_ne!(global.get(), page_global.as_ptr());
+            let mut content = Page::in_global(cx, global.handle());
+            assert_eq!(content.world_number(), Some(1));
+            let same = unwrap_dom::<Window>(&content.global_object()).expect("a window");
+            assert!(std::ptr::eq(&*same, window), "the same `Window`");
+            content.check("return globalThis instanceof Window && typeof Node === 'function';");
+
+            // It has no principals and no policy until it is given them.
+            content.in_the_realm(|realm| {
+                assert!(realm_principals(realm).is_none());
+                assert!(world_policy::<u32>(realm).is_none());
+                set_world_policy(realm, Rc::new(7u32));
+                assert_eq!(world_policy::<u32>(realm).as_deref(), Some(&7));
+            });
+        }
+        // The page's own world has not changed.
+        assert_eq!(global_of(window), page_global);
+        assert_eq!(page.world_number(), Some(PAGE_WORLD));
+        page.in_the_realm(|realm| assert!(world_policy::<u32>(realm).is_none()));
+    });
+}
+
+#[test]
+fn an_object_of_the_page_makes_its_interface_in_an_isolated_world_that_has_not_named_it() {
+    with_window_page(|page, window| {
+        let element = reflect_dom_object::<DomTypeHolder, Element, Window>(
+            page.cx(),
+            Box::new(Element::for_a_test()),
+            window,
+        );
+        let hidden = reflect_dom_object::<DomTypeHolder, TestNoInterfaceObject, Window>(
+            page.cx(),
+            Box::new(TestNoInterfaceObject::for_a_test()),
+            window,
+        );
+        let cx = page.cx();
+        rooted!(&in(cx) let mut global = std::ptr::null_mut::<js::jsapi::JSObject>());
+        WrapInIsolatedWorld::<DomTypeHolder>(cx, window, global.handle_mut());
+        let mut content = Page::in_global(cx, global.handle());
+        // No generated `Wrap` runs here, and no script has named `Element`: the id of the object is all there is.
+        let (element, hidden) = content.in_the_realm(|realm| {
+            (
+                js::dom::wrap(&*element, realm),
+                js::dom::wrap(&*hidden, realm),
+            )
+        });
+        content.define_object("theElement", element);
+        content.define_object("hidden", hidden);
+        content.check(
+            "const proto = Object.getPrototypeOf(hidden);
+             return Object.getPrototypeOf(theElement) === Element.prototype &&
+                 theElement instanceof Node && theElement instanceof Object &&
+                 Object.hasOwn(proto, 'name') && proto instanceof Object &&
+                 typeof TestNoInterfaceObject === 'undefined';",
+        );
+    });
+}
+
+/// What a constructor does in an isolated world (`docs/design/extensions.md`, section 2.3, row 1): the prototype of
+/// `new.target` is for the wrapper of that world alone.
+#[test]
+fn what_an_isolated_world_constructs_has_the_prototype_of_the_page_in_the_page() {
+    with_window_page(|page, window| {
+        let event = {
+            let cx = page.cx();
+            rooted!(&in(cx) let mut global = std::ptr::null_mut::<js::jsapi::JSObject>());
+            WrapInIsolatedWorld::<DomTypeHolder>(cx, window, global.handle_mut());
+            let mut content = Page::in_global(cx, global.handle());
+            content.check("globalThis.Mine = class extends Event {}; return true;");
+            let prototype = content.eval_object("Mine.prototype");
+            let (event, wrapper) = content.in_the_realm(|realm| {
+                let cx: &mut JSContext = realm;
+                rooted!(&in(cx) let prototype = prototype);
+                let event = reflect_dom_object_with_proto::<DomTypeHolder, Event, Window>(
+                    cx,
+                    Box::new(Event::for_a_test()),
+                    window,
+                    Some(prototype.handle()),
+                );
+                let wrapper = js::dom::wrap(&*event, cx);
+                (event, wrapper)
+            });
+            assert_ne!(event.reflector().get_jsobject().get(), wrapper);
+            content.define_object("theEvent", wrapper);
+            content.check(
+                "return Object.getPrototypeOf(theEvent) === Mine.prototype &&
+                     theEvent instanceof Event;",
+            );
+            event
+        };
+        page.define_object("theEvent", event.reflector().get_jsobject().get());
+        page.check(
+            "return Object.getPrototypeOf(theEvent) === Event.prototype &&
+                 theEvent.constructor.constructor === Function;",
+        );
     });
 }
 

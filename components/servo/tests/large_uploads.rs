@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 use servo::{JSValue, WebView, WebViewBuilder};
 use url::Url;
 
+use crate::common::slow_upload::{
+    a_silent_tab_holds_up_no_other, upload_to_a_slow_server, uploads_to_a_server_that_reads_nothing,
+};
 use crate::common::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -160,6 +163,30 @@ fn test_a_large_body_is_sent_again_whole_after_a_redirect() {
     upload_to("/redirect", 2);
 }
 
+/// A `Blob` that is too large to be collected goes out a piece at a time, and again after a
+/// redirect (issue #2877).
+#[test]
+fn test_a_blob_too_large_to_collect_is_sent_again_whole_after_a_redirect() {
+    let servo_test = ServoTest::new();
+    let (url, uploaded) = server();
+    let webview = open(&servo_test, url);
+    // Five times the body of the other tests: 20 MiB.
+    let script = "fetch('/redirect', { method: 'POST', body: new Blob(Array(5).fill(body)) })\
+         .then(answer => { window.outcome = answer.status; }, \
+               error => { window.outcome = error.name; })";
+    assert_eq!(
+        outcome_of(&servo_test, &webview, script),
+        JSValue::Number(200.)
+    );
+    let once: String = (0..NUMBERS).map(|number| format!("{number:07};")).collect();
+    let expected = once.repeat(5);
+    for _ in 0..2 {
+        let got = uploaded.recv_timeout(WAIT).expect("an upload");
+        assert_eq!(got.len(), expected.len());
+        assert!(got == expected.as_bytes(), "the body is out of order");
+    }
+}
+
 /// The server takes none of the body: the page's other requests are answered, and the browser
 /// ends.
 fn upload_that_is_not_read(path: &str) {
@@ -190,4 +217,24 @@ fn test_a_large_body_whose_server_stops_reading_holds_nothing_up() {
 #[test]
 fn test_a_large_body_whose_server_goes_away_holds_nothing_up() {
     upload_that_is_not_read("/goes");
+}
+
+#[test]
+fn test_a_streamed_body_waits_for_a_slow_server_over_http1() {
+    upload_to_a_slow_server(false, false);
+}
+
+#[test]
+fn test_a_streamed_body_waits_for_a_slow_server_over_http2() {
+    upload_to_a_slow_server(false, true);
+}
+
+#[test]
+fn test_what_the_connection_holds_of_streamed_bodies_counts() {
+    uploads_to_a_server_that_reads_nothing();
+}
+
+#[test]
+fn test_a_tab_with_silent_streamed_bodies_holds_up_no_other_tab() {
+    a_silent_tab_holds_up_no_other();
 }

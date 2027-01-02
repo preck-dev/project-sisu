@@ -15,7 +15,7 @@ use servo_base::generic_channel::GenericSender;
 use servo_url::origin::ImmutableOrigin;
 use uuid::Uuid;
 
-use crate::client_storage::StorageProxyMap;
+use crate::client_storage::{ClientStorageThreadHandle, StorageKey, StorageProxyMap};
 
 // TODO Box<dyn Error> is not serializable, fix needs to be found
 pub type DbError = String;
@@ -198,6 +198,7 @@ impl IndexedDBKeyRange {
         Self::from(key)
     }
 
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn new(
         lower: Option<IndexedDBKeyType>,
         upper: Option<IndexedDBKeyType>,
@@ -568,6 +569,9 @@ pub enum ConnectionMsg {
         id: Uuid,
         error: BackendError,
     },
+    /// <https://w3c.github.io/IndexedDB/#close-a-database-connection> with the forced flag:
+    /// the data of the connection is being cleared.
+    ForceClose { name: String, id: Uuid },
     /// Ask script to recheck whether a transaction can commit now.
     TxnMaybeCommit { db_name: String, txn: u64 },
 }
@@ -591,7 +595,7 @@ pub enum SyncOperation {
     /// Gets existing databases.
     GetDatabases(
         GenericCallback<BackendResult<Vec<DatabaseInfo>>>,
-        ImmutableOrigin,
+        StorageKey,
     ),
     /// Upgrades the version of the database
     UpgradeVersion(
@@ -671,8 +675,8 @@ pub enum SyncOperation {
     OpenDatabase(
         // Callback for the result.
         GenericCallback<ConnectionMsg>,
-        // Origin of the request.
-        ImmutableOrigin,
+        // Storage key of the request.
+        StorageKey,
         // Name of the database.
         String,
         // Requested db version(optional).
@@ -686,12 +690,13 @@ pub enum SyncOperation {
     /// Deletes the database
     DeleteDatabase(
         GenericCallback<BackendResult<u64>>,
-        ImmutableOrigin,
+        StorageKey,
         // Database name.
         String,
+        // The id of the request.
+        Uuid,
         // The Storage proxy map.
         StorageProxyMap,
-        Uuid,
     ),
 
     /// Returns the version of the database
@@ -705,7 +710,6 @@ pub enum SyncOperation {
     AbortPendingUpgrades {
         pending_upgrades: HashMap<String, HashSet<Uuid>>,
         origin: ImmutableOrigin,
-        proxy_map: StorageProxyMap,
     },
 
     NotifyEndOfVersionChange {
@@ -724,6 +728,13 @@ pub enum IndexedDBThreadMsg {
     /// Drop every database of private pages; their session has ended. Only the constellation
     /// sends this, and only to the thread of private pages.
     EndPrivateSession,
+    /// The person clears the data of these sites: close what is open of them, as the standard
+    /// says for a forced close, and delete their databases. Only the first process sends this.
+    ClearDataForSites {
+        sites: Vec<String>,
+        client_storage: ClientStorageThreadHandle,
+        sender: GenericSender<()>,
+    },
     Sync(SyncOperation),
     Async(
         ImmutableOrigin,

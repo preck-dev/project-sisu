@@ -43,6 +43,7 @@ const PAGE: &str = r#"<!DOCTYPE html>
     #box { width: 50px; background: blue; }
     #spin { animation: none; width: 5px; }
     #scroller { display: none; }
+    #added { animation: grow 100s; }
     #added::before { content: "print"; }
   }
   @media print and (max-width: 720px) and (min-width: 715px) {
@@ -188,6 +189,19 @@ fn test_a_page_reads_the_same_after_it_was_laid_out_for_paper() {
         settle(&servo_test, &webview);
         assert_eq!(state(&servo_test, &webview), before);
     }
+
+    // The screen's animations are as they were: one that only the print styles begin is not
+    // among them, which the page would hear after its next layout. The rule is for another element,
+    // which has nothing to do with it.
+    evaluate_javascript(
+        &servo_test,
+        webview.clone(),
+        "document.styleSheets[0].insertRule('#host { color: red }', \
+         document.styleSheets[0].cssRules.length)",
+    )
+    .expect("the script runs");
+    settle(&servo_test, &webview);
+    assert_eq!(state(&servo_test, &webview), before);
 
     // The print styles were used, at the width of the paper, in the shadow tree too.
     let mut asked = asked.lock().expect("the list").clone();

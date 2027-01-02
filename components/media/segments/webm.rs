@@ -420,6 +420,10 @@ impl Parser {
         }
     }
 
+    pub(crate) fn in_cluster(&self) -> bool {
+        self.in_cluster
+    }
+
     pub(crate) fn reset(&mut self) {
         self.in_cluster = false;
         for track in &mut self.tracks {

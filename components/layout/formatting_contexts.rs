@@ -64,6 +64,7 @@ pub(crate) enum IndependentFormattingContextContents {
     Flow(BlockFormattingContext),
     Flex(FlexContainer),
     Grid(TaffyContainer),
+    GridLanes(TaffyContainer),
     Table(Table),
     // Other layout modes go here
 }
@@ -82,7 +83,8 @@ impl IndependentFormattingContextContents {
             IndependentFormattingContextContents::Flex(flex_container) => {
                 flex_container.subtree_size()
             },
-            IndependentFormattingContextContents::Grid(taffy_container) => {
+            IndependentFormattingContextContents::Grid(taffy_container) |
+            IndependentFormattingContextContents::GridLanes(taffy_container) => {
                 taffy_container.subtree_size()
             },
             IndependentFormattingContextContents::Table(table) => table.subtree_size(),
@@ -251,6 +253,15 @@ impl IndependentFormattingContext {
             },
             DisplayInside::Grid => {
                 IndependentFormattingContextContents::Grid(TaffyContainer::construct(
+                    context,
+                    node_and_style_info,
+                    non_replaced_contents,
+                    propagated_data,
+                    base_fragment_info.flags,
+                ))
+            },
+            DisplayInside::GridLanes => {
+                IndependentFormattingContextContents::GridLanes(TaffyContainer::construct(
                     context,
                     node_and_style_info,
                     non_replaced_contents,
@@ -463,6 +474,7 @@ impl IndependentFormattingContext {
         }
     }
 
+    #[expect(clippy::fn_params_excessive_bools)]
     pub(crate) fn outer_inline_content_sizes(
         &self,
         layout_context: &LayoutContext,
@@ -512,7 +524,8 @@ impl IndependentFormattingContext {
             IndependentFormattingContextContents::Flex(flex_container) => {
                 flex_container.repair_style(new_style)
             },
-            IndependentFormattingContextContents::Grid(taffy_container) => {
+            IndependentFormattingContextContents::Grid(taffy_container) |
+            IndependentFormattingContextContents::GridLanes(taffy_container) => {
                 taffy_container.repair_style(new_style)
             },
             IndependentFormattingContextContents::Table(table) => {
@@ -534,6 +547,21 @@ impl IndependentFormattingContext {
         )
     }
 
+    /// Whether the content can make a box with a preferred aspect ratio taller than the
+    /// ratio says.
+    pub(crate) fn has_content_based_minimum(&self) -> bool {
+        let content_depends_on_height = matches!(
+            &self.contents,
+            IndependentFormattingContextContents::Flex(flex) if flex.wraps_into_columns()
+        );
+        !self.is_replaced() &&
+            !content_depends_on_height &&
+            !self.style().has_size_containment() &&
+            !self
+                .style()
+                .establishes_scroll_container(self.base.base_fragment_info.flags)
+    }
+
     #[inline]
     pub(crate) fn is_table(&self) -> bool {
         matches!(
@@ -543,10 +571,11 @@ impl IndependentFormattingContext {
     }
 
     #[inline]
-    pub(crate) fn is_grid(&self) -> bool {
+    pub(crate) fn is_grid_or_grid_lanes(&self) -> bool {
         matches!(
             &self.contents,
-            IndependentFormattingContextContents::Grid(_)
+            IndependentFormattingContextContents::Grid(_) |
+                IndependentFormattingContextContents::GridLanes(_)
         )
     }
 
@@ -613,11 +642,13 @@ impl IndependentFormattingContext {
                 containing_block_for_children,
                 lazy_block_size,
             ),
-            IndependentFormattingContextContents::Grid(fc) => fc.layout(
+            IndependentFormattingContextContents::Grid(fc) |
+            IndependentFormattingContextContents::GridLanes(fc) => fc.layout(
                 layout_context,
                 positioning_context,
                 containing_block_for_children,
                 containing_block,
+                lazy_block_size,
             ),
             IndependentFormattingContextContents::Table(table) => table.layout(
                 layout_context,
@@ -731,7 +762,8 @@ impl IndependentFormattingContext {
             },
             IndependentFormattingContextContents::Flow(fc) => fc.layout_style(&self.base),
             IndependentFormattingContextContents::Flex(fc) => fc.layout_style(),
-            IndependentFormattingContextContents::Grid(fc) => fc.layout_style(),
+            IndependentFormattingContextContents::Grid(fc) |
+            IndependentFormattingContextContents::GridLanes(fc) => fc.layout_style(),
             IndependentFormattingContextContents::Table(fc) => fc.layout_style(None),
         }
     }
@@ -754,7 +786,8 @@ impl IndependentFormattingContext {
             IndependentFormattingContextContents::Table(_) => None,
             IndependentFormattingContextContents::Flow(_) |
             IndependentFormattingContextContents::Flex(_) |
-            IndependentFormattingContextContents::Grid(_) => self
+            IndependentFormattingContextContents::Grid(_) |
+            IndependentFormattingContextContents::GridLanes(_) => self
                 .style()
                 .preferred_aspect_ratio_for_non_replaced(padding_border_sums, target_writing_mode),
         }
@@ -777,7 +810,8 @@ impl IndependentFormattingContext {
             IndependentFormattingContextContents::Flex(contents) => {
                 contents.attached_to_tree(layout_box)
             },
-            IndependentFormattingContextContents::Grid(contents) => {
+            IndependentFormattingContextContents::Grid(contents) |
+            IndependentFormattingContextContents::GridLanes(contents) => {
                 contents.attached_to_tree(layout_box)
             },
             IndependentFormattingContextContents::Table(contents) => {
@@ -836,7 +870,7 @@ impl ComputeInlineContentSizes for IndependentFormattingContextContents {
             Self::Flex(inner) => {
                 inner.compute_inline_content_sizes(layout_context, constraint_space)
             },
-            Self::Grid(inner) => {
+            Self::Grid(inner) | Self::GridLanes(inner) => {
                 inner.compute_inline_content_sizes(layout_context, constraint_space)
             },
             Self::Table(inner) => {

@@ -23,6 +23,7 @@ use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{Destination, Referrer};
 use script_bindings::cell::DomRefCell;
 
+use crate::boa::isolated_world;
 use crate::dom::bindings::error::{Error, ErrorToJsval, throw_dom_exception};
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::{Dom, DomRoot};
@@ -429,6 +430,12 @@ fn import_module(
     // Step 2.
     if global.is::<WorkletGlobalScope>() || global.is::<ServiceWorkerGlobalScope>() {
         let error = Error::Type(c"Dynamic import is not supported in this scope".to_owned());
+        return reject_with(cx, &waiting, error);
+    }
+    // The module map is the window's, and a module is evaluated in the page's realm: an isolated world would be given
+    // the page's own module (row 11 of section 2.3 of `docs/design/extensions.md`).
+    if isolated_world::is_running(cx) {
+        let error = Error::Type(c"Dynamic import is not supported in an isolated world".to_owned());
         return reject_with(cx, &waiting, error);
     }
     let base = base_of(data);

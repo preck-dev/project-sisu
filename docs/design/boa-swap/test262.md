@@ -198,3 +198,31 @@ The pin moved from `preck-0.22` at `ceed37c6aacf83433221b9874d5cadfb4a50e42a` to
 - `language` (3): `obj-rest-before-comma-invalid` in `statements/for-of/dstr`, `statements/for-in/dstr` and `expressions/assignment/dstr`.
 
 The panic is the same one in both runs, `staging/sm/strict/strict-function-statements.js`. It happens only with the host's strict switch on, which the browser never sets (issue [#1069](https://github.com/preck-dev/project-sisu/issues/1069)). "Failed" includes it, as `boa_tester` prints it. **The baseline for a change to our Boa with `Intl` is now 44,810.** (The pin moved several times between `662a199d` of section 8.3 and `ceed37c6`, so the step from 44,779 to 44,794 is not part of this comparison.)
+
+### 8.5 What j8 passes and our Boa does not, and a faster search for simple patterns (issue #2654)
+
+[j8](https://github.com/0x00-Community/j8) is another JavaScript engine in Rust, with a list of the Test262 tests that it passes (`tests/test262.passing` at `50de2d9509`, 46,499 names, no `Temporal`). The runs of this section are **not comparable with the ones above**: they use j8's commit of Test262 (`48221d7c`, newer than `d86b2294`), with the browser's features and the optimiser on (`-O`).
+
+| Fork | Passed | Of j8's names, not passed by us |
+| --- | ---: | ---: |
+| `e173b4ea` (1 January 2027, the start) | 45,125 of 53,792 | 1,578 |
+| `fc008940` (2 January 2027) | 45,840 | 875: 232 fail, 643 are ignored by the tester's settings |
+
+Not all of the gain is this issue's: other changes of the fork lie between the two. The causes, with counts, are on the issue: [at the start](https://github.com/preck-dev/project-sisu/issues/2654#issuecomment-8284397143) and [what is left](https://github.com/preck-dev/project-sisu/issues/2654#issuecomment-8303317697). The largest that pages can meet and that are not mended are `using` directly in a script, module or function body (79 tests) and `Intl.NumberFormat` (`formatRange`, accounting sign, compact notation, units and rounding).
+
+**Regular expressions: not built yet.** j8 uses `regress` as Boa does, and hands simple ASCII patterns to the crate `regex`, whose time grows only with the length of the text. The issue's condition for building that into our fork is at least 1 % of the time at one position, or a pattern that hangs today and would end. The first is not met; the second is, by patterns written by hand (below). The faster search is therefore a further change in the fork.
+
+Measured on 2 January 2027 with a build of the browser (on `dev` of that day) whose Boa printed the time of each search, never merged, on two replays of each recorded visit. j8's rule for the patterns it takes was written anew as a script (after `crates/j8builtins/src/dfa.rs`). Times are those of the search alone, without compiling the pattern. The printing of these lines is in the script thread's time (about 390,000 lines at position 100), so the shares are somewhat too low; none comes near 1 %.
+
+| Position | Different patterns | j8 could translate | Plain words | Translatable searches, share of the script thread | All searches, share |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 14 | 1,563 | 1,040 | 13 | 0.13–0.14 % | 1.4–1.5 % |
+| 26 | 213 | 157 | 20 | 0.32–0.33 % | 0.45–0.46 % |
+| 57 | 69 | 48 | 7 | 0.04 % | 0.06–0.07 % |
+| 78 | 604–606 | 474–476 | 34 | 0.43–0.46 % | 0.50–0.54 % |
+| 89 | 372–385 | 252–262 | 72–73 | 0.05–0.06 % | 0.09 % |
+| 100 | 609–610 | 474–475 | 63 | 0.51–0.54 % | 0.66–0.69 % |
+
+Even a search that took no time at all would win at most 0.56 % (translatable patterns and plain words together, position 100). No single search took more than 28 ms, and no translatable one more than 1.4 ms.
+
+No search in the recordings hangs. Patterns written by hand do: simple nested repetitions are exponential in our Boa. Without a match, on 26 letters, `(?:a+)+b` takes 1.9 s, `^(?:a+)+$` 1.1 s, `^(?:\w+\s?)+$` 1.7 s and `^(?:[a-z0-9]+[-.]?)+@x$` 1.6 s, and each two letters more cost about four times as much. j8's rule takes all four. It refuses the two nested empty loops that were also tried, `(?:(a?)+)*b` and `(?:(a*)+)+b` (more than 2 s on 15 letters with `regress` 0.13.0): a repeated group with a capture.

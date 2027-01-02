@@ -1923,6 +1923,7 @@ impl ProcessRecord {
     /// the process may ask for something for the page as soon as it hears of it.
     ///
     /// The page has no sandboxing flags: [`hold_page`](ProcessRecord::hold_page) says which.
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn hold_pipeline_as(
         &self,
         pipeline: PipelineId,
@@ -1938,6 +1939,7 @@ impl ProcessRecord {
     /// As [`hold_pipeline_as`](ProcessRecord::hold_pipeline_as), saying the sandboxing flags
     /// that the constellation makes the page with
     /// ([`sandboxing_of`](ProcessRecord::sandboxing_of)).
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn hold_page(
         &self,
         pipeline: PipelineId,
