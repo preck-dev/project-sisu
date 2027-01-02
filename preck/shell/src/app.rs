@@ -824,6 +824,9 @@ struct Parked {
     question_from: Focus,
 }
 
+/// A drawn background, with the size and the choice it was drawn for.
+type DrawnBackdrop = (((u32, u32), Backdrop), iced::widget::image::Handle);
+
 /// One window. What it shares with other windows of the same profile is reached through
 /// `program`, and the fields that hold the same are handles to it.
 struct App {
@@ -845,7 +848,7 @@ struct App {
     tiles: Vec<Tile>,
     /// The background of the new tab page as it was last drawn, with the size it was drawn
     /// for: drawn once for each size, and kept.
-    backdrop: RefCell<Option<(((u32, u32), Backdrop), iced::widget::image::Handle)>>,
+    backdrop: RefCell<Option<DrawnBackdrop>>,
     /// How many times the window's size has changed since a background was drawn, and whether
     /// the last change is still fresh.
     resizes: u64,

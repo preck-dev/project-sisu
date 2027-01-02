@@ -50,7 +50,7 @@ impl Backdrop {
     fn colours(self) -> [&'static str; 4] {
         match self {
             Backdrop::Night => ["#0a1226", "#16335f", "#2e6f9e", "#58b6a8"],
-            Backdrop::Dusk => ["#1a1030", "#4a2560", "#a34a6b", "#eda06a"],
+            Backdrop::Dusk => ["#1a1030", "#46235a", "#9a4565", "#e29865"],
             Backdrop::Forest => ["#061516", "#0f3531", "#27654c", "#8aa45b"],
         }
     }

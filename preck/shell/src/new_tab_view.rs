@@ -264,7 +264,6 @@ fn square<'a, M: 'a>(face: Element<'a, M>, words: &str) -> iced::widget::Contain
 /// A tile is pressed, dragged and asked for its menu with the pointer: no button, which would
 /// keep the press to itself.
 fn tile<'a, M: Clone + 'a>(
-    paint: Paint,
     tile: &'a Tile,
     index: usize,
     hovered: bool,
@@ -674,10 +673,7 @@ pub fn view<'a, M: Clone + 'static>(
                 let (control, body) = match tiles.get(index) {
                     Some(site) => {
                         let hovered = edit.hovered == Some(index);
-                        (
-                            Control::Tile(index),
-                            tile(paint, site, index, hovered, send),
-                        )
+                        (Control::Tile(index), tile(site, index, hovered, send))
                     },
                     None => {
                         let plus = text("+").size(look::HEADING).color(Color::BLACK).into();
@@ -715,8 +711,9 @@ pub fn view<'a, M: Clone + 'static>(
                 })
                 .center_x(Fill)
         });
+        let ring = 2.0 * (look::RING_WIDTH + look::RING_GAP);
         let search_height = if search.is_some() {
-            SEARCH_ABOVE + SEARCH_HEIGHT
+            SEARCH_ABOVE + SEARCH_HEIGHT + ring
         } else {
             0.0
         };
@@ -775,7 +772,6 @@ pub fn view<'a, M: Clone + 'static>(
         // The cards stand at the bottom where there is room, and after the tiles, scrolled to,
         // where there is not: nothing overlaps.
         let lines = places.div_ceil(per_row) as f32;
-        let ring = 2.0 * (look::RING_WIDTH + look::RING_GAP);
         let gear_row = GEAR_TOP + GEAR + ring;
         let above = (size.height * 0.06).clamp(gear_row, 72.0);
         let used = above +

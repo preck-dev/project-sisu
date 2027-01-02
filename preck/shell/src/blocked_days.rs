@@ -27,7 +27,6 @@ use preck_blocker::policy::counted;
 use serde_json::{Map, Value, json};
 
 use crate::site_state::Seen;
-use crate::strings;
 
 /// The name of the file in the profile.
 pub const FILE: &str = "blocked-count.json";

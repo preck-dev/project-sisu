@@ -113,7 +113,7 @@ mod tests {
     use crate::history::describe::{Item, describe};
     use crate::history::model::History;
     use crate::history::page::{Page, Stop};
-    use crate::start_page::{Shows, Stop};
+    use crate::start_page::{Shows, Stop as PageStop};
     use crate::tab::Tabs;
     use crate::{group_menu, group_menu_view, history_view, look, new_tab_view};
 
@@ -301,9 +301,9 @@ mod tests {
     };
 
     /// The places of the containers with these ids.
-    struct Places(Vec<widget::Id>, Vec<Rectangle>);
+    struct RowPlaces(Vec<widget::Id>, Vec<Rectangle>);
 
-    impl Operation for Places {
+    impl Operation for RowPlaces {
         fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
             operate(self);
         }
@@ -343,7 +343,11 @@ mod tests {
                 ],
                 backdrop: None,
                 edit: &edit,
-                stops: vec![Stop::Closed(0), Stop::Closed(1), Stop::Closed(2)],
+                stops: vec![
+                    PageStop::Closed(0),
+                    PageStop::Closed(1),
+                    PageStop::Closed(2),
+                ],
                 focus: None,
             },
             |_| (),
@@ -352,7 +356,7 @@ mod tests {
             None,
         );
         let mut tree = Tree::new(&element);
-        let mut places = Places((0..3).map(new_tab_view::stop_id).collect(), Vec::new());
+        let mut places = RowPlaces((0..3).map(new_tab_view::stop_id).collect(), Vec::new());
         walk_in(WIDE, &mut element, &mut tree, &mut places);
         let rows = places.1;
         assert_eq!(rows.len(), 3, "{rows:?}");
@@ -361,6 +365,69 @@ mod tests {
         }
         assert_eq!(rows[1].y, rows[0].y + 32.0);
         assert_eq!(rows[2].y, rows[1].y + 32.0);
+    }
+
+    /// How high the part that scrolls is, and what is in it.
+    struct Heights(f32, f32);
+
+    impl Operation for Heights {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+
+        fn scrollable(
+            &mut self,
+            _id: Option<&widget::Id>,
+            bounds: Rectangle,
+            content_bounds: Rectangle,
+            _translation: Vector,
+            _state: &mut dyn Scrollable,
+        ) {
+            *self = Heights(bounds.height, content_bounds.height);
+        }
+    }
+
+    /// The page of a window of 1280x800 has room for all of it: no bar to scroll it.
+    #[test]
+    fn the_new_tab_page_with_its_search_field_and_cards_does_not_scroll_where_it_fits() {
+        const PAGE: Size = Size::new(1280.0, 709.0);
+        let edit = crate::sites::edit::Edit::default();
+        let mut element = new_tab_view::view(
+            new_tab_view::NewTab {
+                paint: crate::paint::Paint::new(look::Colours::new(
+                    look::Scheme::Fjord,
+                    look::Variant::Dark,
+                    &look::System::default(),
+                )),
+                private: false,
+                shows: ALL_SHOWN,
+                scale: 1.0,
+                tiles: &[],
+                typed: "",
+                engine: "Qwant",
+                customising: false,
+                blocked: Some(3),
+                closed: vec!["One".to_owned()],
+                // With a background the search field has its own, higher box.
+                backdrop: Some(iced::widget::image::Handle::from_rgba(
+                    1,
+                    1,
+                    vec![0, 0, 0, 255],
+                )),
+                edit: &edit,
+                stops: vec![PageStop::Closed(0)],
+                focus: None,
+            },
+            |_| (),
+            |_| (),
+            |_| (),
+            None,
+        );
+        let mut tree = Tree::new(&element);
+        let mut heights = Heights(0.0, 0.0);
+        walk_in(PAGE, &mut element, &mut tree, &mut heights);
+        assert!(heights.0 > 0.0);
+        assert!(heights.1 <= heights.0, "{} in {}", heights.1, heights.0);
     }
 
     #[test]
@@ -385,7 +452,7 @@ mod tests {
                 closed: vec!["One".to_owned(), "Two".to_owned()],
                 backdrop: None,
                 edit: &edit,
-                stops: vec![Stop::Closed(0), Stop::Closed(1)],
+                stops: vec![PageStop::Closed(0), PageStop::Closed(1)],
                 focus: Some(1),
             },
             |_| (),

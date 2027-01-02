@@ -54,6 +54,9 @@ fn typing_in_the_search_field_is_typing_the_address_of_the_tab() {
     assert!(app.suggestions.is_some());
     assert!(app.hung_suggestions().is_none());
     assert!(app.suggestions_under_search(app.paint).is_some());
+    // An assistive tool that gives the field the keyboard it has already does not close them.
+    let _ = app.set_focus(Focus::Stop(search));
+    assert!(app.suggestions.is_some());
     // In the address field they hang under that one again.
     let _ = app.set_focus(Focus::Address);
     let _ = app.type_address("closed.".to_owned());
@@ -105,7 +108,12 @@ fn a_press_in_the_panel_is_kept_and_the_keyboard_stays_on_it() {
     let _ = app.toggle_customise();
     assert!(app.customising());
     assert_eq!(app.stop_of(Stop::Customise), Some(app_focus(&app)));
-    // Turning the sites off takes stops away before the panel.
+    // Turning the sites off takes stops away before the panel. The keyboard is on the switch,
+    // as when it is pressed with Space.
+    let sites = app
+        .stop_of(Stop::Panel(PanelItem::Sites))
+        .expect("a switch");
+    let _ = app.set_focus(Focus::Stop(sites));
     let _ = app.press_panel(PanelItem::Sites);
     assert!(!app.new_tab_shows().sites);
     assert_eq!(
