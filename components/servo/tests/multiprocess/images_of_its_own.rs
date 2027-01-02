@@ -180,7 +180,13 @@ fn test_an_honest_page_keeps_its_pictures_in_several_processes() {
             .page_title()
             .is_some_and(|title| title.starts_with("done"))
     });
-    assert_eq!(webview.page_title().as_deref(), Some("done"));
+    // Without a media back end (`-p servo` alone) the clip cannot play; the pictures are checked all the same.
+    let done = if cfg!(feature = "media-gstreamer") {
+        "done"
+    } else {
+        "done, but the video did not play"
+    };
+    assert_eq!(webview.page_title().as_deref(), Some(done));
     first_page_seen();
 
     let mut not_drawn = Vec::new();
