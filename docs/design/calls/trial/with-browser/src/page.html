@@ -77,6 +77,7 @@ function microphone(source) {
 let shown = new Map();
 let since = performance.now();
 let wrongPictures = 0;
+const wrong = [];
 
 function note(name, number, more = {}) {
     const now = performance.now();
@@ -113,6 +114,10 @@ function watch(track, from, section) {
         const source = bits >>> 24, number = bits >>> 8 & 0xFFFF;
         if ((bits & 0xFF) !== checkOf(source, number)) {
             wrongPictures++;
+            const last = [...shown].map(([name, one]) => `${name} ${one.number}`).join(" ");
+            if (wrong.length < 5) {
+                wrong.push(`${(bits >>> 0).toString(16)} at ${video.videoWidth}x${video.videoHeight} after ${last || "none"}`);
+            }
             return;
         }
         const size = /^[qhf]$/.test(section) ? "/" + section : "";
@@ -395,6 +400,7 @@ async function whole() {
     notes.push(`the browser got ${total("framesReceived")} pictures, decoded ${total("framesDecoded")} ` +
         `(${total("keyFramesDecoded")} key pictures), asked for a key picture ${total("pliCount") + total("firCount")} times, ` +
         `of which ${counters.keys_came} came to the library`);
+    if (wrong.length) notes.push(`wrong pictures at the browser: ${wrong.join(", ")}`);
     notes.push(`sent again by browser ${after.sum("outbound-rtp", "video", "retransmittedPacketsSent")}, asked again by browser ${after.sum("inbound-rtp", "video", "nackCount")}`);
     const [sound, pictures, pause] = BAD ? [95 * (1 - BAD / 1000), 50, 2000] : [97, 85, 500];
     for (const [name, value] of Object.entries(figures)) {

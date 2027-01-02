@@ -137,6 +137,7 @@ impl Call {
 
     fn after_description(&mut self) -> Result<()> {
         if std::mem::take(&mut self.changed) {
+            self.net.settle();
             self.tell_address()?;
         }
         Ok(())

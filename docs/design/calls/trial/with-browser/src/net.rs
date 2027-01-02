@@ -211,6 +211,13 @@ impl Net {
         self.way = Way::Direct(socket(SocketAddr::new(self.here.ip(), 0)));
     }
 
+    /// The address that datagrams leave from now, for when the library is told it anew.
+    pub fn settle(&mut self) {
+        if let Way::Direct(socket) = &self.way {
+            self.here = socket.local_addr().unwrap();
+        }
+    }
+
     /// The computer is in another network: the old address is gone.
     pub fn change(&mut self, address: SocketAddr) {
         let socket = socket(address);
