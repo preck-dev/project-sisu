@@ -2032,8 +2032,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'NASM could not be installed' }
             $env:PATH += ";$env:ProgramFiles\NASM"
           }
-          cargo test --locked -p servo-media-av1 --features media-video-in-page-process
-          if ($LASTEXITCODE -ne 0) { throw 'cargo test -p servo-media-av1 failed' }
+          cargo test --locked -p servo-media-av1 -p servo-media-rust --features servo-media-rust/media-video-in-page-process,servo-media-av1/media-video-in-page-process
+          if ($LASTEXITCODE -ne 0) { throw 'cargo test of the AV1 decoder and player failed' }
 
       # The test build that a person can download (issue #122, docs/shell.md). It is made only
       # for a push to dev. This part collects the programs, runs them from the collected copy and

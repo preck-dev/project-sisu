@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use euclid::default::Size2D;
@@ -72,6 +73,9 @@ impl FrameHolder {
 #[derive(MallocSizeOf)]
 pub(crate) struct MediaFrameRenderer {
     webview_id: WebViewId,
+    /// Set while the tab of the element is hidden.
+    #[conditional_malloc_size_of]
+    webview_hidden: Arc<AtomicBool>,
     player_id: Option<usize>,
     #[conditional_malloc_size_of]
     glplayer_id: Arc<RwLock<Option<u64>>>,
@@ -97,9 +101,11 @@ impl MediaFrameRenderer {
         webview_id: WebViewId,
         paint_api: CrossProcessPaintApi,
         player_context: WindowGLContext,
+        webview_hidden: Arc<AtomicBool>,
     ) -> Self {
         Self {
             webview_id,
+            webview_hidden,
             player_id: None,
             glplayer_id: Arc::new(RwLock::new(None)),
             paint_api,
@@ -289,6 +295,10 @@ impl Drop for MediaFrameRenderer {
 }
 
 impl VideoFrameRenderer for MediaFrameRenderer {
+    fn is_hidden(&self) -> bool {
+        self.webview_hidden.load(Ordering::Relaxed)
+    }
+
     fn render(&mut self, frame: VideoFrame) {
         if self.player_id.is_none() ||
             (frame.is_gl_texture() && self.glplayer_id.read().unwrap().is_none())

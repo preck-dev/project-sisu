@@ -19,14 +19,25 @@ description.workspace = true
 name = "servo_media_rust"
 path = "lib.rs"
 
+[features]
+# AV1 pictures, decoded in the process of the page, for development and tests. No release names
+# it (docs/design/media-rust.md, "The gate"). Building rav1d takes NASM on x86.
+media-video-in-page-process = [
+    "dep:malloc_size_of_derive",
+    "dep:servo-media-av1",
+    "servo-media-av1/media-video-in-page-process",
+]
+
 [dependencies]
 log = { workspace = true }
 malloc_size_of = { workspace = true }
+malloc_size_of_derive = { workspace = true, optional = true }
 pixels = { workspace = true }
 rubato = { workspace = true }
 servo-base = { workspace = true }
 servo-media = { workspace = true }
 servo-media-audio = { workspace = true }
+servo-media-av1 = { workspace = true, optional = true }
 servo-media-dummy = { workspace = true }
 servo-media-player = { workspace = true }
 servo-media-streams = { workspace = true }
@@ -34,6 +45,9 @@ servo-media-traits = { workspace = true }
 servo-media-webrtc = { workspace = true }
 symphonia = { workspace = true }
 symphonia-opus = { workspace = true }
+
+[dev-dependencies]
+malloc_size_of_derive = { workspace = true }
 
 [lints]
 workspace = true

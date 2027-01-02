@@ -17,6 +17,7 @@ use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
 use servo_base::generic_channel::{self, GenericCallback};
 use servo_media::MediaInstanceError;
 use servo_media_player::metadata::Metadata;
+use servo_media_player::video::VideoFrameRenderer;
 use servo_media_player::{
     PlaybackState, Player, PlayerError, PlayerEvent, SeekLock, SeekLockMsg, StreamType,
 };
@@ -29,6 +30,7 @@ use symphonia::core::formats::Track;
 use crate::reader::Reader;
 use crate::sound::{CHANNELS, RATE, SoundDecoder};
 use crate::source::{ByteQueue, ByteSource, Fetcher, HELD_LIMIT};
+use crate::video::{self, VideoQueue};
 
 /// Decoded frames that are held ahead: 2 s.
 const AHEAD: usize = 2 * RATE as usize;
@@ -43,6 +45,8 @@ const BROKEN_PACKETS: usize = 100;
 const PRE_ROLL: f64 = 0.2;
 /// A declared length that is this near to what was decoded is kept.
 const LENGTH_SLACK: f64 = 0.05;
+/// The most silence that is made at once, for a video without sound: 10 s.
+const SILENCE_LIMIT: f64 = 10.;
 
 /// Where the sound goes.
 pub trait Output: Send {
@@ -90,6 +94,8 @@ impl SoundClock {
 pub struct Options {
     /// Compressed bytes held; 0 is [`HELD_LIMIT`].
     pub held_limit: usize,
+    /// Where pictures go. Without one, none is decoded.
+    pub renderer: Option<Arc<Mutex<dyn VideoFrameRenderer>>>,
     #[cfg(test)]
     pub panic_in_decoder: bool,
 }
@@ -100,8 +106,8 @@ struct Chunk {
     frames: Vec<f32>,
 }
 
-struct State {
-    playing: bool,
+pub(crate) struct State {
+    pub(crate) playing: bool,
     muted: bool,
     context_muted: bool,
     suspended: bool,
@@ -117,12 +123,17 @@ struct State {
     seek: Option<f64>,
     /// Counts the seeks, so that what was played before one is not reported after it.
     seeks: u64,
+    /// A seek whose place has not been reached yet. No picture is shown until it is.
+    pub(crate) seeking: bool,
+    /// The coded pictures that wait for their time.
+    pub(crate) video: VideoQueue,
+    has_video: bool,
     opened: bool,
     duration: Option<f64>,
     /// Where the decoded sound ends, once all of it is in the queue.
-    end: Option<f64>,
+    pub(crate) end: Option<f64>,
     end_told: bool,
-    closed: bool,
+    pub(crate) closed: bool,
 }
 
 impl Default for State {
@@ -140,6 +151,9 @@ impl Default for State {
             queued: 0,
             seek: None,
             seeks: 0,
+            seeking: false,
+            video: VideoQueue::default(),
+            has_video: false,
             opened: false,
             duration: None,
             end: None,
@@ -205,16 +219,16 @@ impl State {
     }
 }
 
-struct Shared {
+pub(crate) struct Shared {
     state: Mutex<State>,
-    changed: Condvar,
+    pub(crate) changed: Condvar,
     bytes: Arc<ByteQueue>,
     events: GenericCallback<PlayerEvent>,
-    clock: SoundClock,
+    pub(crate) clock: SoundClock,
 }
 
 impl Shared {
-    fn lock(&self) -> MutexGuard<'_, State> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -224,7 +238,7 @@ impl Shared {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn send(&self, event: PlayerEvent) {
+    pub(crate) fn send(&self, event: PlayerEvent) {
         if let Err(error) = self.events.send(event) {
             log::debug!("A media element is gone: {error:?}");
         }
@@ -235,11 +249,12 @@ impl Shared {
         state.closed = true;
         state.queue = VecDeque::new();
         state.queued = 0;
+        state.video.clear();
         self.bytes.close();
         self.changed.notify_all();
     }
 
-    fn fail(&self, why: String) {
+    pub(crate) fn fail(&self, why: String) {
         if self.lock().closed {
             return;
         }
@@ -308,33 +323,68 @@ fn open(shared: &Arc<Shared>) -> symphonia::core::errors::Result<Reader> {
 #[cfg_attr(not(test), allow(unused_variables))]
 fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
     let mut reader = open(shared).map_err(|error| error.to_string())?;
-    let (id, length) = reader
-        .tracks()
-        .iter()
-        .find_map(sound_of)
+    let video = options
+        .renderer
+        .as_ref()
+        .and_then(|_| video::track(reader.tracks()));
+    let sound = reader.tracks().iter().find_map(sound_of);
+    if sound.is_none() && video.is_none() {
+        return Err("there is no sound track".to_owned());
+    }
+    let length = sound
+        .and_then(|(_, length)| length)
+        .into_iter()
+        .chain(video.as_ref().and_then(|video| video.length))
+        .reduce(f64::max)
+        .or_else(|| reader.length());
+    let mut decoder = match sound {
+        Some((id, _)) => {
+            let track = reader.track(id).ok_or("there is no sound track")?;
+            match SoundDecoder::new(track) {
+                Ok(decoder) => Some(decoder),
+                // A video whose sound is not decoded plays without it.
+                Err(_) if video.is_some() => None,
+                Err(why) => return Err(why),
+            }
+        },
+        None => None,
+    };
+    // The track that the sound comes from, if one is decoded.
+    let sound_id = sound.filter(|_| decoder.is_some()).map(|(id, _)| id);
+    // The track that a seek is asked of.
+    let id = sound_id
+        .or(video.as_ref().map(|video| video.id))
         .ok_or("there is no sound track")?;
-    let length = length.or_else(|| reader.length());
-    let mut decoder = SoundDecoder::new(reader.track(id).ok_or("there is no sound track")?)?;
+    // A WebM file, and one with pictures, is not asked to seek: what comes before the place is
+    // read and passed over, and the pictures from the last key frame before it are kept.
+    let passes_over = |reader: &Reader| reader.is_webm() || video.is_some();
 
     let playing = {
         let mut state = shared.lock();
         state.opened = true;
         state.duration = length;
+        state.has_video = video.is_some();
         state.playing
     };
     let seekable = shared.bytes.can_seek();
     shared.send(PlayerEvent::MetadataUpdated(Metadata {
         duration: length.map(Duration::from_secs_f64),
-        width: 0,
-        height: 0,
+        width: video.as_ref().map_or(0, |video| video.width),
+        height: video.as_ref().map_or(0, |video| video.height),
         format: String::new(),
         is_seekable: seekable,
-        video_tracks: Vec::new(),
-        audio_tracks: vec![String::new()],
+        video_tracks: video.iter().map(|_| String::new()).collect(),
+        audio_tracks: sound_id.iter().map(|_| String::new()).collect(),
         is_live: false,
         title: None,
     }));
     shared.send(Shared::state_event(playing));
+    // After the metadata, so that no picture comes before it.
+    if video.is_some() &&
+        let Some(renderer) = &options.renderer
+    {
+        video::spawn(shared.clone(), renderer.clone())?;
+    }
 
     // Where the next decoded frame is in the resource.
     let mut next_time: Option<f64> = None;
@@ -342,6 +392,8 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
     let mut target: Option<f64> = None;
     // The time of the last packet that a seek passed over.
     let mut passed: Option<f64> = None;
+    // Where the last picture that was read ends.
+    let mut video_end: f64 = 0.;
     let mut broken = 0;
     let mut samples = Vec::new();
     loop {
@@ -363,13 +415,16 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
             seek
         };
         if let Some(to) = seek {
-            decoder.reset();
+            if let Some(decoder) = &mut decoder {
+                decoder.reset();
+            }
             // Not every reader says that it cannot go back: some go on from where they are.
             let behind = !shared.bytes.can_seek() && next_time.is_none_or(|time| to < time);
             next_time = None;
             passed = None;
+            video_end = 0.;
             target = Some(to);
-            let sought = if behind || reader.seeks_only_when_new() {
+            let sought = if behind || reader.seeks_only_when_new() || video.is_some() {
                 Err(Error::SeekError(SeekErrorKind::ForwardOnly))
             } else {
                 reader.seek(id, to)
@@ -380,9 +435,8 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
                 Err(Error::DecodeError(_) | Error::SeekError(SeekErrorKind::ForwardOnly)) => {
                     open(shared).and_then(|opened| {
                         reader = opened;
-                        // See `Reader::is_webm`: the packets before the place are passed over
-                        // as they are read.
-                        if reader.is_webm() {
+                        // See `passes_over`.
+                        if passes_over(&reader) {
                             Ok(())
                         } else {
                             reader.seek(id, to)
@@ -402,6 +456,7 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
                             if io.kind() == std::io::ErrorKind::UnexpectedEof) =>
                 {
                     target = None;
+                    shared.lock().seeking = false;
                     shared.send(PlayerEvent::SeekDone(to));
                     // Not in the call below: the lock would still be held inside it.
                     let end = shared.lock().duration.unwrap_or(to);
@@ -416,13 +471,31 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
         let mut at_end = false;
         match reader.next_packet() {
             Ok(Some(read)) => {
-                if read.packet.track_id != id {
+                let track = read.packet.track_id;
+                let pictures = video.as_ref().is_some_and(|video| video.id == track);
+                if pictures {
+                    let time = read.time.unwrap_or(video_end);
+                    video_end = video_end.max(time + read.duration.unwrap_or(0.));
+                    let mut state = shared.lock();
+                    // What was read before a seek is not shown after it.
+                    if state.seek.is_none() {
+                        state
+                            .video
+                            .push(time, read.key, &read.packet.data, shared.clock.now());
+                        shared.changed.notify_all();
+                    }
+                    drop(state);
+                    // Without sound, the pictures make the silence that the clock follows.
+                    if sound_id.is_some() {
+                        continue;
+                    }
+                } else if sound_id != Some(track) {
                     continue;
                 }
                 let before_the_place = target
                     .zip(read.time)
                     .is_some_and(|(to, time)| time + read.duration.unwrap_or(0.) < to - PRE_ROLL);
-                if reader.is_webm() && before_the_place {
+                if passes_over(&reader) && before_the_place {
                     passed = read.time;
                     continue;
                 }
@@ -431,13 +504,18 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
                 if next_time.is_none() {
                     next_time = Some(read.time.or(target).unwrap_or(0.).max(0.));
                 }
-                if decoder.decode(&read.packet, &mut samples)? {
-                    broken = 0;
-                } else {
-                    broken += 1;
-                    if broken > BROKEN_PACKETS {
-                        return Err("the resource is broken".to_owned());
-                    }
+                match &mut decoder {
+                    Some(decoder) if !pictures => {
+                        if decoder.decode(&read.packet, &mut samples)? {
+                            broken = 0;
+                        } else {
+                            broken += 1;
+                            if broken > BROKEN_PACKETS {
+                                return Err("the resource is broken".to_owned());
+                            }
+                        }
+                    },
+                    _ => silence_to(&mut samples, next_time, video_end),
                 }
             },
             Ok(None) => at_end = true,
@@ -452,7 +530,11 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
             Err(error) => return Err(error.to_string()),
         }
         if at_end {
-            decoder.finish(&mut samples)?;
+            if let Some(decoder) = &mut decoder {
+                decoder.finish(&mut samples)?;
+            }
+            // Pictures that go on after the sound are played in silence.
+            silence_to(&mut samples, next_time, video_end);
         }
 
         let mut start = next_time.unwrap_or(0.);
@@ -467,7 +549,10 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
             if !samples.is_empty() || at_end {
                 target = None;
                 // Said before the sound is queued, so that no position comes before it.
-                if shared.lock().seek.is_none() {
+                let mut state = shared.lock();
+                if state.seek.is_none() {
+                    state.seeking = false;
+                    drop(state);
                     shared.send(PlayerEvent::SeekDone(to));
                 }
             }
@@ -495,6 +580,17 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
                 .unwrap_or(start);
             finish(shared, end);
         }
+    }
+}
+
+/// Makes `samples`, which begin at `start`, go on in silence to `end`.
+fn silence_to(samples: &mut Vec<f32>, start: Option<f64>, end: f64) {
+    let Some(start) = start else {
+        return;
+    };
+    let frames = ((end - start).clamp(0., SILENCE_LIMIT) * f64::from(RATE)).round() as usize;
+    if frames * CHANNELS > samples.len() {
+        samples.resize(frames * CHANNELS, 0.);
     }
 }
 
@@ -673,7 +769,8 @@ impl Drop for RustPlayer {
 
 impl MallocSizeOf for RustPlayer {
     fn size_of(&self, _: &mut MallocSizeOfOps) -> usize {
-        self.shared.bytes.held() + self.shared.lock().queued * CHANNELS * size_of::<f32>()
+        let state = self.shared.lock();
+        self.shared.bytes.held() + state.queued * CHANNELS * size_of::<f32>() + state.video.held()
     }
 }
 
@@ -729,6 +826,8 @@ impl Player for RustPlayer {
         self.change(|state| {
             state.seek = Some(time);
             state.seeks += 1;
+            state.seeking = true;
+            state.video.clear();
             state.queue.clear();
             state.queued = 0;
             state.cursor = 0.;
@@ -846,8 +945,14 @@ impl Player for RustPlayer {
         Ok(())
     }
 
-    fn set_video_track(&self, _: i32, _: bool) -> Result<(), PlayerError> {
-        Err(PlayerError::SetTrackFailed)
+    fn set_video_track(&self, stream_index: i32, enabled: bool) -> Result<(), PlayerError> {
+        let mut state = self.shared.lock();
+        if stream_index != 0 || !state.has_video {
+            return Err(PlayerError::SetTrackFailed);
+        }
+        state.video.set_off(!enabled);
+        self.shared.changed.notify_all();
+        Ok(())
     }
 }
 

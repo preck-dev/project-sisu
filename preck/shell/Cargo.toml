@@ -70,6 +70,8 @@ media-gstreamer = ["servo?/media-gstreamer"]
 # Sound through the engine's backend that is written in Rust (docs/design/media-rust.md). Off by
 # default: nothing changes in what is published until that is decided there.
 media-rust = ["servo?/media-rust"]
+# AV1 pictures, for development only, never in a release (docs/design/media-rust.md, "The gate").
+media-video-in-page-process = ["servo?/media-video-in-page-process"]
 
 [dependencies]
 # The tree the window describes itself with (`src/access.rs`). AccessKit is what Servo describes

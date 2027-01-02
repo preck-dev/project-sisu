@@ -447,6 +447,7 @@ impl HTMLMediaElement {
                 document.webview_id(),
                 document.window().paint_api().clone(),
                 document.window().get_player_context(),
+                document.window().webview_hidden_flag(),
             ))),
             audio_renderer: Default::default(),
             event_handler: Default::default(),

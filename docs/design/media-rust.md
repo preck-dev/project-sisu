@@ -272,13 +272,24 @@ The lockdown for Windows' decoders is written from that table and read by the Se
 
 ## Reading MP4 and WebM (step 2)
 
-Built for [#2698](https://github.com/preck-dev/project-sisu/issues/2698): the reader lists video tracks with their codec and size, and gives their packets with times. **Nothing decodes or shows a picture yet**, and `canPlayType` says nothing for video. The sound of such a file plays if it is Vorbis or Opus.
+Built for [#2698](https://github.com/preck-dev/project-sisu/issues/2698): the reader lists video tracks with their codec and size, and gives their packets with times. Only the development build of [Playing AV1](#playing-av1-step-2) shows pictures. The sound of such a file plays if it is Vorbis or Opus.
 
 Symphonia does not say which packet is a key frame, so the first bytes of the picture are read (`keyframe.rs`: AV1, VP9, VP8, and H.264 with lengths before its units). The limit on tags ([Broken and hostile files](#broken-and-hostile-files)) holds here too. **One packet** (a WebM block, an MP4 sample) **may take 16 MiB**: the file names its size, and Symphonia reads that much, so the reader stops the bytes of one read of a packet there and the resource fails. This counts the bytes taken from the source, so some tens of KiB that were read ahead come on top.
 
-**AV1 decoding** (`components/media/decoders/av1`, `rav1d` with assembly, 8 and 10 bit) is built and tested on its own, only with the feature `media-video-in-page-process` ([The gate](#the-gate)). No program uses it yet, so nothing is shown. A picture may have 8192 × 4320 pixels. `rav1d` has the C interface of dav1d: a panic inside it ends the process.
+**AV1 decoding** (`components/media/decoders/av1`, `rav1d` with assembly, 8 and 10 bit) is built and tested on its own, only with the feature `media-video-in-page-process` ([The gate](#the-gate)). A picture may have 8192 × 4320 pixels. `rav1d` has the C interface of dav1d: a panic inside it ends the process.
 
 A packet's time from WebM is when it is presented. From MP4 it is when it is decoded: Symphonia applies neither `ctts` nor edit lists, so with B-frames or an edit list the two differ. [#2828](https://github.com/preck-dev/project-sisu/issues/2828) (H.264) has to take that into account.
+
+## Playing AV1 (step 2)
+
+Only with the feature `media-video-in-page-process` (`servoshell` and the window forward it): `./mach build --media-stack rust --features media-video-in-page-process`. No release names it. `<video>` then plays AV1 from WebM and MP4, with Opus or Vorbis sound or without sound, and `canPlayType` says so.
+
+- **Time.** Pictures follow the sound's clock. A file without sound, and one whose sound is not decoded (AAC), is played with silence in its place.
+- **Threads.** A third thread for each player decodes and converts. `rav1d` gets at most 4 threads and works on at most 2 pictures; 3 decoded ones wait ahead of the clock. A picture whose successor is due is dropped.
+- **Coded pictures** are held from the last key frame before the clock, at most 64 MiB. A hidden tab decodes nothing; shown again, it starts at that key frame.
+- **To the screen.** A picture is converted from the decoder's memory into BGRA once, on the processor, and those bytes are what paint is given: no other copy in the player. With a graphics card the same bytes are uploaded by WebRender; there are no YUV textures yet. The matrix and range are those of the sequence header; HDR is not mapped.
+- **A known limit:** a seek in a file with pictures reads it from the start, as for WebM above, also for MP4.
+- **Not shown yet:** H.264, VP9 and VP8 ([#2828](https://github.com/preck-dev/project-sisu/issues/2828)).
 
 ## Media Source Extensions (step 3)
 

@@ -10,8 +10,12 @@ use servo_media::SupportsMediaType;
 
 const WAVE: &[&str] = &["1", "2", "3", "6", "7", "11"];
 
+/// With this, and only with it, AV1 pictures are shown: `canPlayType` answers by the same rule
+/// as the making of the decoder (docs/design/media-rust.md, "The gate").
+const VIDEO: bool = cfg!(feature = "media-video-in-page-process");
+
 /// `probably` for a type with codecs that are all decoded, `maybe` for a container without
-/// codecs, `no` for everything else. No video is played, and no AAC.
+/// codecs, `no` for everything else. No video is played without [`VIDEO`], and no AAC.
 pub fn can_play_type(media_type: &str) -> SupportsMediaType {
     let mut parts = media_type.split(';');
     let essence = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
@@ -20,6 +24,8 @@ pub fn can_play_type(media_type: &str) -> SupportsMediaType {
         "audio/flac" | "audio/x-flac" => &["flac"],
         "audio/wav" | "audio/wave" | "audio/x-wav" | "audio/vnd.wave" => WAVE,
         "audio/ogg" | "application/ogg" => &["vorbis", "opus", "flac"],
+        "video/webm" if VIDEO => &["av01", "vorbis", "opus"],
+        "video/mp4" if VIDEO => &["av01", "opus"],
         _ => return SupportsMediaType::No,
     };
     let codecs = parts.find_map(|parameter| {
@@ -33,9 +39,10 @@ pub fn can_play_type(media_type: &str) -> SupportsMediaType {
     };
     let all_decoded = codecs.split(',').all(|codec| {
         let codec = codec.trim();
-        decoded
-            .iter()
-            .any(|known| codec.eq_ignore_ascii_case(known))
+        decoded.iter().any(|known| {
+            // AV1 says its profile, level and depth after the name.
+            codec.eq_ignore_ascii_case(known) || (*known == "av01" && codec.starts_with("av01."))
+        })
     });
     if all_decoded {
         SupportsMediaType::Probably
@@ -70,10 +77,29 @@ mod tests {
             ("audio/aac", No),
             ("audio/webm; codecs=\"opus\"", No),
             ("video/ogg", No),
-            ("video/mp4", No),
             ("", No),
         ] {
             assert_eq!(can_play_type(media_type), answer, "{media_type}");
+        }
+    }
+
+    #[test]
+    fn video_only_with_the_feature() {
+        for (media_type, maybe) in [
+            ("video/mp4", Maybe),
+            ("video/webm", Maybe),
+            ("video/mp4; codecs=\"av01.0.04M.08\"", Probably),
+            ("video/webm; codecs=\"av01.0.04M.08, opus\"", Probably),
+        ] {
+            let answer = if super::VIDEO { maybe } else { No };
+            assert_eq!(can_play_type(media_type), answer, "{media_type}");
+        }
+        for media_type in [
+            "video/mp4; codecs=\"avc1.42E01E\"",
+            "video/webm; codecs=vp9",
+            "video/ogg",
+        ] {
+            assert_eq!(can_play_type(media_type), No, "{media_type}");
         }
     }
 }

@@ -10941,11 +10941,13 @@ name = "servo-media-rust"
 version = "0.9.0"
 dependencies = [
  "log",
+ "malloc_size_of_derive",
  "rubato",
  "servo-base",
  "servo-malloc-size-of",
  "servo-media",
  "servo-media-audio",
+ "servo-media-av1",
  "servo-media-dummy",
  "servo-media-player",
  "servo-media-streams",
