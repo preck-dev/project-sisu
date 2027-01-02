@@ -49,7 +49,8 @@ pub(crate) fn uses_a_number_again<'a>(
 
 /// What becomes of `asked`, how the process wants the load to go into the history, when the frame
 /// shows the page `shown`: that page is replaced if it has not completely loaded.
-/// `completely_loaded` says whether a page has, `None` for one that is gone.
+/// `completely_loaded` says whether a page has, `None` for one that is gone or that script has
+/// looked at itself.
 ///
 /// <https://html.spec.whatwg.org/multipage/#the-iframe-element:completely-loaded>
 pub(crate) fn history_handling<Id>(

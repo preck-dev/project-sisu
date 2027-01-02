@@ -207,7 +207,7 @@ impl PdfPainter<'_, '_> {
                 let offset = glyph.offset().unwrap_or_default();
                 placed.push(PlacedGlyph {
                     glyph: KrillaGlyph::new(
-                        GlyphId::new(glyph.id()),
+                        GlyphId::new(glyph.id().to_u32()),
                         advance.to_f32_px() / size,
                         offset.x.to_f32_px() / size,
                         -offset.y.to_f32_px() / size,
@@ -349,7 +349,7 @@ impl PdfPainter<'_, '_> {
         kind: TextDecorationLine,
     ) {
         let metrics = fragment.font.metrics(fragment.style().typographic_mode());
-        for decoration in state.text_decorations.iter() {
+        for decoration in state.text_decorations.0.iter() {
             // One CSS pixel is what lines are made whole numbers of on paper.
             let Some(line) =
                 fragment.decoration_line(decoration, kind, &baseline.cast_unit(), metrics, 1.)
