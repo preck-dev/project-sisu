@@ -12,7 +12,7 @@ set -o errexit
 set -o nounset
 set -o pipefail
 
-export RUSTFLAGS="-D warnings"
+# As the step of the Linux check: the warnings of the Boa build are not errors.
 status=0
 cargo test --locked -p script_tests --no-default-features --features boa,gc-stress -- isolated_worlds:: \
     2>&1 | tee "${JOB_RESULTS}/tests.log" || status=$?
