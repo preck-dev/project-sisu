@@ -2885,7 +2885,8 @@ mod tests {
         ClientStorageThreadHandle, StorageIdentifier, StorageType,
     };
     use storage_traits::indexeddb::{
-        AsyncOperation, AsyncReadWriteOperation, IndexedDBKeyType, IndexedDBTxnMode,
+        AsyncOperation, AsyncReadWriteOperation, BackendError, IndexedDBKeyType, IndexedDBTxnMode,
+        TxnCompleteMsg,
     };
     use url::Host;
 
@@ -3058,7 +3059,11 @@ mod tests {
     fn test_a_commit_that_waits_outlives_its_page() {
         let base_dir = tempfile::tempdir().expect("Failed to create temp dir");
         let mut env = environment_with_a_written_record(&base_dir);
-        let callback = GenericCallback::new(|_| {}).expect("Could not create callback");
+        let (sender, answered) = mpsc::channel();
+        let callback = GenericCallback::new(move |_| {
+            let _ = sender.send(());
+        })
+        .expect("Could not create callback");
         env.queue_pending_commit_callback(1, callback);
 
         env.end_transaction(&test_origin(), "test_db", 1);
@@ -3067,7 +3072,10 @@ mod tests {
         let callbacks = env.take_pending_commit_callbacks(1);
         env.commit_transaction(&test_origin(), "test_db", 1, callbacks);
         // The page says again that it is going while the commit runs.
-        env.engine.wait_until_idle();
+        env.end_transaction(&test_origin(), "test_db", 1);
+        answered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the commit");
         assert_eq!(env.writer_ended(), Some(1));
         assert!(env.txn_info.get(&1).is_some_and(|info| info.abandoned));
         env.finish_transaction(&test_origin(), "test_db", 1);

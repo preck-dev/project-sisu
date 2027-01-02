@@ -1000,7 +1000,7 @@ impl KvsEngine for SqliteEngine {
                                 )
                             },
                         };
-                        let _ = callback.send(within_quota(&connection, &counted, || {
+                        let _ = callback.send(within_quota(connection, &counted, || {
                             Self::put_item(
                                 connection,
                                 object_store,
@@ -2110,6 +2110,7 @@ mod tests {
                         operation,
                     }]),
                 },
+                None,
                 Box::new(move || done.send(()).unwrap()),
             );
             is_done.recv().unwrap();
@@ -2167,7 +2168,8 @@ mod tests {
         };
         let mut db = SqliteEngine::new(path.clone(), created, &info, get_pool()).unwrap();
         db.create_store("store", None, false).unwrap();
-        db.create_index(
+        SqliteEngine::create_index(
+            &db.connection,
             "store",
             "index".to_owned(),
             KeyPath::String("key".to_owned()),
@@ -2216,6 +2218,7 @@ mod tests {
                         }),
                     }]),
                 },
+                None,
                 Box::new(move || done.send(()).unwrap()),
             );
             is_done.recv().unwrap();
