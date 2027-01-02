@@ -113,8 +113,20 @@ impl Buffer {
 
 /// A device that takes from a [`Buffer`] for as long as `stream` lives.
 pub(crate) struct Buffered<S> {
-    pub(crate) buffer: Arc<Buffer>,
-    pub(crate) _stream: S,
+    buffer: Arc<Buffer>,
+    _stream: S,
+}
+
+impl<S> Buffered<S> {
+    /// `stream` has begun to play. How long the device has not asked counts from here: opening it
+    /// may have taken longer than [`STALLED`].
+    pub(crate) fn started(buffer: Arc<Buffer>, stream: S) -> Self {
+        buffer.lock().took = Instant::now();
+        Buffered {
+            buffer,
+            _stream: stream,
+        }
+    }
 }
 
 impl<S: Send> Device for Buffered<S> {
@@ -158,10 +170,7 @@ pub fn open() -> Result<Box<dyn Device>, String> {
             None,
         )?;
         stream.play()?;
-        Ok::<_, cpal::Error>(Buffered {
-            buffer,
-            _stream: stream,
-        })
+        Ok::<_, cpal::Error>(Buffered::started(buffer, stream))
     };
     // Periods of 20 ms where the device can, else what it likes.
     let opened = build(cpal::BufferSize::Fixed(crate::output::PERIOD_FRAMES as u32))
@@ -184,12 +193,15 @@ mod tests {
 
     #[test]
     fn a_device_that_takes_nothing_is_given_up() {
+        // From before the buffer's own clock: a busy machine can only make the times longer.
+        let started = Instant::now();
         let buffer = Buffer::default();
         let (late, stalled) = (Duration::from_millis(50), Duration::from_millis(100));
         assert_eq!(buffer.wait_for_room(late, stalled), Ok(true));
         buffer.put(&[0.5; PERIOD_SAMPLES]);
-        let started = Instant::now();
-        assert_eq!(buffer.wait_for_room(late, stalled), Ok(false));
+        // Late, but far from given up, however long the test's thread was held.
+        let far = Duration::from_secs(60);
+        assert_eq!(buffer.wait_for_room(late, far), Ok(false));
         assert!(started.elapsed() >= Duration::from_millis(40));
         thread::sleep(stalled);
         assert!(buffer.wait_for_room(late, stalled).is_err());
@@ -199,9 +211,27 @@ mod tests {
     }
 
     #[test]
+    fn a_device_that_was_slow_to_open_is_not_given_up_for_that() {
+        let buffer = Arc::new(Buffer::default());
+        // A second, so that a busy machine does not use it up between the two calls below.
+        let stalled = Duration::from_secs(1);
+        buffer.put(&[0.5; PERIOD_SAMPLES]);
+        thread::sleep(stalled);
+        let device = Buffered::started(buffer, ());
+        assert_eq!(
+            device
+                .buffer
+                .wait_for_room(Duration::from_millis(10), stalled),
+            Ok(false)
+        );
+    }
+
+    #[test]
     fn room_follows_what_the_device_asks_for() {
         let buffer = Buffer::default();
         let mut out = vec![1.; 3 * PERIOD_SAMPLES];
+        // The device has asked no earlier than this.
+        let started = Instant::now();
         // Nothing is there yet: silence.
         buffer.give(&mut out);
         assert!(out.iter().all(|sample| *sample == 0.));
@@ -210,7 +240,6 @@ mod tests {
             buffer.put(&[0.5; PERIOD_SAMPLES]);
         }
         // Full: the device has its own period (60 ms here) and more to ask again.
-        let started = Instant::now();
         assert_eq!(buffer.wait_for_room(Duration::ZERO, STALLED), Ok(false));
         assert!(started.elapsed() >= Duration::from_millis(40));
         buffer.fail("unplugged".to_owned());

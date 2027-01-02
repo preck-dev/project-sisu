@@ -203,3 +203,14 @@ pub const FIRST_PROCESS_DESCRIPTORS: u64 = 8192;
 pub trait Payload: Serialize + for<'a> Deserialize<'a> + Send + 'static {}
 
 impl<T> Payload for T where T: Serialize + for<'a> Deserialize<'a> + Send + 'static {}
+
+/// In a content process that was started with the pipe of its sound ([`Launcher::sound`]): the
+/// end that it writes. The child has the pipe at its standard input, and this is a copy.
+pub fn content_sound_pipe() -> std::io::Result<std::io::PipeWriter> {
+    let input = std::io::stdin();
+    #[cfg(unix)]
+    let end = std::os::fd::AsFd::as_fd(&input).try_clone_to_owned()?;
+    #[cfg(windows)]
+    let end = std::os::windows::io::AsHandle::as_handle(&input).try_clone_to_owned()?;
+    Ok(end.into())
+}

@@ -31,7 +31,7 @@ use ipc_channel::ipc;
 use preck_process::{ChildKind, Confinement, Launcher, Lockdown};
 
 use crate::lockdown_probe::{
-    FORBID_VARIABLE, Look, NO_LANDLOCK, RULE_VARIABLE, Reach, Tries, WITHOUT_FILTER,
+    FORBID_VARIABLE, Look, NO_LANDLOCK, RULE_VARIABLE, Reach, SOUND_VARIABLE, Tries, WITHOUT_FILTER,
 };
 
 const CHILD: &str = env!("CARGO_BIN_EXE_preck-process-lockdown-child");
@@ -314,6 +314,7 @@ fn only_what_is_on_the_list_is_let_through() {
         "make memory writable and executable",
         "memfd_create without the seal",
         "ioctl TIOCSTI",
+        "fcntl F_SETPIPE_SZ",
         "bind",
         "connect",
         "getpgid",
@@ -438,6 +439,7 @@ fn only_what_is_on_the_list_is_let_through() {
             "mprotect",
             "memfd_create",
             "ioctl",
+            "fcntl",
             "bind",
             "connect",
             "getpgid",
@@ -1201,6 +1203,82 @@ fn without_the_filter_landlock_holds_signals_and_abstract_sockets() {
                     version < 6,
                 "{report:?}"
             );
+        }
+    }
+}
+
+/// [`ToFile`], for a child that tries the pipe of its sound.
+struct ForTheSound {
+    file: ToFile,
+    /// Standard input is a pipe that is read, which the child is not to keep.
+    read_end: bool,
+}
+
+impl Lockdown for ForTheSound {
+    fn prepare(&self, kind: ChildKind, command: &mut Command) -> io::Result<()> {
+        self.file.prepare(kind, command)?;
+        command.env(SOUND_VARIABLE, "1");
+        if self.read_end {
+            command.stdin(Stdio::piped());
+        }
+        Ok(())
+    }
+}
+
+/// What the lockdown takes away at standard input is not the pipe of the child's sound
+/// (`docs/design/media-rust.md`), and is a pipe that is read.
+#[test]
+fn the_pipe_of_its_sound_stays_with_a_locked_down_content_process() {
+    for rule in rules() {
+        for read_end in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let standard_error = directory.path().join("standard-error");
+            let (mut sound, writer) = io::pipe().unwrap();
+            let (reply, replies) = ipc::channel::<Vec<String>>().unwrap();
+            let tries = Tries {
+                reply,
+                path: String::new(),
+                program: String::new(),
+                look: None,
+                unlisted: false,
+                signals_blocked: false,
+                allow_list: false,
+                reach: None,
+            };
+            let mut launcher = Launcher::new()
+                .program(Some(PathBuf::from(CHILD)))
+                .lockdown(Some(Arc::new(ForTheSound {
+                    file: ToFile {
+                        standard_error: standard_error.clone(),
+                        forbid_new_machine_code: false,
+                        stacks: false,
+                        rule: rule.to_owned(),
+                    },
+                    read_end,
+                })));
+            if !read_end {
+                launcher = launcher.sound(writer);
+            }
+            let mut process = launcher
+                .spawn(ChildKind::Content, Confinement::LockedDown, tries)
+                .expect("a child with the Linux lockdown starts");
+            let report = replies.recv().unwrap_or_else(|_| {
+                panic!(
+                    "no report: {}",
+                    std::fs::read_to_string(&standard_error).unwrap_or_default()
+                )
+            });
+            assert!(process.wait().unwrap().success());
+            if read_end {
+                assert_eq!(report[0], "a pipe: false", "{rule:?} {report:?}");
+            } else {
+                assert_eq!(report, ["a pipe: true", "write: ok"], "{rule:?}");
+                // It holds this process's copy of the writing end.
+                drop(launcher);
+                let mut heard = Vec::new();
+                io::Read::read_to_end(&mut sound, &mut heard).unwrap();
+                assert_eq!(heard, b"the sound of the child", "{rule:?}");
+            }
         }
     }
 }

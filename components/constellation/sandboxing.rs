@@ -9,6 +9,8 @@
 //! run in the child, and of which kind; starting it, its first channel, its lifetime and the hook
 //! where a lockdown is applied before it receives anything are the crate's.
 
+use std::io::PipeWriter;
+
 use ipc_channel::IpcError;
 use preck_process::{ChildKind, Confinement, Launcher};
 use serde::{Deserialize, Serialize};
@@ -69,8 +71,19 @@ impl UnprivilegedContent {
 /// [`Opts::content_process_program`]. `--sandbox` asks for a lockdown, which the crate applies
 /// before the child receives anything, or says that this build has none for this system.
 pub fn spawn_multiprocess(content: UnprivilegedContent) -> Result<Process, IpcError> {
+    spawn_with_sound(content, None)
+}
+
+/// [`spawn_multiprocess`], for a child that is given the pipe of its sound.
+pub(crate) fn spawn_with_sound(
+    content: UnprivilegedContent,
+    sound: Option<PipeWriter>,
+) -> Result<Process, IpcError> {
     let opts = opts::get();
-    let launcher = Launcher::new().program(opts.content_process_program.clone());
+    let mut launcher = Launcher::new().program(opts.content_process_program.clone());
+    if let Some(sound) = sound {
+        launcher = launcher.sound(sound);
+    }
     let confinement = Confinement::from(opts.sandbox);
     Ok(launcher.spawn(content.kind(), confinement, content)?)
 }

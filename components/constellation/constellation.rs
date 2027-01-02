@@ -221,6 +221,8 @@ use crate::constellation_webview::{
     ConstellationWebView, LostPage, ManagerClaim, ManagerShare, OngoingHistoryTraversalRequest,
     OpenedWithNoopener,
 };
+#[cfg(feature = "multiprocess")]
+use crate::content_sound::ContentSoundPipes;
 use crate::crash::{crash_load_data, load_from_history, restored_after_crash};
 use crate::event_loop::{EventLoop, place_page};
 use crate::frame_request::{FrameLoad, load_for_parent, route_frame_load};
@@ -525,8 +527,13 @@ pub struct Constellation<STF, SWF> {
     /// Where it is `None`, content processes are given no media process.
     #[cfg(feature = "multiprocess")]
     pub(crate) media_process: Option<MediaProcessSetup>,
+
+    /// Makes the pipe of a content process's sound. Where it is `None`, content processes are
+    /// given none.
     #[cfg(feature = "multiprocess")]
-    media_processes: MediaProcesses,
+    pub(crate) content_sound: Option<ContentSoundPipes>,
+    #[cfg(feature = "multiprocess")]
+    pub(crate) media_processes: MediaProcesses,
 
     /// Where compilers of WebAssembly modules are asked for (issue #1990).
     #[cfg(feature = "multiprocess")]
@@ -716,7 +723,7 @@ pub struct Constellation<STF, SWF> {
 
     /// The set of all the pipelines in the browser.  (See the `pipeline` module
     /// for more details.)
-    pipelines: FxHashMap<PipelineId, Pipeline>,
+    pub(crate) pipelines: FxHashMap<PipelineId, Pipeline>,
 
     worker_animation_frame_providers: AnimationProviders<WorkerAnimationFrameProvider>,
 
@@ -938,6 +945,10 @@ pub struct InitialConstellationState {
     /// What media processes are started with, if content processes are to have them.
     #[cfg(feature = "multiprocess")]
     pub media_process: Option<MediaProcessSetup>,
+
+    /// Makes the pipe of a content process's sound, where this process plays it.
+    #[cfg(feature = "multiprocess")]
+    pub content_sound: Option<ContentSoundPipes>,
 }
 
 /// The number of warnings to include in each crash report.
@@ -1097,6 +1108,8 @@ where
                     media_ipc_sender,
                     #[cfg(feature = "multiprocess")]
                     media_process: state.media_process,
+                    #[cfg(feature = "multiprocess")]
+                    content_sound: state.content_sound,
                     #[cfg(feature = "multiprocess")]
                     wasm_compiler: state.wasm_compiler,
                     #[cfg(feature = "multiprocess")]
@@ -1701,6 +1714,9 @@ where
 
         assert!(!self.pipelines.contains_key(&new_pipeline_id));
         self.pipelines.insert(new_pipeline_id, pipeline);
+        // A page that is not muted may have come into a process that was all muted.
+        #[cfg(feature = "multiprocess")]
+        self.mute_content_sound();
     }
 
     /// The page `page` is made in `webview_id`, in a frame of `parent` if there is one: tell the
@@ -2344,6 +2360,7 @@ where
                 #[cfg(feature = "multiprocess")]
                 if self.webviews.contains_key(&webview_id) {
                     self.media_processes.set_muted(webview_id, muted);
+                    self.mute_content_sound();
                 }
                 #[cfg(not(feature = "multiprocess"))]
                 let _ = (webview_id, muted);
@@ -7542,6 +7559,9 @@ where
 
         assert!(!self.pipelines.contains_key(&new_pipeline_id));
         self.pipelines.insert(new_pipeline_id, pipeline);
+        // A page that is not muted may have come into a process that was all muted.
+        #[cfg(feature = "multiprocess")]
+        self.mute_content_sound();
 
         // Per <https://html.spec.whatwg.org/multipage/#initialize-the-navigable>
         // we want to set the session history entry directly instead of adding
@@ -7914,6 +7934,9 @@ where
 
         assert!(!self.pipelines.contains_key(&new_pipeline_id));
         self.pipelines.insert(new_pipeline_id, pipeline);
+        // A page that is not muted may have come into a process that was all muted.
+        #[cfg(feature = "multiprocess")]
+        self.mute_content_sound();
 
         // With `noopener` the window is in a group of its own, so that its pages share no event
         // loop with the opener's, where the two would find each other by name. The blank page

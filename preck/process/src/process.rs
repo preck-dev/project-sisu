@@ -87,7 +87,8 @@ impl ChildProcess {
     ) -> io::Result<ChildProcess> {
         use crate::windows_create::{Creation, create};
 
-        let creation = Creation::unconfined(inherited.handles(), inherited.output());
+        let creation =
+            Creation::unconfined(inherited.handles(), inherited.output(), inherited.input());
         Ok(ChildProcess::made(kind, create(command, &creation)?))
     }
 

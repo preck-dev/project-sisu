@@ -39,5 +39,9 @@ symphonia-opus = { workspace = true }
 [target.'cfg(any(windows, all(target_os = "linux", not(target_env = "ohos"))))'.dependencies]
 cpal = { workspace = true }
 
+# How much of its sound a content process has in the pipe.
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true }
+
 [lints]
 workspace = true

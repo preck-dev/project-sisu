@@ -6,8 +6,9 @@
 
 //! The sound of all players of this process, added up and played on one output device.
 //!
-//! **Only a process that may have the device makes a [`Mixer`]** (`docs/design/media-rust.md`):
-//! a content process never does.
+//! **Only a process that may have the device opens it** (`docs/design/media-rust.md`): a content
+//! process never does. Its mixer has the pipe to the first process in the place of a device
+//! ([`crate::content`]).
 //!
 //! One thread takes a period from the players and gives it to the device. While there is no device,
 //! because there is none to open or it was taken away, and while the device takes nothing, the
@@ -114,7 +115,7 @@ impl Mixer {
 
     /// Adds up one period of all players; where a player has nothing there is silence. `false`:
     /// no player had anything.
-    fn take(&self, period: &mut [f32]) -> bool {
+    pub(crate) fn take(&self, period: &mut [f32]) -> bool {
         let mut mixing = self.lock();
         let deadline = Instant::now() + REFILL;
         while mixing
@@ -158,7 +159,20 @@ impl Mixer {
         loop {
             let mut mixing = self.lock();
             while !mixing.has_sound() {
-                mixing = self.wait(mixing);
+                let Some(answer) = &opening else {
+                    mixing = self.wait(mixing);
+                    continue;
+                };
+                // A device that opens now that the sound has ended is closed again.
+                if matches!(answer.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                    mixing = self
+                        .changed
+                        .wait_timeout(mixing, RETRY)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0;
+                } else {
+                    opening = None;
+                }
             }
             drop(mixing);
 
@@ -272,6 +286,22 @@ pub struct Stream {
     number: u64,
 }
 
+impl Stream {
+    /// What takes this stream out of the mix from another thread, also while a
+    /// [`write`](Output::write) waits.
+    pub(crate) fn remover(&self) -> impl FnOnce() + Send + 'static {
+        let (mixer, number) = (self.mixer.clone(), self.number);
+        move || mixer.remove(number)
+    }
+}
+
+impl Mixer {
+    fn remove(&self, number: u64) {
+        self.lock().queues.remove(&number);
+        self.changed.notify_all();
+    }
+}
+
 impl Output for Stream {
     /// Waits while enough of this player's sound waits already: the player then goes at the pace
     /// of the mixer, which is the device's.
@@ -291,8 +321,7 @@ impl Output for Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        self.mixer.lock().queues.remove(&self.number);
-        self.mixer.changed.notify_all();
+        self.mixer.remove(self.number);
     }
 }
 

@@ -14,7 +14,7 @@
 mod probe;
 
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 #[cfg(target_os = "linux")]
 use std::path::Path;
 use std::path::PathBuf;
@@ -487,3 +487,40 @@ fn holds() {
 /// Elsewhere there is no way here to look at what a child holds.
 #[cfg(not(any(windows, target_os = "linux")))]
 fn holds() {}
+
+/// The pipe of a child's sound (`docs/design/media-rust.md`) is the child's to write, and no
+/// other process keeps its end: it ends with the child.
+#[test]
+fn a_child_writes_into_the_pipe_of_its_sound() {
+    for confinement in [Confinement::Open, Confinement::LockedDown] {
+        let (mut reader, writer) = std::io::pipe().expect("a pipe");
+        let (reply, replies) = ipc::channel::<String>().unwrap();
+        let probe = Probe {
+            log: PathBuf::new(),
+            reply,
+            end_before_started: false,
+            descriptors: None,
+            say: Some("sound".to_owned()),
+        };
+        let system = lockdown_for_this_system().expect("this system has a lockdown");
+        let mut child = Launcher::new()
+            .program(Some(PathBuf::from(CHILD)))
+            .lockdown(Some(Arc::new(AsTheSystemMakesIt(system))))
+            .sound(writer)
+            .spawn(ChildKind::Content, confinement, probe)
+            .expect("a child starts");
+        replies.recv().expect("the child answers");
+        let (heard, sound) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            reader.read_to_end(&mut bytes).expect("the pipe is read");
+            let _ = heard.send(bytes);
+        });
+        assert_eq!(
+            sound.recv_timeout(PATIENCE).expect("the pipe ends"),
+            b"the sound of the child",
+            "{confinement:?}"
+        );
+        child.wait().expect("the child's end can be read");
+    }
+}
