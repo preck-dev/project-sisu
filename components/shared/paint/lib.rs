@@ -139,14 +139,16 @@ pub enum PaintMessage {
         ExternalScrollId,
         LayoutVector2D,
         bool,
+        u32,
     ),
-    /// A script scrolls a node to this offset smoothly.
-    SmoothScrollNode(WebViewId, PipelineId, ExternalScrollId, LayoutVector2D),
+    /// A script scrolls a node to this offset smoothly. The number here, and in the two
+    /// requests for a key, says which glide this is; the reports of the node hand it back.
+    SmoothScrollNode(WebViewId, PipelineId, ExternalScrollId, LayoutVector2D, u32),
     /// A script scrolls a node, which may be gliding, to this offset at once.
     StopScrollGlide(WebViewId, PipelineId, ExternalScrollId, LayoutVector2D),
     /// A scrolling key moves the viewport of a `WebView` by this much, as
     /// [`PaintMessage::ScrollNodeByKey`].
-    ScrollViewportByKey(WebViewId, LayoutVector2D, bool),
+    ScrollViewportByKey(WebViewId, LayoutVector2D, bool, u32),
     /// Update the rendering epoch of the given `Pipeline`.
     UpdateEpoch {
         /// The [`WebViewId`] that this display list belongs to.
@@ -526,6 +528,7 @@ impl CrossProcessPaintApi {
         scroll_id: ExternalScrollId,
         delta: LayoutVector2D,
         repeat: bool,
+        glide: u32,
     ) {
         if let Err(error) = self.0.send(PaintMessage::ScrollNodeByKey(
             webview_id,
@@ -533,6 +536,7 @@ impl CrossProcessPaintApi {
             scroll_id,
             delta,
             repeat,
+            glide,
         )) {
             warn!("Error scrolling node: {error}");
         }
@@ -545,12 +549,14 @@ impl CrossProcessPaintApi {
         pipeline_id: PipelineId,
         scroll_id: ExternalScrollId,
         offset: LayoutVector2D,
+        glide: u32,
     ) {
         if let Err(error) = self.0.send(PaintMessage::SmoothScrollNode(
             webview_id,
             pipeline_id,
             scroll_id,
             offset,
+            glide,
         )) {
             warn!("Error scrolling node: {error}");
         }
@@ -584,11 +590,11 @@ impl CrossProcessPaintApi {
         webview_id: WebViewId,
         delta: LayoutVector2D,
         repeat: bool,
+        glide: u32,
     ) {
-        if let Err(error) = self
-            .0
-            .send(PaintMessage::ScrollViewportByKey(webview_id, delta, repeat))
-        {
+        if let Err(error) = self.0.send(PaintMessage::ScrollViewportByKey(
+            webview_id, delta, repeat, glide,
+        )) {
             warn!("Error scroll viewport: {error}");
         }
     }

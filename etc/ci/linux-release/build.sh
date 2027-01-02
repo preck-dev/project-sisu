@@ -106,8 +106,6 @@ strip "${stage}/preck-shell.bin"
 cp /tools/launcher "${stage}/preck-shell"
 chmod 755 "${stage}/preck-shell" "${stage}/preck-shell.bin"
 cp preck/shell/LICENCES.html LICENSE "${stage}/"
-cp -r resources "${stage}/resources"
-cp -r components/default-resources/resources "${stage}/resources/named_resources"
 
 # The libraries that the program names must be the ones that the list says: a new one stops here.
 needed="$(readelf -d "${stage}/preck-shell.bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort)"

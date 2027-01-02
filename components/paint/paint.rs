@@ -610,14 +610,28 @@ impl Paint {
                     );
                 }
             },
-            PaintMessage::ScrollNodeByKey(webview_id, pipeline_id, scroll_id, delta, repeat) => {
+            PaintMessage::ScrollNodeByKey(
+                webview_id,
+                pipeline_id,
+                scroll_id,
+                delta,
+                repeat,
+                glide,
+            ) => {
                 if let Some(mut painter) = self.maybe_painter_of_mut(webview_id) {
-                    painter.scroll_node_by_key(webview_id, pipeline_id, scroll_id, delta, repeat);
+                    painter.scroll_node_by_key(
+                        webview_id,
+                        pipeline_id,
+                        scroll_id,
+                        delta,
+                        repeat,
+                        glide,
+                    );
                 }
             },
-            PaintMessage::SmoothScrollNode(webview_id, pipeline_id, scroll_id, offset) => {
+            PaintMessage::SmoothScrollNode(webview_id, pipeline_id, scroll_id, offset, glide) => {
                 if let Some(mut painter) = self.maybe_painter_of_mut(webview_id) {
-                    painter.smooth_scroll_node(webview_id, pipeline_id, scroll_id, offset);
+                    painter.smooth_scroll_node(webview_id, pipeline_id, scroll_id, offset, glide);
                 }
             },
             PaintMessage::StopScrollGlide(webview_id, pipeline_id, scroll_id, offset) => {
@@ -625,9 +639,9 @@ impl Paint {
                     painter.stop_scroll_glide(webview_id, pipeline_id, scroll_id, offset);
                 }
             },
-            PaintMessage::ScrollViewportByKey(webview_id, delta, repeat) => {
+            PaintMessage::ScrollViewportByKey(webview_id, delta, repeat, glide) => {
                 if let Some(mut painter) = self.maybe_painter_of_mut(webview_id) {
-                    painter.scroll_viewport_by_key(webview_id, delta, repeat);
+                    painter.scroll_viewport_by_key(webview_id, delta, repeat, glide);
                 }
             },
             PaintMessage::UpdateEpoch {

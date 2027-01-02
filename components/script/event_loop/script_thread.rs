@@ -56,7 +56,7 @@ use headers::{HeaderMapExt, LastModified, ReferrerPolicy as ReferrerPolicyHeader
 use http::Method;
 use http::header::REFRESH;
 use hyper_serde::Serde;
-use jiff::ZonedDateTime;
+use jiff::Timestamp;
 use js::context::{JSContext, NoGC};
 #[cfg(feature = "spidermonkey")]
 use js::glue::GetWindowProxyClass;
@@ -181,6 +181,7 @@ use crate::event_loop::script_window_proxies::ScriptWindowProxies;
 use crate::event_loop::svg_font::SvgFontResolver;
 use crate::event_loop::webdriver_handlers::{self, jsval_to_webdriver};
 use crate::fetch::network_listener::submit_timing;
+use crate::local_time;
 use crate::messaging::{
     CommonScriptMsg, MainThreadScriptMsg, MixedMessage, ScriptEventLoopSender,
     ScriptThreadReceivers, ScriptThreadSenders,
@@ -2687,6 +2688,16 @@ impl ScriptThread {
             return;
         };
 
+        window.hear_of_glide(
+            scroll_states.scrolled_node,
+            scroll_states.glide,
+            scroll_states.unfinished,
+        );
+        // Nothing scrolled.
+        if scroll_states.answer_only {
+            return;
+        }
+
         if !window.hears_scroll_report(scroll_states.scrolled_node, scroll_states.stopped) {
             return;
         }
@@ -4552,9 +4563,8 @@ impl ScriptThread {
         let last_modified = metadata.headers.as_ref().and_then(|headers| {
             headers
                 .typed_get::<LastModified>()
-                .and_then(|last_modified| {
-                    ZonedDateTime::try_from(SystemTime::from(last_modified)).ok()
-                })
+                .and_then(|last_modified| Timestamp::try_from(SystemTime::from(last_modified)).ok())
+                .map(local_time::local)
                 .map(|date_time| date_time.strftime("%m/%d/%Y %H:%M:%S").to_string())
         });
 
