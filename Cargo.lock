@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "ab_glyph"
-version = "0.2.32"
+version = "0.2.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01c0457472c38ea5bd1c3b5ada5e368271cb550be7a4ca4a0b4634e9913f6cc2"
+checksum = "b197ad61b81eb8cd7e6feaab2e6c3bbca6c3a6f0ab37555c193658a7ff2bffe9"
 dependencies = [
  "ab_glyph_rasterizer",
  "owned_ttf_parser",
@@ -94,7 +94,7 @@ dependencies = [
  "futures-lite",
  "futures-util",
  "serde",
- "zbus",
+ "zbus 5.19.3",
 ]
 
 [[package]]
@@ -142,7 +142,7 @@ dependencies = [
  "memchr",
  "percent-encoding",
  "regex",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "seahash",
  "serde",
  "serde_json",
@@ -238,11 +238,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.1",
  "once_cell",
  "serde",
  "version_check",
- "zerocopy",
+ "zerocopy 0.8.66",
 ]
 
 [[package]]
@@ -307,11 +308,11 @@ dependencies = [
 
 [[package]]
 name = "android-activity"
-version = "0.6.1"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f2a1bb052857d5dd49572219344a7332b31b76405648eabac5bc68978251bcd"
+checksum = "39293b3bf2f082f97795562c97b34b3b0838d487ca06675fbb6756db721ffbaa"
 dependencies = [
- "android-properties",
+ "android_system_properties",
  "bitflags 2.13.2",
  "cc",
  "jni",
@@ -321,14 +322,8 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
-
-[[package]]
-name = "android-properties"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 
 [[package]]
 name = "android_log-sys"
@@ -579,6 +574,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "assert_matches"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b34d609dfbaf33d6889b2b7106d3ca345eacad44200913df5ba02bfd31d2ba9"
+
+[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -604,9 +605,9 @@ dependencies = [
 
 [[package]]
 name = "async-compression"
-version = "0.4.54"
+version = "0.4.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c31224bd2c09447484a1143f2fc1d871eb405789859c8e5470a3e7f95f40a18"
+checksum = "ab8bb4a269271cc11658dd28c8f9910cac0fa23f57ac65c7bd256187850cea2e"
 dependencies = [
  "compression-codecs",
  "compression-core",
@@ -630,9 +631,9 @@ dependencies = [
 
 [[package]]
 name = "async-io"
-version = "2.6.0"
+version = "2.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "456b8a8feb6f42d237746d4b3e9a178494627745c3c56c6ea55d92ba50d026fc"
+checksum = "a2e652d45e3db18e801f4895dee115f87caeffee0b3b991606756c2c8a950087"
 dependencies = [
  "autocfg",
  "cfg-if",
@@ -641,9 +642,9 @@ dependencies = [
  "futures-lite",
  "parking",
  "polling",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "slab",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -672,7 +673,7 @@ dependencies = [
  "cfg-if",
  "event-listener",
  "futures-lite",
- "rustix 1.1.6",
+ "rustix 1.1.7",
 ]
 
 [[package]]
@@ -698,7 +699,7 @@ dependencies = [
  "cfg-if",
  "futures-core",
  "futures-io",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "signal-hook-registry",
  "slab",
  "windows-sys 0.101.0",
@@ -754,6 +755,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "21e4227379beff4205943696e6c3e0cd809bacdf3f0edd6e3dd153e2269571a4"
 
 [[package]]
+name = "atomig"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cd0f41f4bb89f5c6450325e283fb78c4a3d042181b54f3855ee2f872919f9863"
+dependencies = [
+ "atomig-macro",
+]
+
+[[package]]
+name = "atomig-macro"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49c98dba06b920588de7d63f6acc23f1e6a9fade5fd6198e564506334fb5a4f5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "atspi"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -772,7 +793,7 @@ dependencies = [
  "enumflags2",
  "serde",
  "static_assertions",
- "zbus",
+ "zbus 5.19.3",
  "zbus-lockstep",
  "zbus-lockstep-macros",
  "zbus_names",
@@ -787,14 +808,47 @@ checksum = "2230e48787ed3eb4088996eab66a32ca20c0b67bbd4fd6cdfe79f04f1f04c9fc"
 dependencies = [
  "atspi-common",
  "serde",
- "zbus",
+ "zbus 5.19.3",
+]
+
+[[package]]
+name = "audio-codec-algorithms"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1254ebf6529f3763c491acfb5ab6e960809e3c75a38584cc664f8c5667fb7107"
+
+[[package]]
+name = "audioadapter"
+version = "5.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1292ef9edf681b7426ed089004b021a42896492f58bd0c909ad44e5faec9ac4"
+
+[[package]]
+name = "audioadapter-buffers"
+version = "5.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46289a81a3bfa26d0f8b2415f8ca9decde9a66308a150568af5c102381b3c8ce"
+dependencies = [
+ "audioadapter",
+ "audioadapter-sample",
+ "num-traits",
+]
+
+[[package]]
+name = "audioadapter-sample"
+version = "5.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5258faecf4edbe35ec483bda9b1f7438e6b391891819269c6b5461aeaa0e8d7d"
+dependencies = [
+ "audio-codec-algorithms",
+ "num-traits",
 ]
 
 [[package]]
 name = "autocfg"
-version = "1.5.1"
+version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
+checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "av-scenechange"
@@ -811,7 +865,7 @@ dependencies = [
  "num-traits",
  "pastey 0.1.1",
  "rayon",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "v_frame",
  "y4m",
 ]
@@ -922,7 +976,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "regex",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "shlex 1.3.0",
  "syn 2.0.119",
 ]
@@ -1013,9 +1067,9 @@ dependencies = [
 
 [[package]]
 name = "block-buffer"
-version = "0.12.2"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
+checksum = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88"
 dependencies = [
  "hybrid-array",
  "zeroize",
@@ -1075,7 +1129,7 @@ dependencies = [
  "log",
  "serde",
  "serde-xml-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "uuid",
 ]
@@ -1101,7 +1155,7 @@ dependencies = [
 [[package]]
 name = "boa_ast"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=d0f8ea41844664c720f301b4059e7cc4eb40108b#d0f8ea41844664c720f301b4059e7cc4eb40108b"
+source = "git+https://github.com/Preckster/boa?rev=7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2#7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2"
 dependencies = [
  "bitflags 2.13.2",
  "boa_interner",
@@ -1110,15 +1164,15 @@ dependencies = [
  "hashbrown 0.17.2",
  "indexmap 2.15.0",
  "num-bigint 0.5.1",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "stacker",
- "strum",
+ "strum 0.28.0",
 ]
 
 [[package]]
 name = "boa_engine"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=d0f8ea41844664c720f301b4059e7cc4eb40108b#d0f8ea41844664c720f301b4059e7cc4eb40108b"
+source = "git+https://github.com/Preckster/boa?rev=7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2#7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2"
 dependencies = [
  "aligned-vec",
  "arrayvec",
@@ -1164,11 +1218,11 @@ dependencies = [
  "num-traits",
  "num_enum",
  "oneshot",
- "pastey 0.2.3",
+ "pastey 0.2.4",
  "portable-atomic",
- "rand 0.10.4",
+ "rand 0.10.5",
  "regress",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "ryu-js",
  "serde",
  "serde_json",
@@ -1178,7 +1232,7 @@ dependencies = [
  "tag_ptr",
  "tap",
  "thin-vec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "time",
  "timezone_provider",
  "tinystr",
@@ -1191,7 +1245,7 @@ dependencies = [
 [[package]]
 name = "boa_gc"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=d0f8ea41844664c720f301b4059e7cc4eb40108b#d0f8ea41844664c720f301b4059e7cc4eb40108b"
+source = "git+https://github.com/Preckster/boa?rev=7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2#7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2"
 dependencies = [
  "arrayvec",
  "boa_macros",
@@ -1205,7 +1259,7 @@ dependencies = [
 [[package]]
 name = "boa_icu_provider"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=d0f8ea41844664c720f301b4059e7cc4eb40108b#d0f8ea41844664c720f301b4059e7cc4eb40108b"
+source = "git+https://github.com/Preckster/boa?rev=7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2#7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2"
 dependencies = [
  "icu_calendar",
  "icu_casemap",
@@ -1224,13 +1278,13 @@ dependencies = [
  "icu_segmenter",
  "icu_time",
  "once_cell",
- "pastey 0.2.3",
+ "pastey 0.2.4",
 ]
 
 [[package]]
 name = "boa_interner"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=d0f8ea41844664c720f301b4059e7cc4eb40108b#d0f8ea41844664c720f301b4059e7cc4eb40108b"
+source = "git+https://github.com/Preckster/boa?rev=7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2#7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2"
 dependencies = [
  "boa_gc",
  "boa_macros",
@@ -1239,14 +1293,14 @@ dependencies = [
  "indexmap 2.15.0",
  "once_cell",
  "phf",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "static_assertions",
 ]
 
 [[package]]
 name = "boa_macros"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=d0f8ea41844664c720f301b4059e7cc4eb40108b#d0f8ea41844664c720f301b4059e7cc4eb40108b"
+source = "git+https://github.com/Preckster/boa?rev=7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2#7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2"
 dependencies = [
  "cfg-if",
  "cow-utils",
@@ -1259,7 +1313,7 @@ dependencies = [
 [[package]]
 name = "boa_parser"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=d0f8ea41844664c720f301b4059e7cc4eb40108b#d0f8ea41844664c720f301b4059e7cc4eb40108b"
+source = "git+https://github.com/Preckster/boa?rev=7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2#7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2"
 dependencies = [
  "bitflags 2.13.2",
  "boa_ast",
@@ -1271,18 +1325,18 @@ dependencies = [
  "num-bigint 0.5.1",
  "num-traits",
  "regress",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
 ]
 
 [[package]]
 name = "boa_string"
 version = "0.22.0"
-source = "git+https://github.com/Preckster/boa?rev=d0f8ea41844664c720f301b4059e7cc4eb40108b#d0f8ea41844664c720f301b4059e7cc4eb40108b"
+source = "git+https://github.com/Preckster/boa?rev=7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2#7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2"
 dependencies = [
  "fast-float2",
  "itoa",
- "pastey 0.2.3",
- "rustc-hash 2.1.4",
+ "pastey 0.2.4",
+ "rustc-hash 2.1.5",
  "ryu-js",
  "static_assertions",
 ]
@@ -1368,7 +1422,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "once_cell",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "tokio-stream",
  "uuid",
@@ -1513,7 +1567,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ecb53484c9c167ba674026b656d8a27d7657a58e6066aa902bfb1a4aa00ae20"
 dependencies = [
  "clap",
- "heck 0.5.0",
+ "heck",
  "indexmap 2.15.0",
  "log",
  "proc-macro2",
@@ -1527,9 +1581,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.14.0"
+version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9"
+checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -1657,11 +1711,11 @@ dependencies = [
 
 [[package]]
 name = "cipher"
-version = "0.5.2"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
+checksum = "45b4c992923b8e9b6bbf40cbc26a6e531c07c128d8baf2ec9ff67fddbfaf88b5"
 dependencies = [
- "block-buffer 0.12.2",
+ "block-buffer 0.12.3",
  "crypto-common 0.2.2",
  "inout",
  "zeroize",
@@ -1707,9 +1761,9 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "clipboard-win"
-version = "5.5.0"
+version = "5.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b76efc7832e7f5d7c01ab24ca5cd8041a47dd58e2f6054bfb53a815a2b4bf6f"
+checksum = "6972a9d60fcd316c19fb3fd476a164a844692b6941f705552e4787a66217f44c"
 dependencies = [
  "error-code",
 ]
@@ -1740,7 +1794,7 @@ version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bd63e33452ffdafd39924c4f05a5dd1e94db646c779c6bd59148a3d95fff5ad4"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "x11rb",
 ]
 
@@ -1765,7 +1819,7 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1805,15 +1859,15 @@ checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
 
 [[package]]
 name = "colorchoice"
-version = "1.0.5"
+version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
+checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
 name = "compression-codecs"
-version = "0.4.49"
+version = "0.4.52"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f938fc0d88fbe2c8d6f0e1ba96ba1165d89ff698e98468cd019d92cff2ecd367"
+checksum = "6ba363fec45cbd5944413bb1d1db2672c881e72b75a0a05961ed721a855bce97"
 dependencies = [
  "brotli",
  "compression-core",
@@ -2099,7 +2153,7 @@ dependencies = [
  "postcard",
  "pulley-interpreter",
  "regalloc2",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde",
  "serde_derive",
  "sha2 0.10.9",
@@ -2117,7 +2171,7 @@ dependencies = [
  "cranelift-assembler-x64-meta",
  "cranelift-codegen-shared",
  "cranelift-srcgen",
- "heck 0.5.0",
+ "heck",
  "pulley-interpreter",
 ]
 
@@ -2283,7 +2337,7 @@ dependencies = [
  "cosmic-text",
  "etagere",
  "lru",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "wgpu",
 ]
 
@@ -2365,7 +2419,7 @@ version = "0.7.1"
 source = "git+https://github.com/Preckster/rust-cssparser?rev=95951df30930d9c513c7197868f26321e3bc6a95#95951df30930d9c513c7197868f26321e3bc6a95"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.4",
 ]
 
 [[package]]
@@ -2397,9 +2451,9 @@ dependencies = [
 
 [[package]]
 name = "ctutils"
-version = "0.4.8"
+version = "0.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "261af4dc7a06ea8a527a8717d8cbba3417530d6ea14e1edb3de6b67806be474f"
+checksum = "46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13"
 dependencies = [
  "cmov",
  "subtle",
@@ -2646,7 +2700,7 @@ version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
- "block-buffer 0.12.2",
+ "block-buffer 0.12.3",
  "const-oid",
  "crypto-common 0.2.2",
  "ctutils",
@@ -3253,6 +3307,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "extended"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af9673d8203fcb076b19dfd17e38b3d4ae9f44959416ea532ce72415a6020365"
+
+[[package]]
 name = "fallible-iterator"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3299,9 +3359,9 @@ checksum = "b97b65636e5b9ef369943878ac74335ba1c55c1cb6adbf1e2c293c624248d693"
 
 [[package]]
 name = "fearless_simd"
-version = "1.3.0"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a7107516a8be9a4ffe92495f3dbfe04348be0ad18f17c67a1d846511f99e599"
+checksum = "f01f72121f35ff82c86494a151be666e9f76c6614e4b30a98db901247630d908"
 
 [[package]]
 name = "fearless_simd_macros"
@@ -3332,7 +3392,7 @@ checksum = "1dc2475d152b174858819508db05e86ae8df4542aeb1b2b21ef5a0dda3e64bf6"
 dependencies = [
  "realfft",
  "rtsan-standalone",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -3377,7 +3437,7 @@ version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db6d702fd6fdb7ee6853aa518ede0e9eeb872f3ae0808e461d9f9c0ab2b851dc"
 dependencies = [
- "fearless_simd 1.3.0",
+ "fearless_simd 1.4.0",
  "filtra_core",
  "filtra_types",
 ]
@@ -3437,6 +3497,9 @@ name = "float-cmp"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
+dependencies = [
+ "num-traits",
+]
 
 [[package]]
 name = "float16"
@@ -3471,6 +3534,15 @@ name = "font-types"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39a654f404bbcbd48ea58c617c2993ee91d1cb63727a37bf2323a4edeed1b8c5"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
+name = "font-types"
+version = "0.11.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b38ad915f6dadd993ced50848a8291a543bd41ca62bc10740d5e64e2ab4cfd7"
 dependencies = [
  "bytemuck",
 ]
@@ -3704,7 +3776,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
 dependencies = [
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-link 0.2.1",
 ]
 
@@ -3885,7 +3957,7 @@ version = "0.22.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4014e54e2049108c93cf278b64e89f490849402e09b455a25dfa2098cc35093"
 dependencies = [
- "heck 0.5.0",
+ "heck",
  "proc-macro2",
  "quote",
  "syn 3.0.4",
@@ -4045,7 +4117,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "log",
  "presser",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "windows 0.62.2",
 ]
 
@@ -4099,10 +4171,10 @@ dependencies = [
  "num-integer",
  "num-rational",
  "option-operations",
- "pastey 0.2.3",
+ "pastey 0.2.4",
  "pin-project-lite",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -4369,7 +4441,7 @@ dependencies = [
  "gstreamer-base",
  "gstreamer-video-sys",
  "libc",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -4459,7 +4531,7 @@ dependencies = [
  "cfg-if",
  "crunchy",
  "num-traits",
- "zerocopy",
+ "zerocopy 0.8.66",
 ]
 
 [[package]]
@@ -4588,12 +4660,6 @@ checksum = "54b4a22553d4242c49fddb9ba998a99962b5cc6f22cb5a3482bec22522403ce4"
 dependencies = [
  "http",
 ]
-
-[[package]]
-name = "heck"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95505c38b4572b2d910cecb0281560f54b440a19336cbbcb27bf6ce6adc6f5a8"
 
 [[package]]
 name = "heck"
@@ -4732,9 +4798,9 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "httpdate"
-version = "1.0.3"
+version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
+checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
 
 [[package]]
 name = "hybrid-array"
@@ -4772,9 +4838,9 @@ dependencies = [
 
 [[package]]
 name = "hyper-rustls"
-version = "0.27.10"
+version = "0.27.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfa8e654703247911e29c23fbeaa261834bd9bb74efba2f9acddc37bfb127f53"
+checksum = "9c0534eaceb2efbacd90cfc1e9263d6b58a94340cafa4f0c3f093181ff5826a1"
 dependencies = [
  "http",
  "hyper",
@@ -4850,7 +4916,7 @@ dependencies = [
  "iced_widget",
  "iced_winit",
  "image",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -4865,9 +4931,9 @@ dependencies = [
  "lilt",
  "log",
  "num-traits",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "smol_str",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "web-time",
 ]
 
@@ -4891,7 +4957,7 @@ dependencies = [
  "futures",
  "iced_core",
  "log",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "wasm-bindgen-futures",
  "wasmtimer",
 ]
@@ -4912,8 +4978,8 @@ dependencies = [
  "kamadak-exif",
  "log",
  "raw-window-handle",
- "rustc-hash 2.1.4",
- "thiserror 2.0.21",
+ "rustc-hash 2.1.5",
+ "thiserror 2.0.27",
  "unicode-segmentation",
 ]
 
@@ -4937,7 +5003,7 @@ dependencies = [
  "iced_tiny_skia",
  "iced_wgpu",
  "log",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -4950,7 +5016,7 @@ dependencies = [
  "iced_core",
  "iced_futures",
  "raw-window-handle",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -4965,7 +5031,7 @@ dependencies = [
  "iced_graphics",
  "kurbo 0.10.4",
  "log",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "softbuffer",
  "tiny-skia 0.11.4",
 ]
@@ -4983,8 +5049,8 @@ dependencies = [
  "iced_debug",
  "iced_graphics",
  "log",
- "rustc-hash 2.1.4",
- "thiserror 2.0.21",
+ "rustc-hash 2.1.5",
+ "thiserror 2.0.27",
  "wgpu",
  "windows 0.58.0",
 ]
@@ -4998,8 +5064,8 @@ dependencies = [
  "iced_renderer",
  "log",
  "num-traits",
- "rustc-hash 2.1.4",
- "thiserror 2.0.21",
+ "rustc-hash 2.1.5",
+ "thiserror 2.0.27",
  "unicode-segmentation",
 ]
 
@@ -5012,8 +5078,8 @@ dependencies = [
  "iced_debug",
  "iced_program",
  "log",
- "rustc-hash 2.1.4",
- "thiserror 2.0.21",
+ "rustc-hash 2.1.5",
+ "thiserror 2.0.27",
  "tracing",
  "wasm-bindgen-futures",
  "web-sys",
@@ -5656,9 +5722,9 @@ checksum = "4275b20e6057cd7733fd8df8a5a31701e4fe44497dad0f3fa0e1c4fb971506be"
 
 [[package]]
 name = "inventory"
-version = "0.3.27"
+version = "0.3.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e1441be27a32db5bbd5cc938e6f105fb6b3b89a00b89640c85faed43d1287fe"
+checksum = "788ca6fc4011e5807409aa60950a718845b4e834e6d6aa65163a23a576bc6a41"
 dependencies = [
  "rustversion",
 ]
@@ -5666,17 +5732,17 @@ dependencies = [
 [[package]]
 name = "ipc-channel"
 version = "0.23.1"
-source = "git+https://github.com/Preckster/ipc-channel?rev=5d1d9943b48f0c0d1332c352a3bff732d8d021d1#5d1d9943b48f0c0d1332c352a3bff732d8d021d1"
+source = "git+https://github.com/Preckster/ipc-channel?rev=b422f93433f58c544829976c49ada1a120c7b061#b422f93433f58c544829976c49ada1a120c7b061"
 dependencies = [
  "crossbeam-channel",
  "libc",
  "mio",
  "postcard",
- "rand 0.10.4",
- "rustc-hash 2.1.4",
+ "rand 0.10.5",
+ "rustc-hash 2.1.5",
  "serde_core",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "uuid",
  "windows 0.62.2",
 ]
@@ -5866,7 +5932,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "windows-link 0.100.0",
 ]
 
@@ -5913,9 +5979,9 @@ dependencies = [
 
 [[package]]
 name = "jobserver"
-version = "0.1.35"
+version = "0.1.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
+checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
 dependencies = [
  "getrandom 0.4.1",
  "libc",
@@ -6002,6 +6068,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "krilla"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27da593198b20eeba65caeb73c2bbeec3e53ab08fa549898312ce81c4fce5e33"
+dependencies = [
+ "base64 0.22.1",
+ "bumpalo",
+ "flate2",
+ "float-cmp",
+ "indexmap 2.15.0",
+ "pdf-writer",
+ "rustc-hash 2.1.5",
+ "siphasher",
+ "skrifa 0.42.1",
+ "smallvec",
+ "subsetter",
+ "tiny-skia-path 0.12.0",
+ "xmp-writer",
+ "yoke",
+]
+
+[[package]]
 name = "kstring"
 version = "2.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6053,9 +6141,9 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libdbus-sys"
@@ -6286,7 +6374,7 @@ dependencies = [
 
 [[package]]
 name = "malloc_size_of_tests"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "servo-malloc-size-of",
  "servo_arc",
@@ -6334,7 +6422,7 @@ version = "0.6.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57804b2c9b69967f1536a56f86297e367a33b19e98852ed624b84551cdbc0d90"
 dependencies = [
- "rustix 1.1.6",
+ "rustix 1.1.7",
 ]
 
 [[package]]
@@ -6719,9 +6807,9 @@ checksum = "a88fab7257e801e1983a6409915cd57e24bfe8838a5baf0717852f03bb9d38b7"
 dependencies = [
  "borrowed-buf",
  "branches",
- "fearless_simd 1.3.0",
+ "fearless_simd 1.4.0",
  "fearless_simd_macros",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -6746,7 +6834,7 @@ dependencies = [
  "once_cell",
  "rustc-hash 1.1.0",
  "spirv 0.3.0+sdk-1.3.268.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "unicode-ident",
 ]
 
@@ -6772,7 +6860,7 @@ dependencies = [
  "once_cell",
  "rustc-hash 1.1.0",
  "spirv 0.4.0+sdk-1.4.341.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "unicode-ident",
 ]
 
@@ -6834,7 +6922,7 @@ dependencies = [
  "napi-build-ohos",
  "napi-sys-ohos",
  "nohash-hasher",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
 ]
 
 [[package]]
@@ -6844,6 +6932,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "266964b97e57f3ca023ed13e7c78d4c8f3900aa00466bbeb8cb7746653cabc5f"
 dependencies = [
  "libloading 0.9.1",
+]
+
+[[package]]
+name = "nasm-rs"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "706bf8a5e8c8ddb99128c3291d31bd21f4bcde17f0f4c20ec678d85c74faa149"
+dependencies = [
+ "jobserver",
+ "log",
 ]
 
 [[package]]
@@ -6946,7 +7044,7 @@ dependencies = [
  "itertools 0.14.0",
  "nom 8.0.0",
  "nom-language",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -7686,7 +7784,7 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aca39cf52b03268400c16eeb9b56382ea3c3353409309b63f5c8f0b1faf42754"
 dependencies = [
- "pastey 0.2.3",
+ "pastey 0.2.4",
 ]
 
 [[package]]
@@ -7719,9 +7817,9 @@ dependencies = [
 
 [[package]]
 name = "ordered-stream"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
+checksum = "7e27344bab6bd370563c941d3bc338c1af8c6b93245abbe4a9a75f7c03a8c41f"
 dependencies = [
  "futures-core",
  "pin-project-lite",
@@ -7734,14 +7832,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54a351c59c9045dfd196da7bc84279dbe6d891c2fc0bb19b988de169dd60f1c9"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "owned_ttf_parser"
-version = "0.25.1"
+version = "0.25.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36820e9051aca1014ddc75770aab4d68bc1e9e632f0f5627c4086bc216fb583b"
+checksum = "9940e65afd456f5d960fb31337ddc19f3ab0d29683527145bde9b68d6a1cf17f"
 dependencies = [
  "ttf-parser",
 ]
@@ -7850,9 +7948,9 @@ checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
 
 [[package]]
 name = "pastey"
-version = "0.2.3"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
+checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "pbkdf2"
@@ -7862,6 +7960,18 @@ checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
 dependencies = [
  "digest 0.11.3",
  "hmac",
+]
+
+[[package]]
+name = "pdf-writer"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5e456864a7a304047bff84977dc6fb162bd956475d40ba50b2dcecaada7f753"
+dependencies = [
+ "bitflags 2.13.2",
+ "itoa",
+ "memchr",
+ "ryu",
 ]
 
 [[package]]
@@ -8125,7 +8235,7 @@ dependencies = [
  "concurrent-queue",
  "hermit-abi",
  "pin-project-lite",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-sys 0.101.0",
 ]
 
@@ -8217,7 +8327,7 @@ version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
- "zerocopy",
+ "zerocopy 0.8.66",
 ]
 
 [[package]]
@@ -8285,6 +8395,7 @@ dependencies = [
  "log",
  "mime",
  "postcard",
+ "preck-blocker",
  "preck-media",
  "preck-process",
  "preck-wasm-requests",
@@ -8445,7 +8556,7 @@ dependencies = [
 
 [[package]]
 name = "preck-shell"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -8482,7 +8593,7 @@ dependencies = [
  "windows 0.62.2",
  "winit",
  "x11rb",
- "zbus",
+ "zbus 6.12.0",
 ]
 
 [[package]]
@@ -8596,7 +8707,7 @@ dependencies = [
 
 [[package]]
 name = "profile_tests"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "ipc-channel",
  "servo-base",
@@ -8698,9 +8809,9 @@ dependencies = [
 
 [[package]]
 name = "pxfm"
-version = "0.2.1"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5688da11ccf90d77535f99e6ea6db13c1c8930cfd0f48a28e00127750724006d"
+checksum = "26c301690eb006f320690710c034b16ae9951e083276b5c0adc6dce26be3d1ae"
 
 [[package]]
 name = "quick-error"
@@ -8736,7 +8847,7 @@ checksum = "95c589f335db0f6aaa168a7cd27b1fc6920f5e1470c804f814d9cd6e62a0f70b"
 dependencies = [
  "env_logger",
  "log",
- "rand 0.10.4",
+ "rand 0.10.5",
 ]
 
 [[package]]
@@ -8777,9 +8888,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.4"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
  "getrandom 0.4.1",
@@ -8843,6 +8954,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2d43a8c8c74056248124068fde0df374d1ddf9039e747d190f01c36faeaab08"
 
 [[package]]
+name = "rav1d"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1932f060d5e7bd49dc9f8b272c1dc5e9ce0ffe141c28be900265d3989b36c9ed"
+dependencies = [
+ "assert_matches",
+ "atomig",
+ "bitflags 2.13.2",
+ "cc",
+ "cfg-if",
+ "libc",
+ "nasm-rs",
+ "parking_lot",
+ "paste",
+ "raw-cpuid",
+ "strum 0.26.3",
+ "to_method",
+ "zerocopy 0.7.35",
+]
+
+[[package]]
 name = "rav1e"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8872,7 +9004,7 @@ dependencies = [
  "rand 0.9.5",
  "rand_chacha 0.9.0",
  "simd_helpers",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "v_frame",
  "wasm-bindgen",
 ]
@@ -8890,6 +9022,15 @@ dependencies = [
  "rav1e",
  "rayon",
  "rgb",
+]
+
+[[package]]
+name = "raw-cpuid"
+version = "11.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "498cd0dc59d73224351ee52a95fee0f1a617a2eae0e7d9d720cc622c73a54186"
+dependencies = [
+ "bitflags 2.13.2",
 ]
 
 [[package]]
@@ -8939,6 +9080,16 @@ dependencies = [
  "bytemuck",
  "core_maths",
  "font-types 0.10.1",
+]
+
+[[package]]
+name = "read-fonts"
+version = "0.39.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4ed38b89c2c77ff968c524145ad65fb010f38af5c7a224b53b81d47ac2daa81"
+dependencies = [
+ "bytemuck",
+ "font-types 0.11.3",
 ]
 
 [[package]]
@@ -9023,7 +9174,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -9056,7 +9207,7 @@ dependencies = [
  "bumpalo",
  "hashbrown 0.17.2",
  "log",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde",
  "smallvec",
 ]
@@ -9098,8 +9249,8 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "regress"
-version = "0.12.0"
-source = "git+https://github.com/Preckster/boa?rev=d0f8ea41844664c720f301b4059e7cc4eb40108b#d0f8ea41844664c720f301b4059e7cc4eb40108b"
+version = "0.13.0"
+source = "git+https://github.com/Preckster/boa?rev=7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2#7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2"
 dependencies = [
  "memchr",
 ]
@@ -9225,7 +9376,7 @@ version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -9259,6 +9410,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rubato"
+version = "5.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ceb72856829300f8236039d8cd21e962c88b03a01e3ad4dfd542f197a3c04f08"
+dependencies = [
+ "audioadapter",
+ "audioadapter-buffers",
+ "num-complex",
+ "num-integer",
+ "num-traits",
+ "realfft",
+ "windowfunctions",
+]
+
+[[package]]
 name = "rusqlite"
 version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9286,9 +9452,9 @@ checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
 
 [[package]]
 name = "rustc-hash"
-version = "2.1.4"
+version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
 
 [[package]]
 name = "rustc_version"
@@ -9328,15 +9494,15 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.6"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
  "bitflags 2.13.2",
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -9485,7 +9651,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "script_tests"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "boa_engine",
  "boa_gc",
@@ -9517,29 +9683,6 @@ dependencies = [
  "memmap2",
  "smithay-client-toolkit",
  "tiny-skia 0.11.4",
-]
-
-[[package]]
-name = "sea-query"
-version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "546040c653a705e60ec65ecd3191a809603734bebbc225775916dea9ae409b31"
-dependencies = [
- "sea-query-derive",
-]
-
-[[package]]
-name = "sea-query-derive"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0b0f466921cdd3cf4b89d5c3ac2173dba89a873ab395b123a645de181ec7537"
-dependencies = [
- "darling 0.20.11",
- "heck 0.4.1",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -9597,7 +9740,7 @@ dependencies = [
 [[package]]
 name = "selectors"
 version = "0.44.0"
-source = "git+https://github.com/Preckster/stylo?rev=649b9871c64a817b69b746d700abe3e14c558221#649b9871c64a817b69b746d700abe3e14c558221"
+source = "git+https://github.com/Preckster/stylo?rev=182bf661288950edf53e7dde4062067976b75611#182bf661288950edf53e7dde4062067976b75611"
 dependencies = [
  "bitflags 2.13.2",
  "cssparser",
@@ -9606,7 +9749,7 @@ dependencies = [
  "log",
  "new_debug_unreachable",
  "precomputed-hash",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "servo_arc",
  "smallvec",
  "to_shmem",
@@ -9647,7 +9790,7 @@ checksum = "cc2215ce3e6a77550b80a1c37251b7d294febaf42e36e21b7b411e0bf54d540d"
 dependencies = [
  "log",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "xml",
 ]
 
@@ -9783,7 +9926,7 @@ dependencies = [
 
 [[package]]
 name = "servo"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -9819,7 +9962,7 @@ dependencies = [
  "preck-process",
  "preck-wasm-requests",
  "rusqlite",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "rustls",
  "serde",
  "servo",
@@ -9844,6 +9987,7 @@ dependencies = [
  "servo-media-dummy",
  "servo-media-gstreamer",
  "servo-media-ohos",
+ "servo-media-rust",
  "servo-media-thread",
  "servo-net",
  "servo-net-traits",
@@ -9875,18 +10019,19 @@ dependencies = [
  "vedro-sqlite",
  "webrender",
  "webrender_api",
+ "windows-sys 0.101.0",
  "winit",
- "zbus",
+ "zbus 6.12.0",
 ]
 
 [[package]]
 name = "servo-allocator"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "backtrace",
  "libc",
  "log",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "tikv-jemalloc-sys",
  "tikv-jemallocator",
  "windows-sys 0.101.0",
@@ -9894,7 +10039,7 @@ dependencies = [
 
 [[package]]
 name = "servo-background-hang-monitor"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "backtrace",
  "crossbeam-channel",
@@ -9903,7 +10048,7 @@ dependencies = [
  "mach2 0.8.1",
  "nix",
  "rustc-demangle",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde_json",
  "servo-background-hang-monitor-api",
  "servo-base",
@@ -9911,7 +10056,7 @@ dependencies = [
 
 [[package]]
 name = "servo-background-hang-monitor-api"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "serde",
  "servo-base",
@@ -9919,7 +10064,7 @@ dependencies = [
 
 [[package]]
 name = "servo-base"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "accesskit",
  "crossbeam-channel",
@@ -9947,14 +10092,14 @@ dependencies = [
 
 [[package]]
 name = "servo-bluetooth"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bitflags 2.13.2",
  "blurmock",
  "btleplug",
  "futures",
  "log",
- "rand 0.10.4",
+ "rand 0.10.5",
  "servo-base",
  "servo-bluetooth-traits",
  "servo-config",
@@ -9965,7 +10110,7 @@ dependencies = [
 
 [[package]]
 name = "servo-bluetooth-traits"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "regex",
  "serde",
@@ -9975,7 +10120,7 @@ dependencies = [
 
 [[package]]
 name = "servo-canvas"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bytemuck",
  "crossbeam-channel",
@@ -9983,7 +10128,7 @@ dependencies = [
  "kurbo 0.13.1",
  "log",
  "peniko",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "servo-base",
  "servo-canvas-traits",
  "servo-config",
@@ -10001,7 +10146,7 @@ dependencies = [
 
 [[package]]
 name = "servo-canvas-traits"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "crossbeam-channel",
  "euclid",
@@ -10018,7 +10163,7 @@ dependencies = [
  "servo-pixels",
  "servo-profile-traits",
  "servo-webxr-api",
- "strum",
+ "strum 0.28.0",
  "stylo",
  "webrender_api",
  "windows-sys 0.101.0",
@@ -10026,7 +10171,7 @@ dependencies = [
 
 [[package]]
 name = "servo-capi"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "dpi",
  "euclid",
@@ -10039,26 +10184,26 @@ dependencies = [
 
 [[package]]
 name = "servo-capi-tests"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "servo-config"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "num_enum",
  "serde",
  "serde_json",
  "servo-config-macro",
- "strum",
+ "strum 0.28.0",
  "stylo_static_prefs",
 ]
 
 [[package]]
 name = "servo-config-macro"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -10068,7 +10213,7 @@ dependencies = [
 
 [[package]]
 name = "servo-constellation"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "accesskit",
  "backtrace",
@@ -10086,8 +10231,8 @@ dependencies = [
  "preck-media",
  "preck-process",
  "preck-wasm-requests",
- "rand 0.10.4",
- "rustc-hash 2.1.4",
+ "rand 0.10.5",
+ "rustc-hash 2.1.5",
  "serde",
  "servo-background-hang-monitor",
  "servo-background-hang-monitor-api",
@@ -10124,7 +10269,7 @@ dependencies = [
 
 [[package]]
 name = "servo-constellation-traits"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "accesskit",
  "base64 0.23.1",
@@ -10136,7 +10281,7 @@ dependencies = [
  "ipc-channel",
  "log",
  "malloc_size_of_derive",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde",
  "servo-base",
  "servo-canvas-traits",
@@ -10153,7 +10298,7 @@ dependencies = [
  "servo-storage-traits",
  "servo-url",
  "servo-webgpu-traits",
- "strum",
+ "strum 0.28.0",
  "stylo_traits",
  "uuid",
  "webrender_api",
@@ -10162,14 +10307,14 @@ dependencies = [
 
 [[package]]
 name = "servo-default-resources"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "servo-embedder-traits",
 ]
 
 [[package]]
 name = "servo-deny-public-fields"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "proc-macro2",
  "syn 2.0.119",
@@ -10178,7 +10323,7 @@ dependencies = [
 
 [[package]]
 name = "servo-devtools"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "atomic_refcell",
  "base64 0.23.1",
@@ -10189,8 +10334,8 @@ dependencies = [
  "log",
  "malloc_size_of_derive",
  "parking_lot",
- "rand 0.10.4",
- "rustc-hash 2.1.4",
+ "rand 0.10.5",
+ "rustc-hash 2.1.5",
  "serde",
  "serde_json",
  "servo-base",
@@ -10208,7 +10353,7 @@ dependencies = [
 
 [[package]]
 name = "servo-devtools-traits"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bytes",
  "http",
@@ -10227,7 +10372,7 @@ dependencies = [
 
 [[package]]
 name = "servo-dom-struct"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -10237,7 +10382,7 @@ dependencies = [
 
 [[package]]
 name = "servo-embedder-traits"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "accesskit",
  "bitflags 2.13.2",
@@ -10252,7 +10397,7 @@ dependencies = [
  "keyboard-types",
  "log",
  "malloc_size_of_derive",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde",
  "servo-base",
  "servo-geometry",
@@ -10260,7 +10405,7 @@ dependencies = [
  "servo-malloc-size-of",
  "servo-pixels",
  "servo-url",
- "strum",
+ "strum 0.28.0",
  "stylo",
  "stylo_traits",
  "url",
@@ -10271,7 +10416,7 @@ dependencies = [
 
 [[package]]
 name = "servo-fonts"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "app_units",
  "atomic_refcell",
@@ -10300,7 +10445,7 @@ dependencies = [
  "postcard",
  "rayon",
  "read-fonts 0.46.0",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde",
  "servo-base",
  "servo-config",
@@ -10331,7 +10476,7 @@ dependencies = [
 
 [[package]]
 name = "servo-fonts-traits"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "atomic_refcell",
  "dwrote",
@@ -10345,6 +10490,7 @@ dependencies = [
  "num-traits",
  "parking_lot",
  "read-fonts 0.46.0",
+ "rustc-hash 2.1.5",
  "serde",
  "servo-base",
  "servo-malloc-size-of",
@@ -10361,7 +10507,7 @@ dependencies = [
 
 [[package]]
 name = "servo-geometry"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "app_units",
  "euclid",
@@ -10373,7 +10519,7 @@ dependencies = [
 
 [[package]]
 name = "servo-hyper-serde"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cookie 0.18.4",
  "headers",
@@ -10390,7 +10536,7 @@ dependencies = [
 
 [[package]]
 name = "servo-jstraceable-derive"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -10400,7 +10546,7 @@ dependencies = [
 
 [[package]]
 name = "servo-layout"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "accesskit",
  "app_units",
@@ -10416,6 +10562,7 @@ dependencies = [
  "icu_properties",
  "icu_segmenter",
  "itertools 0.16.0",
+ "krilla",
  "kurbo 0.13.1",
  "log",
  "malloc_size_of_derive",
@@ -10427,7 +10574,7 @@ dependencies = [
  "postcard",
  "quickcheck",
  "rayon",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "selectors",
  "serde",
  "servo-base",
@@ -10448,7 +10595,7 @@ dependencies = [
  "servo-url",
  "servo_arc",
  "smallvec",
- "strum",
+ "strum 0.28.0",
  "stylo",
  "stylo_atoms",
  "stylo_dom",
@@ -10467,7 +10614,7 @@ dependencies = [
 
 [[package]]
 name = "servo-layout-api"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "accesskit",
  "app_units",
@@ -10479,7 +10626,7 @@ dependencies = [
  "log",
  "malloc_size_of_derive",
  "parking_lot",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "selectors",
  "serde",
  "servo-background-hang-monitor-api",
@@ -10503,7 +10650,7 @@ dependencies = [
 
 [[package]]
 name = "servo-malloc-size-of"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "app_units",
  "atomic_refcell",
@@ -10515,6 +10662,7 @@ dependencies = [
  "encoding_rs",
  "euclid",
  "font-types 0.12.7",
+ "harfrust 0.15.0",
  "hashlink",
  "headers",
  "http",
@@ -10556,7 +10704,7 @@ dependencies = [
 
 [[package]]
 name = "servo-media"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "log",
  "servo-base",
@@ -10569,7 +10717,7 @@ dependencies = [
 
 [[package]]
 name = "servo-media-audio"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "byte-slice-cast",
  "euclid",
@@ -10581,7 +10729,7 @@ dependencies = [
  "parking_lot",
  "petgraph",
  "realfft",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde",
  "servo-base",
  "servo-malloc-size-of",
@@ -10595,15 +10743,24 @@ dependencies = [
 
 [[package]]
 name = "servo-media-auto"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "servo-media-dummy",
  "servo-media-gstreamer",
 ]
 
 [[package]]
+name = "servo-media-av1"
+version = "0.10.0"
+dependencies = [
+ "libc",
+ "rav1d",
+ "servo-media-rust",
+]
+
+[[package]]
 name = "servo-media-derive"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -10612,7 +10769,7 @@ dependencies = [
 
 [[package]]
 name = "servo-media-dummy"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "log",
  "malloc_size_of_derive",
@@ -10628,10 +10785,10 @@ dependencies = [
 
 [[package]]
 name = "servo-media-examples"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "euclid",
- "rand 0.10.4",
+ "rand 0.10.5",
  "serde",
  "servo-media",
  "servo-media-auto",
@@ -10640,7 +10797,7 @@ dependencies = [
 
 [[package]]
 name = "servo-media-gstreamer"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "byte-slice-cast",
  "data-url",
@@ -10675,7 +10832,7 @@ dependencies = [
 
 [[package]]
 name = "servo-media-gstreamer-render"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "gstreamer",
  "servo-media-player",
@@ -10683,7 +10840,7 @@ dependencies = [
 
 [[package]]
 name = "servo-media-gstreamer-render-android"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "glib",
  "gstreamer",
@@ -10696,7 +10853,7 @@ dependencies = [
 
 [[package]]
 name = "servo-media-gstreamer-render-unix"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "glib",
  "gstreamer",
@@ -10713,7 +10870,7 @@ dependencies = [
 
 [[package]]
 name = "servo-media-ohos"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "crossbeam-channel",
  "libc",
@@ -10737,7 +10894,7 @@ dependencies = [
 
 [[package]]
 name = "servo-media-player"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "malloc_size_of_derive",
  "serde",
@@ -10748,8 +10905,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "servo-media-rust"
+version = "0.10.0"
+dependencies = [
+ "log",
+ "rubato",
+ "servo-base",
+ "servo-malloc-size-of",
+ "servo-media",
+ "servo-media-audio",
+ "servo-media-dummy",
+ "servo-media-player",
+ "servo-media-streams",
+ "servo-media-traits",
+ "servo-media-webrtc",
+ "servo-pixels",
+ "symphonia",
+ "symphonia-opus",
+]
+
+[[package]]
+name = "servo-media-segments"
+version = "0.10.0"
+
+[[package]]
 name = "servo-media-streams"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "malloc_size_of_derive",
  "servo-malloc-size-of",
@@ -10758,13 +10939,13 @@ dependencies = [
 
 [[package]]
 name = "servo-media-thread"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "euclid",
  "ipc-channel",
  "log",
  "malloc_size_of_derive",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde",
  "servo-base",
  "servo-config",
@@ -10776,7 +10957,7 @@ dependencies = [
 
 [[package]]
 name = "servo-media-traits"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "malloc_size_of_derive",
  "servo-malloc-size-of",
@@ -10784,7 +10965,7 @@ dependencies = [
 
 [[package]]
 name = "servo-media-webrtc"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "log",
  "malloc_size_of_derive",
@@ -10795,7 +10976,7 @@ dependencies = [
 
 [[package]]
 name = "servo-metrics"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "malloc_size_of_derive",
  "servo-base",
@@ -10809,7 +10990,7 @@ dependencies = [
 
 [[package]]
 name = "servo-net"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "async-compression",
  "async-recursion",
@@ -10826,6 +11007,7 @@ dependencies = [
  "futures",
  "futures-core",
  "futures-util",
+ "h2",
  "headers",
  "http",
  "http-body-util",
@@ -10849,18 +11031,17 @@ dependencies = [
  "postcard",
  "preck-broker",
  "quick_cache",
- "rand 0.10.4",
+ "rand 0.10.5",
  "regex",
  "resvg",
  "rusqlite",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
  "rustls-platform-verifier",
  "rustls-webpki",
  "schannel",
- "sea-query",
  "serde",
  "servo-base",
  "servo-config",
@@ -10876,7 +11057,6 @@ dependencies = [
  "servo-paint-api",
  "servo-pixels",
  "servo-profile-traits",
- "servo-sea-query-rusqlite",
  "servo-tracing",
  "servo-url",
  "servo_arc",
@@ -10904,7 +11084,7 @@ dependencies = [
 
 [[package]]
 name = "servo-net-traits"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bytes",
  "content-security-policy",
@@ -10912,6 +11092,7 @@ dependencies = [
  "crossbeam-channel",
  "data-url",
  "encoding_rs",
+ "h2",
  "headers",
  "http",
  "hyper-util",
@@ -10922,9 +11103,9 @@ dependencies = [
  "num-traits",
  "parking_lot",
  "percent-encoding",
- "rand 0.10.4",
+ "rand 0.10.5",
  "resvg",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "rustls",
  "rustls-pki-types",
  "serde",
@@ -10950,7 +11131,7 @@ dependencies = [
 
 [[package]]
 name = "servo-paint"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bitflags 2.13.2",
  "crossbeam-channel",
@@ -10959,9 +11140,9 @@ dependencies = [
  "gleam",
  "image",
  "log",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rayon",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "servo-allocator",
  "servo-base",
  "servo-canvas-traits",
@@ -10990,7 +11171,7 @@ dependencies = [
 
 [[package]]
 name = "servo-paint-api"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bitflags 2.13.2",
  "crossbeam-channel",
@@ -11003,7 +11184,7 @@ dependencies = [
  "malloc_size_of_derive",
  "parking_lot",
  "raw-window-handle",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde",
  "serde_bytes",
  "servo-base",
@@ -11014,7 +11195,7 @@ dependencies = [
  "servo-tracing",
  "servo-url",
  "smallvec",
- "strum",
+ "strum 0.28.0",
  "stylo",
  "stylo_traits",
  "surfman",
@@ -11026,7 +11207,7 @@ dependencies = [
 
 [[package]]
 name = "servo-pixels"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "criterion",
  "euclid",
@@ -11035,7 +11216,7 @@ dependencies = [
  "log",
  "malloc_size_of_derive",
  "postcard",
- "rand 0.10.4",
+ "rand 0.10.5",
  "serde",
  "serde_bytes",
  "servo-base",
@@ -11045,7 +11226,7 @@ dependencies = [
 
 [[package]]
 name = "servo-profile"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "libc",
  "log",
@@ -11062,7 +11243,7 @@ dependencies = [
 
 [[package]]
 name = "servo-profile-traits"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "crossbeam-channel",
  "ipc-channel",
@@ -11078,7 +11259,7 @@ dependencies = [
 
 [[package]]
 name = "servo-script"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "accesskit",
  "app_units",
@@ -11110,6 +11291,7 @@ dependencies = [
  "ipc-channel",
  "itertools 0.16.0",
  "jiff 1.1.1",
+ "jiff-tzdb 1.0.0",
  "keyboard-types",
  "libc",
  "log",
@@ -11125,10 +11307,10 @@ dependencies = [
  "postcard",
  "precis-profiles",
  "preck-js",
- "rand 0.10.4",
+ "rand 0.10.5",
  "regex",
  "resvg",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "selectors",
  "serde",
  "serde_json",
@@ -11172,7 +11354,7 @@ dependencies = [
  "servo-xpath",
  "servo_arc",
  "smallvec",
- "strum",
+ "strum 0.28.0",
  "stylo",
  "stylo_atoms",
  "stylo_dom",
@@ -11197,7 +11379,7 @@ dependencies = [
 
 [[package]]
 name = "servo-script-bindings"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "atomic_refcell",
  "bitflags 2.13.2",
@@ -11217,7 +11399,7 @@ dependencies = [
  "phf_shared",
  "preck-js",
  "regex",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde",
  "serde_json",
  "servo-base",
@@ -11233,7 +11415,7 @@ dependencies = [
  "servo_arc",
  "smallvec",
  "string_cache",
- "strum",
+ "strum 0.28.0",
  "stylo",
  "stylo_atoms",
  "stylo_static_prefs",
@@ -11246,7 +11428,7 @@ dependencies = [
 
 [[package]]
 name = "servo-script-traits"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "accesskit",
  "bitflags 2.13.2",
@@ -11254,7 +11436,7 @@ dependencies = [
  "euclid",
  "keyboard-types",
  "malloc_size_of_derive",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde",
  "servo-base",
  "servo-bluetooth-traits",
@@ -11274,7 +11456,7 @@ dependencies = [
  "servo-url",
  "servo-webgpu-traits",
  "servo-webxr-api",
- "strum",
+ "strum 0.28.0",
  "stylo_atoms",
  "stylo_traits",
  "webrender_api",
@@ -11282,7 +11464,7 @@ dependencies = [
 
 [[package]]
 name = "servo-script-webcrypto"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -11313,9 +11495,9 @@ dependencies = [
  "pbkdf2",
  "pkcs8",
  "preck-js",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rsa",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde_core",
  "servo-base",
  "servo-constellation-traits",
@@ -11328,7 +11510,7 @@ dependencies = [
  "sha2 0.11.3",
  "sha3",
  "sponge-cursor",
- "strum",
+ "strum 0.28.0",
  "trait-set",
  "uuid",
  "x-wing",
@@ -11339,7 +11521,7 @@ dependencies = [
 
 [[package]]
 name = "servo-script-webgpu"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "arrayvec",
  "euclid",
@@ -11365,16 +11547,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "servo-sea-query-rusqlite"
-version = "0.9.0"
-dependencies = [
- "rusqlite",
- "sea-query",
-]
-
-[[package]]
 name = "servo-speech-traits"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "malloc_size_of_derive",
  "servo-malloc-size-of",
@@ -11382,7 +11556,7 @@ dependencies = [
 
 [[package]]
 name = "servo-storage"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "crossbeam-channel",
  "http",
@@ -11392,8 +11566,7 @@ dependencies = [
  "malloc_size_of_derive",
  "postcard",
  "rusqlite",
- "rustc-hash 2.1.4",
- "sea-query",
+ "rustc-hash 2.1.5",
  "serde",
  "servo-base",
  "servo-config",
@@ -11402,7 +11575,6 @@ dependencies = [
  "servo-net-traits",
  "servo-profile",
  "servo-profile-traits",
- "servo-sea-query-rusqlite",
  "servo-storage-traits",
  "servo-url",
  "tempfile",
@@ -11410,16 +11582,18 @@ dependencies = [
  "uuid",
  "vedro",
  "vedro-sql",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "servo-storage-traits"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "log",
  "malloc_size_of_derive",
  "serde",
  "servo-base",
+ "servo-config",
  "servo-malloc-size-of",
  "servo-net-traits",
  "servo-profile-traits",
@@ -11430,14 +11604,14 @@ dependencies = [
 
 [[package]]
 name = "servo-svg"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "svgtypes",
 ]
 
 [[package]]
 name = "servo-timers"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "crossbeam-channel",
  "malloc_size_of_derive",
@@ -11446,7 +11620,7 @@ dependencies = [
 
 [[package]]
 name = "servo-tracing"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -11456,7 +11630,7 @@ dependencies = [
 
 [[package]]
 name = "servo-url"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "encoding_rs",
  "malloc_size_of_derive",
@@ -11469,7 +11643,7 @@ dependencies = [
 
 [[package]]
 name = "servo-wakelock"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "serde",
  "servo-embedder-traits",
@@ -11477,7 +11651,7 @@ dependencies = [
 
 [[package]]
 name = "servo-webdriver-server"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "base64 0.23.1",
  "cookie 0.18.4",
@@ -11487,7 +11661,7 @@ dependencies = [
  "image",
  "keyboard-types",
  "log",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde",
  "serde_json",
  "servo-base",
@@ -11503,7 +11677,7 @@ dependencies = [
 
 [[package]]
 name = "servo-webgl"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bitflags 2.13.2",
  "byteorder",
@@ -11515,7 +11689,7 @@ dependencies = [
  "log",
  "num-traits",
  "parking_lot",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "servo-base",
  "servo-canvas-traits",
  "servo-paint-api",
@@ -11528,12 +11702,12 @@ dependencies = [
 
 [[package]]
 name = "servo-webgpu"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "arrayvec",
  "euclid",
  "log",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "servo-base",
  "servo-config",
  "servo-paint-api",
@@ -11548,7 +11722,7 @@ dependencies = [
 
 [[package]]
 name = "servo-webgpu-traits"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "arrayvec",
  "malloc_size_of_derive",
@@ -11563,7 +11737,7 @@ dependencies = [
 
 [[package]]
 name = "servo-webrtc"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "servo-media-streams",
  "servo-media-webrtc",
@@ -11571,7 +11745,7 @@ dependencies = [
 
 [[package]]
 name = "servo-webvtt"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "html5ever",
  "markup5ever",
@@ -11581,7 +11755,7 @@ dependencies = [
 
 [[package]]
 name = "servo-webxr"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "crossbeam-channel",
  "euclid",
@@ -11599,7 +11773,7 @@ dependencies = [
 
 [[package]]
 name = "servo-webxr-api"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "euclid",
  "ipc-channel",
@@ -11614,7 +11788,7 @@ dependencies = [
 
 [[package]]
 name = "servo-xpath"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "log",
  "malloc_size_of_derive",
@@ -11625,7 +11799,7 @@ dependencies = [
 [[package]]
 name = "servo_arc"
 version = "0.7.0"
-source = "git+https://github.com/Preckster/stylo?rev=649b9871c64a817b69b746d700abe3e14c558221#649b9871c64a817b69b746d700abe3e14c558221"
+source = "git+https://github.com/Preckster/stylo?rev=182bf661288950edf53e7dde4062067976b75611#182bf661288950edf53e7dde4062067976b75611"
 dependencies = [
  "serde",
  "stable_deref_trait",
@@ -11633,7 +11807,7 @@ dependencies = [
 
 [[package]]
 name = "servoshell"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "accesskit",
  "android_logger",
@@ -11677,6 +11851,7 @@ dependencies = [
  "ohos-vsync",
  "ohos-window-manager-sys",
  "ohos-window-sys",
+ "preck-process",
  "psm",
  "raw-window-handle",
  "rfd",
@@ -11850,9 +12025,9 @@ dependencies = [
 
 [[package]]
 name = "siphasher"
-version = "1.0.5"
+version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
+checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "skrifa"
@@ -11862,6 +12037,16 @@ checksum = "8c31071dedf532758ecf3fed987cdb4bd9509f900e026ab684b4ecb81ea49841"
 dependencies = [
  "bytemuck",
  "read-fonts 0.35.0",
+]
+
+[[package]]
+name = "skrifa"
+version = "0.42.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c34617370ae968efb7161bb2beb517d9084659aae19e24b89e3db25b46e4564"
+dependencies = [
+ "bytemuck",
+ "read-fonts 0.39.2",
 ]
 
 [[package]]
@@ -11918,7 +12103,7 @@ dependencies = [
 [[package]]
 name = "small_btree"
 version = "0.1.0"
-source = "git+https://github.com/Preckster/boa?rev=d0f8ea41844664c720f301b4059e7cc4eb40108b#d0f8ea41844664c720f301b4059e7cc4eb40108b"
+source = "git+https://github.com/Preckster/boa?rev=7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2#7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2"
 dependencies = [
  "arrayvec",
 ]
@@ -11931,9 +12116,9 @@ checksum = "9b0e903ee191d8f7a8fbf0d712c3a1699d19e04ceba5ad1eb673053c7d938a09"
 
 [[package]]
 name = "smallvec"
-version = "1.16.6"
+version = "1.16.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+checksum = "b6aa7f1a21ff270100763253ce249fb77ec7838eb9cf1607f9ce5c900478484e"
 dependencies = [
  "serde",
 ]
@@ -12012,7 +12197,7 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "raw-window-handle",
  "redox_syscall 0.5.18",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "tiny-xlib",
  "tracing",
  "wasm-bindgen",
@@ -12159,11 +12344,33 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "strum"
+version = "0.26.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fec0f0aef304996cf250b31b5a10dee7980c85da9d759361292b8bca5a18f06"
+dependencies = [
+ "strum_macros 0.26.4",
+]
+
+[[package]]
+name = "strum"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9628de9b8791db39ceda2b119bbe13134770b56c138ec1d3af810d045c04f9bd"
 dependencies = [
- "strum_macros",
+ "strum_macros 0.28.0",
+]
+
+[[package]]
+name = "strum_macros"
+version = "0.26.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c6bee85a5a24955dc440386795aa378cd9cf82acd5f764469152d2270e581be"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "rustversion",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -12172,7 +12379,7 @@ version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab85eea0270ee17587ed4156089e10b9e6880ee688791d45a905f5b1ca36f664"
 dependencies = [
- "heck 0.5.0",
+ "heck",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -12180,7 +12387,7 @@ dependencies = [
 
 [[package]]
 name = "style_tests"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "app_units",
  "cssparser",
@@ -12198,8 +12405,8 @@ dependencies = [
 
 [[package]]
 name = "stylo"
-version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=649b9871c64a817b69b746d700abe3e14c558221#649b9871c64a817b69b746d700abe3e14c558221"
+version = "0.27.0"
+source = "git+https://github.com/Preckster/stylo?rev=182bf661288950edf53e7dde4062067976b75611#182bf661288950edf53e7dde4062067976b75611"
 dependencies = [
  "app_units",
  "arrayvec",
@@ -12228,7 +12435,7 @@ dependencies = [
  "rand 0.8.7",
  "rayon",
  "rayon-core",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "selectors",
  "serde",
  "servo_arc",
@@ -12237,8 +12444,8 @@ dependencies = [
  "smallvec",
  "static_assertions",
  "string_cache",
- "strum",
- "strum_macros",
+ "strum 0.28.0",
+ "strum_macros 0.28.0",
  "stylo_atoms",
  "stylo_derive",
  "stylo_dom",
@@ -12257,8 +12464,8 @@ dependencies = [
 
 [[package]]
 name = "stylo_atoms"
-version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=649b9871c64a817b69b746d700abe3e14c558221#649b9871c64a817b69b746d700abe3e14c558221"
+version = "0.27.0"
+source = "git+https://github.com/Preckster/stylo?rev=182bf661288950edf53e7dde4062067976b75611#182bf661288950edf53e7dde4062067976b75611"
 dependencies = [
  "string_cache",
  "string_cache_codegen",
@@ -12266,8 +12473,8 @@ dependencies = [
 
 [[package]]
 name = "stylo_derive"
-version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=649b9871c64a817b69b746d700abe3e14c558221#649b9871c64a817b69b746d700abe3e14c558221"
+version = "0.27.0"
+source = "git+https://github.com/Preckster/stylo?rev=182bf661288950edf53e7dde4062067976b75611#182bf661288950edf53e7dde4062067976b75611"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",
@@ -12278,8 +12485,8 @@ dependencies = [
 
 [[package]]
 name = "stylo_dom"
-version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=649b9871c64a817b69b746d700abe3e14c558221#649b9871c64a817b69b746d700abe3e14c558221"
+version = "0.27.0"
+source = "git+https://github.com/Preckster/stylo?rev=182bf661288950edf53e7dde4062067976b75611#182bf661288950edf53e7dde4062067976b75611"
 dependencies = [
  "bitflags 2.13.2",
  "stylo_malloc_size_of",
@@ -12287,8 +12494,8 @@ dependencies = [
 
 [[package]]
 name = "stylo_malloc_size_of"
-version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=649b9871c64a817b69b746d700abe3e14c558221#649b9871c64a817b69b746d700abe3e14c558221"
+version = "0.27.0"
+source = "git+https://github.com/Preckster/stylo?rev=182bf661288950edf53e7dde4062067976b75611#182bf661288950edf53e7dde4062067976b75611"
 dependencies = [
  "app_units",
  "cssparser",
@@ -12306,16 +12513,16 @@ dependencies = [
 
 [[package]]
 name = "stylo_static_prefs"
-version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=649b9871c64a817b69b746d700abe3e14c558221#649b9871c64a817b69b746d700abe3e14c558221"
+version = "0.27.0"
+source = "git+https://github.com/Preckster/stylo?rev=182bf661288950edf53e7dde4062067976b75611#182bf661288950edf53e7dde4062067976b75611"
 dependencies = [
  "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
 name = "stylo_traits"
-version = "0.26.0"
-source = "git+https://github.com/Preckster/stylo?rev=649b9871c64a817b69b746d700abe3e14c558221#649b9871c64a817b69b746d700abe3e14c558221"
+version = "0.27.0"
+source = "git+https://github.com/Preckster/stylo?rev=182bf661288950edf53e7dde4062067976b75611#182bf661288950edf53e7dde4062067976b75611"
 dependencies = [
  "app_units",
  "bitflags 2.13.2",
@@ -12331,6 +12538,18 @@ dependencies = [
  "to_shmem",
  "to_shmem_derive",
  "url",
+]
+
+[[package]]
+name = "subsetter"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38803281d1c23166c5ebcb455439a5d2afe711cc909cf88af72448c297756ad6"
+dependencies = [
+ "kurbo 0.13.1",
+ "rustc-hash 2.1.5",
+ "skrifa 0.42.1",
+ "write-fonts",
 ]
 
 [[package]]
@@ -12401,6 +12620,177 @@ dependencies = [
 ]
 
 [[package]]
+name = "symphonia"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7edef6a96b696d4e0cab5ee9ebb7ca155ed95f30a6b45bbb8b97d2727f02424"
+dependencies = [
+ "lazy_static",
+ "symphonia-bundle-flac",
+ "symphonia-bundle-mp3",
+ "symphonia-codec-adpcm",
+ "symphonia-codec-pcm",
+ "symphonia-codec-vorbis",
+ "symphonia-core",
+ "symphonia-format-isomp4",
+ "symphonia-format-mkv",
+ "symphonia-format-ogg",
+ "symphonia-format-riff",
+ "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-bundle-flac"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6405d5c34ff6f8f7ca08a4101efe66d21e180f7322ef9359900a0e55698a7892"
+dependencies = [
+ "log",
+ "symphonia-common",
+ "symphonia-core",
+ "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-bundle-mp3"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "98ea5ffc8716bff677dfb3b01b420c7b758de901a72b8c330bf2040ab74b4add"
+dependencies = [
+ "lazy_static",
+ "log",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-codec-adpcm"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "445932ecb0c59362fde9c082dd63a75380650c5077fdb8b80b8cac850442a74c"
+dependencies = [
+ "log",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-codec-pcm"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e04ba75686acbe43542fdd374571195f0530c0b7785ca25cc6840e9c6c4b6eea"
+dependencies = [
+ "log",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-codec-vorbis"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73d90b4fcf796137cc683c538282804ff9629f8ad9dbfd881fcbba331ac4e986"
+dependencies = [
+ "log",
+ "symphonia-common",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-common"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2acc3fcc18ec9b8cdd48614e259c4cf0d27b71d41e5d9b120b42c5adab12d7c4"
+dependencies = [
+ "log",
+ "symphonia-core",
+ "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-core"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01c412864d599d4750d0c3d684d7e093ec05e5309681ef5252cc1096a437f6e0"
+dependencies = [
+ "bitflags 2.13.2",
+ "bytemuck",
+ "lazy_static",
+ "log",
+ "num-complex",
+ "smallvec",
+]
+
+[[package]]
+name = "symphonia-format-isomp4"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e681a70e1870d34e02abf1dbc51e4267c3f1827801474e8870be8c689fc4dc3"
+dependencies = [
+ "log",
+ "symphonia-common",
+ "symphonia-core",
+ "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-format-mkv"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d015c5c0558864665894b3f4cbd95e10abb01b9c868e751c72670f326a56360e"
+dependencies = [
+ "lazy_static",
+ "log",
+ "symphonia-common",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-format-ogg"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b5495e7f7e3c7035328d82b6d6e377eef289bb0c4105bdeb557fc93a833f994"
+dependencies = [
+ "log",
+ "symphonia-common",
+ "symphonia-core",
+ "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-format-riff"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ff70929083a8c1a5f6cd7c904b6071c7914ad04739b510c2f7239dfc9b7dabe"
+dependencies = [
+ "extended",
+ "log",
+ "symphonia-core",
+ "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-metadata"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83713a97705d77bdef7cdbc0768fd6e5a54e4cd7e48d60a806ae85639e2c87c6"
+dependencies = [
+ "lazy_static",
+ "log",
+ "regex-lite",
+ "smallvec",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-opus"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5af6bc6d58f41f4f5107f0b58c2f128fd24531b104bc3ef13e1e50785994c63c"
+dependencies = [
+ "log",
+ "symphonia-core",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12466,7 +12856,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db551ad38aac61d5e0343e0eeeb0163be3115c4e23b6a025959570ee0c03c67d"
 dependencies = [
  "cfg-expr",
- "heck 0.5.0",
+ "heck",
  "pkg-config",
  "toml 1.2.3+spec-1.1.0",
  "version-compare",
@@ -12486,7 +12876,7 @@ dependencies = [
 [[package]]
 name = "tag_ptr"
 version = "0.1.0"
-source = "git+https://github.com/Preckster/boa?rev=d0f8ea41844664c720f301b4059e7cc4eb40108b#d0f8ea41844664c720f301b4059e7cc4eb40108b"
+source = "git+https://github.com/Preckster/boa?rev=7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2#7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2"
 
 [[package]]
 name = "tap"
@@ -12526,7 +12916,7 @@ dependencies = [
  "fastrand",
  "getrandom 0.3.4",
  "once_cell",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-sys 0.52.0",
 ]
 
@@ -12569,11 +12959,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "ea02127266918ef4da7ab8c4599b7fbd21e7bc6627fc2454b9834b3a17cfb7c6"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.27",
 ]
 
 [[package]]
@@ -12589,13 +12979,14 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.4",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -12788,9 +13179,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
+name = "to_method"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7c4ceeeca15c8384bbc3e011dbd8fccb7f068a440b752b7d9b32ceb0ca0e2e8"
+
+[[package]]
 name = "to_shmem"
 version = "0.9.0"
-source = "git+https://github.com/Preckster/stylo?rev=649b9871c64a817b69b746d700abe3e14c558221#649b9871c64a817b69b746d700abe3e14c558221"
+source = "git+https://github.com/Preckster/stylo?rev=182bf661288950edf53e7dde4062067976b75611#182bf661288950edf53e7dde4062067976b75611"
 dependencies = [
  "cssparser",
  "hashbrown 0.17.2",
@@ -12804,7 +13201,7 @@ dependencies = [
 [[package]]
 name = "to_shmem_derive"
 version = "0.3.0"
-source = "git+https://github.com/Preckster/stylo?rev=649b9871c64a817b69b746d700abe3e14c558221#649b9871c64a817b69b746d700abe3e14c558221"
+source = "git+https://github.com/Preckster/stylo?rev=182bf661288950edf53e7dde4062067976b75611#182bf661288950edf53e7dde4062067976b75611"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",
@@ -12815,9 +13212,9 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
  "bytes",
  "libc",
@@ -12826,7 +13223,8 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "windows-sys 0.61.2",
+ "tracing",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -13008,11 +13406,10 @@ dependencies = [
 
 [[package]]
 name = "tracing-core"
-version = "0.1.36"
+version = "0.1.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
+checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 dependencies = [
- "once_cell",
  "valuable",
 ]
 
@@ -13045,9 +13442,9 @@ dependencies = [
 
 [[package]]
 name = "tracing-subscriber"
-version = "0.3.23"
+version = "0.3.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
+checksum = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213"
 dependencies = [
  "matchers",
  "nu-ansi-term",
@@ -13125,11 +13522,11 @@ dependencies = [
  "http",
  "httparse",
  "log",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rustls",
  "rustls-pki-types",
  "sha1 0.11.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -13160,7 +13557,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "12c8d635b4210133f8b5b5c2c70475326319ee0692756bbf61248574f48c8c0e"
 dependencies = [
  "ohos-sys-opaque-types",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "udmf-sys",
 ]
 
@@ -13249,9 +13646,9 @@ checksum = "aa04c955db05429d464c74d495c1ee677e1866e783a4c3747f9c0cef7756cabf"
 
 [[package]]
 name = "unicode-segmentation"
-version = "1.13.3"
+version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
+checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "unicode-vo"
@@ -13421,7 +13818,7 @@ checksum = "f1bddf1187be692e79c5ffeab891132dfb0f236ed36a43c7ed39f1165ee20191"
 
 [[package]]
 name = "vedro"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "rusqlite",
  "uuid",
@@ -13430,11 +13827,11 @@ dependencies = [
 
 [[package]]
 name = "vedro-sql"
-version = "0.9.0"
+version = "0.10.0"
 
 [[package]]
 name = "vedro-sqlite"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "rusqlite",
  "tempfile",
@@ -13443,7 +13840,7 @@ dependencies = [
 
 [[package]]
 name = "vedro-types"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "serde",
 ]
@@ -13460,7 +13857,7 @@ dependencies = [
  "log",
  "peniko",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -13470,13 +13867,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d9447018538224861c1bd825471dcc67ffa973c97de666bf6296b72dbb2f166"
 dependencies = [
  "bytemuck",
- "fearless_simd 1.3.0",
+ "fearless_simd 1.4.0",
  "fearless_simd_macros",
  "guillotiere 0.7.0",
  "log",
  "peniko",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -13499,7 +13896,7 @@ checksum = "5d6b3db720c5d3aa8783cb1c042d8a77142df70bd0f742dc9005f6d6efe33ebf"
 dependencies = [
  "bytemuck",
  "crossbeam-channel",
- "fearless_simd 1.3.0",
+ "fearless_simd 1.4.0",
  "fearless_simd_macros",
  "glifo 0.5.0",
  "hashbrown 0.17.2",
@@ -13743,7 +14140,7 @@ dependencies = [
  "once_cell",
  "postcard",
  "pulley-interpreter",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "serde",
  "serde_derive",
  "smallvec",
@@ -13826,7 +14223,7 @@ dependencies = [
  "pulley-interpreter",
  "smallvec",
  "target-lexicon",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wasmparser 0.254.2",
  "wasmtime-environ",
  "wasmtime-internal-core",
@@ -13842,7 +14239,7 @@ checksum = "3a9b7ecf55cefcc201634df0f614bf95675663f96ae7474ab94e6a2fe370e66b"
 dependencies = [
  "cc",
  "libc",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "wasmtime-environ",
  "wasmtime-internal-versioned-export-macros",
  "windows-sys 0.61.2",
@@ -13914,7 +14311,7 @@ checksum = "38a91b4eaddff87b1cd1074985e3713da4af2c49742d1b356b2c01670a67a078"
 dependencies = [
  "cc",
  "downcast-rs",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "scoped-tls",
  "smallvec",
  "wayland-sys",
@@ -13927,7 +14324,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3c36a0f861ad76d0901f2800b46321410d9f73f2ea88aac0650d86c32688073"
 dependencies = [
  "bitflags 2.13.2",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "wayland-backend",
  "wayland-scanner",
 ]
@@ -13949,7 +14346,7 @@ version = "0.31.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a52d18780be9b1314328a3de5f930b73d2200112e3849ca6cb11822793fb34d"
 dependencies = [
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "wayland-client",
  "xcursor",
 ]
@@ -14109,7 +14506,7 @@ dependencies = [
  "peek-poke",
  "plane-split",
  "rayon",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "serde",
  "smallvec",
  "svg_fmt",
@@ -14209,7 +14606,7 @@ dependencies = [
  "raw-window-handle",
  "rustc-hash 1.1.0",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wgpu-core-deps-apple 27.0.0",
  "wgpu-core-deps-emscripten 27.0.0",
  "wgpu-core-deps-windows-linux-android",
@@ -14243,7 +14640,7 @@ dependencies = [
  "scopeguard",
  "serde",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wgpu-core-deps-apple 31.0.1",
  "wgpu-core-deps-emscripten 31.0.1",
  "wgpu-core-deps-linux-android-bsd",
@@ -14385,7 +14782,7 @@ dependencies = [
  "raw-window-handle",
  "renderdoc-sys",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wasm-bindgen",
  "web-sys",
  "wgpu-types 27.0.1",
@@ -14434,7 +14831,7 @@ dependencies = [
  "scopeguard",
  "smallvec",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wasm-bindgen",
  "wayland-sys",
  "web-sys",
@@ -14478,7 +14875,7 @@ dependencies = [
  "bytemuck",
  "js-sys",
  "log",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "web-sys",
 ]
 
@@ -14542,7 +14939,16 @@ dependencies = [
  "clipboard_wayland",
  "clipboard_x11",
  "raw-window-handle",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
+]
+
+[[package]]
+name = "windowfunctions"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "90628d739333b7c5d2ee0b70210b97b8cddc38440c682c96fd9e2c24c2db5f3a"
+dependencies = [
+ "num-traits",
 ]
 
 [[package]]
@@ -14924,7 +15330,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea61de684c3ea68cb082b7a88508a8b27fcc8b797d738bfc99a82facf1d752dc"
 dependencies = [
  "anyhow",
- "heck 0.5.0",
+ "heck",
  "wit-parser",
 ]
 
@@ -14935,7 +15341,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7c566e0f4b284dd6561c786d9cb0142da491f46a9fbed79ea69cdad5db17f21"
 dependencies = [
  "anyhow",
- "heck 0.5.0",
+ "heck",
  "indexmap 2.15.0",
  "prettyplease",
  "syn 2.0.119",
@@ -15005,8 +15411,8 @@ dependencies = [
  "libc",
  "log",
  "os_pipe",
- "rustix 1.1.6",
- "thiserror 2.0.21",
+ "rustix 1.1.7",
+ "thiserror 2.0.27",
  "tree_magic_mini",
  "wayland-backend",
  "wayland-client",
@@ -15043,7 +15449,7 @@ dependencies = [
  "objc",
  "png",
  "rayon",
- "rustc-hash 2.1.4",
+ "rustc-hash 2.1.5",
  "skrifa 0.49.0",
  "smallvec",
  "tracy-rs",
@@ -15060,6 +15466,19 @@ source = "git+https://github.com/Preckster/webrender?rev=945b124ed8452abd0e6abae
 dependencies = [
  "app_units",
  "euclid",
+]
+
+[[package]]
+name = "write-fonts"
+version = "0.48.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb731d4c4d93eacc69a1ad2f270f905788a98e4a3438267bcafbe08d3431c8d8"
+dependencies = [
+ "font-types 0.11.3",
+ "indexmap 2.15.0",
+ "kurbo 0.13.1",
+ "log",
+ "read-fonts 0.39.2",
 ]
 
 [[package]]
@@ -15135,7 +15554,7 @@ dependencies = [
  "libc",
  "libloading 0.8.9",
  "once_cell",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "x11rb-protocol",
 ]
 
@@ -15174,7 +15593,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "963d6fab92d5504b971dc8bd90ca743c2575e590bc8071ea5bc571598667ae08"
 dependencies = [
  "libc",
- "rustix 1.1.6",
+ "rustix 1.1.7",
 ]
 
 [[package]]
@@ -15240,6 +15659,12 @@ name = "xmlwriter"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
+
+[[package]]
+name = "xmp-writer"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a9ad9395d31fa8d98f36d24dd4385da5ddf54e17dfa2a1a95e3cc5036e9b9a2"
 
 [[package]]
 name = "xsum"
@@ -15325,7 +15750,7 @@ dependencies = [
  "hex 0.4.3",
  "libc",
  "ordered-stream",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "serde",
  "serde_repr",
  "tracing",
@@ -15333,9 +15758,38 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winnow 1.0.5",
- "zbus_macros",
+ "zbus_macros 5.19.3",
  "zbus_names",
  "zvariant",
+]
+
+[[package]]
+name = "zbus"
+version = "6.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd203c4e2f4b1ab4d0f23aa334d6efccbddb6d2b749602c57cf8a851a8fdc28f"
+dependencies = [
+ "async-trait",
+ "bitflags 2.13.2",
+ "endi",
+ "futures-core",
+ "hex 0.4.3",
+ "libc",
+ "ordered-stream",
+ "serde",
+ "serde_repr",
+ "tokio",
+ "tracing",
+ "uds_windows",
+ "uuid",
+ "windows-sys 0.101.0",
+ "winnow 1.0.5",
+ "zbus_macros 6.12.0",
+ "zbus_utils",
+ "zcheapstr",
+ "zocket",
+ "zoter",
+ "zruntime",
 ]
 
 [[package]]
@@ -15378,6 +15832,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zbus_macros"
+version = "6.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb4adef236520c0d218d9fa3bb383b48298a1b7e4985adca4c1645abf30065c5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.4",
+ "zbus_utils",
+]
+
+[[package]]
 name = "zbus_names"
 version = "4.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15386,6 +15852,19 @@ dependencies = [
  "serde",
  "winnow 1.0.5",
  "zvariant",
+]
+
+[[package]]
+name = "zbus_utils"
+version = "6.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3cdf7a966acbc1cdf6692f6c11bab4d3a014a0048f5c7bdd35cfe31a2be7c7b4"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde",
+ "syn 3.0.4",
+ "winnow 1.0.5",
 ]
 
 [[package]]
@@ -15429,11 +15908,32 @@ checksum = "6df3dc4292935e51816d896edcd52aa30bc297907c26167fec31e2b0c6a32524"
 
 [[package]]
 name = "zerocopy"
+version = "0.7.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b9b4fd18abc82b8136838da5d50bae7bdea537c574d8dc1a34ed098d6c166f0"
+dependencies = [
+ "byteorder",
+ "zerocopy-derive 0.7.35",
+]
+
+[[package]]
+name = "zerocopy"
 version = "0.8.66"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a"
 dependencies = [
- "zerocopy-derive",
+ "zerocopy-derive 0.8.66",
+]
+
+[[package]]
+name = "zerocopy-derive"
+version = "0.7.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa4f8080344d4671fb4e831a13ad1e68092748387dfc4f55e356242fae12ce3e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -15540,6 +16040,41 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
+name = "zocket"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be8eafa6d56f6eb4297814ce6df32f8a08a4f48a045e6afcc64704ef7c5cb291"
+dependencies = [
+ "libc",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "zoter"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b726c9307cab4f40398255f35c4fcab7388ab2a842a1833cef0c33d25c7e35b8"
+dependencies = [
+ "libc",
+ "tracing",
+ "zocket",
+]
+
+[[package]]
+name = "zruntime"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2cd8a3fd6e3ebdf7f59450972a15f22d86fb97c6e6b07b574f9c7391ec20e4f"
+dependencies = [
+ "futures-core",
+ "futures-io",
+ "libc",
+ "tracing",
+ "windows-sys 0.101.0",
+ "zocket",
+]
+
+[[package]]
 name = "zune-core"
 version = "0.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15547,9 +16082,9 @@ checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
 
 [[package]]
 name = "zune-inflate"
-version = "0.2.55"
+version = "0.2.56"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "486bacec05a987e052652dcf937e695b83e3920e19c02e01836b2d2dc561eac9"
+checksum = "f41c20b71bae2b388b396e3316503f6f3a02174633e33fa0f8bda9d8ecd3e7e1"
 dependencies = [
  "simd-adler32",
 ]

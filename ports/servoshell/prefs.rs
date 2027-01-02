@@ -842,6 +842,7 @@ fn parse_arguments_helper(args_without_binary: Args) -> ArgumentParsingResult {
         unminify_css: cmd_args.unminify_css,
         unminification_output_directory: unminification_output_directory(),
         time_zone: None,
+        system_locale: None,
         local_script_source_override: cmd_args
             .local_script_source
             .map(|p| p.to_string_lossy().into_owned()),
@@ -883,6 +884,7 @@ fn parse_diagnostics_logging(cli_options: Vec<String>) -> Result<DiagnosticsLogg
 /// a build with `multiprocess` and a run with `--multiprocess`. (`--multiprocess --sandbox` in a
 /// build that has content processes but no lockdown for the system is refused later, by
 /// `preck-process`, before a child is started: `docs/design/process-launch.md`, section 5.)
+#[expect(clippy::fn_params_excessive_bools)]
 fn sandbox_without_content_processes(sandbox: bool, multiprocess: bool) -> Option<&'static str> {
     if !sandbox {
         return None;

@@ -46,6 +46,7 @@ use std::cell::OnceCell;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
+use boa_engine::builtins::error::StackTrace;
 use boa_engine::context::intrinsics::Intrinsics;
 use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::realm::Realm;
@@ -54,6 +55,7 @@ use boa_engine::{Context, js_string};
 use boa_gc::{Finalize, Trace, Tracer};
 
 use super::handle::{Dom, DomRoot};
+use super::late_interfaces::make_prototype;
 use super::live;
 use super::proxy::{object_in_front, proxy_target};
 use super::reflector::{DomObject, HasPrototype, PAGE_WORLD, PrototypeInitializer, ReflectorBase};
@@ -77,6 +79,9 @@ pub(super) struct WrapperData {
     realm: RealmSlot,
     #[unsafe_ignore_trace]
     world: u32,
+    /// The `[[Stack]]` of an object that is an error (`DOMException`): `None` for every other object, and for
+    /// the copy of an error that had none. In a box, so that a wrapper pays one word for it.
+    error_stack: Option<Box<StackTrace>>,
     /// Counts the wrapper while it is alive.
     _counted: CountedWrapper,
 }
@@ -155,9 +160,31 @@ impl WrapperData {
             base,
             realm: RealmSlot::new(realm),
             world,
+            error_stack: None,
             _counted: CountedWrapper::new(),
         }
     }
+}
+
+/// Makes the realm of a new isolated world of a page whose global object is another wrapper of `window`, the DOM object
+/// that the page's own global object is the wrapper of (issue 2752, `docs/design/extensions.md`, section 2.2). The
+/// page's wrapper does not change. The realm has no interfaces, principals or policy yet.
+///
+/// # Panics
+/// If `window` has no wrapper in the page's world, or as [`MaybeUnreflectedDom::reflect_as_global`].
+pub fn isolated_global_of<T: DomObject>(
+    window: &T,
+    cx: &mut impl ContextAccess,
+    exposure: u32,
+) -> JsObject {
+    assert!(
+        existing_wrapper(window, PAGE_WORLD).is_some(),
+        "an isolated world is made beside the page's"
+    );
+    let same = MaybeUnreflectedDom {
+        dom: Dom::from_ref(window),
+    };
+    same.reflect_as_isolated_global(cx, exposure).1
 }
 
 /// The pointer to the wrapper that `dom` has in the world of the current realm, made if it has
@@ -170,22 +197,34 @@ fn wrapper_in<T: DomObject>(
     given: Option<&JsObject>,
 ) -> NonNull<JSObject> {
     let base: &ReflectorBase = dom.reflector().base();
-    let (number, prototype, holder, handler) = {
+    let of_the_world = |ctx: &Context| {
         let host = ctx.realm().host_defined();
         let world = host.get::<WorldData>().expect(
             "the current realm is not a world: `install_world` makes a realm one, before an object is wrapped in it",
         );
         // First, because nearly every call is for an object that has one, and the tables are searched row by row.
         if let Some(existing) = NonNull::new(base.wrapper(world.number)) {
-            return existing;
+            return Err(existing);
         }
-        (
+        Ok((
             world.number,
             world.prototype(base.proto_id()),
             world.unforgeable_holder(base.proto_id()),
             world.proxy_handler(base.proto_id()),
-        )
+        ))
     };
+    let mut found = match of_the_world(ctx) {
+        Ok(found) => found,
+        Err(existing) => return existing,
+    };
+    // An interface that this world has not needed before. The holder and the handler are made with the prototype.
+    if found.1.is_none() && make_prototype(ctx, base.proto_id()) {
+        found = match of_the_world(ctx) {
+            Ok(found) => found,
+            Err(existing) => return existing,
+        };
+    }
+    let (number, prototype, holder, handler) = found;
     let prototype = match given {
         Some(given) => given.clone(),
         None => prototype.unwrap_or_else(|| {
@@ -201,17 +240,17 @@ fn wrapper_in<T: DomObject>(
     // (`DomObject`), both aligned to 8, and the allocation is traced as what it was made as.
     let base_handle = unsafe { Dom::cast_unchecked::<ReflectorBase>(handle) };
     let realm = ctx.realm().clone();
+    let mut data = WrapperData::new(base_handle, realm, number);
+    if is_error_interface(base.proto_id()) {
+        // The calls of now: a `DOMException` is wrapped by what makes it.
+        data.error_stack = Some(Box::new(StackTrace::capture(ctx)));
+    }
     // On a shared shape (the one of an ordinary object with this prototype), not on a shape of its own: a
     // wrapper that has own properties, the unforgeable members of its interface or what script puts on it, then
     // pays for their slots, and the key table of the shape is shared by every wrapper that has the same ones.
     // `from_proto_and_data` makes a shape for each object, with a table that costs about 320 bytes once the
     // first property is defined (`docs/design/boa-swap/unforgeable-members.md`).
-    let object = ObjectInitializer::with_native_data_and_proto(
-        WrapperData::new(base_handle, realm, number),
-        prototype,
-        ctx,
-    )
-    .build();
+    let object = ObjectInitializer::with_native_data_and_proto(data, prototype, ctx).build();
     // The object's own address is the pointer; its data records the world's realm (`object.rs`). An interface
     // with indexed or named properties has another object in front of the wrapper (issue 20): script sees that one,
     // which is the pointer, and the wrapper is its target, which holds the DOM object, the unforgeable members and
@@ -351,6 +390,16 @@ pub fn wrapper_realm(object: &JsObject) -> Option<Realm> {
 /// [`wrapper_realm`] of a wrapper itself, never of a proxy's target.
 pub(super) fn own_wrapper_realm(object: &JsObject) -> Option<Realm> {
     object.downcast_ref::<WrapperData>()?.realm.0.get().cloned()
+}
+
+/// Calls `read` with the realm of a wrapper itself, never of a proxy's target. It must not change `object`.
+pub(super) fn with_own_realm<R>(object: &JsObject, read: impl FnOnce(&Realm) -> R) -> Option<R> {
+    object
+        .downcast_ref::<WrapperData>()?
+        .realm
+        .0
+        .get()
+        .map(read)
 }
 
 /// A DOM object that has been put into the collector and may not have a wrapper yet. Servo's
@@ -625,9 +674,55 @@ pub(crate) fn global_object(intrinsics: &Intrinsics, pending: PendingGlobal) -> 
             base: pending.base,
             realm: RealmSlot::empty(),
             world: pending.world,
+            error_stack: None,
             _counted: CountedWrapper::new(),
         },
     )
+}
+
+thread_local! {
+    /// The prototype ids of the interfaces of this thread whose objects are errors: those with
+    /// `[ExceptionClass]` (`DOMException`) and those that inherit from one.
+    static ERROR_INTERFACES: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Says that the objects of the interface `prototype_id` are errors.
+pub(super) fn note_error_interface(prototype_id: u16) {
+    ERROR_INTERFACES.with_borrow_mut(|ids| {
+        if !ids.contains(&prototype_id) {
+            ids.push(prototype_id);
+        }
+    });
+}
+
+/// Whether `object` is the wrapper of a DOM object that has an `[[ErrorData]]` internal slot, as Web
+/// IDL gives it to a `DOMException`. A script cannot change the answer: the prototype chain is not asked.
+pub(crate) fn is_error_wrapper(object: &JsObject) -> bool {
+    object
+        .downcast_ref::<WrapperData>()
+        .is_some_and(|data| is_error_interface(data.base.proto_id()))
+}
+
+fn is_error_interface(prototype_id: u16) -> bool {
+    ERROR_INTERFACES.with_borrow(|ids| ids.contains(&prototype_id))
+}
+
+/// `None` if `object` is not the wrapper of an error ([`is_error_wrapper`]), and else its stack.
+pub(crate) fn error_stack(object: &JsObject) -> Option<Option<StackTrace>> {
+    let data = object.downcast_ref::<WrapperData>()?;
+    is_error_interface(data.base.proto_id()).then(|| data.error_stack.as_deref().cloned())
+}
+
+/// Gives the wrapper of an error another stack. `false` if `object` is no such wrapper.
+pub(crate) fn set_error_stack(object: &JsObject, stack: Option<StackTrace>) -> bool {
+    if !is_error_wrapper(object) {
+        return false;
+    }
+    let Some(mut data) = object.downcast_mut::<WrapperData>() else {
+        return false;
+    };
+    data.error_stack = stack.map(Box::new);
+    true
 }
 
 thread_local! {

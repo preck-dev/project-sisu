@@ -9,10 +9,10 @@
 use super::reveal::Reveal;
 use super::*;
 use crate::data_folder::Nothing;
-use crate::download_manager;
-use crate::settings::describe::Region;
+use crate::settings::describe::{Kind as SettingsKind, Region};
 use crate::settings::proxy;
 use crate::sidebar::Stands;
+use crate::{download_manager, search_engines};
 
 impl App {
     /// Whether a tab shows the settings page and the keyboard is on the page.
@@ -217,6 +217,27 @@ impl App {
         note!("{}", node_action_line(request.action, &item));
         match request.action {
             AccessAction::Click if item.act != SettingsAct::None => self.settings_act(item.act),
+            // Something happens only where that gives what was asked for.
+            AccessAction::Expand | AccessAction::Collapse => {
+                let wanted = request.action == AccessAction::Expand;
+                match item.kind {
+                    SettingsKind::Disclosure { open } if open != wanted => {
+                        self.settings_act(item.act)
+                    },
+                    SettingsKind::Choice { open } if open != wanted && !item.disabled => {
+                        if wanted {
+                            return self.settings_act(item.act);
+                        }
+                        // A press on the open list would take the value that the arrows are
+                        // on. Closing it changes no setting.
+                        if let Some(page) = self.settings.as_mut() {
+                            page.close_list();
+                        }
+                        self.settings_changed()
+                    },
+                    _ => Task::none(),
+                }
+            },
             AccessAction::Focus => {
                 if let (Some(stop), Some(page)) = (item.stop, self.settings.as_mut()) {
                     page.focus_stop(stop);
@@ -327,6 +348,7 @@ impl App {
         // licences. The others ("Choose a folder", "Check now", "Make this the default
         // browser") are not on a page of this build (rule EE10).
         let pressed = page.take_pressed();
+        let policy = page.policy.take();
         let profile = page.profile.clone();
         let text_scale = self.text_scale;
         if profile != self.loaded.borrow().profile {
@@ -355,6 +377,9 @@ impl App {
         if pressed.contains(&settings_window::CLEAR_DATA) {
             return Task::batch([fit, self.open_clearing()]);
         }
+        if let Some(policy) = policy.and_then(|address| url::Url::parse(address).ok()) {
+            return Task::batch([fit, self.open_tab(Some(policy), true)]);
+        }
         self.refresh_settings();
         Task::batch([fit, self.scroll_settings_to_keyboard()])
     }
@@ -366,6 +391,34 @@ impl App {
         let Some(page) = &self.settings else {
             return Task::none();
         };
+        // An engine is measured where it is: the proportion below counts items, and the
+        // engines are much taller than the lines under them (issue #2666).
+        if let Some((first, last)) = settings_describe::engine_keyboard(&self.settings_items, page)
+        {
+            return self.reveal(
+                Stands::Main,
+                settings_view::item_id(first),
+                settings_view::item_id(last),
+            );
+        }
+        // Search has just been opened: the engine in use is in view, and so is the category
+        // that has the keyboard, in its column. A narrow window scrolls as one, and shows the
+        // category only.
+        if !self.is_narrow() &&
+            let Some(engine) = settings_describe::engine_in_use(&self.settings_items, page)
+        {
+            let category = settings_describe::drawn_keyboard(page, &self.settings_items)
+                .map(|at| (Stands::Column, at));
+            return Task::batch(std::iter::once((Stands::Main, engine)).chain(category).map(
+                |(stands, at)| {
+                    self.reveal(
+                        stands,
+                        settings_view::item_id(at),
+                        settings_view::item_id(at),
+                    )
+                },
+            ));
+        }
         // A category or what stands under them is measured where it is, and so is anything in a
         // narrow window, where the whole page scrolls.
         if let Some(at) = settings_describe::drawn_keyboard(page, &self.settings_items) {
@@ -515,6 +568,14 @@ impl App {
         self.apply_to_window(profile);
     }
 
+    /// The search engine that is chosen, which everything that searches asks for: Brave Search where
+    /// the setting names none. It is read at each use, so that a new engine is used from the next
+    /// search on, in every window.
+    pub(crate) fn search_engine(&self) -> &'static search_engines::Engine {
+        let loaded = self.loaded.borrow();
+        search_engines::engine(&loaded.profile.in_force(&self.context, "search.engine"))
+    }
+
     /// The part of [`App::apply_profile`] that each window does for itself.
     fn apply_to_window(&mut self, profile: &crate::settings::profile::Profile) {
         self.applied = profile.clone();
@@ -575,6 +636,7 @@ mod tests {
 
     use super::*;
     use crate::settings::page::ServerField;
+    use crate::window_kind::WindowKind;
 
     /// A window with two tabs on a profile folder: the first shows the settings, where a proxy
     /// server has been typed and not yet taken.
@@ -661,6 +723,139 @@ mod tests {
 
     fn page(app: &mut App) -> &mut SettingsPage {
         app.settings.as_mut().expect("the page of settings")
+    }
+
+    /// Issue #2666: the engine that is chosen is the one that the address field and its line
+    /// search with, here and in a private window, from the next search on.
+    #[test]
+    fn the_chosen_engine_is_searched_with_everywhere() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut app = on_a_site(folder.path());
+        let (mut private, _) = app.another(WindowKind::Private);
+        for (chosen, name, address) in [
+            ("qwant", "Qwant", "https://www.qwant.com/?q=rust+book"),
+            (
+                "mojeek",
+                "Mojeek",
+                "https://www.mojeek.com/search?q=rust+book",
+            ),
+        ] {
+            let _ = app.open_settings(OpenAt::Menu);
+            page(&mut app).choose("search.engine", chosen);
+            let _ = app.settings_changed();
+            for window in [&mut app, &mut private] {
+                let _ = window.open_tab(None, true);
+                window.open_panel("rust book");
+                let line = window.suggestions.as_ref().expect("a panel").enter_line();
+                assert_eq!(
+                    line.spoken(),
+                    format!("Enter: search with {name} for “rust book”")
+                );
+                window.tabs.active_mut().address = "rust book".to_owned();
+                let _ = window.submit_address();
+                assert_eq!(window.tabs.active().address, address);
+            }
+        }
+    }
+
+    /// Issue #2689: when Search opens, the engine in use and the category that has the
+    /// keyboard are both brought into view, each in its own part (rule EO5).
+    #[test]
+    fn search_opens_with_the_engine_in_use_and_the_category_in_view() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut app = on_a_site(folder.path());
+        let _ = app.open_settings(OpenAt::Menu);
+        app.window_width = 1200.0;
+        page(&mut app).show_category(crate::settings::tree::Cat::Search);
+        app.refresh_settings();
+        assert!(!app.is_narrow());
+        let shown = app.settings.as_ref().expect("the page of settings");
+        assert!(settings_describe::engine_in_use(&app.settings_items, shown).is_some());
+        assert_eq!(app.scroll_settings_to_keyboard().units(), 2);
+    }
+
+    /// Expand and Collapse of an assistive tool do what they say to "Details", and nothing
+    /// where it is so already.
+    #[test]
+    fn an_assistive_tool_expands_and_collapses_the_details_of_an_engine() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut app = on_a_site(folder.path());
+        let _ = app.open_settings(OpenAt::Menu);
+        page(&mut app).show_category(crate::settings::tree::Cat::Search);
+        app.refresh_settings();
+        for (action, open) in [
+            (AccessAction::Collapse, false),
+            (AccessAction::Expand, true),
+            (AccessAction::Expand, true),
+            (AccessAction::Collapse, false),
+        ] {
+            let at = app
+                .settings_items
+                .iter()
+                .position(|item| item.stop == Some(SettingsStop::Details("brave")))
+                .expect("Details of Brave");
+            // By the window's own way in, which lets only some actions through.
+            let _ = app.access_action(ActionRequest {
+                action,
+                target_tree: TreeId::ROOT,
+                target_node: access::settings_node(at),
+                data: None,
+            });
+            assert_eq!(
+                page(&mut app).details,
+                open.then_some("brave"),
+                "{action:?}"
+            );
+        }
+    }
+
+    /// An engine that the file names and this version does not know gives Brave Search, and the
+    /// rest of the file still counts.
+    #[test]
+    fn an_unknown_engine_in_the_settings_file_gives_brave_search() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut app = on_a_site(folder.path());
+        let _ = app.open_settings(OpenAt::Menu);
+        page(&mut app).choose("search.engine", "mojeek");
+        page(&mut app).choose("appearance.theme", "dark");
+        let _ = app.settings_changed();
+        drop(app);
+        let file = folder.path().join(crate::settings::store::SETTINGS_FILE);
+        let text = std::fs::read_to_string(&file).expect("the settings");
+        assert!(text.contains("\"mojeek\""), "{text}");
+        std::fs::write(&file, text.replace("\"mojeek\"", "\"x\"")).expect("written");
+        let app = on_a_site(folder.path());
+        assert_eq!(app.search_engine().id, "brave");
+        let loaded = app.loaded.borrow();
+        assert_eq!(
+            loaded.profile.in_force(&app.context, "search.engine"),
+            "brave"
+        );
+        assert_eq!(
+            loaded.profile.in_force(&app.context, "appearance.theme"),
+            "dark"
+        );
+    }
+
+    /// Issue #2711: a profile of 0.9.0, whose default was Qwant, holds no engine unless one
+    /// was written into it. Without one it searches with Brave Search; with one it keeps it.
+    #[test]
+    fn a_profile_of_0_9_0_keeps_a_written_engine_and_otherwise_searches_with_brave_search() {
+        for (values, engine) in [
+            (r#""appearance.theme": "dark""#, "brave"),
+            (r#""search.engine": "qwant""#, "qwant"),
+        ] {
+            let folder = tempfile::tempdir().expect("a folder");
+            let file = folder.path().join(crate::settings::store::SETTINGS_FILE);
+            let text = format!(
+                r#"{{"form": 1, "mode": "user-friendly", "values": {{{values}}}, "keys": {{}},
+                    "lists": {{}}, "made": {{"updates.automatic": false,
+                    "blocking.update_lists": false, "older": false, "asked": false}}}}"#
+            );
+            std::fs::write(&file, text).expect("written");
+            let app = on_a_site(folder.path());
+            assert_eq!(app.search_engine().id, engine, "{values}");
+        }
     }
 
     #[test]

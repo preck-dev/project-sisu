@@ -54,7 +54,7 @@ An address that a page made in a tab of its own is shown as before, to whoever o
 - A tab that the window opens itself, as no page asks for it: a typed address, and a middle click on a link in our own window.
 - A `blob:` address of a sandboxed frame without `allow-same-origin` (`blob:null/…`): its origin is opaque, and no entry is found by it, whoever asks.
 
-An HSTS header is not taken from an answer to a request that carries no cookies by the rule, as the list of those hosts would name the person too.
+An HSTS header is taken, and what a host asked for by one is followed, only where its site is not embedded, as the list of those hosts would name the person too. The setting and the exceptions have no say in it ([kept-apart.md](kept-apart.md#each-store-and-what-it-becomes)).
 
 ## With content processes
 
@@ -118,4 +118,4 @@ The Tab key moves the keyboard one step at a time, into a frame or to the page a
 
 ## Not kept apart
 
-The HTTP cache, the cache of preflights, what HSTS already holds, TLS sessions and connections. With the process split on, the frames of one embedded site share a process across the sites that one tab has shown, while history keeps those pages, and what that process holds in memory is not kept apart.
+The HTTP cache, the cache of preflights, connections, TLS sessions and HSTS are kept apart by [the design](kept-apart.md). Its part for keeping cookies and storage apart instead of refusing them is not built. With the process split on, the frames of one embedded site share a process across the sites that one tab has shown, while history keeps those pages, and what that process holds in memory is not kept apart.

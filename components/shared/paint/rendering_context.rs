@@ -470,6 +470,7 @@ const EGL_LISTS_VARIABLE: &str = "__EGL_VENDOR_LIBRARY_FILENAMES";
 
 /// The variables that have the system's GL draw in software. A list of EGL libraries that is
 /// set already is left as it is.
+#[expect(clippy::fn_params_excessive_bools)]
 fn software_variables(
     on_mesa: bool,
     mesa_egl_listed: bool,

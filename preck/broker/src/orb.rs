@@ -62,6 +62,11 @@
 //!   A page's script never sees them, the network has stored the cookies already, and a
 //!   process that has been taken over must not read the value of an `HttpOnly` cookie that the
 //!   other site set in that answer.
+//! * **1445 bytes** are waited for, not 1024: the resource header of the MIME Sniffing standard.
+//!   An MP3 file without a tag is known by the header of its second frame, which begins up to
+//!   1441 bytes in.
+//! * **FLAC**, which the MIME Sniffing standard has no row for, is sniffed as audio: `fLaC`
+//!   followed by the header of the STREAMINFO block.
 //!
 //! What is not touched: answers that the network does not mark opaque (same-origin and
 //! CORS-allowed ones, and navigations). Those are what the page may read.
@@ -80,8 +85,10 @@ use net_traits::{
 };
 use servo_url::ServoUrl;
 
-/// How much of the answer is waited for before it is sniffed.
-const SNIFF_LENGTH: usize = 1024;
+/// How much of the answer is waited for before it is sniffed: the resource header of the MIME
+/// Sniffing standard. An MP3 file without a tag is known by the header of its second frame, which
+/// begins up to 1441 bytes in (ORB says 1024, which is too little for 320 kbit/s).
+const SNIFF_LENGTH: usize = 1445;
 
 /// How many addresses of media are remembered for one content process; the one that has not been
 /// asked for the longest goes first.
@@ -280,17 +287,18 @@ pub enum Verdict {
     /// It would have been decided by parsing the body as JavaScript, which the first process does
     /// not do: the answer goes on as a successful opaque answer with no body and no headers.
     Empty,
-    /// The first 1024 bytes of the body (or its end) are needed to tell.
+    /// The first 1445 bytes of the body (or its end) are needed to tell.
     NeedBytes,
 }
 
-/// Run ORB on the answer `metadata`, whose body begins with `bytes` (at most the first 1024 are
+/// Run ORB on the answer `metadata`, whose body begins with `bytes` (at most the first 1445 are
 /// looked at). `complete` says that `bytes` is the whole body: nothing more will come.
 /// `known_media` says that an earlier answer from this address sniffed as audio or video
 /// ([`SniffedMedia`]).
 ///
 /// This is the algorithm of <https://github.com/annevk/orb>, with the differences that the
 /// module's header lists.
+#[expect(clippy::fn_params_excessive_bools)]
 pub fn judge(metadata: &Metadata, bytes: &[u8], complete: bool, known_media: bool) -> Verdict {
     let mime = mime_of(metadata);
     let nosniff = nosniff(metadata.headers.as_ref().map(|headers| &headers.0));
@@ -327,7 +335,7 @@ pub fn judge(metadata: &Metadata, bytes: &[u8], complete: bool, known_media: boo
         }
     }
 
-    // 6. Wait for 1024 bytes of the answer, or its end.
+    // 6. Wait for 1445 bytes of the answer, or its end.
     if bytes.len() < SNIFF_LENGTH && !complete {
         return Verdict::NeedBytes;
     }
@@ -463,7 +471,7 @@ enum Stage {
     Before,
     /// What arrives is passed on as it is: the answer is not opaque, or it was allowed.
     Pass,
-    /// What arrives is held until 1024 bytes of the body, or its end, have.
+    /// What arrives is held until 1445 bytes of the body, or its end, have.
     Sniffing {
         metadata: Box<Metadata>,
         held: Vec<FetchResponseMsg>,
@@ -871,6 +879,73 @@ mod tests {
         );
     }
 
+    /// The start of a FLAC file: the marker and the header of its STREAMINFO block.
+    const FLAC: &[u8] = b"fLaC\0\0\0\x22\x12\0\x12\0";
+
+    /// An MP3 file without a tag, cut after the header of its second frame: MPEG 1, 320 kbit/s,
+    /// 32 kHz with padding, the longest frame there is.
+    fn longest_mp3() -> Vec<u8> {
+        let mut bytes = vec![0; 1445];
+        for at in [0, 1441] {
+            bytes[at..at + 3].copy_from_slice(&[0xFF, 0xFB, 0xEA]);
+        }
+        bytes
+    }
+
+    #[test]
+    fn flac_and_mp3_without_a_tag_are_allowed_by_their_bytes() {
+        for body in [FLAC, &longest_mp3()] {
+            for content_type in [
+                Some("audio/flac"),
+                Some("audio/mpeg"),
+                Some("application/octet-stream"),
+                Some("text/plain"),
+                None,
+            ] {
+                assert_eq!(
+                    judged(&metadata(content_type, 200, &[]), body),
+                    Verdict::AllowMedia,
+                    "{content_type:?}"
+                );
+            }
+        }
+        // The second frame of the longest one is waited for, however it arrives.
+        let mp3 = longest_mp3();
+        let answer = metadata(Some("audio/mpeg"), 200, &[]);
+        assert_eq!(
+            judge(&answer, &mp3[..1444], false, false),
+            Verdict::NeedBytes
+        );
+        assert_eq!(judge(&answer, &mp3, false, false), Verdict::AllowMedia);
+    }
+
+    #[test]
+    fn what_only_begins_like_flac_or_mp3_or_is_cut_short_is_not_sound() {
+        let mp3 = longest_mp3();
+        let bodies: [&[u8]; 6] = [
+            // A text, a page and a data file.
+            b"fLaC is a lossless audio format.",
+            b"fLaC<html><body>balance 100</body></html>",
+            b"\xff\xfb\x90\x00balance=100",
+            b"\xff\xfe<\0h\0t\0m\0l\0>\0",
+            // Cut short.
+            &FLAC[..7],
+            &mp3[..1444],
+        ];
+        for body in bodies {
+            assert_eq!(
+                judged(&metadata(Some("audio/mpeg"), 200, &[]), body),
+                Verdict::Block,
+                "{body:?}"
+            );
+            assert_ne!(
+                judged(&metadata(Some("text/plain"), 200, &[]), body),
+                Verdict::AllowMedia,
+                "{body:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_partial_answer_is_blocked_unless_it_begins_at_byte_0() {
         // `Range: bytes=33-` of a private text file whose name or subject the attacker chose at
@@ -1010,7 +1085,7 @@ mod tests {
             ),
             Verdict::Block
         );
-        // Not said: wait for 1024 bytes or the end.
+        // Not said: wait for 1445 bytes or the end.
         assert_eq!(
             judge(
                 &metadata(Some("text/html"), 200, &[]),
@@ -1023,7 +1098,7 @@ mod tests {
         assert_eq!(
             judge(
                 &metadata(Some("text/html"), 200, &[]),
-                &[0u8; 1024],
+                &[0u8; SNIFF_LENGTH],
                 false,
                 false
             ),
@@ -1106,14 +1181,14 @@ mod tests {
             FetchResponseMsg::ProcessResponseEOF(_, Ok(()), _)
         ));
         assert!(!orb.blocked());
-        // The same, when the answer is long: the first 1024 bytes settle it, and the rest of the
+        // The same, when the answer is long: the first 1445 bytes settle it, and the rest of the
         // body is dropped as it arrives.
         let mut orb = OpaqueResponseBlocking::default();
         assert!(
             orb.feed(opaque(metadata(Some("text/plain"), 200, &[])))
                 .is_empty()
         );
-        static LONG: [u8; 1100] = [b'x'; 1100];
+        static LONG: [u8; 1500] = [b'x'; 1500];
         let out = orb.feed(FetchResponseMsg::ProcessResponseChunk(
             net_traits::request::RequestId::default(),
             Bytes::from_static(&LONG),
@@ -1191,9 +1266,9 @@ mod tests {
         let mut orb = OpaqueResponseBlocking::default();
         let out = orb.feed(opaque(metadata(Some("application/octet-stream"), 200, &[])));
         assert!(out.is_empty(), "held until the bytes are known");
-        // 1024 bytes of an image arrive in two chunks.
+        // More than is waited for arrives of an image, in two chunks.
         assert!(orb.feed(chunk(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")).is_empty());
-        static REST: [u8; 1024] = [0; 1024];
+        static REST: [u8; SNIFF_LENGTH] = [0; SNIFF_LENGTH];
         let out = orb.feed(FetchResponseMsg::ProcessResponseChunk(
             net_traits::request::RequestId::default(),
             Bytes::from_static(&REST),

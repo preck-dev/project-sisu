@@ -7,13 +7,15 @@ use std::collections::HashSet;
 use std::collections::hash_map::HashMap;
 use std::convert::TryFrom;
 use std::error::Error;
+use std::mem::MaybeUninit;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use std::{fmt, io, iter};
 
-use futures::Future;
 use futures::task::{Context, Poll};
+use futures::{Future, ready};
 use http::uri::Uri as Destination;
 use http_body_util::combinators::BoxBody;
 use hyper::body::Bytes;
@@ -24,14 +26,17 @@ use hyper_util::client::legacy::connect::{Connected, Connection};
 use hyper_util::rt::TokioTimer;
 use log::warn;
 use net_traits::ConnectionTimingInfo;
+use net_traits::pub_domains::Site;
+use net_traits::third_party::NetworkPartition;
 use parking_lot::Mutex;
 use rustls::client::danger::ServerCertVerifier;
-use rustls::client::{ClientConnection, EchStatus};
+use rustls::client::{ClientConnection, EchStatus, Resumption};
 use rustls::crypto::CryptoProvider;
 use rustls::{CipherSuite, ClientConfig, NamedGroup, ProtocolVersion};
 use rustls_pki_types::{CertificateDer, ServerName, TrustAnchor, UnixTime};
 use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_config::pref;
+use servo_url::ServoUrl;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use tokio::sync::Notify;
@@ -84,8 +89,52 @@ pub(crate) async fn within_setup_limit<T, E: From<io::Error>>(
     }
 }
 
+/// What one connection has carried: whether a request that failed on it was lost because the
+/// server had closed it, and may be sent again (issue #2786). The bytes are those that hyper
+/// sees, above TLS, so the notice that ends a TLS connection is none of them.
+#[derive(Clone)]
+pub(crate) struct ConnectionUse(Arc<UseState>);
+
+struct UseState {
+    /// An answer has come on this connection before.
+    served: AtomicBool,
+    /// Something has been read since the last write.
+    heard: AtomicBool,
+}
+
+impl ConnectionUse {
+    fn new() -> Self {
+        Self(Arc::new(UseState {
+            served: AtomicBool::new(false),
+            heard: AtomicBool::new(false),
+        }))
+    }
+
+    pub(crate) fn set_served(&self) {
+        self.0.served.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn served(&self) -> bool {
+        self.0.served.load(Ordering::SeqCst)
+    }
+
+    /// Whether nothing at all has come back for what was written last.
+    pub(crate) fn unanswered(&self) -> bool {
+        !self.0.heard.load(Ordering::SeqCst)
+    }
+
+    fn wrote(&self) {
+        self.0.heard.store(false, Ordering::SeqCst);
+    }
+
+    fn read(&self) {
+        self.0.heard.store(true, Ordering::SeqCst);
+    }
+}
+
 pub struct InstrumentedStream<T> {
     inner: MaybeHttpsStream<T>,
+    used: ConnectionUse,
     tls_info: RefCell<Option<TlsHandshakeInfo>>,
     connection_timing_info: ConnectionTimingInfo,
 }
@@ -150,6 +199,7 @@ where
         match stream {
             MaybeHttpsStream::Http(inner) => Self {
                 inner: MaybeHttpsStream::Http(inner),
+                used: ConnectionUse::new(),
                 tls_info: RefCell::new(None),
                 connection_timing_info,
             },
@@ -159,6 +209,7 @@ where
 
                 Self {
                     inner: MaybeHttpsStream::Https(tls_stream),
+                    used: ConnectionUse::new(),
                     tls_info: RefCell::new(Some(tls_info)),
                     connection_timing_info,
                 }
@@ -183,7 +234,9 @@ where
                 }
             },
         };
-        let connected = connected.extra(self.connection_timing_info.clone());
+        let connected = connected
+            .extra(self.connection_timing_info.clone())
+            .extra(self.used.clone());
         if let Some(info) = self.tls_info.borrow_mut().take() {
             connected.extra(info)
         } else {
@@ -199,9 +252,23 @@ where
     fn poll_read(
         self: std::pin::Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: hyper::rt::ReadBufCursor<'_>,
+        mut buf: hyper::rt::ReadBufCursor<'_>,
     ) -> Poll<Result<(), io::Error>> {
-        std::pin::Pin::new(&mut self.get_mut().inner).poll_read(cx, buf)
+        let this = self.get_mut();
+        if !this.used.unanswered() {
+            return std::pin::Pin::new(&mut this.inner).poll_read(cx, buf);
+        }
+        // A cursor does not tell how much was put into it, so the first bytes of an answer
+        // come through a small buffer of our own.
+        let mut first = [MaybeUninit::uninit(); 512];
+        let length = buf.remaining().min(first.len());
+        let mut own = hyper::rt::ReadBuf::uninit(&mut first[..length]);
+        ready!(std::pin::Pin::new(&mut this.inner).poll_read(cx, own.unfilled()))?;
+        if !own.filled().is_empty() {
+            this.used.read();
+            buf.put_slice(own.filled());
+        }
+        Poll::Ready(Ok(()))
     }
 }
 
@@ -214,7 +281,9 @@ where
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<Result<usize, io::Error>> {
-        std::pin::Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+        let this = self.get_mut();
+        this.used.wrote();
+        std::pin::Pin::new(&mut this.inner).poll_write(cx, buf)
     }
 
     fn poll_flush(
@@ -240,7 +309,9 @@ where
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<Result<usize, io::Error>> {
-        std::pin::Pin::new(&mut self.get_mut().inner).poll_write_vectored(cx, bufs)
+        let this = self.get_mut();
+        this.used.wrote();
+        std::pin::Pin::new(&mut this.inner).poll_write_vectored(cx, bufs)
     }
 }
 
@@ -421,6 +492,7 @@ pub enum VerifierChoice {
 
 /// Rule XP14 of `docs/design/proxy.md`. `system_may_fetch` says whether the system's own check
 /// can use the network, `built_in_only` whether only the built-in roots are wanted.
+#[expect(clippy::fn_params_excessive_bools)]
 pub fn choose_verifier(
     direct: bool,
     system_may_fetch: bool,
@@ -1162,15 +1234,36 @@ impl std::error::Error for ConnectionError {
 
 pub type ServoClient = Client<InstrumentedConnector<Door>, RequestBoxedBody>;
 
-/// What connects under one proxy configuration: the configuration, the HTTP client that was made
-/// for it and the connections that were opened with it. A change of the configuration closes all
+/// The most partitions whose clients a [`Road`] keeps.
+const MOST_CLIENTS: usize = 64;
+
+/// Who shares a client: the site in the address field, and whether the one that asks is embedded
+/// in it (`docs/design/kept-apart.md`).
+type ClientKey = (Site, bool);
+
+/// The clients of one partition, over the same door and with one store of TLS sessions.
+struct Clients {
+    usual: ServoClient,
+    /// Keeps no connection: what it sends goes over a new one. For the repeat of a request that a
+    /// closed connection lost (issue #2786).
+    fresh: ServoClient,
+    /// The sites of the servers that they were used for, which may know them again by a
+    /// connection or a TLS session.
+    asked: HashSet<Site>,
+}
+
+/// What connects under one proxy configuration: the configuration, the HTTP clients that were made
+/// for it and the connections that were opened with them. A change of the configuration closes all
 /// of it and makes a new one (XP10), so that nothing of the old one is used again: not an idle
 /// connection, and not the certificate verifier, which depends on the configuration (XP14).
 pub struct Road {
     pub proxy: Arc<ProxyConfig>,
-    /// What the certificates of `client`, and of WebSockets, are checked with.
+    /// What the certificates of the clients, and of WebSockets, are checked with.
     pub verifier: VerifierChoice,
-    pub(crate) client: ServoClient,
+    tls_config: TlsConfig,
+    /// The clients of each partition, since the pool of `hyper-util` takes no key of ours. Those
+    /// that were used last are at the end.
+    clients: Mutex<Vec<(ClientKey, Clients)>>,
     pub(crate) gate: Gate,
     pub(crate) limits: Arc<ConnectionLimits>,
 }
@@ -1234,14 +1327,105 @@ impl Road {
         tls_config: TlsConfig,
         limits: Arc<ConnectionLimits>,
     ) -> Self {
-        let gate = Gate::default();
         Self {
-            client: create_http_client(tls_config, proxy.clone(), gate.clone(), limits.clone()),
+            tls_config,
+            clients: Default::default(),
             limits,
             proxy,
             verifier,
-            gate,
+            gate: Gate::default(),
         }
+    }
+
+    /// The client for a request of `partition` to `url`, with connections and TLS sessions of its
+    /// own; with `new_connection` the one that keeps no connection. Past [`MOST_CLIENTS`] the
+    /// partition that was used longest ago goes, and its idle connections with it. A request that
+    /// is under way holds its own client.
+    pub(crate) fn client_for(
+        &self,
+        partition: &NetworkPartition,
+        url: &ServoUrl,
+        new_connection: bool,
+    ) -> ServoClient {
+        let choose = |clients: &Clients| {
+            if new_connection {
+                clients.fresh.clone()
+            } else {
+                clients.usual.clone()
+            }
+        };
+        // Nothing comes back to such a client, and keeping it would push out another.
+        if partition.is_of_nobody() {
+            return choose(&self.new_clients());
+        }
+        let key = (partition.top().clone(), partition.inner().is_some());
+        // Dropped after the lock.
+        let _gone;
+        let mut clients = self.clients.lock();
+        let mut found = match clients.iter().position(|(other, _)| *other == key) {
+            Some(at) => clients.remove(at).1,
+            None => {
+                _gone = (clients.len() >= MOST_CLIENTS).then(|| clients.remove(0));
+                self.new_clients()
+            },
+        };
+        found.asked.insert(Site::from_origin(&url.origin()));
+        let client = choose(&found);
+        clients.push((key, found));
+        client
+    }
+
+    fn new_clients(&self) -> Clients {
+        let mut tls_config = self.tls_config.clone();
+        // A clone alone shares the store of sessions.
+        tls_config.resumption = Resumption::default();
+        // hyper keeps up to so many idle connections to a host.
+        let client = |idle| {
+            create_http_client(
+                tls_config.clone(),
+                self.proxy.clone(),
+                self.gate.clone(),
+                self.limits.clone(),
+                idle,
+            )
+        };
+        Clients {
+            // Other browsers control the maximum connections per host, tyipcally set to 6, but
+            // hyper does not allow controlling this directly. Until we have code to manually do
+            // that, this limit controls the maximum idle connections per host, which we still
+            // don't want to grow without bound.
+            usual: client(6),
+            fresh: client(0),
+            asked: HashSet::new(),
+        }
+    }
+
+    /// Keep no client any more: their idle connections close, and their TLS sessions are not taken
+    /// up again. A request that is under way holds its own client, which goes with it.
+    pub(crate) fn forget_clients(&self) {
+        // Dropped after the lock.
+        let _gone = std::mem::take(&mut *self.clients.lock());
+    }
+
+    /// [`Self::forget_clients`], only for those with one of the sites that are named `names` in
+    /// the address field, and those that were used for a server of such a site, whoever asked. The
+    /// pool cannot drop one host, so the other servers of such a client see a new connection too.
+    pub(crate) fn forget_clients_of_sites(&self, names: &[String]) {
+        let gone: Vec<_> = self
+            .clients
+            .lock()
+            .extract_if(.., |((top, _), clients)| {
+                top.is_named(names) || clients.asked.iter().any(|site| site.is_named(names))
+            })
+            .collect();
+        // Their connections close here, after the lock.
+        drop(gone);
+    }
+
+    /// How many clients are kept.
+    #[cfg(feature = "test-util")]
+    pub fn clients(&self) -> usize {
+        self.clients.lock().len()
     }
 }
 
@@ -1250,6 +1434,7 @@ fn create_http_client(
     proxy: Arc<ProxyConfig>,
     gate: Gate,
     limits: Arc<ConnectionLimits>,
+    idle_per_host: usize,
 ) -> ServoClient {
     let connector = hyper_rustls::HttpsConnectorBuilder::new()
         .with_tls_config(tls_config)
@@ -1266,10 +1451,6 @@ fn create_http_client(
         .timer(TokioTimer::new())
         // This is necessary for hyper to reap unused idle keep-alive connections.
         .pool_timer(TokioTimer::new())
-        // Other browsers control the maximum connections per host, tyipcally set to 6, but hyper
-        // does not allow controlling this directly. Until we have code to manually do that, this
-        // limit controls the maximum idle connections per host, which we still don't want to grow
-        // without bound.
-        .pool_max_idle_per_host(6)
+        .pool_max_idle_per_host(idle_per_host)
         .build(InstrumentedConnector::new(connector, proxy.setup_limit()))
 }

@@ -27,11 +27,11 @@
 //! prototype objects, and the two tables of the world (`set_world_prototype`, `set_world_interface_object`), so
 //! that `wrap` and `GetProtoObject` find them. [`create_callback_interface_object`] and
 //! [`create_namespace_object`] make the objects of the other two kinds of interface. Every one of them is
-//! defined on the global at the end. They are made eagerly, for every interface that a global exposes (decision
-//! D7): there is no resolve hook on a global to make them lazily. **The function objects of a prototype object's
-//! members are not** (issue 2485): they are made, all of one prototype object at once, when script or the host
-//! first asks that object for a property (`boa_engine::object::late`), so an interface that a page never uses has
-//! none. Which members there are is decided with the rest, when the realm gets the interface. The members of
+//! defined on the global at the end. An interface is made when a script first names it or one of its objects is first
+//! wrapped (`js::dom::defer_interfaces`, issue 2679). **The function objects of a prototype object's members are made
+//! later still** (issue 2485): all of one prototype object at once, when script or the host first asks that object
+//! for a property (`boa_engine::object::late`), so an interface of which a page only uses the name has none. Which
+//! members there are is decided with the rest, when the realm gets the interface. The members of
 //! interface objects, namespaces and global objects and the `[LegacyUnforgeable]` ones are made at once.
 //!
 //! What a member is, by WebIDL: an operation is a method (writable, enumerable, configurable) whose `name` is
@@ -67,11 +67,12 @@ pub use boa_engine::{Context, JsResult, JsString, JsValue};
 use boa_engine::{JsNativeError, JsSymbol};
 use boa_gc::{Finalize, Gc, Trace};
 
+use super::late_interfaces::is_defined;
 use super::proxy::LengthAttribute;
 use super::reflector::DomObject;
 use super::world::{
     ContextAccess, set_world_interface_object, set_world_length_attribute, set_world_prototype,
-    set_world_unforgeable_holder,
+    set_world_unforgeable_holder, world_array_method,
 };
 use super::wrap::wrap_object;
 use crate::boa::context::{JSContext, in_native_function, native_functions_running};
@@ -288,8 +289,11 @@ pub fn define_members(
     }
 }
 
-/// The function `name` of the `%Array.prototype%` of the current realm, as it is now.
+/// The function `name` of the `%Array.prototype%` of the current realm, as it was when the realm became a world.
 fn array_method(context: &mut Context, name: &'static str) -> JsValue {
+    if let Some(function) = world_array_method(context, name) {
+        return function;
+    }
     let array_prototype = context.intrinsics().constructors().array().prototype();
     let function = array_prototype
         .get(PropertyKey::from(shared_name("", name)), context)
@@ -784,8 +788,10 @@ pub(crate) fn define_to_string_tag(cx: &mut JSContext, object: &JsObject, name: 
 }
 
 /// Defines `object` as the property `name` of the global: what script finds an interface by. Writable,
-/// configurable, not enumerable, as SpiderMonkey's `define_on_global_object` and WebIDL say.
+/// configurable, not enumerable, as SpiderMonkey's `define_on_global_object` and WebIDL say. A name that was still
+/// waiting (`js::dom::defer_interfaces`) is not any more.
 pub fn define_on_global(cx: &mut JSContext, global: &JsObject, name: &str, object: &JsObject) {
+    is_defined(cx, name);
     define_value(cx, global, name, object.clone(), HIDDEN);
 }
 
@@ -843,7 +849,8 @@ pub fn link_constructor_and_prototype(
 pub enum PrototypeBase {
     /// `%Object.prototype%`: every interface that has no parent.
     Object,
-    /// `%Error.prototype%`: an interface with `[ExceptionClass]` (`DOMException`).
+    /// `%Error.prototype%`: an interface with `[ExceptionClass]` (`DOMException`). An interface that
+    /// inherits from one says so too: the objects of both are errors to `Error.isError`.
     Error,
     /// `%IteratorPrototype%`: the prototype object of an iterator interface (`Headers Iterator`), which has
     /// `Symbol.iterator` returning `this`, so that an iterator is itself iterable (SpiderMonkey's
@@ -924,6 +931,31 @@ pub fn create_interface(
     global: &JsObject,
     spec: &InterfaceSpec<'_>,
 ) -> InterfaceObjects {
+    make_interface(cx, global, spec, true)
+}
+
+/// [`create_interface`] for an interface with `[LegacyNamespace]`: the interface object is not defined on `global`,
+/// where a script can have a variable of this name by now. `js::wasm::define_in_namespace` defines it.
+///
+/// # Panics
+/// If the realm is not a world.
+pub fn create_interface_in_namespace(
+    cx: &mut JSContext,
+    global: &JsObject,
+    spec: &InterfaceSpec<'_>,
+) -> InterfaceObjects {
+    make_interface(cx, global, spec, false)
+}
+
+fn make_interface(
+    cx: &mut JSContext,
+    global: &JsObject,
+    spec: &InterfaceSpec<'_>,
+    on_global: bool,
+) -> InterfaceObjects {
+    if spec.base == PrototypeBase::Error {
+        super::wrap::note_error_interface(spec.prototype_id);
+    }
     let base = match spec.base {
         PrototypeBase::Object => None,
         PrototypeBase::Error => Some(
@@ -974,7 +1006,9 @@ pub fn create_interface(
         if let Some(id) = spec.constructor_id {
             set_world_interface_object(cx, id, &interface);
         }
-        define_on_global(cx, global, spec.name, &interface);
+        if on_global {
+            define_on_global(cx, global, spec.name, &interface);
+        }
         for factory in spec.factory_functions {
             define_factory_function(cx, global, &prototype, factory);
         }

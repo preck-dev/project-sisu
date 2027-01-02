@@ -976,8 +976,7 @@ jobs:
           try {
             Wait-PageServer 'http://127.0.0.1:8734/embedded.html'
             Read-Window 'embedded' @('--profile', $embeddedProfile, 'http://localhost:8734/embedded.html') @(
-              'sleep', '3000',
-              'expand', 'Site information', 'sleep', '1500',
+              'expand', 'Site information',
               'invoke', 'Allow on this site', 'sleep', '3000',
               'expect-focused', 'Button', 'Refuse again',
               'invoke', 'Refuse again', 'sleep', '3000',
@@ -992,7 +991,8 @@ jobs:
           # program draws itself, opened by its address with a profile folder of its own. Its tree
           # is below the group `Page` and is compared with the file, as the window's controls are
           # (the file holds the first category, General); then the seven categories are read, and
-          # a category is chosen through UI Automation, as a screen reader's user does, to read
+          # a category is chosen through UI Automation, as a screen reader's user does, to open and
+          # close the details of a search engine under Search (issue #2689) and to read
           # the controls of three more: the two modes and the switches of Privacy and protection,
           # the list of the text size, and the zoom.
           $settingsProfile = Join-Path $env:RUNNER_TEMP 'uia-settings-profile'
@@ -1017,6 +1017,19 @@ jobs:
             'expect', 'ListItem', 'About',
             'expect', 'Button', 'Put all settings back',
             'expect', 'ComboBox', 'When the browser starts, open',
+            # Issue #2706: the list is opened and closed as a screen reader's user does it; the
+            # tree is then the one of before.
+            'expand', 'When the browser starts, open', 'sleep', '1500',
+            'expect', 'ListItem', 'The tabs of last time',
+            'collapse', 'When the browser starts, open', 'sleep', '1500',
+            'check-tree', 'preck\shell\uia-expected-settings-tree.txt',
+            'select', 'Search',
+            'expect', 'Button', 'Details of Brave Search',
+            'forbid', 'Privacy policy of Brave Search',
+            'expand', 'Details of Brave Search', 'sleep', '1500',
+            'expect', 'Button', 'Privacy policy of Brave Search',
+            'collapse', 'Details of Brave Search', 'sleep', '1500',
+            'forbid', 'Privacy policy of Brave Search',
             'select', 'Privacy and protection',
             'expect', 'RadioButton', 'User-friendly',
             'expect', 'RadioButton', 'Privacy first',
@@ -1075,6 +1088,36 @@ jobs:
             'expect', 'Edit', 'Search history',
             'expect-focused', 'Edit', 'Search history',
             'expect-bounds', 'Document', 'History',
+            'dump'
+          )
+
+          # A folder and the dots of a row, opened and closed through UI Automation (issue #2706),
+          # with a folder and a page that are kept from before.
+          $rowsProfile = Join-Path $env:RUNNER_TEMP 'uia-rows-profile'
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $rowsProfile
+          New-Item -ItemType Directory -Force $rowsProfile | Out-Null
+          [IO.File]::WriteAllText((Join-Path $rowsProfile 'bookmarks.json'),
+            '{"form": 1, "items": [{"type": "folder", "name": "Kitchen", "added": 1, "items": [{"type": "link", "title": "Bread", "url": "https://example.org/bread", "added": 2}]}]}')
+          $visited = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          [IO.File]::WriteAllText((Join-Path $rowsProfile 'history.json'),
+            "{`"form`": 1, `"pages`": [{`"url`": `"https://example.org/soup`", `"title`": `"Soup`", `"visits`": [$visited]}]}")
+          Read-Window 'bookmark-rows' @('--profile', $rowsProfile, 'about:bookmarks') @(
+            'expect', 'Button', 'Bread',
+            'collapse', 'Kitchen', 'sleep', '1500',
+            'forbid', 'Bread',
+            'expand', 'Kitchen', 'sleep', '1500',
+            'expect', 'Button', 'Bread',
+            'expand', 'More for Bread', 'sleep', '1500',
+            'expect', 'Button', 'Edit: Bread',
+            'collapse', 'More for Bread', 'sleep', '1500',
+            'forbid', 'Edit: Bread',
+            'dump'
+          )
+          Read-Window 'history-rows' @('--profile', $rowsProfile, 'about:history') @(
+            'expand', 'More for Soup', 'sleep', '1500',
+            'expect', 'Button', 'Open in a new tab: Soup',
+            'collapse', 'More for Soup', 'sleep', '1500',
+            'forbid', 'Open in a new tab: Soup',
             'dump'
           )
 
@@ -1361,7 +1404,7 @@ jobs:
               'expect', 'Button', 'Downloads',
               'sleep', '3000',
               'focus', 'Downloads', 'expect-focused', 'Button', 'Downloads',
-              'expand', 'Downloads', 'sleep', '1500',
+              'expand', 'Downloads',
               'expect', 'Window', 'Downloads',
               'expect', 'List', 'Downloads',
               'expect', 'ListItem', 'download-sample.bin',
@@ -1432,7 +1475,7 @@ jobs:
               'expect', 'Edit', 'Address',
               'sleep', '3000',
               'focus', 'Site information', 'expect-focused', 'Button', 'Site information',
-              'expand', 'Site information', 'sleep', '1500',
+              'expand', 'Site information',
               'expect', 'Button', 'Show the question: Show notifications',
               'invoke', 'Show the question: Show notifications', 'sleep', '1500',
               'expect', 'Window', 'Show notifications?',
@@ -1459,7 +1502,7 @@ jobs:
               'expect', 'Edit', 'Address',
               'sleep', '3000',
               'focus', 'Site information', 'expect-focused', 'Button', 'Site information',
-              'expand', 'Site information', 'sleep', '1500',
+              'expand', 'Site information',
               'expect', 'Button', 'Show the question: Use your location',
               'invoke', 'Show the question: Use your location', 'sleep', '1500',
               'expect', 'Window', 'Use your location?',
@@ -1975,6 +2018,22 @@ jobs:
         run: |
           cargo test --locked -p preck-wasm-requests --features service
           if ($LASTEXITCODE -ne 0) { throw 'cargo test -p preck-wasm-requests failed' }
+
+      # The AV1 decoder is built only with its feature (docs/design/media-rust.md, "The gate"),
+      # and building `rav1d` takes NASM.
+      - name: Unit tests of the AV1 decoder (cargo test)
+        if: ${{ !cancelled() && github.job == 'unit' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 15
+        run: |
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install --no-progress -y nasm
+            if ($LASTEXITCODE -ne 0) { throw 'NASM could not be installed' }
+            $env:PATH += ";$env:ProgramFiles\NASM"
+          }
+          cargo test --locked -p servo-media-av1 --features media-video-in-page-process
+          if ($LASTEXITCODE -ne 0) { throw 'cargo test -p servo-media-av1 failed' }
 
       # The test build that a person can download (issue #122, docs/shell.md). It is made only
       # for a push to dev. This part collects the programs, runs them from the collected copy and

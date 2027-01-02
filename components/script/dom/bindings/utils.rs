@@ -159,11 +159,17 @@ pub(crate) const DOM_CALLBACKS: DOMCallbacks = DOMCallbacks {
 
 /// Eagerly define all relevant WebIDL interface constructors on the
 /// provided global object.
+#[cfg(feature = "spidermonkey")]
 pub(crate) fn define_all_exposed_interfaces(cx: &mut CurrentRealm, global: &GlobalScope) {
     for (_, interface) in &InterfaceObjectMap::MAP {
         (interface.define)(cx, global.reflector().get_jsobject());
     }
 }
+
+/// Nothing on Boa: the generated `Wrap` of every global has the interfaces defined when a script first names them
+/// (`script_bindings::interface::defer_all_exposed_interfaces`), which needs no hook of the global's class.
+#[cfg(not(feature = "spidermonkey"))]
+pub(crate) fn define_all_exposed_interfaces(_: &mut CurrentRealm, _: &GlobalScope) {}
 
 impl DomHelpers<crate::DomTypeHolder> for crate::DomTypeHolder {
     fn throw_dom_exception(

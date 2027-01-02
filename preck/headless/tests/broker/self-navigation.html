@@ -87,9 +87,16 @@
       // several processes the answer comes after that, and the load is not to happen. Back
       // loads the page before again.
       heard = [];
+      // A busy machine can take longer over the frame's question than any fixed time (issue
+      // #2673), and after Back it would be a newer wish, which loads `one`. So this page waits
+      // until the server has heard from the frame that it has asked.
+      await fetch("/back-hold", { cache: "no-store" });
       frame.contentWindow.postMessage({ act: "left" }, "*");
-      for (const end = Date.now() + 500; Date.now() < end;) {}
+      const asked = new XMLHttpRequest();
+      asked.open("GET", "/back-asked", false);
+      asked.send();
       history.back();
+      await fetch("/back-release", { cache: "no-store" });
       // Longer than the server takes to answer with `one`.
       await sleep(2000);
       // On a busy machine the page gone back to can take longer than that (issue #2655), so wait

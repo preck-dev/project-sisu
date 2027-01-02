@@ -345,7 +345,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'git rev-parse HEAD failed' }
 
           # The same script as the Windows check's download uses: the program, the DLLs, the
-          # resources, LICENSE, SOURCE.txt and the licences, and the check that none is missing.
+          # LICENSE, SOURCE.txt and the licences, and the check that none is missing.
           $boa = @{}
           $compiler = ''
           $pages = ''
@@ -380,7 +380,7 @@ jobs:
           LICENCES.html      the licences of the parts it is built from, and the tag its source
                              is at; the program shows the same page: preck-shell.exe --licences$pages
 
-          Keep all the files together: the DLLs and the resources folder are needed.
+          Keep all the files together: the DLLs are needed.
           How to run it, and what is known not to work: docs/shell.md in the repository.
 
           This program is built without GStreamer: it plays no audio or video.
@@ -432,7 +432,7 @@ jobs:
           $work = Join-Path $env:RUNNER_TEMP 'run-from-here'
           New-Item -ItemType Directory -Force $work | Out-Null
           Expand-Archive -Path $zip -DestinationPath $unzipped
-          $missing = 'preck-shell.exe', 'README.txt', 'LICENSE', 'LICENCES.html', 'SOURCE.txt', 'licences\index.txt', 'resources' |
+          $missing = 'preck-shell.exe', 'README.txt', 'LICENSE', 'LICENCES.html', 'SOURCE.txt', 'licences\index.txt' |
             Where-Object { -not (Test-Path "$unzipped\$_") }
           if ($missing) { throw "The zip does not hold: $($missing -join ', ')" }
           if ($env:BOA -eq 'true') {

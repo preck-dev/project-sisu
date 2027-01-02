@@ -508,6 +508,21 @@ impl HTMLIFrameElement {
         self.pending_pipeline_id.get() == self.about_blank_pipeline_id.get()
     }
 
+    /// Step 2 of <https://html.spec.whatwg.org/multipage/#navigate-an-iframe-or-frame>: if
+    /// element's content navigable's active document is not completely loaded, then set
+    /// historyHandling to "replace". The initial `about:blank` is replaced too, as
+    /// <https://html.spec.whatwg.org/multipage/#navigate> says.
+    ///
+    /// The document is asked whatever its origin is, so not by `GetContentDocument`. One of
+    /// another event loop is not here: it is not the initial `about:blank`, and the
+    /// constellation replaces it if it has not completely loaded.
+    fn shows_a_document_to_replace(&self) -> bool {
+        self.pipeline_id
+            .get()
+            .and_then(ScriptThread::find_document)
+            .is_some_and(|doc| doc.is_initial_about_blank() || !doc.completely_loaded())
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#navigate-an-iframe-or-frame>
     fn navigate_an_iframe_or_frame(
         &self,
@@ -515,19 +530,7 @@ impl HTMLIFrameElement {
         load_data: LoadData,
         mode: ProcessingMode,
     ) {
-        // Step 2. If element's content navigable's active document is not completely loaded,
-        // then set historyHandling to "replace". The initial `about:blank` is replaced too,
-        // as <https://html.spec.whatwg.org/multipage/#navigate> says.
-        //
-        // The document is asked whatever its origin is, so not by `GetContentDocument`. One of
-        // another event loop is not here: it is not the initial `about:blank`, and the
-        // constellation replaces it if it has not completely loaded.
-        let history_handling = if self
-            .pipeline_id
-            .get()
-            .and_then(ScriptThread::find_document)
-            .is_some_and(|doc| doc.is_initial_about_blank() || !doc.completely_loaded())
-        {
+        let history_handling = if self.shows_a_document_to_replace() {
             NavigationHistoryBehavior::Replace
         } else {
             // Step 1. Let historyHandling be "auto".
@@ -751,7 +754,7 @@ impl HTMLIFrameElement {
         let is_about_blank =
             pipeline_id.is_some() && pipeline_id == self.about_blank_pipeline_id.get();
 
-        let history_handling = if is_about_blank {
+        let history_handling = if is_about_blank || self.shows_a_document_to_replace() {
             NavigationHistoryBehavior::Replace
         } else {
             NavigationHistoryBehavior::Push
@@ -924,6 +927,22 @@ impl HTMLIFrameElement {
     ) -> bool {
         if reason == UpdatePipelineIdReason::NotLoaded {
             return self.asked_load_is_not_made(cx, new_pipeline_id);
+        }
+        if let UpdatePipelineIdReason::StoppedByDocumentOpen(stopped) = reason {
+            // Unless this element has started another load since.
+            if self.pending_pipeline_id.get() == Some(stopped) {
+                self.pending_pipeline_id.set(Some(new_pipeline_id));
+                self.reloaded_pipeline_id.set(None);
+                self.pending_navigation.set(false);
+                // The page around the frame waits for a written document that is on its way to
+                // its `load`, not for one that is still open (or is in another process).
+                let coming = ScriptThread::find_document(new_pipeline_id)
+                    .is_some_and(|document| !document.is_open_for_writing());
+                if !coming {
+                    LoadBlocker::terminate(cx, &self.load_blocker);
+                }
+            }
+            return false;
         }
         self.adopt_asked_load(cx, new_pipeline_id);
         // A page that the frame asked for is shown, and a newer question replaced its number

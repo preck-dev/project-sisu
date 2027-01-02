@@ -179,6 +179,9 @@ pub(crate) struct DisplayListBuilder<'a> {
     /// Whether the innermost WebRender stacking context that is open is a 3D rendering context.
     directly_in_a_3d_rendering_context: bool,
 
+    /// Whether the document is in a frame.
+    in_a_frame: bool,
+
     /// The [`wr::DisplayListBuilder`] for this Servo [`DisplayListBuilder`].
     pub webrender_display_list_builder: &'a mut wr::DisplayListBuilder,
 
@@ -265,19 +268,13 @@ fn left_out_of_this_list<'a>(
     highlighted_dom_node: Option<OpaqueNode>,
     image_resolver: &Arc<ImageResolver>,
     moving: &'a MovingBoxes,
+    around: (i32, i32),
 ) -> Option<interest::LeftOut<'a>> {
     // The inspector's box can be anywhere, so then everything is listed.
     if highlighted_dom_node.is_some() {
         return None;
     }
-    let (viewport, content) = interest::view_of_page(paint_info, paint_info.viewport_details.size)?;
-    let area = interest::area_around(viewport, content)?;
-    Some(interest::LeftOut::new(
-        area,
-        paint_info.root_scroll_node_id,
-        image_resolver.clone(),
-        moving,
-    ))
+    interest::LeftOut::new(paint_info, around, image_resolver.clone(), moving)
 }
 
 /// The number of a clip chain in its display list, or none for "no clip".
@@ -325,6 +322,7 @@ impl InspectorHighlight {
 
 impl DisplayListBuilder<'_> {
     #[expect(clippy::too_many_arguments)]
+    #[expect(clippy::fn_params_excessive_bools)]
     pub(crate) fn build(
         stacking_context_tree: &mut StackingContextTree,
         fragment_tree: &FragmentTree,
@@ -339,6 +337,7 @@ impl DisplayListBuilder<'_> {
         cut: bool,
         last_list: &interest::LastList,
         blocked_nodes: &FxHashMap<OpaqueNode, ScriptBlocks>,
+        in_a_frame: bool,
     ) -> BuiltDisplayList {
         // Build the rest of the display list which inclues all of the WebRender primitives.
         let paint_info = &mut stacking_context_tree.paint_info;
@@ -375,6 +374,7 @@ impl DisplayListBuilder<'_> {
                     highlighted_dom_node,
                     &image_resolver,
                     &stacking_context_tree.moving,
+                    last_list.viewports_around_next(),
                 )
             })
             .flatten();
@@ -383,6 +383,7 @@ impl DisplayListBuilder<'_> {
             fragment_tree,
             current_reference_frame_scroll_node_id: paint_info.root_reference_frame_id,
             directly_in_a_3d_rendering_context: false,
+            in_a_frame,
             webrender_display_list_builder: &mut webrender_display_list_builder,
             paint_info,
             previous_hit_test_items: Default::default(),
@@ -807,7 +808,15 @@ impl DisplayListBuilder<'_> {
                     .iter()
                     .filter(|child| child.is_for_root_element())
                     .any(StackingContext::has_child_with_mix_blend_mode);
-                if !is_blend_container {
+                // The document is a backdrop root: a `backdrop-filter` in a frame does not
+                // see the page around the frame. The view's own page needs no surface for this.
+                // https://drafts.fxtf.org/filter-effects-2/#BackdropRoot
+                if self.in_a_frame && stacking_context.has_descendant_with_backdrop_filter() {
+                    stacking_context_flags.insert(StackingContextFlags::FORCED_ISOLATION);
+                }
+                if !is_blend_container &&
+                    !stacking_context_flags.contains(StackingContextFlags::FORCED_ISOLATION)
+                {
                     return 0;
                 }
                 mix_blend_mode = MixBlendMode::Normal;
@@ -820,7 +829,8 @@ impl DisplayListBuilder<'_> {
         }
 
         let mask_clip = self.create_mask_clip(stacking_context);
-        let pushed_flat_context = (mask_clip.is_some() || is_blend_container) &&
+        let isolated = stacking_context_flags.contains(StackingContextFlags::FORCED_ISOLATION);
+        let pushed_flat_context = (mask_clip.is_some() || is_blend_container || isolated) &&
             self.push_flat_webrender_stacking_context_if_necessary(
                 stacking_context.scroll_tree_node_id,
             );
@@ -1775,7 +1785,7 @@ impl Fragment {
         // Each shadow is a copy of all that is drawn until they are popped. If there is no room for
         // all of them, those at the front are kept.
         let glyphs = builder.glyph_buffer.len();
-        let lines = most_lines(&state.text_decorations);
+        let lines = most_lines(&state.text_decorations.0);
         let shadows_painted = builder.scene_work.take_shadows(
             shadows.len(),
             number_of_chain(common.clip_chain_id),
@@ -2884,7 +2894,7 @@ fn collect_glyphs(
         let glyph_offset = glyph.offset().unwrap_or(Point2D::zero());
         let point = baseline_origin + orientation.glyph_offset_to_physical(glyph_offset);
         let glyph_instance = GlyphInstance {
-            index: glyph.id(),
+            index: glyph.id().to_u32(),
             point: point.map(Au::to_f32_px).cast_unit(),
         };
         let mut advance = glyph.advance();
@@ -3283,7 +3293,7 @@ impl TextFragment {
         font_metrics: &FontMetrics,
         text_decoration_line: TextDecorationLine,
     ) {
-        if state.text_decorations.is_empty() {
+        if state.text_decorations.0.is_empty() {
             return;
         }
 
@@ -3313,7 +3323,7 @@ impl TextFragment {
             }
         };
 
-        for text_decoration in state.text_decorations.iter() {
+        for text_decoration in state.text_decorations.0.iter() {
             if builder.scene_work.is_full() {
                 return;
             }

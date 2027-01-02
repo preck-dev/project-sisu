@@ -13,6 +13,7 @@ import contextlib
 import functools
 import gzip
 import itertools
+import json
 import locale
 import os
 import shutil
@@ -45,6 +46,40 @@ ASAN_LEAK_SUPPRESSION_FILE = "support/suppressed_leaks_for_asan.txt"
 def feature_names(features: list[str]) -> set[str]:
     """The names in a `--features` list, which Cargo also takes separated by commas: `boa,webgl`."""
     return {name for item in features for name in item.replace(",", " ").split()}
+
+
+def selected_packages(cargo_args: list[str]) -> list[str]:
+    """The packages that `-p` and `--package` name before `--`."""
+    names = []
+    arguments = iter(itertools.takewhile(lambda arg: arg != "--", cargo_args))
+    for arg in arguments:
+        if arg in ("-p", "--package"):
+            names.append(next(arguments))
+        elif arg.startswith("--package="):
+            names.append(arg.removeprefix("--package="))
+    return names
+
+
+def spidermonkey_features(tables: dict[str, dict[str, list[str]]]) -> list[str]:
+    """What `--no-default-features` needs in `--features` to give each package (name to its `[features]`) its
+    default features, with SpiderMonkey in place of Boa."""
+
+    def holds_boa(table: dict[str, list[str]], feature: str) -> bool:
+        return feature.split("/")[-1] == "boa" or any(holds_boa(table, part) for part in table.get(feature, []))
+
+    def without_boa(table: dict[str, list[str]], feature: str) -> list[str]:
+        if feature.split("/")[-1] == "boa":
+            return []
+        if not holds_boa(table, feature):
+            return [feature]
+        return [name for part in table[feature] for name in without_boa(table, part)]
+
+    features = []
+    for package, table in tables.items():
+        names = [name for default in table.get("default", []) for name in without_boa(table, default)]
+        names += [name for name in ("spidermonkey", "js_jit") if name in table]
+        features += [f"{package}/{name}" for name in dict.fromkeys(names)]
+    return features
 
 
 @dataclass
@@ -290,6 +325,7 @@ class CommandBase(object):
     def __init__(self, context: Any) -> None:
         self.context = context
         self.enable_media = False
+        self.media_rust = False
         self.enable_code_coverage = False
         self.features = []
 
@@ -517,7 +553,7 @@ class CommandBase(object):
                     "--media-stack",
                     default=None,
                     group="Feature Selection",
-                    choices=["gstreamer", "dummy"],
+                    choices=["gstreamer", "dummy", "rust"],
                     help="Which media stack to use",
                 ),
                 CommandArgument(
@@ -592,6 +628,7 @@ class CommandBase(object):
                     self.configure_build_target(kwargs)
                     self.features = kwargs.get("features", None) or []
                     self.enable_media = self.is_media_enabled(kwargs["media_stack"])
+                    self.media_rust = (kwargs["media_stack"] or self.config["build"]["media-stack"]) == "rust"
 
                 if build_configuration or binary_selection:
                     self.enable_code_coverage = kwargs.pop("coverage", False)
@@ -737,7 +774,7 @@ class CommandBase(object):
         if not self.target.is_cross_build() and platform.is_linux and not platform.is_gstreamer_installed(self.target):
             return False
 
-        return media_stack != "dummy"
+        return media_stack not in ("dummy", "rust")
 
     def run_cargo_build_like_command(
         self,
@@ -856,6 +893,8 @@ class CommandBase(object):
                         " you are doing, consider removing `--no-default-features` from your invocation."
                     )
 
+            if self.media_rust:
+                features.append("media-rust")
             if self.config["build"]["debug-mozjs"] or debug_mozjs:
                 features.append("debugmozjs")
 
@@ -883,6 +922,17 @@ class CommandBase(object):
                     f"Without `-p`, `./mach {name} --features spidermonkey` takes the SpiderMonkey build of servoshell."
                 )
                 sys.exit(1)
+        elif use_spidermonkey and command in ("nextest", "test", "bench", "llvm-cov"):
+            # `mach test-unit` names its packages with `-p`, and Cargo leaves their default features on, Boa
+            # with them. Both engines in one build do not compile, so the defaults are named one by one.
+            if "--no-default-features" not in itertools.takewhile(lambda arg: arg != "--", cargo_args):
+                tables = self.workspace_features(env)
+                # `-p` also names packages from outside the workspace (`selectors`): Cargo takes no features for those.
+                selected = {name: tables[name] for name in selected_packages(cargo_args) if name in tables}
+                if selected:
+                    features = [name for name in feature_names(features) if name != "spidermonkey"]
+                    features += spidermonkey_features(selected)
+                    cargo_args.insert(0, "--no-default-features")
 
         if features:
             args += ["--features", " ".join(features)]
@@ -905,6 +955,13 @@ class CommandBase(object):
             return subprocess.run(["cargo"] + command_args + args + cargo_args, env=env, capture_output=capture_output)
 
         return call(["cargo"] + command_args + args + cargo_args, env=env, verbose=verbose)
+
+    def workspace_features(self, env: dict[str, str]) -> dict[str, dict[str, list[str]]]:
+        """The `[features]` of every package of the workspace."""
+        manifest = path.join(self.context.topdir, "Cargo.toml")
+        command = ["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1", "--manifest-path", manifest]
+        metadata = json.loads(subprocess.check_output(command, env=env))
+        return {package["name"]: package["features"] for package in metadata["packages"]}
 
     def android_adb_path(self, env: dict[str, Any]) -> str:
         if "ANDROID_SDK_ROOT" in env:

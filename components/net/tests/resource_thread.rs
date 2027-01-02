@@ -20,20 +20,21 @@ use ipc_channel::ipc;
 use net::async_runtime::spawn_task;
 use net::connector::CACertificates;
 use net::protocols::ProtocolRegistry;
-use net::resource_thread::new_core_resource_thread;
+use net::resource_thread::{AuthCache, AuthCacheEntry, new_core_resource_thread};
 use net::test::parse_hostsfile;
 use net::test_util::{Server, make_body, make_frame_body, make_server, make_ssl_server};
 use net_traits::CoreResourceMsg::{self, Fetch};
 use net_traits::blob_url_store::{BlobBuf, BlobResolver, UrlWithBlobClaim};
 use net_traits::filemanager_thread::{FileManagerThreadMsg, GetTokenForFileReply, RelativePos};
 use net_traits::request::{
-    BackpressureMode, BodySource, RedirectMode, Referrer, RequestBody, RequestBuilder, RequestId,
-    RequestMode,
+    BackpressureMode, BodySource, CredentialsMode, RedirectMode, Referrer, RequestBody,
+    RequestBuilder, RequestId, RequestMode,
 };
 use net_traits::response::ResponseInit;
+use net_traits::third_party::{self, Above};
 use net_traits::{
-    BlobTokenRefreshRequest, CookieSource, CoreResourceThread, FetchChannels, FetchResponseMsg,
-    NetworkError, ResourceThreads,
+    BlobTokenRefreshRequest, CookieOperationId, CookieSource, CoreResourceThread, FetchChannels,
+    FetchResponseMsg, NetworkError, ResourceThreads,
 };
 use profile_traits::mem::ProfilerChan as MemProfilerChan;
 use profile_traits::time::ProfilerChan;
@@ -341,7 +342,7 @@ fn test_backpressure_end_to_end() {
 type NetworkThreads = (CoreResourceThread, CoreResourceThread, TempDir);
 
 /// The (public, private) network threads for a server with a certificate of its own.
-fn network_threads_that_trust_anyone() -> (CoreResourceThread, CoreResourceThread) {
+pub(crate) fn network_threads_that_trust_anyone() -> (CoreResourceThread, CoreResourceThread) {
     let (public, private, _directory) = network_threads_with(true);
     (public, private)
 }
@@ -352,9 +353,13 @@ fn network_threads() -> NetworkThreads {
 }
 
 fn network_threads_with(ignore_certificate_errors: bool) -> NetworkThreads {
+    network_threads_in(TempDir::new().unwrap(), ignore_certificate_errors)
+}
+
+/// The network threads that read what is in `directory`, and write to it.
+fn network_threads_in(directory: TempDir, ignore_certificate_errors: bool) -> NetworkThreads {
     let (tx, _rx) = generic_channel::channel().unwrap();
     let (mtx, _mrx) = generic_channel::channel().unwrap();
-    let directory = TempDir::new().unwrap();
     let (public, private) = new_core_resource_thread(
         None,
         ProfilerChan(Some(tx)),
@@ -414,6 +419,15 @@ fn blob_token(thread: &CoreResourceThread, id: Uuid) -> GetTokenForFileReply {
     receiver.recv().unwrap()
 }
 
+/// What clears the cookies of every site, or the cached files.
+pub(crate) const CLEARINGS: [(&str, fn(&ResourceThreads)); 3] = [
+    ("cached files", |threads| threads.clear_cache()),
+    ("cookies", |threads| threads.clear_cookies()),
+    ("cookies, not waited for", |threads| {
+        threads.clear_cookies_async(CookieOperationId(1))
+    }),
+];
+
 /// Whether a request sent to `thread` gets a whole answer.
 fn answered(thread: &CoreResourceThread, url: &ServoUrl) -> bool {
     let request = RequestBuilder::new(
@@ -425,6 +439,11 @@ fn answered(thread: &CoreResourceThread, url: &ServoUrl) -> bool {
     .origin(url.origin())
     .pipeline_id(Some(TEST_PIPELINE_ID))
     .policy_container(Default::default());
+    is_answered(thread, request)
+}
+
+/// Whether `request`, sent to `thread`, gets a whole answer.
+pub(crate) fn is_answered(thread: &CoreResourceThread, request: RequestBuilder) -> bool {
     let (sender, receiver) = std::sync::mpsc::channel();
     net_traits::fetch_async(
         thread,
@@ -459,7 +478,7 @@ fn retire(thread: &CoreResourceThread) {
     }
 }
 
-fn exit(thread: &CoreResourceThread) {
+pub(crate) fn exit(thread: &CoreResourceThread) {
     let (sender, receiver) = generic_channel::oneshot().unwrap();
     thread.send(CoreResourceMsg::Exit(sender)).unwrap();
     receiver.recv().unwrap();
@@ -515,6 +534,9 @@ fn test_end_of_private_session_drops_the_private_state() {
 /// connections, and so does the public one (PV2).
 #[test]
 fn test_hosts_that_asked_for_https_are_kept_apart() {
+    // As the constellation does for the page of a tab. What a host asked for itself is followed
+    // only for a page that is known.
+    third_party::note_page(TEST_PIPELINE_ID, Above::Nothing, false);
     for private_learns in [true, false] {
         let (public, private) = network_threads_that_trust_anyone();
         let (learns, other) = if private_learns {
@@ -555,6 +577,142 @@ fn test_hosts_that_asked_for_https_are_kept_apart() {
         let _ = server.close();
         retire(&private);
         exit(&public);
+    }
+}
+
+/// Clearing one site forgets that its hosts asked for encrypted connections, and not that those of
+/// another one did, in ordinary and in private windows.
+#[test]
+fn test_clearing_a_site_forgets_that_it_asked_for_https() {
+    let (public, private) = network_threads_that_trust_anyone();
+    for (thread, is_private) in [(&public, false), (&private, true)] {
+        third_party::note_page(TEST_PIPELINE_ID, Above::Nothing, is_private);
+        let (server, url) = make_ssl_server(
+            |_: HyperRequest<Incoming>,
+             response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+                for (name, value) in [
+                    (header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"),
+                    // The server has one connection at a time.
+                    (header::CONNECTION, "close"),
+                ] {
+                    response
+                        .headers_mut()
+                        .insert(name, header::HeaderValue::from_static(value));
+                }
+                *response.body_mut() = make_body(b"page".to_vec());
+            },
+        );
+        // The server speaks TLS alone, so the `http` address is answered only if the list has
+        // its host.
+        let plain = url.url();
+        let mut encrypted = plain.clone();
+        encrypted.as_mut_url().set_scheme("https").unwrap();
+        let threads = ResourceThreads::new(thread.clone());
+
+        assert!(answered(thread, &encrypted));
+        threads.clear_cookies_for_sites(&["other.test"]);
+        assert!(answered(thread, &plain), "private: {is_private}");
+        threads.clear_cookies_for_sites(&["other.test", "localhost"]);
+        assert!(!answered(thread, &plain), "private: {is_private}");
+        let _ = server.close();
+    }
+    exit(&public);
+}
+
+fn sign_in() -> AuthCacheEntry {
+    AuthCacheEntry {
+        user_name: "username".to_owned(),
+        password: "test".to_owned(),
+    }
+}
+
+/// The passwords for every server of a cleared site go, by either scheme and at any port, and none
+/// of another site.
+#[test]
+fn test_clearing_sites_forgets_the_passwords_for_their_servers() {
+    let mut passwords = AuthCache::default();
+    for origin in [
+        "https://a.com",
+        "http://a.com",
+        "https://www.a.com:8443",
+        "http://127.0.0.1:8000",
+        "http://127.0.0.2:8000",
+        "https://nota.com",
+    ] {
+        passwords.entries.insert(origin.to_owned(), sign_in());
+    }
+    passwords.clear_sites(&["a.com".to_owned(), "127.0.0.1".to_owned()]);
+    let mut left: Vec<_> = passwords.entries.keys().map(String::as_str).collect();
+    left.sort_unstable();
+    assert_eq!(left, ["http://127.0.0.2:8000", "https://nota.com"]);
+}
+
+/// A server is told the password for it until its site is cleared, or the cookies of every site
+/// are. Clearing another site or the cached files leaves it.
+#[test]
+fn test_clearing_forgets_the_passwords_of_sign_ins() {
+    let of_sites: [(&str, fn(&ResourceThreads)); 2] = [
+        ("the site", |threads| {
+            threads.clear_cookies_for_sites(&["other.test", "localhost"])
+        }),
+        ("another site", |threads| {
+            threads.clear_cookies_for_sites(&["other.test"])
+        }),
+    ];
+    for (name, clear) in CLEARINGS.into_iter().chain(of_sites) {
+        let told = Arc::new(AtomicUsize::new(0));
+        let count = told.clone();
+        let (server, url) = make_server(
+            move |request: HyperRequest<Incoming>,
+                  response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+                if request.headers().contains_key(header::AUTHORIZATION) {
+                    count.fetch_add(1, Ordering::SeqCst);
+                }
+                response.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    header::HeaderValue::from_static("no-store"),
+                );
+                *response.body_mut() = make_body(b"page".to_vec());
+            },
+        );
+        let url = url.url();
+
+        // The thread of ordinary pages reads the passwords in its folder when it starts.
+        let directory = TempDir::new().unwrap();
+        let mut passwords = AuthCache::default();
+        passwords
+            .entries
+            .insert(url.origin().ascii_serialization().into_owned(), sign_in());
+        servo_base::write_json_to_file(&passwords, directory.path(), "auth_cache.json");
+        let (public, _private, _directory) = network_threads_in(directory, false);
+
+        third_party::note_page(TEST_PIPELINE_ID, Above::Nothing, false);
+        let visit = || {
+            let request = RequestBuilder::new(
+                None,
+                UrlWithBlobClaim::from_url_without_having_claimed_blob(url.clone()),
+                Referrer::NoReferrer,
+            )
+            .destination(Destination::Document)
+            .credentials_mode(CredentialsMode::Include)
+            .origin(url.origin())
+            .pipeline_id(Some(TEST_PIPELINE_ID))
+            .policy_container(Default::default());
+            assert!(is_answered(&public, request), "{name}");
+        };
+        visit();
+        assert_eq!(told.load(Ordering::SeqCst), 1, "{name}");
+        clear(&ResourceThreads::new(public.clone()));
+        visit();
+        let stays = ["cached files", "another site"].contains(&name);
+        assert_eq!(
+            told.load(Ordering::SeqCst),
+            1 + usize::from(stays),
+            "{name}"
+        );
+
+        exit(&public);
+        let _ = server.close();
     }
 }
 

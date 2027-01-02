@@ -95,6 +95,10 @@
 //! * [`bridge`] joins the window to the system's accessibility interface (on Windows, UI
 //!   Automation, through AccessKit's adapter).
 
+// A view is told what it draws by flags (`hovered`, `active`, `dark`), each by its name in the function that
+// draws it. An enum for each pair would say no more.
+#![allow(clippy::fn_params_excessive_bools)]
+
 // First, for `note!`, which the modules below write their lines with.
 #[macro_use]
 pub mod error_output;
@@ -104,6 +108,9 @@ pub mod address;
 pub mod animate;
 pub mod appearance;
 pub mod autoscroll;
+pub mod backdrop;
+#[cfg(feature = "window")]
+pub mod backdrop_view;
 pub mod blocked_days;
 pub mod bookmarks;
 pub mod broken;
@@ -153,6 +160,8 @@ pub mod look;
 pub mod menu;
 pub mod motion;
 pub mod new_tab;
+#[cfg(feature = "window")]
+pub mod new_tab_view;
 pub mod notice;
 pub mod notification;
 #[cfg(feature = "window")]
@@ -174,6 +183,9 @@ pub mod private_parts;
 pub mod report_page;
 pub mod resting;
 pub mod scroll;
+#[cfg(feature = "window")]
+pub mod search_engine_row;
+pub mod search_engines;
 pub mod select;
 #[cfg(feature = "window")]
 pub mod select_view;
@@ -185,6 +197,7 @@ pub mod site;
 pub mod site_button;
 pub mod site_icon;
 pub mod site_state;
+pub mod sites;
 pub mod smooth;
 #[cfg(feature = "window")]
 pub mod smooth_probe;
@@ -221,6 +234,8 @@ pub mod check_box;
 pub mod check_location;
 #[cfg(feature = "window")]
 pub mod check_system_location;
+#[cfg(all(windows, feature = "window"))]
+mod colour_dialog;
 #[cfg(feature = "window")]
 pub mod content_process;
 #[cfg(feature = "window")]

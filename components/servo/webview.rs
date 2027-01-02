@@ -17,8 +17,9 @@ use embedder_traits::{
     AutoscrollAxes, ContextMenuAction, ContextMenuItem, Cursor as CursorInternal, CursorMetadata,
     EmbedderControlId, EmbedderControlRequest, Image, InputEvent, InputEventAndId, InputEventId,
     JSValue, JavaScriptEvaluationError, LinkLoad, LoadStatus, MediaSessionActionType, NamedCursor,
-    NewWebViewDetails, PermissionFeature, ScreenGeometry, ScreenshotCaptureError, Scroll, Theme,
-    TraversalId, UrlRequest, ViewportDetails, WebViewPoint, WebViewRect,
+    NewWebViewDetails, PaperSize, PdfError, PermissionFeature, ScreenGeometry,
+    ScreenshotCaptureError, Scroll, Theme, TraversalId, UrlRequest, ViewportDetails, WebViewPoint,
+    WebViewRect,
 };
 use euclid::{Scale, Size2D};
 use image::RgbaImage;
@@ -543,7 +544,12 @@ impl WebView {
     /// focus.
     pub fn set_focused(&self, focused: bool) {
         let old_focused = std::mem::replace(&mut self.inner_mut().focused, focused);
-        if old_focused != focused {
+        // A loss is passed on also when it is no news: a press may have been made since, on a
+        // page that does not have the keyboard, and its release will not come.
+        if !focused {
+            self.servo().paint().cancel_press(self.id());
+        }
+        if old_focused != focused || !focused {
             self.servo().constellation_proxy().send(
                 EmbedderToConstellationMessage::SetWebViewHasSystemFocus(self.id(), focused),
             );
@@ -910,6 +916,15 @@ impl WebView {
     }
 
     /// Tell the currently active page in this [`WebView`] to exit fullscreen mode.
+    /// How many scenes have been built in this process, for tests.
+    pub fn scenes_built_for_testing(&self) -> usize {
+        self.servo().paint().scenes_built_for_testing()
+    }
+
+    pub(crate) fn set_paint_fullscreen(&self, fullscreen: bool) {
+        self.servo().paint().set_fullscreen(self.id(), fullscreen);
+    }
+
     pub fn exit_fullscreen(&self) {
         self.servo()
             .constellation_proxy()
@@ -956,6 +971,21 @@ impl WebView {
             script.to_string(),
             Box::new(callback),
         );
+    }
+
+    /// The page as a PDF on sheets of `paper`, written by the process of the page. `callback`
+    /// gets its bytes, which are no more than [`MOST_PDF_BYTES`](embedder_traits::MOST_PDF_BYTES)
+    /// and begin as a PDF does. Nothing else of them was looked at: do not read them.
+    ///
+    /// The PDF has one empty sheet and the page's title for now (`docs/design/printing.md`).
+    pub fn save_as_pdf(
+        &self,
+        paper: PaperSize,
+        callback: impl FnOnce(Result<Vec<u8>, PdfError>) + 'static,
+    ) {
+        self.servo()
+            .pdf_saver_mut()
+            .save(self.id(), paper, Box::new(callback));
     }
 
     /// Asynchronously take a screenshot of the [`WebView`] contents, given a `rect` or the whole
@@ -1032,6 +1062,7 @@ impl WebView {
                     position,
                     constellation_proxy,
                     response_sent: false,
+                    activation: None,
                 })
             },
             EmbedderControlRequest::InputMethod(input_method_request) => {
@@ -1091,7 +1122,10 @@ impl WebView {
             },
         };
 
-        if matches!(embedder_control, EmbedderControl::ContextMenu(_)) {
+        if matches!(
+            embedder_control,
+            EmbedderControl::ContextMenu(_) | EmbedderControl::ColorPicker(_)
+        ) {
             self.servo().show_once_activation_is_known(embedder_control);
             return;
         }
@@ -1371,6 +1405,14 @@ impl WebViewTrait for ServoRendererWebView {
     fn notify_viewport_updated(&self) {
         if let Some(webview) = WebView::from_weak_handle(&self.weak_handle) {
             webview.note_accessibility_viewport_changed();
+        }
+    }
+
+    fn set_default_cursor(&self) {
+        if let Some(webview) = WebView::from_weak_handle(&self.weak_handle) {
+            // `Paint` calls this while it handles input, which may come from a method of
+            // this `WebView`, and the delegate may call back into it. So it is done later.
+            webview.servo().add_pending_default_cursor(webview.id());
         }
     }
 }

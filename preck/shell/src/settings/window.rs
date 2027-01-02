@@ -31,8 +31,11 @@ use super::proxy;
 use super::store::Store;
 use super::tree::Build;
 use crate::address::parse_address;
+use crate::backdrop::Backdrop;
 use crate::commands::Command;
 use crate::look::Scheme;
+use crate::search_engines;
+use crate::start_page::Shows;
 use crate::strings::settings as words;
 use crate::tab::saved::SavedTabs;
 use crate::window_kind::WindowKind;
@@ -40,6 +43,11 @@ use crate::window_kind::WindowKind;
 /// The things of the page that this browser carries out today.
 pub const SHOWN: &[&str] = &[
     "startup.open",
+    "new_tab.sites",
+    "new_tab.sites_often",
+    "new_tab.search",
+    "new_tab.cards",
+    "new_tab.background",
     "network.proxy",
     "network.proxy_server",
     "network.proxy_bypass",
@@ -117,17 +125,19 @@ const FIXED_COMMANDS: [Command; 4] = [
     Command::Cancel,
 ];
 
-/// What this copy of the browser is (rule EE10). Qwant is the one search engine and the default
-/// (decision 2 of the UX direction): text in the address field that is not an address is searched
-/// for with it (`crate::address::search_address`).
+/// What this copy of the browser is (rule EE10). The search engines are those of
+/// [`search_engines::ENGINES`], and Brave Search is the default (decision 2 of the UX direction).
 pub fn context() -> Context {
     Context {
         build: Build::only(SHOWN),
-        engines: vec![Engine {
-            id: "qwant".to_owned(),
-            name: crate::address::ENGINE_NAME.to_owned(),
-        }],
-        default_engine: Some("qwant".to_owned()),
+        engines: search_engines::ENGINES
+            .iter()
+            .map(|engine| Engine {
+                id: engine.id.to_owned(),
+                name: engine.name.to_owned(),
+            })
+            .collect(),
+        default_engine: Some(search_engines::DEFAULT.to_owned()),
         // The two checks are off until a qualified lawyer has answered (own requests, #233).
         release_checks: (false, false),
         // The window reads the environment, with the engine's own reader (`app/startup.rs`).
@@ -458,6 +468,23 @@ pub fn counts_blocked(profile: &Profile, context: &Context) -> bool {
 /// `history.keep`, rule HI3 of `docs/design/ux/history.md`).
 pub fn keeps_history(profile: &Profile, context: &Context) -> bool {
     profile.in_force(context, "history.keep") != "off"
+}
+
+/// Whether the new tab page adds the sites visited often (the switch `new_tab.sites_often`).
+pub fn shows_sites_often(profile: &Profile, context: &Context) -> bool {
+    profile.in_force(context, "new_tab.sites_often") != "off"
+}
+
+/// What the new tab page has on it (the settings `new_tab.*`).
+pub fn new_tab_shows(profile: &Profile, context: &Context) -> Shows {
+    let on = |id| profile.in_force(context, id) != "off";
+    Shows {
+        sites: on("new_tab.sites"),
+        often: shows_sites_often(profile, context),
+        search: on("new_tab.search"),
+        cards: on("new_tab.cards"),
+        background: Backdrop::from_id(&profile.in_force(context, "new_tab.background")),
+    }
 }
 
 /// Whether each download waits for the person to choose Save (the switch `downloads.ask`).

@@ -7,6 +7,8 @@
 #![doc = "The script crate contains all matters DOM."]
 // Register the linter `crown`, which is the Servo-specific linter for the script crate.
 #![cfg_attr(crown, register_tool(crown))]
+// TODO: There are plenty of existing violations, and we should clean these up over time
+#![expect(clippy::fn_params_excessive_bools)]
 
 // These are used a lot so let's keep them for now
 #[macro_use]
@@ -41,6 +43,7 @@ mod drag;
 mod engine;
 mod event_loop;
 pub mod layout_dom;
+mod local_time;
 pub(crate) mod messaging;
 pub(crate) mod mime;
 mod navigation;

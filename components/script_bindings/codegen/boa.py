@@ -74,6 +74,7 @@ from codegen import (
     innerContainerType,
     instantiateJSToNativeConversionTemplate,
     methodLength,
+    toBindingModuleFileFromDescriptor,
     toBindingNamespace,
     type_needs_auto_root,
     wrapForType,
@@ -345,6 +346,40 @@ class CGBoaIteratorIds(CGThing):
 pub const fn iterator_id(id: ID) -> ID {{
     match id {{
 {"".join(rows)}        _ => panic!("the interface has no iterator interface"),
+    }}
+}}
+"""
+
+
+class CGBoaPrototypeMakers(CGThing):
+    """`RegisterBindings::prototype_maker`: the `GetProtoObject` of each interface, by the id that an object has of
+    its interface. An isolated world (issue 2752) wraps objects that were made without it, and has only the id."""
+
+    def __init__(self, config: Configuration) -> None:
+        CGThing.__init__(self)
+        self.config = config
+
+    def define(self) -> str:
+        rows = []
+        for d in self.config.getDescriptors(isCallback=False, isNamespace=False, register=True):
+            # An inline interface (`GlobalScope`) and one that is not registered (`WindowProxy`) have an id and no
+            # prototype object.
+            if has_interface_objects(d):
+                path = f"GenericBindings::{toBindingModuleFileFromDescriptor(d)}::{toBindingNamespace(d.name)}"
+                rows.append(f"        ID::{d.name} => {path}::GetProtoObject::<D>,\n")
+        rows.sort()
+        return f"""
+/// What makes the prototype object, and with it all the objects, of an interface in a realm.
+pub type PrototypeMaker = fn(&mut js::context::JSContext, js::rust::HandleObject, js::rust::MutableHandleObject);
+
+/// The `GetProtoObject` of the interface with the id `id`.
+///
+/// # Panics
+/// If the interface has no prototype object: an object of it cannot be wrapped by its id alone.
+pub fn prototype_maker<D: DomTypes>(id: u16) -> PrototypeMaker {{
+    use crate::codegen::PrototypeList::{{ID, proto_id_to_id}};
+    match proto_id_to_id(id) {{
+{"".join(rows)}        _ => panic!("the interface {{id}} has no prototype object"),
     }}
 }}
 """
@@ -2367,6 +2402,15 @@ class CGBoaCreateInterfaceObjects(CGThing):
         CGThing.__init__(self)
         self.descriptor = descriptor
 
+    def interfaces_in_namespace(self) -> str:
+        """The interfaces with `[LegacyNamespace]` that belong to this namespace. They are no names of the global, so
+        nothing else makes them, and they are made with the namespace, before a script can ask it for them."""
+        config = self.descriptor.config
+        name = self.descriptor.interface.identifier.name
+        descriptors = config.getDescriptors(hasInterfaceObject=True, isInline=False)
+        inside = sorted((d for d in descriptors if d.legacyNamespace == name), key=lambda d: d.name)
+        return "".join(f"    {d.bindingPath}::DefineDOMInterface::<D>(cx, global);\n" for d in inside)
+
     def define(self) -> str:
         descriptor = self.descriptor
         interface = descriptor.interface
@@ -2394,6 +2438,7 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 "        global,\n"
                 "    );\n"
                 f"{on_create}"
+                f"{self.interfaces_in_namespace()}"
                 "}\n"
             )
         if interface.isCallback():
@@ -2438,7 +2483,11 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 "    );\n"
             )
             parent_prototype = "Some(named_properties.handle())"
-        base = "Error" if interface.getExtendedAttribute("ExceptionClass") else "Object"
+        # An interface that inherits from an `[ExceptionClass]` one says `Error` too: its objects are errors.
+        ancestor = interface
+        while ancestor and not ancestor.getExtendedAttribute("ExceptionClass"):
+            ancestor = ancestor.parent
+        base = "Error" if ancestor else "Object"
         if interface.isIteratorInterface():
             # The prototype object of an iterator interface inherits from the realm's `%IteratorPrototype%`
             # (`InitType::RealmIteratorPrototype` of SpiderMonkey), which has `Symbol.iterator`, and its class
@@ -2512,7 +2561,9 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 "    }\n"
             )
         static_table = "BindingTables::<D>::STATIC_MEMBERS" if has_static_members(descriptor) else "&[]"
+        create = "create_interface"
         if descriptor.legacyNamespace:
+            create = "create_interface_in_namespace"
             namespace_name = descriptor.legacyNamespace
             namespace_path = descriptor.getDescriptor(namespace_name).bindingPath
             after += (
@@ -2520,7 +2571,6 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 f"    {namespace_path}::GetConstructorObject::<D>(cx, global, namespace.handle_mut());\n"
                 "    js::wasm::define_in_namespace(\n"
                 "        cx,\n"
-                "        global.get(),\n"
                 "        namespace.get(),\n"
                 f'        "{namespace_name}",\n'
                 "        &objects,\n"
@@ -2530,7 +2580,7 @@ class CGBoaCreateInterfaceObjects(CGThing):
         return (
             f"{head}"
             f"{body}"
-            f"    {'let objects = ' if after else ''}create_interface(\n"
+            f"    {'let objects = ' if after else ''}{create}(\n"
             "        cx,\n"
             "        global,\n"
             "        InterfaceInit {\n"
@@ -2586,8 +2636,8 @@ class CGBoaWrap(CGThing):
         wrapped = f"{'Rc' if descriptor.weakReferenceable else 'Box'}<{descriptor.concreteType}>"
         global_object = "crate::reflector::DomObject::reflector(scope).get_jsobject()"
         # The prototype object is made here if the realm has none, as SpiderMonkey's `Wrap` asks `GetProtoObject`
-        # for it every time. `define_all_exposed_interfaces` makes the prototypes of the interfaces that are exposed
-        # in the realm when it is made (D7), and an interface's object can be wrapped in a realm that has none: an
+        # for it every time. A realm makes an interface when a script first names it (`defer_all_exposed_interfaces`),
+        # and its object can be wrapped before that. And some interfaces are never made by name: an
         # interface that has no interface object (an iterator interface, `[LegacyNoInterfaceObject]`: `ServoParser`,
         # the WebGL extensions), and one that the realm does not define because `ConstructorEnabled` says no (a
         # `[Pref]` that is off: `FontFaceSetLoadEvent`, which the engine itself makes and fires).
@@ -2613,8 +2663,8 @@ class CGBoaWrap(CGThing):
 class CGBoaWrapGlobal(CGThing):
     """`Wrap` of a global interface (`CGWrapGlobalMethod`): the same signature, and the same steps as SpiderMonkey's,
     over the library's (issue 22). `create_global_object` makes a realm whose global object is the wrapper of the DOM
-    object, a world with its exposure; then, in that realm, every interface that the global exposes is defined
-    (`define_all_exposed_interfaces`: the eager definition that replaces the resolve hook, D7), the global's
+    object, a world with its exposure; then, in that realm, the global gets the names of the interfaces, each of which
+    is made when a script first names it (`defer_all_exposed_interfaces`: the resolve hook, issue 2679), the global's
     prototype is its interface's prototype object, and the global's own properties are defined on it: the members
     of the interface, its constants and its `[LegacyUnforgeable]` members, which are not on the prototype object of
     a global and not in a holder. `origin` is not kept (Boa has no principals)."""
@@ -2633,6 +2683,24 @@ class CGBoaWrapGlobal(CGThing):
         globals = f"Globals::{camel_to_upper_snake(descriptor.name)}"
         access_check = (
             "    js::dom::set_window_access_check(crate::window_access::check::<D>);\n"
+            if descriptor.name == "Window"
+            else ""
+        )
+        # The second world of a page (issue 2752), which only a window has. It gets no cross-origin properties: they
+        # are for the window proxy, which is the page's.
+        isolated = (
+            "\n"
+            "/// Makes the realm of a new isolated world beside the page of `window`, and gives `global` its global\n"
+            "/// object, another wrapper of `window`. It has no principals and no policy: the caller sets them.\n"
+            "pub fn WrapInIsolatedWorld<D: DomTypes>(\n"
+            "    cx: &mut JSContext,\n"
+            f"    window: &{descriptor.concreteType},\n"
+            "    mut global: MutableHandleObject,\n"
+            ") {\n"
+            f"    create_isolated_global_object(cx, window, {globals}, global.reborrow());\n"
+            "    let mut cx = AutoRealm::new_from_handle(cx, global.handle());\n"
+            "    FillGlobal::<D>(&mut cx, global.handle());\n"
+            "}\n"
             if descriptor.name == "Window"
             else ""
         )
@@ -2663,22 +2731,27 @@ class CGBoaWrapGlobal(CGThing):
             "    let mut cx = AutoRealm::new_from_handle(cx, obj.handle());\n"
             "    let cx = &mut cx;\n"
             f"{cross_origin}"
+            "    FillGlobal::<D>(cx, obj.handle());\n"
             "\n"
-            "    define_all_exposed_interfaces::<D>(cx, obj.handle());\n"
+            "    root\n"
+            "}\n"
+            f"{isolated}"
+            "\n"
+            "/// Gives `global`, the global object of the current realm, its interfaces, prototype and own properties.\n"
+            "fn FillGlobal<D: DomTypes>(cx: &mut JSContext, global: HandleObject) {\n"
+            "    defer_all_exposed_interfaces::<D>(cx, global);\n"
             "\n"
             "    rooted!(&in(cx) let mut canonical_proto = ptr::null_mut::<JSObject>());\n"
-            "    GetProtoObject::<D>(cx, obj.handle(), canonical_proto.handle_mut());\n"
-            "    set_global_prototype(cx, obj.handle(), canonical_proto.handle());\n"
+            "    GetProtoObject::<D>(cx, global, canonical_proto.handle_mut());\n"
+            "    set_global_prototype(cx, global, canonical_proto.handle());\n"
             "\n"
             "    define_global_properties(\n"
             "        cx,\n"
-            "        obj.handle(),\n"
+            "        global,\n"
             f"        {members},\n"
             f"        {constants},\n"
             f"        {unforgeable},\n"
             "    );\n"
-            "\n"
-            "    root\n"
             "}\n"
         )
 
@@ -2887,7 +2960,8 @@ class BoaBackend(Backend):
                 "pub fn RegisterProxyHandlers<D: DomTypes>() {}\n\n"
                 "/// Boa has no static data to set up: interface objects are made in each realm (decision D7).\n"
                 "pub fn InitAllStatics<D: DomTypes>() {}\n"
-            )
+            ),
+            CGBoaPrototypeMakers(config),
         ]
 
     def global_root(self, name: str, config: Configuration) -> CGThing | None:

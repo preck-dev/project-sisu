@@ -14,8 +14,9 @@
     windows_subsystem = "windows"
 )]
 
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{ExitCode, Stdio};
 
 use preck_shell::cli::{self, Command, Options};
 use preck_shell::data_folder::{self, Held, Nothing, Opened};
@@ -55,40 +56,51 @@ fn content_processes_turned_off(options: &Options) -> bool {
     !window::runs_pages_apart(&loaded.profile, &window::context())
 }
 
-/// Whether the first-run screen comes before the window: it was asked for (or is on by default,
-/// [`first_run::SHOWN_BY_DEFAULT`]), the folder has no record of it, and the run opens a window
-/// that a person is left with. A run that ends by itself, a check or a picture, goes without,
-/// except the check of the screen.
-fn first_run_is_due(options: &Options) -> bool {
-    if options.first_run_screen ||
-        options.check_location ||
-        options.check_system_location ||
-        options.write_licences.is_some()
-    {
-        return false;
-    }
-    options.check_first_run ||
-        ((options.first_run || first_run::SHOWN_BY_DEFAULT) &&
-            !options.has_time_limit() &&
-            !folder_of(options).is_ok_and(|folder| first_run::is_finished(&folder)))
+/// What the first-run screen asks before the window, if anything (`first_run::due`).
+fn first_run_due(options: &Options) -> Option<first_run::Due> {
+    use preck_shell::settings::window;
+    let folder = folder_of(options).ok();
+    let fixed = window::fixed_file_beside_the_program();
+    let engine_fixed = window::load(None, fixed.as_deref(), &Default::default())
+        .profile
+        .fixed
+        .contains_key("search.engine");
+    first_run::due(options, folder.as_deref(), engine_fixed)
 }
 
 /// Runs the screen as a program of its own, with the same command line, and waits for it. Until
 /// it has ended with a mode, this program writes nothing, starts no engine and sends nothing
-/// (rule FR2).
-fn show_first_run() -> std::io::Result<std::process::ExitStatus> {
+/// (rule FR2). With how it ended come the addresses that later starts brought while it was
+/// open (rule FR12).
+fn show_first_run() -> std::io::Result<(std::process::ExitStatus, Vec<String>)> {
     // A screen that is open already is another program's, and this start asks it to the front.
     preck_shell::first_run_window::allow_the_next_window_to_the_front();
-    std::process::Command::new(std::env::current_exe()?)
+    let mut screen = std::process::Command::new(std::env::current_exe()?)
         .args(std::env::args_os().skip(1))
         .arg(first_run::SCREEN_OPTION)
-        .status()
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut kept = Vec::new();
+    if let Some(output) = screen.stdout.take() {
+        for line in BufReader::new(output).split(b'\n').map_while(Result::ok) {
+            let line = String::from_utf8_lossy(&line);
+            match first_run::kept_of_line(&line) {
+                Some(addresses) => kept = addresses,
+                // What else the screen prints is passed on.
+                None => {
+                    let _ = writeln!(std::io::stdout(), "{line}");
+                },
+            }
+        }
+    }
+    Ok((screen.wait()?, kept))
 }
 
 /// Takes the folder that this run keeps things in (rules DF1 to DF9), and tells `options` which
 /// it is, or why there is none. `None`: another window has the folder and took the address, and
-/// this program has nothing left to do.
-fn take_folder(options: &mut Options) -> Option<Option<Held>> {
+/// this program has nothing left to do. That window is then also given `kept`, the addresses
+/// that later starts brought to the first-run screen.
+fn take_folder(options: &mut Options, kept: &[String]) -> Option<Option<Held>> {
     let opened = match folder_of(options) {
         Ok(folder) => {
             let own = options.stays_here();
@@ -110,7 +122,14 @@ fn take_folder(options: &mut Options) -> Option<Option<Held>> {
             options.takes_second_starts = true;
             Some(Some(held))
         },
-        Opened::HandedOver => None,
+        Opened::HandedOver => {
+            if let Ok(folder) = folder_of(options) {
+                for address in kept {
+                    data_folder::open(&folder, Some(address), data_folder::HAND_OVER_WAIT);
+                }
+            }
+            None
+        },
         Opened::Nothing(why) => {
             options.profile = None;
             if let Some(said) = why.said() {
@@ -187,21 +206,33 @@ fn run() -> ExitCode {
 
     // Before anything else is done, written or started (`first_run.rs`).
     let mut finished = None;
-    if first_run_is_due(&options) {
+    let mut kept = Vec::new();
+    if !options.first_run_screen &&
+        let Some(due) = first_run_due(&options)
+    {
+        // Without the screen's terms nothing may start. A screen that only asks for the search
+        // engine keeps nobody from the browser when it fails.
         match show_first_run() {
-            Ok(status) => match status.code().and_then(first_run::mode_of_exit) {
-                Some(mode) => finished = Some(mode),
+            Ok((status, addresses)) => match status.code().and_then(first_run::mode_of_exit) {
+                Some(mode) => (finished, kept) = (Some(mode), addresses),
+                None if status.code() == Some(first_run::SEARCH_ONLY_CODE.into()) => {
+                    kept = addresses;
+                },
                 // The person quit: an address that was given is dropped (rule FN10). Or the
                 // screen is another start's, which was asked to the front (rule FR12).
                 None if status.success() => return ExitCode::SUCCESS,
                 None => {
                     eprintln!("preck-shell: the first-run screen ended with {status}");
-                    return ExitCode::from(2);
+                    if due.legal {
+                        return ExitCode::from(2);
+                    }
                 },
             },
             Err(error) => {
                 eprintln!("preck-shell: the first-run screen could not be started: {error}");
-                return ExitCode::from(2);
+                if due.legal {
+                    return ExitCode::from(2);
+                }
             },
         }
     }
@@ -249,20 +280,13 @@ fn run() -> ExitCode {
     // (issue #2584).
     options.multiprocess =
         options.runs_content_processes(cfg!(windows), || content_processes_turned_off(&options));
-    let asks = card_list::Asks {
-        software: options.software,
-        card_for_pages: options.card_for_pages,
-        turned_off,
-        ended_early: false,
-        ended_often: false,
-        multiprocess: options.multiprocess,
-    };
+    let asks = options.card_asks(turned_off);
     let (marks, check_smooth) = (!options.has_time_limit(), options.check_smooth);
     // Where this run keeps things, and the lock on that folder, which is held until the window
     // and the engine are gone (`data_folder.rs`); then the mark and the way (`card_start.rs`).
     let take = || {
         if opens_window {
-            take_folder(&mut options)
+            take_folder(&mut options, &kept)
         } else {
             Some(None)
         }
@@ -358,9 +382,14 @@ fn run() -> ExitCode {
     }
 
     if options.first_run_screen {
+        // Asked before the folder is put into the options. Nothing due: it was dealt with
+        // since this program was started.
+        let Some(due) = first_run_due(&options) else {
+            return ExitCode::from(first_run::SEARCH_ONLY_CODE);
+        };
         options.profile = folder_of(&options).ok();
         options.no_profile = options.profile.is_none();
-        return match preck_shell::first_run_window::run(options) {
+        return match preck_shell::first_run_window::run(options, due) {
             Ok(code) => ExitCode::from(code),
             Err(error) => {
                 eprintln!("preck-shell: the first-run screen could not be opened: {error}");
@@ -373,7 +402,7 @@ fn run() -> ExitCode {
     if options.multiprocess {
         preck_shell::engine::run_pages_in_content_processes(None);
     }
-    if options.sandbox {
+    if options.locks_down_content_processes() {
         preck_shell::engine::lock_down_content_processes();
     }
 
@@ -442,8 +471,10 @@ fn run() -> ExitCode {
     options.mode = finished;
     if finished.is_some() && !options.check_first_run {
         options.welcome = true;
-        options.then_open = options.address.take();
+        options.then_open.extend(options.address.take());
     }
+    // What later starts brought while the screen was open, each in a tab of its own (rule FR12).
+    options.then_open.append(&mut kept);
 
     // Two frames are shown first, so that the loss is one of a window that was being drawn.
     let lose_card = options.lose_card;

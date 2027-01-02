@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 
+use crate::card_list::Asks;
 use crate::check_tabs;
 use crate::data_folder::Nothing;
 use crate::look::{Choice, Scheme};
@@ -224,9 +225,10 @@ pub struct Options {
     pub check_first_run: bool,
     /// This program is the first-run screen. The program adds the option when it starts itself.
     pub first_run_screen: bool,
-    /// The address that waits for the first-run screen (rule FR8), to be opened in a tab in
-    /// front of the welcome page. Set at the start.
-    pub then_open: Option<String>,
+    /// The addresses that waited for the first-run screen, to be opened each in a tab in front,
+    /// in this order: the one given at the start where it goes behind the welcome page (rule
+    /// FR8), and those of later starts (rule FR12). Set at the start.
+    pub then_open: Vec<String>,
     /// The mode that the first-run screen ended with, for a run that keeps nothing. Set at the
     /// start.
     pub mode: Option<Mode>,
@@ -323,7 +325,7 @@ impl Default for Options {
             first_run: false,
             check_first_run: false,
             first_run_screen: false,
-            then_open: None,
+            then_open: Vec::new(),
             mode: None,
             check_start_pages: false,
             check_tabs: false,
@@ -390,6 +392,26 @@ impl Options {
         self.multiprocess || (default_on && !self.one_process && !turned_off())
     }
 
+    /// Whether this start locks its content processes down (`--sandbox`). `main` turns the
+    /// lockdown on by this and [`Options::card_asks`] holds the card back by it, so a lockdown
+    /// that becomes a default is decided here, for both.
+    pub fn locks_down_content_processes(&self) -> bool {
+        self.sandbox
+    }
+
+    /// What this start asks of the card (`card_list.rs`). What is known of earlier ends is
+    /// filled in once the profile is held (`card_start.rs`).
+    pub fn card_asks(&self, turned_off: bool) -> Asks {
+        Asks {
+            software: self.software,
+            card_for_pages: self.card_for_pages,
+            turned_off,
+            ended_early: false,
+            ended_often: false,
+            sandbox: self.locks_down_content_processes(),
+        }
+    }
+
     /// Whether the run has a time limit (`limit.rs`): a check in the window, or a run that
     /// ends by itself once it has saved a picture.
     pub fn has_time_limit(&self) -> bool {
@@ -436,7 +458,7 @@ impl Options {
     pub fn for_another_window(&self) -> Options {
         Options {
             address: None,
-            then_open: None,
+            then_open: Vec::new(),
             welcome: false,
             check: false,
             check_start_pages: false,
@@ -896,6 +918,7 @@ fn parse_size(text: &str) -> Result<(u32, u32), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::card_list::{Asked, Driver, Entry, Maker, System, decide, needs_asking};
 
     #[test]
     fn the_system_title_bar_is_kept_only_when_it_is_asked_for() {
@@ -961,6 +984,50 @@ mod tests {
             "--check-smooth",
         ] {
             assert!(!runs(&[check, "--one-process"], true, false), "{check}");
+        }
+    }
+
+    #[test]
+    fn the_list_gives_the_card_in_every_mode_but_the_lockdown() {
+        const LIST: &[Entry] = &[Entry {
+            system: System::Windows,
+            maker: Maker::Intel,
+            lowest: &[1],
+        }];
+        let system = Some(System::Windows);
+        let tried = Asked::Driver(Driver::of_windows(0x8086, [2, 0, 0, 0], "ANGLE (Intel)"));
+        // The arguments, whether content processes are the default, whether they run, and
+        // whether the list gives the card.
+        for (args, default_on, apart, card) in [
+            (&["--one-process"][..], true, false, true),
+            (&[][..], true, true, true),
+            (&["--multiprocess"][..], false, true, true),
+            (&["--sandbox"][..], true, true, false),
+        ] {
+            let Ok(Command::Run(mut options)) = parse_all(args) else {
+                panic!("{args:?}");
+            };
+            // As `main` does before it asks about the card.
+            options.multiprocess = options.runs_content_processes(default_on, || false);
+            assert_eq!(options.multiprocess, apart, "{args:?}");
+            let asks = options.card_asks(false);
+            // The card is held back by what `main` locks down by.
+            assert_eq!(
+                asks.sandbox,
+                options.locks_down_content_processes(),
+                "{args:?}"
+            );
+            let way = decide(LIST, system, asks, &tried);
+            assert_eq!((way.card, way.by_the_list), (card, card), "{args:?}");
+            assert_eq!(
+                needs_asking(LIST, system, asks, false, false),
+                card,
+                "{args:?}"
+            );
+            // The option takes the card in every mode.
+            options.card_for_pages = true;
+            let way = decide(LIST, system, options.card_asks(false), &tried);
+            assert!(way.card && !way.by_the_list, "{args:?}");
         }
     }
 

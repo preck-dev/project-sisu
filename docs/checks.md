@@ -82,7 +82,7 @@ python3 etc/ci/check_no_openprocess.py
 What it does in full, and why: [Dependencies](checks/dependencies.md).
 
 <a id="licence-pages"></a>
-**Licence pages.** A licence file that a package does not hold itself is copied into `etc/licences/`, and no page is made with a download (issue #1950). `about.toml` names the copy and its SHA-256 sum. There is one now, `etc/licences/iced-LICENSE`, for the `iced_*` packages. **Renew a copy** when such a package moves to a new version:
+**Licence pages.** A licence file that a package does not hold itself is copied into `etc/licences/`, and no page is made with a download (issue #1950). `about.toml` names the copy and its SHA-256 sum. There are `etc/licences/iced-LICENSE` for the `iced_*` packages, the `accesskit-*` files for AccessKit's and `krilla-LICENSE_MIT` for `krilla`. **Renew a copy** when such a package moves to a new version:
 
 1. Take the commit that the new package names in its `.cargo_vcs_info.json` (in Cargo's cache, `~/.cargo/registry/src/*/iced_core-<version>/`).
 2. Download the file at that commit over the copy, without changing a byte: `curl -fsSL -o etc/licences/iced-LICENSE https://raw.githubusercontent.com/iced-rs/iced/<commit>/LICENSE`.
@@ -181,6 +181,7 @@ A push to `dev` offers the programs of the Windows build as a download, for test
 - [`preck-wasm-compiler`](checks/tests/preck-wasm-compiler.md)
 - [`preck-wasm-requests`](checks/tests/preck-wasm-requests.md)
 - [`script_tests`](checks/tests/script_tests.md)
+- [`servo-media-av1`](checks/tests/servo-media-av1.md)
 - [`servo-script-bindings`](checks/tests/servo-script-bindings.md)
 
 #### Web platform tests on Boa

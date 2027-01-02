@@ -57,6 +57,8 @@ READ_BY_TESTS = (
     "docs/design/ux/commands.md",
     # preck/shell/src/menu/tests.rs
     "docs/design/ux/menu.md",
+    # preck/shell/src/search_engines.rs
+    "docs/design/ux/search-engines.md",
     # preck/shell/src/strings/private.rs
     "docs/design/ux/windows.md",
 )
@@ -75,6 +77,8 @@ ONLY_NAMED = (
     (".github/workflows/release-build.yml", "docs/shell.md"),
     # The NOTICE files and made-up packages of its self-test, not a file of `docs/`.
     ("etc/ci/licence_pages.py", "README.md"),
+    # Files of other projects' packages in GPL_REVIEWED, not files of `docs/`.
+    ("etc/ci/licence_sources.py", "README.md"),
 )
 
 # The checks that read documents and run in the Style or the Dependencies check, which always run, and this file.

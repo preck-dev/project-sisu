@@ -42,6 +42,7 @@ Node 22.23.3, on Linux.
 - a correction of wording shows a screen, a changed notice asks for the terms to be accepted again, or step 1 shown again leads to the welcome page;
 - a hand-over that is behind only by a correction of wording shows a step, or one that is behind by a change that matters shows none (FI4);
 - a run that reached the end has no mode, or a run that quit kept the address it was started with;
+- the address of a second start is not opened after the screen in the order in which it came, is kept after quitting, or more than 20 are kept, or a second start sends or writes something (FR12);
 - Tab does not visit the controls of a view in the order in which they stand on the screen, does not come round to the first, or Shift+Tab is not the same order backwards;
 - a setting that a mode sets has no sentence in a description, or a sentence of a description states no setting;
 - a switch of the mode leaves a setting away from the new mode's value;

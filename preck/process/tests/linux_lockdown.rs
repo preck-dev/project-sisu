@@ -88,6 +88,7 @@ fn run_child(directory: &Path, path: &str, forbid_new_machine_code: bool) -> Run
     run_child_with_stacks(directory, path, forbid_new_machine_code, false)
 }
 
+#[expect(clippy::fn_params_excessive_bools)]
 fn run_child_with_stacks(
     directory: &Path,
     path: &str,
@@ -97,6 +98,7 @@ fn run_child_with_stacks(
     start(directory, path, forbid_new_machine_code, stacks, "", None)
 }
 
+#[expect(clippy::fn_params_excessive_bools)]
 fn start(
     directory: &Path,
     path: &str,
@@ -116,6 +118,7 @@ fn start(
     )
 }
 
+#[expect(clippy::fn_params_excessive_bools)]
 fn start_with(
     directory: &Path,
     path: &str,
@@ -674,8 +677,16 @@ fn the_files_that_describe_the_machine_can_be_read_and_nothing_next_to_them() {
             .iter()
             .filter(|line| line.starts_with("time zone or allocator "))
         {
+            // The zone's files are refused unless the engine reads them (issue #1976).
+            let refused = !cfg!(feature = "engine-reads-the-time-zone") &&
+                !line.contains("/proc/sys/vm/overcommit_memory");
             assert!(
-                line.ends_with(": ok") || line.ends_with(": error NotFound (os error 2)"),
+                if refused {
+                    line.ends_with(not_listed(&run.log)) ||
+                        line.ends_with(": error NotFound (os error 2)")
+                } else {
+                    line.ends_with(": ok") || line.ends_with(": error NotFound (os error 2)")
+                },
                 "{line}\nthe log:\n{}",
                 run.log
             );

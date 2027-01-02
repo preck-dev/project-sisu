@@ -605,6 +605,7 @@ mod font_context {
             variation_settings: vec![],
             synthesis_weight: FontSynthesis::Auto,
             synthesis_style: FontSynthesisStyle::Auto,
+            synthesis_small_caps: FontSynthesis::Auto,
             optical_sizing: FontOpticalSizing::Auto,
         };
 
@@ -674,6 +675,7 @@ mod font_context {
             variation_settings: vec![],
             synthesis_weight: FontSynthesis::Auto,
             synthesis_style: FontSynthesisStyle::Auto,
+            synthesis_small_caps: FontSynthesis::Auto,
             optical_sizing: FontOpticalSizing::Auto,
         };
         let family = SingleFontFamily::FamilyName(FamilyName {
@@ -732,6 +734,7 @@ mod font_context {
             variation_settings: vec![],
             synthesis_weight: FontSynthesis::Auto,
             synthesis_style: FontSynthesisStyle::Auto,
+            synthesis_small_caps: FontSynthesis::Auto,
             optical_sizing: FontOpticalSizing::Auto,
         };
 

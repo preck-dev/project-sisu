@@ -60,9 +60,10 @@ use crate::fetch::fetch_params::{
     ConsumePreloadedResources, FetchParams, SharedPreloadedResources,
 };
 use crate::filemanager_thread::FileManager;
+use crate::hsts::is_host_preloaded;
 use crate::http_loader::{
-    BackpressureGuard, HttpState, determine_requests_referrer, http_fetch, set_default_accept,
-    wait_for_the_note,
+    BackpressureGuard, HttpState, determine_requests_referrer, http_fetch, network_partition,
+    set_default_accept, wait_for_the_note,
 };
 use crate::protocols::{ProtocolRegistry, is_url_potentially_trustworthy};
 use crate::request_interceptor::RequestInterceptor;
@@ -450,7 +451,7 @@ pub async fn fetch(request: Request, target: Target<'_>, context: &FetchContext)
     // process response end-of-body is processResponseEndOfBody,
     // task destination is taskDestination,
     // and cross-origin isolated capability is crossOriginIsolatedCapability.
-    let mut fetch_params = FetchParams::new(request, timing_info);
+    let mut fetch_params = FetchParams::new(request, timing_info, None);
     // Each net side fetch invocation owns closing its local deserialized request-body sender state
     // once this function returns, even if navigation redirect replay later starts a new fetch with
     // a fresh "RequestBody" copy.
@@ -672,6 +673,14 @@ pub async fn main_fetch(
     // Step 2: Let response be null.
     let mut response = None;
 
+    // With whom the request shares what the network keeps goes by the note of its page, and so do
+    // its cookies and the blob URLs that it may read. A blank frame's page is noted on another
+    // channel than its requests come on.
+    wait_for_the_note(request.pipeline_id).await;
+    let partition_before_upgrades = network_partition(request);
+    fetch_params.network_partition = Some(partition_before_upgrades.clone());
+    let scheme_before_upgrades = request.current_url().scheme().to_owned();
+
     // Servo internal: return a crash error when a crash error page is needed
     if let Some(ref details) = request.crash {
         response = Some(Response::network_error(NetworkError::Crash(
@@ -800,7 +809,15 @@ pub async fn main_fetch(
         .state
         .hsts_list
         .read()
-        .apply_hsts_rules(request.current_url_mut());
+        .apply_hsts_rules(request.current_url_mut(), &partition_before_upgrades);
+
+    // Steps 5, 6 and 10 upgrade the address in place, without a redirect. A navigation goes by its
+    // address, and a site has a scheme: the page shares with the other pages at `https:`.
+    if request.mode == RequestMode::Navigate &&
+        request.current_url().scheme() != scheme_before_upgrades
+    {
+        fetch_params.network_partition = Some(network_partition(request));
+    }
 
     // Step 11. If recursive is false, then run the remaining steps in parallel.
     // Not applicable: see fetch_async.
@@ -883,6 +900,7 @@ pub async fn main_fetch(
 
                 let origin = request.origin.clone();
                 let url = request.current_url();
+                let partition = fetch_params.network_partition();
 
                 // Substep 2. Let corsWithPreflightResponse be the result of running override fetch
                 // given "http-fetch", fetchParams, and true.
@@ -894,7 +912,7 @@ pub async fn main_fetch(
                         .state
                         .cors_cache
                         .write()
-                        .clear_entries_for_origin_and_url(&origin, &url);
+                        .clear_entries_for_origin_and_url(&origin, &url, &partition);
                 }
                 // Substep 4. Return corsWithPreflightResponse.
                 cors_with_preflight_response
@@ -1389,11 +1407,6 @@ async fn scheme_fetch(
     let url_and_blob_lock = request.current_url_with_blob_claim();
 
     let scheme = url_and_blob_lock.scheme();
-    // A blank frame's page is noted on another channel than its requests come on, and which
-    // blob URLs it has goes by that note.
-    if scheme == "blob" {
-        wait_for_the_note(request.pipeline_id).await;
-    }
     match scheme {
         "about" if url_and_blob_lock.path() == "blank" => {
             create_blank_reply(url_and_blob_lock.url(), request.timing_type())
@@ -1675,11 +1688,12 @@ fn should_upgrade_request_to_potentially_trustworthy(
         // request’s header list if any of the following criteria are met:
         // * request’s URL is not a potentially trustworthy URL
         // * request’s URL's host is not a preloadable HSTS host
+        // Only the preloaded list is asked, not the hosts learned from response headers.
         if !is_url_potentially_trustworthy(&context.protocols, &request.current_url()) ||
             request
                 .current_url()
-                .host_str()
-                .is_none_or(|host| context.state.hsts_list.read().is_host_secure(host))
+                .domain()
+                .is_none_or(|domain| !is_host_preloaded(domain))
         {
             debug!("Appending the Upgrade-Insecure-Requests header to request’s header list");
             request

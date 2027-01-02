@@ -390,6 +390,11 @@ impl ServoParser {
         self.script_created_parser
     }
 
+    /// Whether no more input comes.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.last_chunk_received.get()
+    }
+
     /// Corresponds to the latter part of the "Otherwise" branch of the 'An end
     /// tag whose tag name is "script"' of
     /// <https://html.spec.whatwg.org/multipage/#parsing-main-incdata>
@@ -1480,44 +1485,33 @@ impl ParserContext {
         meta_result: Result<FetchMetadata, NetworkError>,
     ) {
         let (mut metadata, mut error) = match meta_result {
-            Ok(meta) => (Some(meta.into()), None),
-            Err(error) => (
-                // Check variant without moving
-                match &error {
-                    NetworkError::LoadCancelled => {
-                        script_thread.handle_page_load_cancelled(
-                            self.webview_id,
-                            self.pipeline_id,
-                            self.parent_info,
-                        );
-                        return;
-                    },
-                    _ => {
-                        let mut meta = Metadata::default(self.url.clone());
-                        let mime: Option<Mime> = "text/html".parse().ok();
-                        meta.set_content_type(mime.as_ref());
-                        Some(meta)
-                    },
-                },
-                Some(error),
-            ),
+            Ok(meta) => (meta.into(), None),
+            Err(NetworkError::LoadCancelled) => {
+                script_thread.handle_page_load_cancelled(
+                    self.webview_id,
+                    self.pipeline_id,
+                    self.parent_info,
+                );
+                return;
+            },
+            Err(error) => {
+                let mut meta = Metadata::default(self.url.clone());
+                let mime: Option<Mime> = "text/html".parse().ok();
+                meta.set_content_type(mime.as_ref());
+                (meta, Some(error))
+            },
         };
         // A blob without a type answers with an empty `Content-Type`. As a document it stays plain
         // text, as in Chromium: sniffing it could run what a page meant to be data as HTML in the
         // page's own origin. Browsers differ here (whatwg/html issue 10827). It is said in the
         // metadata, from which both the document and its parser take the type.
-        if self.url.scheme() == "blob" &&
-            let Some(metadata) = metadata.as_mut() &&
-            metadata.content_type.is_none()
-        {
+        if self.url.scheme() == "blob" && metadata.content_type.is_none() {
             metadata.set_content_type(Some(&mime::TEXT_PLAIN));
         }
-        let response_timing = metadata
-            .as_ref()
-            .and_then(|metadata| metadata.timing.clone());
+        let response_timing = metadata.timing.clone();
         let content_type: Option<Mime> = metadata
+            .content_type
             .clone()
-            .and_then(|meta| meta.content_type)
             .map(Serde::into_inner)
             .map(Into::into);
 
@@ -1525,25 +1519,16 @@ impl ParserContext {
         // Step 21.9. Set responsePolicyContainer to the result of creating a
         // policy container from a fetch response given response and request's
         // reserved client.
-        let (policy_container, endpoints_list, link_headers, content_language) = metadata
+        let policy_container = Self::create_policy_container_from_fetch_response(&metadata);
+        let endpoints_list =
+            ReportingEndpoint::parse_reporting_endpoints_header(&self.url, &metadata.headers);
+        let link_headers = extract_links_from_headers(&metadata.headers);
+        let content_language = metadata
+            .headers
             .as_ref()
-            .map(|metadata| {
-                (
-                    Self::create_policy_container_from_fetch_response(metadata),
-                    ReportingEndpoint::parse_reporting_endpoints_header(
-                        &self.url,
-                        &metadata.headers,
-                    ),
-                    extract_links_from_headers(&metadata.headers),
-                    metadata
-                        .headers
-                        .as_ref()
-                        .and_then(|headers| headers.get("Content-Language"))
-                        .and_then(|header| header.to_str().ok())
-                        .map(|string| string.to_owned()),
-                )
-            })
-            .unwrap_or_default();
+            .and_then(|headers| headers.get("Content-Language"))
+            .and_then(|header| header.to_str().ok())
+            .map(|string| string.to_owned());
 
         // Step 21.10. Set finalSandboxFlags to the union of targetSnapshotParams's
         // sandboxing flags and responsePolicyContainer's CSP list's CSP-derived
@@ -1559,7 +1544,7 @@ impl ParserContext {
         // given response's URL, finalSandboxFlags, and entry's document state's
         // initiator origin.
         let origin = determine_the_origin(
-            metadata.as_ref().map(|metadata| &metadata.final_url),
+            Some(&metadata.final_url),
             final_sandboxing_flag_set,
             self.source_origin.clone(),
         );
@@ -1568,7 +1553,7 @@ impl ParserContext {
             cx,
             self.webview_id,
             self.pipeline_id,
-            metadata.as_ref(),
+            &metadata,
             origin.clone(),
             self.navigation_params.inherited_cookie_url.clone(),
         ) else {
@@ -1628,9 +1613,7 @@ impl ParserContext {
             window,
             policy_container.csp_list.as_ref(),
             &origin,
-            metadata
-                .as_ref()
-                .and_then(|metadata| metadata.headers.as_ref()),
+            metadata.headers.as_ref(),
         ) {
             // Step 4.1. Set entry's document state's document to the result of creating a document for inline content
             // that doesn't have a DOM, given navigable, null, navTimingType, and userInvolvement.
@@ -1681,10 +1664,12 @@ impl ParserContext {
                     let bytes_resource = resources::read_bytes(Resource::BadCertHTML);
                     let page = str::from_utf8(bytes_resource.as_ref())
                         .expect("BadCertHTML Resource not valid utf8");
-                    let page = page.replace("${reason}", &reason);
                     let encoded_bytes = general_purpose::STANDARD_NO_PAD.encode(bytes);
                     let page = page.replace("${bytes}", encoded_bytes.as_str());
-                    page.replace("${secret}", &net_traits::PRIVILEGED_SECRET.to_string())
+                    let page =
+                        page.replace("${secret}", &net_traits::PRIVILEGED_SECRET.to_string());
+                    // Last, so that nothing in the reason is taken for one of the names above.
+                    net_traits::fill_reason(&page, &reason)
                 },
                 NetworkError::BlobURLStoreError(reason) |
                 NetworkError::WebsocketConnectionFailure(reason) |
@@ -1694,7 +1679,7 @@ impl ParserContext {
                     let resource_bytes = resources::read_bytes(Resource::NetErrorHTML);
                     let page = str::from_utf8(resource_bytes.as_ref())
                         .expect("NetErrorHTML Resource not valid utf8");
-                    page.replace("${reason}", &reason)
+                    net_traits::fill_reason(page, &reason)
                 },
                 NetworkError::Crash(details) => {
                     let resource_bytes = resources::read_bytes(Resource::CrashHTML);

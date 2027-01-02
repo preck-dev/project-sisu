@@ -10,10 +10,12 @@ use storage_traits::client_storage::connection::{StorageManagerRequest, StorageM
 use vedro::RegistryEngine;
 
 use super::origin::OriginState;
+use crate::quota::Quota;
 
 /// <https://storage.spec.whatwg.org/#storagemanager>
 pub(super) fn handle_storage_manager_request<E: RegistryEngine>(
     engine: &mut E,
+    quota: &Quota,
     origin: &OriginState,
     request: StorageManagerRequest,
 ) -> StorageManagerResponse {
@@ -23,10 +25,13 @@ pub(super) fn handle_storage_manager_request<E: RegistryEngine>(
             StorageManagerResponse::Persisted(engine.persisted(origin))
         },
         StorageManagerRequest::Persist { permission_granted } => {
-            StorageManagerResponse::Persist(engine.persist(origin, permission_granted))
+            let persisted = engine.persist(origin, permission_granted);
+            // A persistent site is not deleted to make room.
+            quota.set_persistent(engine.persistent_origins().ok());
+            StorageManagerResponse::Persist(persisted)
         },
         StorageManagerRequest::Estimate => {
-            StorageManagerResponse::Estimate(engine.estimate(origin))
+            StorageManagerResponse::Estimate(Ok(quota.estimate(origin)))
         },
     }
 }

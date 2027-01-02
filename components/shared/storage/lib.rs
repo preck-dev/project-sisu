@@ -6,7 +6,7 @@ use malloc_size_of::malloc_size_of_is_0;
 use profile_traits::generic_channel as profile_generic_channel;
 use profile_traits::time::ProfilerChan;
 use serde::{Deserialize, Serialize};
-use servo_base::generic_channel::{self, GenericCallback, GenericSend, GenericSender, SendResult};
+use servo_base::generic_channel::{self, GenericSend, GenericSender, SendResult};
 use servo_url::ImmutableOrigin;
 
 use crate::cache_storage::CacheStorageThreadMessage;
@@ -43,38 +43,6 @@ impl StorageThreads {
         }
     }
 
-    pub fn persisted(
-        &self,
-        origin: ImmutableOrigin,
-        sender: GenericCallback<Result<bool, String>>,
-    ) -> SendResult {
-        self.client_storage_thread
-            .send(ClientStorageThreadMessage::Persisted { origin, sender })
-    }
-
-    pub fn persist(
-        &self,
-        origin: ImmutableOrigin,
-        permission_granted: bool,
-        sender: GenericCallback<Result<bool, String>>,
-    ) -> SendResult {
-        self.client_storage_thread
-            .send(ClientStorageThreadMessage::Persist {
-                origin,
-                permission_granted,
-                sender,
-            })
-    }
-
-    pub fn estimate(
-        &self,
-        origin: ImmutableOrigin,
-        sender: GenericCallback<Result<(u64, u64), String>>,
-    ) -> SendResult {
-        self.client_storage_thread
-            .send(ClientStorageThreadMessage::Estimate { origin, sender })
-    }
-
     pub fn client_storage_handle(&self) -> ClientStorageThreadHandle {
         self.client_storage_thread.clone().into()
     }
@@ -103,6 +71,33 @@ impl StorageThreads {
                 scope,
             }));
         receiver.recv().ok()?.ok()
+    }
+
+    /// The origin of every IndexedDB database, once for each database.
+    pub fn indexeddb_origins(&self) -> Vec<String> {
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("IndexedDB is not listed: no channel could be made");
+            return Vec::new();
+        };
+        let _ = self
+            .client_storage_thread
+            .send(ClientStorageThreadMessage::DatabaseOrigins { sender });
+        receiver.recv().unwrap_or_default()
+    }
+
+    /// Closes and deletes the IndexedDB databases of the `sites`, and waits until it is done.
+    pub fn clear_indexeddb_for_sites(&self, sites: &[&str]) {
+        let sites = sites.iter().map(|site| site.to_string()).collect();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("IndexedDB of sites is not cleared: no channel could be made");
+            return;
+        };
+        let _ = self.idb_thread.send(IndexedDBThreadMsg::ClearDataForSites {
+            sites,
+            client_storage: self.client_storage_handle(),
+            sender,
+        });
+        let _ = receiver.recv();
     }
 
     // TODO: Consider changing to `webstorage_sites`

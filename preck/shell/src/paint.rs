@@ -129,6 +129,47 @@ impl Paint {
         }
     }
 
+    /// The circle round the letter of a search engine, which has no logo here.
+    pub fn letter_circle(self) -> impl Fn(&Theme) -> container::Style {
+        move |_| container::Style {
+            text_color: Some(self.colour(Role::Text)),
+            background: Some(Background::Color(self.colour(Role::Panel))),
+            border: self.edge(Role::Outline, look::LETTER_CIRCLE / 2.0),
+            ..container::Style::default()
+        }
+    }
+
+    /// The badge of a privacy level: its words and its line in the colour of the level.
+    pub fn badge(self, colour: Role) -> impl Fn(&Theme) -> container::Style {
+        move |_| container::Style {
+            text_color: Some(self.colour(colour)),
+            border: self.edge(colour, look::SMALL_RADIUS),
+            ..container::Style::default()
+        }
+    }
+
+    /// One bar of the shape of a level: filled with the level's colour, or only its outline.
+    pub fn level_bar(self, colour: Role, filled: bool) -> impl Fn(&Theme) -> container::Style {
+        move |_| container::Style {
+            background: filled.then(|| self.colour(colour).into()),
+            border: self.edge(if filled { colour } else { Role::Outline }, 1.0),
+            ..container::Style::default()
+        }
+    }
+
+    /// The mark "In use" of the search engine that is chosen.
+    pub fn in_use(self) -> impl Fn(&Theme) -> container::Style {
+        move |_| container::Style {
+            text_color: Some(self.colour(Role::CheckMark)),
+            background: Some(Background::Color(self.colour(Role::Check))),
+            border: Border {
+                radius: look::SMALL_RADIUS.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        }
+    }
+
     /// Iced's theme, made of the same colours.
     pub fn theme(&self) -> Theme {
         Theme::custom(
@@ -149,6 +190,27 @@ impl Paint {
             color: self.colour(colour),
             width: look::EDGE_WIDTH,
             radius: radius.into(),
+        }
+    }
+
+    /// A colour that a page's colour field is offered (`app/page_message.rs`): the colour
+    /// itself, with the palette's line round it, which is wider where it is the chosen one, so
+    /// that this does not rest on colour alone.
+    pub fn offered(
+        self,
+        [red, green, blue]: [u8; 3],
+        chosen: bool,
+    ) -> impl Fn(&Theme, button::Status) -> button::Style {
+        move |_, _| {
+            let mut border = self.edge(Role::Text, look::CARD_RADIUS);
+            if chosen {
+                border.width = look::RING_WIDTH * 2.0;
+            }
+            button::Style {
+                background: Some(Background::Color(Color::from_rgb8(red, green, blue))),
+                border,
+                ..button::Style::default()
+            }
         }
     }
 

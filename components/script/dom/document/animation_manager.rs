@@ -36,6 +36,7 @@ use timers::TimerId;
 
 use crate::dom::NodeFlags;
 use crate::dom::animationevent::AnimationEvent;
+use crate::dom::animations::eventorder::CompositeOrder;
 use crate::dom::bindings::codegen::Bindings::AnimationEventBinding::AnimationEventInit;
 use crate::dom::bindings::codegen::Bindings::EventBinding::EventInit;
 use crate::dom::bindings::codegen::Bindings::TransitionEventBinding::TransitionEventInit;
@@ -159,10 +160,11 @@ impl AnimationManager {
 
             // When necessary, iterate our running animations to the next iteration.
             if now > self.timeline_value_at_last_dirty.get() {
-                for animation in set.animations.iter_mut() {
+                for (index, animation) in set.animations.iter_mut().enumerate() {
                     if animation.iterate_if_necessary(now) {
                         self.add_animation_event(
                             key,
+                            index,
                             animation,
                             TransitionOrAnimationEventType::AnimationIteration,
                             now,
@@ -228,7 +230,7 @@ impl AnimationManager {
         self.root_newly_animating_dom_nodes(&sets);
 
         for (key, set) in sets.iter_mut() {
-            self.tell_script_of_canceled(window, key, set);
+            self.tell_script_of_canceled(window, key, set, now);
             self.handle_canceled_animations(key, set, now, pipeline_id);
             self.handle_new_animations(key, set, now, pipeline_id);
         }
@@ -409,11 +411,12 @@ impl AnimationManager {
         now: f64,
         pipeline_id: PipelineId,
     ) {
-        for animation in set.animations.iter_mut() {
+        for (index, animation) in set.animations.iter_mut().enumerate() {
             if animation.state == AnimationState::Pending && animation.started_at <= now {
                 animation.state = AnimationState::Running;
                 self.add_animation_event(
                     key,
+                    index,
                     animation,
                     TransitionOrAnimationEventType::AnimationStart,
                     now,
@@ -445,13 +448,14 @@ impl AnimationManager {
         now: f64,
         pipeline_id: PipelineId,
     ) {
-        for animation in set.animations.iter_mut() {
+        for (index, animation) in set.animations.iter_mut().enumerate() {
             if animation.state == AnimationState::Running && animation.has_ended(now) {
                 animation.state = AnimationState::Finished;
                 // One more restyle, for the values that it has after its end.
                 set.dirty = true;
                 self.add_animation_event(
                     key,
+                    index,
                     animation,
                     TransitionOrAnimationEventType::AnimationEnd,
                     now,
@@ -475,11 +479,73 @@ impl AnimationManager {
         }
     }
 
+    /// `finish()` of a CSS transition: it ends now. The events of the phases that it goes
+    /// through are sent with the next rendering update, as at a natural end.
+    /// <https://drafts.csswg.org/css-transitions-2/#event-dispatch>
+    pub(crate) fn finish_transition(
+        &self,
+        key: &AnimationSetKey,
+        transition: &mut Transition,
+        now: f64,
+        pipeline_id: PipelineId,
+    ) {
+        if !matches!(
+            transition.state,
+            AnimationState::Pending | AnimationState::Running
+        ) {
+            return;
+        }
+        // The composite order is that of the time at which the transition was made, which the
+        // new start time no longer tells.
+        let order = CompositeOrder::of_transition(transition);
+        let had_not_started = transition.state == AnimationState::Pending;
+        // No event of `finish()` is due before the transition was made, or its
+        // `transitionstart` would pass a `transitionrun` that still waits to be sent.
+        let made = (transition.start_time - transition.delay).min(now);
+        transition.start_time = now - transition.property_animation.duration;
+        transition.state = AnimationState::Finished;
+
+        let queued = self.pending_events.borrow().len();
+        if had_not_started {
+            self.add_transition_event(
+                key,
+                transition,
+                TransitionOrAnimationEventType::TransitionStart,
+                now,
+                pipeline_id,
+            );
+        }
+        self.add_transition_event(
+            key,
+            transition,
+            TransitionOrAnimationEventType::TransitionEnd,
+            now,
+            pipeline_id,
+        );
+        for event in &mut self.pending_events.borrow_mut()[queued..] {
+            event.scheduled_time = event.scheduled_time.max(made);
+            event.order = order.clone();
+            event.queued_by_finish = true;
+        }
+    }
+
+    /// A transition that is canceled before the events of its `finish()` were sent was never
+    /// seen to end: only `transitioncancel` is left to send.
+    pub(crate) fn forget_unsent_finish(&self, key: &AnimationSetKey, property: &Atom) {
+        self.pending_events.borrow_mut().retain(|event| {
+            !event.queued_by_finish ||
+                event.node != key.node ||
+                event.pseudo_element != key.pseudo_element ||
+                event.property_or_animation_name != *property
+        });
+    }
+
     fn tell_script_of_canceled(
         &self,
         window: &Window,
         key: &AnimationSetKey,
         set: &ElementAnimationSet,
+        now: f64,
     ) {
         let Some(node) = self.animating_node(key.node) else {
             return;
@@ -489,13 +555,27 @@ impl AnimationManager {
         for transition in &set.transitions {
             if transition.state == AnimationState::Canceled {
                 let name = Atom::from(&*transition.property_animation.property_id().name());
-                script_animations.css_canceled(&node, key.pseudo_element, &name, true);
+                let order = CompositeOrder::of_transition(transition);
+                script_animations.css_canceled(&node, key.pseudo_element, &name, order, now);
             }
         }
-        for animation in &set.animations {
+        for (index, animation) in set.animations.iter().enumerate() {
             if animation.state == AnimationState::Canceled {
-                script_animations.css_canceled(&node, key.pseudo_element, &animation.name, false);
+                let order = CompositeOrder::CssAnimation { index };
+                let name = &animation.name;
+                script_animations.css_canceled(&node, key.pseudo_element, name, order, now);
             }
+        }
+    }
+
+    /// Queues the events of what a script has canceled on one element, or pseudo-element,
+    /// and drops it from the set. The set stays, marked for a restyle.
+    pub(crate) fn queue_canceled_events(&self, window: &Window, key: &AnimationSetKey) {
+        let now = window.Document().current_animation_timeline_value();
+        let mut sets = self.sets.sets.write();
+        if let Some(set) = sets.get_mut(key) {
+            self.tell_script_of_canceled(window, key, set, now);
+            self.handle_canceled_animations(key, set, now, window.pipeline_id());
         }
     }
 
@@ -521,10 +601,11 @@ impl AnimationManager {
             }
         }
 
-        for animation in &set.animations {
+        for (index, animation) in set.animations.iter().enumerate() {
             if animation.state == AnimationState::Canceled && !animation.canceled_after_end {
                 self.add_animation_event(
                     key,
+                    index,
                     animation,
                     TransitionOrAnimationEventType::AnimationCancel,
                     now,
@@ -617,11 +698,26 @@ impl AnimationManager {
         }
         .abs();
 
+        // <https://drafts.csswg.org/css-transitions-2/#event-dispatch>. A negative delay does
+        // not put the start before the transition was made.
+        let scheduled_time = match event_type {
+            TransitionOrAnimationEventType::TransitionStart => {
+                transition.start_time - transition.delay.min(0.)
+            },
+            TransitionOrAnimationEventType::TransitionEnd => {
+                transition.start_time + transition.property_animation.duration
+            },
+            _ => now,
+        }
+        .min(now);
+
         self.pending_events
             .borrow_mut()
             .push(TransitionOrAnimationEvent {
                 pipeline_id,
                 event_type,
+                scheduled_time,
+                order: CompositeOrder::of_transition(transition),
                 node: key.node,
                 pseudo_element: key.pseudo_element,
                 property_or_animation_name: transition
@@ -630,12 +726,14 @@ impl AnimationManager {
                     .name()
                     .into(),
                 elapsed_time,
+                queued_by_finish: false,
             });
     }
 
     fn add_animation_event(
         &self,
         key: &AnimationSetKey,
+        index: usize,
         animation: &Animation,
         event_type: TransitionOrAnimationEventType,
         now: f64,
@@ -670,111 +768,119 @@ impl AnimationManager {
         }
         .abs();
 
+        // <https://drafts.csswg.org/css-animations-2/#event-dispatch>. `started_at` is the
+        // start of the iteration that the animation is in.
+        let scheduled_time = match event_type {
+            TransitionOrAnimationEventType::AnimationStart => {
+                animation.started_at -
+                    iteration_index * animation.duration -
+                    animation.delay.min(0.)
+            },
+            TransitionOrAnimationEventType::AnimationIteration => animation.started_at,
+            TransitionOrAnimationEventType::AnimationEnd => {
+                animation.started_at + animation.current_iteration_duration()
+            },
+            _ => now,
+        }
+        .min(now);
+
         self.pending_events
             .borrow_mut()
             .push(TransitionOrAnimationEvent {
                 pipeline_id,
                 event_type,
+                scheduled_time,
+                order: CompositeOrder::CssAnimation { index },
                 node: key.node,
                 pseudo_element: key.pseudo_element,
                 property_or_animation_name: animation.name.clone(),
                 elapsed_time,
+                queued_by_finish: false,
             });
     }
 
-    /// An implementation of the final steps of
-    /// <https://drafts.csswg.org/web-animations-1/#update-animations-and-send-events>.
-    pub(crate) fn send_pending_events(&self, window: &Window, cx: &mut js::context::JSContext) {
-        // > 4. Let events to dispatch be a copy of doc’s pending animation event queue.
-        // > 5. Clear doc’s pending animation event queue.
-        //
-        // Take all of the events here, in case sending one of these events
-        // triggers adding new events by forcing a layout.
-        let events = std::mem::take(&mut *self.pending_events.safe_borrow_mut(cx.no_gc()));
-        if events.is_empty() {
-            return;
-        }
-
-        // > 6. Perform a stable sort of the animation events in events to dispatch as follows:
-        // >    1. Sort the events by their scheduled event time such that events that were
-        // >       scheduled to occur earlier sort before events scheduled to occur later, and
-        // >       events whose scheduled event time is unresolved sort before events with a
-        // >       resolved scheduled event time.
-        // >    2. Within events with equal scheduled event times, sort by their composite
-        // >       order.
-        //
-        // TODO: Sorting of animation events isn't done yet.
-
-        // 7. Dispatch each of the events in events to dispatch at their corresponding
-        // target using the order established in the previous step.
-        for event in events.into_iter() {
-            // We root the node here to ensure that sending this event doesn't
-            // unroot it as a side-effect.
-            let node = match self
-                .rooted_animation_nodes
-                .borrow()
-                .get(&NoTrace(event.node))
-            {
-                Some(node) => DomRoot::from_ref(&**node),
-                None => {
+    /// Empties the queue of the events of CSS animations and transitions, and roots their
+    /// targets, so that sending one event cannot unroot the target of a later one.
+    pub(crate) fn take_pending_events(&self, no_gc: &NoGC) -> Vec<DueCssEvent> {
+        let events = std::mem::take(&mut *self.pending_events.safe_borrow_mut(no_gc));
+        let rooted_nodes = self.rooted_animation_nodes.borrow();
+        events
+            .into_iter()
+            .filter_map(|event| {
+                let Some(node) = rooted_nodes.get(&NoTrace(event.node)) else {
                     warn!("Tried to send an event for an unrooted node");
-                    continue;
-                },
-            };
-
-            let event_atom = match event.event_type {
-                TransitionOrAnimationEventType::AnimationEnd => atom!("animationend"),
-                TransitionOrAnimationEventType::AnimationStart => atom!("animationstart"),
-                TransitionOrAnimationEventType::AnimationCancel => atom!("animationcancel"),
-                TransitionOrAnimationEventType::AnimationIteration => atom!("animationiteration"),
-                TransitionOrAnimationEventType::TransitionCancel => atom!("transitioncancel"),
-                TransitionOrAnimationEventType::TransitionEnd => atom!("transitionend"),
-                TransitionOrAnimationEventType::TransitionRun => atom!("transitionrun"),
-                TransitionOrAnimationEventType::TransitionStart => atom!("transitionstart"),
-            };
-            let parent = EventInit {
-                bubbles: true,
-                cancelable: false,
-                composed: false,
-            };
-
-            let property_or_animation_name =
-                TracedDOMString::from(event.property_or_animation_name).root();
-            let pseudo_element = event
-                .pseudo_element
-                .map_or_else(DOMString::new, |pseudo_element| {
-                    DOMString::from(pseudo_element.to_css_string())
-                });
-            let elapsed_time = Finite::new(event.elapsed_time as f32).unwrap();
-            let window = node.owner_window();
-
-            if event.event_type.is_transition_event() {
-                let event_init = TransitionEventInit {
-                    parent,
-                    propertyName: property_or_animation_name,
-                    elapsedTime: elapsed_time,
-                    pseudoElement: pseudo_element,
+                    return None;
                 };
-                TransitionEvent::new(cx, &window, event_atom, &event_init)
-                    .upcast::<Event>()
-                    .fire(cx, node.upcast());
-            } else {
-                let event_init = AnimationEventInit {
-                    parent,
-                    animationName: property_or_animation_name,
-                    elapsedTime: elapsed_time,
-                    pseudoElement: pseudo_element,
-                };
-                AnimationEvent::new(cx, &window, event_atom, &event_init)
-                    .upcast::<Event>()
-                    .fire(cx, node.upcast());
-            }
+                let node = DomRoot::from_ref(&**node);
+                Some(DueCssEvent { node, event })
+            })
+            .collect()
+    }
+
+    /// Sends one event of a CSS animation or transition to its element.
+    pub(crate) fn send_event(&self, cx: &mut js::context::JSContext, due: DueCssEvent) {
+        let DueCssEvent { node, event } = due;
+        let event_atom = match event.event_type {
+            TransitionOrAnimationEventType::AnimationEnd => atom!("animationend"),
+            TransitionOrAnimationEventType::AnimationStart => atom!("animationstart"),
+            TransitionOrAnimationEventType::AnimationCancel => atom!("animationcancel"),
+            TransitionOrAnimationEventType::AnimationIteration => atom!("animationiteration"),
+            TransitionOrAnimationEventType::TransitionCancel => atom!("transitioncancel"),
+            TransitionOrAnimationEventType::TransitionEnd => atom!("transitionend"),
+            TransitionOrAnimationEventType::TransitionRun => atom!("transitionrun"),
+            TransitionOrAnimationEventType::TransitionStart => atom!("transitionstart"),
+        };
+        let parent = EventInit {
+            bubbles: true,
+            cancelable: false,
+            composed: false,
+        };
+
+        let property_or_animation_name =
+            TracedDOMString::from(event.property_or_animation_name).root();
+        let pseudo_element = event
+            .pseudo_element
+            .map_or_else(DOMString::new, |pseudo_element| {
+                DOMString::from(pseudo_element.to_css_string())
+            });
+        let elapsed_time = Finite::new(event.elapsed_time as f32).unwrap();
+        let window = node.owner_window();
+
+        if event.event_type.is_transition_event() {
+            let event_init = TransitionEventInit {
+                parent,
+                propertyName: property_or_animation_name,
+                elapsedTime: elapsed_time,
+                pseudoElement: pseudo_element,
+            };
+            TransitionEvent::new(cx, &window, event_atom, &event_init)
+                .upcast::<Event>()
+                .fire(cx, node.upcast());
+        } else {
+            let event_init = AnimationEventInit {
+                parent,
+                animationName: property_or_animation_name,
+                elapsedTime: elapsed_time,
+                pseudoElement: pseudo_element,
+            };
+            AnimationEvent::new(cx, &window, event_atom, &event_init)
+                .upcast::<Event>()
+                .fire(cx, node.upcast());
         }
+    }
 
+    /// Called after the events of one rendering update have been sent.
+    pub(crate) fn events_were_sent(&self, window: &Window) {
         if self.pending_events.borrow().is_empty() {
             self.handle_animation_presence_or_pending_events_change(window);
         }
     }
+}
+
+/// An event of a CSS animation or transition that is about to be sent, with its target.
+pub(crate) struct DueCssEvent {
+    pub(crate) node: DomRoot<Node>,
+    pub(crate) event: TransitionOrAnimationEvent,
 }
 
 /// The type of transition event to trigger. These are defined by
@@ -829,6 +935,10 @@ pub(crate) struct TransitionOrAnimationEvent {
     pub(crate) pipeline_id: PipelineId,
     /// The type of transition event this should trigger.
     pub(crate) event_type: TransitionOrAnimationEventType,
+    /// When it was due, in seconds of the document's timeline.
+    pub(crate) scheduled_time: f64,
+    /// The place of the animation or transition among those of its element.
+    pub(crate) order: CompositeOrder,
     /// The address of the node which owns this transition.
     #[no_trace]
     pub(crate) node: OpaqueNode,
@@ -841,6 +951,8 @@ pub(crate) struct TransitionOrAnimationEvent {
     pub(crate) property_or_animation_name: Atom,
     /// The elapsed time property to send with this transition event.
     pub(crate) elapsed_time: f64,
+    /// Whether `finish()` queued it, so that `cancel()` may still take it back.
+    pub(crate) queued_by_finish: bool,
 }
 
 /// Inserts [opaque_node] into [rooted_nodes], if it isn't already present. This should be

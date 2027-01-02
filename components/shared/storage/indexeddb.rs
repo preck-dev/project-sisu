@@ -15,7 +15,7 @@ use servo_base::generic_channel::GenericSender;
 use servo_url::origin::ImmutableOrigin;
 use uuid::Uuid;
 
-use crate::client_storage::StorageProxyMap;
+use crate::client_storage::{ClientStorageThreadHandle, StorageKey, StorageProxyMap};
 
 // TODO Box<dyn Error> is not serializable, fix needs to be found
 pub type DbError = String;
@@ -34,6 +34,8 @@ pub enum BackendError {
     QuotaExceeded,
     /// The transaction was aborted
     Abort,
+    /// A unique index already has the value
+    Constraint,
 
     DbErr(DbError),
 }
@@ -51,6 +53,7 @@ impl Display for BackendError {
             BackendError::StoreNotFound => write!(f, "StoreNotFound"),
             BackendError::QuotaExceeded => write!(f, "QuotaExceeded"),
             BackendError::Abort => write!(f, "Abort"),
+            BackendError::Constraint => write!(f, "Constraint"),
             BackendError::DbErr(err) => write!(f, "{err}"),
         }
     }
@@ -195,6 +198,7 @@ impl IndexedDBKeyRange {
         Self::from(key)
     }
 
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn new(
         lower: Option<IndexedDBKeyType>,
         upper: Option<IndexedDBKeyType>,
@@ -326,7 +330,17 @@ pub struct IndexedDBObjectStore {
 #[derive(Clone, Debug, Deserialize, MallocSizeOf, PartialEq, Serialize)]
 pub enum PutItemResult {
     Key(IndexedDBKeyType),
+    /// The record was not stored: its key is taken and it may not be overwritten, or a unique
+    /// index already has one of its values for another record.
     CannotOverwrite,
+}
+
+/// The keys under which one record is found in one index. Script works them out, since only it
+/// can read a stored value.
+#[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
+pub struct IndexKeys {
+    pub index_name: String,
+    pub keys: Vec<IndexedDBKeyType>,
 }
 
 #[derive(Debug, Deserialize, MallocSizeOf, Serialize)]
@@ -365,7 +379,7 @@ pub enum AsyncReadOnlyOperation {
 }
 
 impl AsyncReadOnlyOperation {
-    fn notify_error(&self, error: BackendError) {
+    pub fn notify_error(&self, error: BackendError) {
         let _ = match self {
             Self::GetKey { callback, .. } => callback.send(Err(error)),
             Self::GetItem { callback, .. } => callback.send(Err(error)),
@@ -387,6 +401,16 @@ pub enum AsyncReadWriteOperation {
         should_overwrite: bool,
         /// New object store key generator current number to persist if the put succeeds.
         key_generator_current_number: Option<i64>,
+        /// The record's keys in the indexes of the store.
+        index_keys: Vec<IndexKeys>,
+    },
+
+    /// Fills a new index with the records that the store already has: for each primary key, the
+    /// record's keys in the index.
+    FillIndex {
+        callback: GenericCallback<BackendResult<()>>,
+        index_name: String,
+        records: Vec<(IndexedDBKeyType, Vec<IndexedDBKeyType>)>,
     },
 
     /// Removes the key/value pair for the given key in the associated idb data
@@ -403,6 +427,7 @@ impl AsyncReadWriteOperation {
         let _ = match self {
             Self::PutItem { callback, .. } => callback.send(Err(error)),
             Self::RemoveItem { callback, .. } => callback.send(Err(error)),
+            Self::FillIndex { callback, .. } => callback.send(Err(error)),
             Self::Clear(callback) => callback.send(Err(error)),
         };
     }
@@ -468,6 +493,12 @@ pub enum AsyncOperation {
     ReadOnly(AsyncReadOnlyOperation),
     ReadWrite(AsyncReadWriteOperation),
     Schema(AsyncSchemaOperation),
+    /// A read that goes through an index of the store. The key ranges are ranges of index keys,
+    /// and a "key" that is answered is the primary key of the record.
+    ReadOnlyIndex {
+        index_name: String,
+        operation: AsyncReadOnlyOperation,
+    },
 }
 
 impl AsyncOperation {
@@ -476,6 +507,7 @@ impl AsyncOperation {
             Self::ReadOnly(operation) => operation.notify_error(error),
             Self::ReadWrite(operation) => operation.notify_error(error),
             Self::Schema(operation) => operation.notify_error(error),
+            Self::ReadOnlyIndex { operation, .. } => operation.notify_error(error),
         }
     }
 }
@@ -537,6 +569,9 @@ pub enum ConnectionMsg {
         id: Uuid,
         error: BackendError,
     },
+    /// <https://w3c.github.io/IndexedDB/#close-a-database-connection> with the forced flag:
+    /// the data of the connection is being cleared.
+    ForceClose { name: String, id: Uuid },
     /// Ask script to recheck whether a transaction can commit now.
     TxnMaybeCommit { db_name: String, txn: u64 },
 }
@@ -560,7 +595,7 @@ pub enum SyncOperation {
     /// Gets existing databases.
     GetDatabases(
         GenericCallback<BackendResult<Vec<DatabaseInfo>>>,
-        ImmutableOrigin,
+        StorageKey,
     ),
     /// Upgrades the version of the database
     UpgradeVersion(
@@ -640,8 +675,8 @@ pub enum SyncOperation {
     OpenDatabase(
         // Callback for the result.
         GenericCallback<ConnectionMsg>,
-        // Origin of the request.
-        ImmutableOrigin,
+        // Storage key of the request.
+        StorageKey,
         // Name of the database.
         String,
         // Requested db version(optional).
@@ -655,12 +690,13 @@ pub enum SyncOperation {
     /// Deletes the database
     DeleteDatabase(
         GenericCallback<BackendResult<u64>>,
-        ImmutableOrigin,
+        StorageKey,
         // Database name.
         String,
+        // The id of the request.
+        Uuid,
         // The Storage proxy map.
         StorageProxyMap,
-        Uuid,
     ),
 
     /// Returns the version of the database
@@ -674,7 +710,6 @@ pub enum SyncOperation {
     AbortPendingUpgrades {
         pending_upgrades: HashMap<String, HashSet<Uuid>>,
         origin: ImmutableOrigin,
-        proxy_map: StorageProxyMap,
     },
 
     NotifyEndOfVersionChange {
@@ -693,6 +728,13 @@ pub enum IndexedDBThreadMsg {
     /// Drop every database of private pages; their session has ended. Only the constellation
     /// sends this, and only to the thread of private pages.
     EndPrivateSession,
+    /// The person clears the data of these sites: close what is open of them, as the standard
+    /// says for a forced close, and delete their databases. Only the first process sends this.
+    ClearDataForSites {
+        sites: Vec<String>,
+        client_storage: ClientStorageThreadHandle,
+        sender: GenericSender<()>,
+    },
     Sync(SyncOperation),
     Async(
         ImmutableOrigin,

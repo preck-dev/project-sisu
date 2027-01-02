@@ -98,6 +98,7 @@ use crate::gamepad_delegate::{GamepadHapticEffectRequest, GamepadHapticEffectReq
 use crate::geolocation_delegate::{PositionRequest, PositionWatch};
 use crate::javascript_evaluator::JavaScriptEvaluator;
 use crate::network_manager::NetworkManager;
+use crate::pdf_saver::{PdfSaver, the_pdf_of};
 use crate::proxies::{ConstellationProxy, ProxyPreferences};
 use crate::responders::{AutomaticResponder, ServoErrorChannel};
 use crate::servo_delegate::{DefaultServoDelegate, ServoDelegate, ServoError};
@@ -108,6 +109,12 @@ use crate::webview_delegate::{
     FilePicker, NavigationRequest, PermissionRequest, ProtocolHandlerRegistration, WebResourceLoad,
 };
 use crate::{time_zone, unbuilt_gates};
+
+/// The backend that is written in Rust opens nothing, so a locked-down content process can run it.
+const MEDIA_RUNS_LOCKED_DOWN: bool = cfg!(all(
+    feature = "media-rust",
+    not(feature = "media-gstreamer")
+));
 
 #[cfg(all(
     feature = "media-gstreamer",
@@ -260,6 +267,9 @@ mod media_platform {
 mod media_platform {
     use super::ServoMedia;
     pub fn init() {
+        #[cfg(feature = "media-rust")]
+        ServoMedia::init::<servo_media_rust::RustBackend>();
+        #[cfg(not(feature = "media-rust"))]
         ServoMedia::init::<servo_media_dummy::DummyBackend>();
     }
 
@@ -376,6 +386,7 @@ struct ServoInner {
     /// A struct that tracks ongoing JavaScript evaluations and is responsible for
     /// calling the callback when the evaluation is complete.
     javascript_evaluator: Rc<RefCell<JavaScriptEvaluator>>,
+    pdf_saver: Rc<RefCell<PdfSaver>>,
     /// Tracks whether we are in the process of shutting down, or have shut down.
     /// This is shared with `WebView`s and the `ServoRenderer`.
     shutdown_state: Rc<Cell<ShutdownState>>,
@@ -397,6 +408,8 @@ struct ServoInner {
     /// [`InputEventId`]s that have been handled, but for which the embedder has
     /// not been notified yet.
     pending_handled_input_events: RefCell<Vec<PendingHandledInputEvent>>,
+    /// The `WebView`s whose pointer `Paint` has made an arrow again.
+    pending_default_cursors: RefCell<Vec<WebViewId>>,
     /// An [`EventLoopWaker`] used to wake up the main embedder event loop.
     event_loop_waker: Box<dyn EventLoopWaker>,
     /// Geolocation watches that have been handed to a GeolocationDelegate grouped by the pipeline
@@ -482,6 +495,13 @@ impl ServoInner {
                 }
             }
             paint.handle_messages(messages);
+        }
+
+        // Before the messages: what script says of the cursor after this stands.
+        for webview_id in std::mem::take(&mut *self.pending_default_cursors.borrow_mut()) {
+            if let Some(webview) = self.get_webview_handle(webview_id) {
+                webview.set_cursor(Default::default());
+            }
         }
 
         let mut selector = EmbedderMessageSelector::new(
@@ -869,6 +889,8 @@ impl ServoInner {
             },
             EmbedderMsg::NotifyFullscreenStateChanged(webview_id, fullscreen) => {
                 if let Some(webview) = self.get_webview_handle(webview_id) {
+                    // A page that fills the screen with a part of it has no scroll bar.
+                    webview.set_paint_fullscreen(fullscreen);
                     webview
                         .delegate()
                         .notify_fullscreen_state_changed(webview, fullscreen);
@@ -1106,6 +1128,7 @@ impl ServoInner {
                     match &mut control {
                         EmbedderControl::FilePicker(picker) => picker.activation = activation,
                         EmbedderControl::ContextMenu(menu) => menu.activation = activation,
+                        EmbedderControl::ColorPicker(picker) => picker.activation = activation,
                         _ => {},
                     }
                     webview.delegate().show_embedder_control(webview, control);
@@ -1124,6 +1147,14 @@ impl ServoInner {
             ConstellationToEmbedderMsg::WebViewClosed(webview_id) => {
                 if let Some(webview) = self.get_webview_handle(webview_id) {
                     webview.delegate().notify_closed(webview);
+                }
+            },
+            ConstellationToEmbedderMsg::FinishSaveAsPdf(request, result) => {
+                // The callback is the embedder's and may ask again: not while borrowed.
+                let callback = self.pdf_saver.borrow_mut().take(request);
+                match callback {
+                    Some(callback) => callback(result.and_then(|bytes| the_pdf_of(&bytes))),
+                    None => warn!("No one waits for the answer of {request:?}"),
                 }
             },
             ConstellationToEmbedderMsg::FinishJavaScriptEvaluation(evaluation_id, result) => {
@@ -1249,13 +1280,16 @@ impl Servo {
         let mut opts = builder.opts.map(|opts| *opts).unwrap_or_default();
         // Found out here, before any content process: one that is locked down cannot (issue #1932).
         opts.time_zone = time_zone::checked(opts.time_zone.or_else(time_zone::of_the_system));
+        opts.system_locale = opts.system_locale.or_else(net_traits::system_locale);
         opts::initialize_options(opts);
         let opts = opts::get();
 
         // Set the preferences globally.
         // TODO: It would be better to make these private to a particular Servo instance.
         let preferences = builder.preferences.map(|opts| *opts);
-        servo_config::prefs::set(preferences.unwrap_or_default());
+        let mut preferences = preferences.unwrap_or_default();
+        preferences.dom_touch_screen_present |= crate::touch_screen::present();
+        servo_config::prefs::set(preferences);
 
         use std::sync::atomic::Ordering;
 
@@ -1279,7 +1313,9 @@ impl Servo {
         if opts.multiprocess && opts.sandbox {
             let mut off = opts.off_in_locked_down_content_processes();
             // With the preference, media plays in a process of its own (issue #460).
-            if !(cfg!(target_os = "linux") && pref!(media_process_enabled)) {
+            if !MEDIA_RUNS_LOCKED_DOWN &&
+                !(cfg!(target_os = "linux") && pref!(media_process_enabled))
+            {
                 off.push(
                     "media (no audio or video is decoded in a content process; a media \
                      element gets an error event at once)",
@@ -1466,6 +1502,7 @@ impl Servo {
             #[cfg(feature = "storage-sql-conformance")]
             sql_provider: Arc::new(SqliteProvider),
             _cache_directory: cache_directory,
+            pdf_saver: Rc::new(RefCell::new(PdfSaver::new(constellation_proxy.clone()))),
             javascript_evaluator: Rc::new(RefCell::new(JavaScriptEvaluator::new(
                 constellation_proxy.clone(),
             ))),
@@ -1480,6 +1517,7 @@ impl Servo {
             _js_engine_setup: js_engine_setup,
             _constellation_memory_report: constellation_memory_report,
             pending_handled_input_events: Default::default(),
+            pending_default_cursors: Default::default(),
             event_loop_waker,
             geolocation_watches: Default::default(),
             tls_prewarm_thread,
@@ -1624,6 +1662,10 @@ impl Servo {
         &self.0.constellation_proxy
     }
 
+    pub(crate) fn pdf_saver_mut<'a>(&'a self) -> RefMut<'a, PdfSaver> {
+        self.0.pdf_saver.borrow_mut()
+    }
+
     pub(crate) fn javascript_evaluator_mut<'a>(&'a self) -> RefMut<'a, JavaScriptEvaluator> {
         self.0.javascript_evaluator.borrow_mut()
     }
@@ -1633,6 +1675,11 @@ impl Servo {
             .pending_handled_input_events
             .borrow_mut()
             .push(residue_event);
+    }
+
+    pub(crate) fn add_pending_default_cursor(&self, webview_id: WebViewId) {
+        self.0.pending_default_cursors.borrow_mut().push(webview_id);
+        self.event_loop_waker().wake();
     }
 
     #[cfg(feature = "webxr")]
@@ -1912,7 +1959,7 @@ fn init_media_in_content_process(media: Option<MediaProcessInfo>) {
                 Timeouts::default(),
             ))
         });
-    } else if opts::get().sandbox {
+    } else if opts::get().sandbox && !MEDIA_RUNS_LOCKED_DOWN {
         ServoMedia::init::<servo_media_dummy::DummyBackend>();
     } else {
         media_platform::init();

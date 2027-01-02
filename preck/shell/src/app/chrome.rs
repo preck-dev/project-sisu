@@ -222,12 +222,12 @@ mod tests {
         let mut tree = Tree::new(&window);
         let limits = layout::Limits::new(Size::ZERO, size);
         let node = window.as_widget_mut().layout(&mut tree, &renderer, &limits);
-        let mut told = |event: mouse::Event, x: f32| {
+        let mut told = |event: iced::Event, x: f32| {
             let mut said = Vec::new();
             let mut shell = Shell::new(&mut said);
             window.as_widget_mut().update(
                 &mut tree,
-                &iced::Event::Mouse(event),
+                &event,
                 Layout::new(&node),
                 mouse::Cursor::Available(Point::new(x, 250.0)),
                 &renderer,
@@ -242,10 +242,12 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let press = mouse::Event::ButtonPressed(mouse::Button::Left);
-        let release = mouse::Event::ButtonReleased(mouse::Button::Left);
-        let moved = |x| mouse::Event::CursorMoved {
-            position: Point::new(x, 250.0),
+        let press = || iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let release = || iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let moved = |x| {
+            iced::Event::Mouse(mouse::Event::CursorMoved {
+                position: Point::new(x, 250.0),
+            })
         };
         let button = |pressed, x| PageEvent::Button {
             button: mouse::Button::Left,
@@ -254,36 +256,52 @@ mod tests {
         };
         let edge = size.width - 1.0;
 
-        assert_eq!(told(press, edge), []);
-        assert_eq!(told(release, edge), []);
-        assert_eq!(told(press, 590.0), [button(true, 590.0)]);
+        assert_eq!(told(press(), edge), []);
+        assert_eq!(told(release(), edge), []);
+        assert_eq!(told(press(), 590.0), [button(true, 590.0)]);
         assert_eq!(
             told(moved(edge), edge),
             [PageEvent::Moved(Point::new(edge, 250.0))]
         );
         // The button is up, so the strip is over the page again: the page is left, after the
         // button.
-        assert_eq!(told(release, edge), [button(false, edge), PageEvent::Left]);
+        assert_eq!(
+            told(release(), edge),
+            [button(false, edge), PageEvent::Left]
+        );
         assert_eq!(told(moved(edge), edge), []);
 
         // Out of the window the page is left once, but not in the middle of a drag.
-        let out = mouse::Event::CursorLeft;
-        assert_eq!(told(out, 590.0), []);
+        let out = || iced::Event::Mouse(mouse::Event::CursorLeft);
+        assert_eq!(told(out(), 590.0), []);
         let back = [PageEvent::Moved(Point::new(590.0, 250.0))];
         assert_eq!(told(moved(590.0), 590.0), back);
-        assert_eq!(told(out, 590.0), [PageEvent::Left]);
-        assert_eq!(told(out, 590.0), []);
+        assert_eq!(told(out(), 590.0), [PageEvent::Left]);
+        assert_eq!(told(out(), 590.0), []);
         assert_eq!(told(moved(590.0), 590.0), back);
-        assert_eq!(told(press, 590.0), [button(true, 590.0)]);
-        assert_eq!(told(out, 590.0), []);
+        assert_eq!(told(press(), 590.0), [button(true, 590.0)]);
+        assert_eq!(told(out(), 590.0), []);
 
         // A drag out of the page area leaves the page at the release, after the button.
         let outside = size.width + 10.0;
-        assert_eq!(told(moved(outside), outside), []);
+        // The drag goes on out there.
         assert_eq!(
-            told(release, outside),
+            told(moved(outside), outside),
+            [PageEvent::Moved(Point::new(outside, 250.0))]
+        );
+        assert_eq!(
+            told(release(), outside),
             [button(false, outside), PageEvent::Left]
         );
+        assert_eq!(told(moved(outside), outside), []);
+
+        // A window that loses the focus may never get the release: the drag is over, and the
+        // pointer outside the page leaves it at the next move.
+        assert_eq!(told(moved(590.0), 590.0), back);
+        assert_eq!(told(press(), 590.0), [button(true, 590.0)]);
+        let unfocused = iced::Event::Window(iced::window::Event::Unfocused);
+        assert_eq!(told(unfocused, 590.0), []);
+        assert_eq!(told(moved(outside), outside), [PageEvent::Left]);
         assert_eq!(told(moved(outside), outside), []);
     }
 

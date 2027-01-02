@@ -13,7 +13,7 @@
 //! | `js::jsapi` | `JSONWriteCallback`; `ESClass`; `JSType`; `RegExpFlags` and the `RegExpFlag_` constants; `JSFunction`; `JS_GetFunctionArity`; `JS_DeprecatedStringHasLatin1Chars` | `script_bindings/str.rs`, `console.rs`, `webdriver_handlers.rs`, `htmlinputelement.rs` |
 //! | `js::rust` | `ToNumber` | `console.rs` |
 //! | `js::gc` | `HandleObject::null()`; `RootedGuard::take` for a slot of an `Option` | `script_bindings/str.rs`, `console.rs`; `fetch/body.rs` |
-//! | `js::rust::wrappers2` | JSON: `ToJSON`, `JS_Stringify`. Strings: `JS_GetTwoByteStringCharsAndLength`. Values: `JS_ValueToSource`, `GetBuiltinClass`, `JS_TypeOfValue`, `IsArgumentsObject`. Objects: `JS_GetElement`, `JS_CallFunctionName`, `MapEntries`, `MapSize`. Functions: `JS_ValueToFunction`, `JS_GetFunctionId`, `JS_GetFunctionDisplayId`. Regular expressions: `NewUCRegExpObject`, `CheckRegExpSyntax`, `ObjectIsRegExp`, `ExecuteRegExpNoStatics` | the same files |
+//! | `js::rust::wrappers2` | JSON: `ToJSON`, `JS_Stringify`. Strings: `JS_GetTwoByteStringCharsAndLength`, `JS_NewUCStringCopyN`. Values: `JS_ValueToSource`, `GetBuiltinClass`, `JS_TypeOfValue`, `IsArgumentsObject`. Objects: `JS_GetElement`, `JS_CallFunctionName`, `MapEntries`, `MapSize`. Functions: `JS_ValueToFunction`, `JS_GetFunctionId`, `JS_GetFunctionDisplayId`. Regular expressions: `NewUCRegExpObject`, `CheckRegExpSyntax`, `ObjectIsRegExp`, `ExecuteRegExpNoStatics` | the same files |
 //!
 //! # Where SpiderMonkey's behaviour is not matched exactly
 //!
@@ -717,6 +717,26 @@ pub mod wrappers2 {
         units
     }
 
+    /// A new string of these UTF-16 code units, as they are: a lone surrogate stays one.
+    ///
+    /// The string is not rooted: the caller puts it in a rooting slot before anything else can allocate.
+    ///
+    /// # Safety
+    /// `s` must point to `n` readable code units (it is not read if `n` is 0).
+    pub unsafe fn JS_NewUCStringCopyN(
+        _cx: &mut JSContext,
+        s: *const u16,
+        n: usize,
+    ) -> *mut JSString {
+        let units = if n == 0 {
+            &[]
+        } else {
+            // SAFETY: the caller promises `n` readable code units.
+            unsafe { std::slice::from_raw_parts(s, n) }
+        };
+        string_to_raw(JsString::from(units))
+    }
+
     /// The text that makes the value again when it is evaluated, as far as that can be written
     /// (`JS_ValueToSource`): `(void 0)` for `undefined`, a string in double quotes with its escapes, `-0` for
     /// negative zero, the text of a function, `[1, 2]` for an array, `new Date(0)`, `/a/g`,
@@ -1115,7 +1135,8 @@ pub mod wrappers2 {
     /// Matches the regular expression `reobj` against the `length` UTF-16 code units at `chars`, by the
     /// engine's own `exec` and not the `exec` that script can put on the object
     /// (`JS::ExecuteRegExpNoStatics`). No match: `rval` is `null`. A match: `*indexp` is the index after it,
-    /// and `rval` is `true` if `test` is set and the array that `exec` gives if it is not.
+    /// and `rval` is `true` if `test` is set and the array that `exec` gives if it is not. `RegExp.$1` and the
+    /// other legacy statics stay as the page's last match left them.
     ///
     /// `*indexp` must be 0 at the call (the module's list of differences). Returns false, with an exception
     /// pending, if it is not, if `reobj` is not a regular expression, or if matching throws.
@@ -1146,7 +1167,7 @@ pub mod wrappers2 {
         }
         let ctx = &mut cx.state().ctx;
         let matched = JsRegExp::from_object(object).and_then(|regexp| {
-            let Some(found) = regexp.exec(text, ctx)? else {
+            let Some(found) = regexp.exec_without_statics(text, ctx)? else {
                 return Ok(None);
             };
             // The array of a match has the index of its start and, at 0, the text that matched.

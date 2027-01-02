@@ -42,6 +42,7 @@ use crate::painter::Painter;
 use crate::pinch_zoom::PinchZoom;
 use crate::pipeline_details::PipelineDetails;
 use crate::refresh_driver::BaseRefreshDriver;
+use crate::scroll_bar::{self, BarKeys, BarPointer, PageBars, Taken, ZoomedView};
 use crate::scroll_glide::{GlideRefreshDriverObserver, ScrollGlides, Source};
 use crate::touch::{
     MoveDispatch, PanPolicyInput, PendingTouchInputEvent, TouchHandler, TouchIdMoveTracking,
@@ -57,6 +58,19 @@ pub(crate) struct ScrollEvent {
     /// The kind of input that originated this scroll. `Touch` respects `touch-action`
     /// restrictions; `InputEvents` (mouse wheel, keyboard) does not.
     pub scroll_type: ScrollType,
+    /// Whether this is a step of a wheel, which waits for a layout that is outstanding when it
+    /// finds nothing to scroll.
+    pub from_wheel: bool,
+}
+
+/// A step of a wheel that found nothing to scroll while the page had a layout outstanding
+/// (issue #2627). It is tried once more.
+struct HeldStep {
+    step: ScrollEvent,
+    glide: bool,
+    /// What the step was over when it came.
+    hits: Vec<PaintHitTestResult>,
+    deadline: Instant,
 }
 
 #[derive(Clone, Copy)]
@@ -119,20 +133,23 @@ pub(crate) struct WebViewRenderer {
     /// but are waiting for processing. When they are handled by script, they may trigger
     /// scroll events depending on whether `preventDefault()` was called on the event.
     pending_wheel_events: FxHashMap<InputEventId, (WheelEvent, Instant)>,
-    /// How long input that has just begun to wait for script waits at most, until the timer
-    /// for it is set.
+    /// How long input that has just begun to wait, for script or for layout, waits at most,
+    /// until the timer for it is set.
     new_script_wait: Option<Duration>,
+    /// The steps of the wheel that wait for a layout.
+    held_steps: Vec<HeldStep>,
     /// The mouse buttons that were pressed on the page and not yet released, each with what
-    /// was hit and where the viewport of that document began. A release outside the page
-    /// hits nothing, and goes to the document of the press.
+    /// was hit and where the viewport of that document began. While the first of them stands,
+    /// moves and buttons are for its document, wherever the pointer is.
     pressed_buttons: Vec<(MouseButton, PaintHitTestResult, DeviceVector2D)>,
     /// The scroll nodes that are on their way after a step of a wheel.
     scroll_glides: ScrollGlides,
     /// Whether the [`BaseRefreshDriver`] has an observer that moves them on.
     observing_scroll_glides: bool,
     /// The nodes of which script last heard that they are still on their way. It waits for
-    /// one more report before it says that their scroll ended.
-    told_unfinished: RefCell<Vec<(PipelineId, ExternalScrollId)>>,
+    /// one more report before it says that their scroll ended. Each with the number of the
+    /// last glide that script asked for, or zero.
+    told_unfinished: RefCell<Vec<(PipelineId, ExternalScrollId, u32)>>,
     /// Touch input state machine
     touch_handler: TouchHandler,
     /// "Desktop-style" zoom that resizes the viewport to fit the window.
@@ -155,6 +172,13 @@ pub(crate) struct WebViewRenderer {
     screen_size: Size2D<f32, DevicePixel>,
     /// The [`PropertyBindingKey`] that this [`WebViewRenderer`] uses for pinch zoom.
     pinch_zoom_property_binding_key: PropertyBindingKey<LayoutTransform>,
+    /// What the pointer does with the scroll bars of the page.
+    pub(crate) bar_pointer: BarPointer,
+    /// The bars that the display list of `Paint` has now.
+    pub(crate) drawn_bars: Cell<Option<PageBars>>,
+    pub(crate) bar_keys: BarKeys,
+    /// Whether a part of the page fills the screen, which then has no scroll bar.
+    fullscreen: bool,
 
     //
     // Data that is shared with the parent renderer.
@@ -170,6 +194,7 @@ pub(crate) struct WebViewRenderer {
 }
 
 impl WebViewRenderer {
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn new(
         renderer_webview: Box<dyn WebViewTrait>,
         viewport_details: ViewportDetails,
@@ -177,6 +202,7 @@ impl WebViewRenderer {
         refresh_driver: Rc<BaseRefreshDriver>,
         webrender_document: DocumentId,
         pinch_zoom_property_binding_key: PropertyBindingKey<LayoutTransform>,
+        bar_keys: BarKeys,
         drawing: DrawingWatch,
     ) -> Self {
         let hidpi_scale_factor = viewport_details.hidpi_scale_factor;
@@ -194,6 +220,7 @@ impl WebViewRenderer {
             pending_scroll_zoom_events: Default::default(),
             pending_wheel_events: Default::default(),
             new_script_wait: None,
+            held_steps: Default::default(),
             pressed_buttons: Default::default(),
             scroll_glides: Default::default(),
             observing_scroll_glides: false,
@@ -209,6 +236,10 @@ impl WebViewRenderer {
             refresh_driver,
             webrender_document,
             pinch_zoom_property_binding_key,
+            bar_pointer: Default::default(),
+            drawn_bars: Default::default(),
+            bar_keys,
+            fullscreen: false,
             drawing,
         }
     }
@@ -220,8 +251,10 @@ impl WebViewRenderer {
         document: DocumentId,
         drawing: DrawingWatch,
         pinch_zoom_property_binding_key: PropertyBindingKey<LayoutTransform>,
+        bar_keys: BarKeys,
     ) {
         self.refresh_driver = refresh_driver;
+        self.bar_keys = bar_keys;
         self.set_webrender(document, drawing);
         self.pinch_zoom_property_binding_key = pinch_zoom_property_binding_key;
         self.observing_scroll_glides = false;
@@ -259,12 +292,23 @@ impl WebViewRenderer {
         self.hidden
     }
 
+    /// Forget the press that stands: its release will not come.
+    pub(crate) fn cancel_press(&mut self) {
+        self.pressed_buttons.clear();
+        self.bar_pointer.cancel();
+    }
+
     /// Set whether this [`WebViewRenderer`] is in the hidden state or not. Return `true` if the
     /// value changed or `false` otherwise.
     pub(crate) fn set_hidden(&mut self, new_value: bool) -> bool {
         let old_value = std::mem::replace(&mut self.hidden, new_value);
         if new_value == old_value {
             return false;
+        }
+        self.bar_pointer.reset();
+        // The release of a press goes to the web view that is shown then, not to this one.
+        if new_value {
+            self.cancel_press();
         }
 
         let _ = self.embedder_to_constellation_sender.send(
@@ -327,9 +371,18 @@ impl WebViewRenderer {
         }
 
         self.set_frame_tree_on_pipeline_details(frame_tree, None);
+        if old_pipeline_id != self.root_pipeline_id {
+            self.fullscreen = false;
+        }
 
         let now = self.connected_pipeline_ids();
         note_frame_tree_change(&mut self.left_pipelines, &before, &now);
+
+        // A page that comes back from the history, or a new one under a pinch zoom, has not
+        // heard of the `VisualViewport` as it is now.
+        if old_pipeline_id.is_some_and(|old| old != pipeline_id) {
+            self.send_pinch_zoom_infos_to_script();
+        }
     }
 
     fn connected_pipeline_ids(&self) -> FxHashSet<PipelineId> {
@@ -345,16 +398,18 @@ impl WebViewRenderer {
         pipeline_id: PipelineId,
         scrolled_node: ExternalScrollId,
     ) {
-        self.send_scroll_report(pipeline_id, scrolled_node, false);
+        self.send_scroll_report(pipeline_id, scrolled_node, false, None);
     }
 
     /// Tell script where this node is. With `stopped`, this answers its stopping a glide,
-    /// which it waits for, so it is sent also when the node is gone.
+    /// which it waits for, so it is sent also when the node is gone. The same holds with
+    /// `answered`, the number of a glide of a node that stands: then nothing scrolled.
     fn send_scroll_report(
         &self,
         pipeline_id: PipelineId,
         scrolled_node: ExternalScrollId,
         stopped: bool,
+        answered: Option<u32>,
     ) {
         let mut offsets = self
             .pipelines
@@ -366,16 +421,18 @@ impl WebViewRenderer {
         // associated with this pipeline yet. In that case, the layout is not ready to
         // receive scroll offsets anyway, so just save time and prevent other issues by
         // not sending them.
-        if offsets.is_empty() && !stopped {
+        if offsets.is_empty() && !stopped && answered.is_none() {
             return;
         }
         offsets.retain(|&node, _| node == scrolled_node);
 
         let unfinished = self.scroll_glides.is_moving(pipeline_id, scrolled_node);
-        let mut told_unfinished = self.told_unfinished.borrow_mut();
-        told_unfinished.retain(|&told| told != (pipeline_id, scrolled_node));
+        let heard = self.take_told_unfinished(pipeline_id, scrolled_node);
+        let glide = answered.or(heard).unwrap_or(0);
         if unfinished {
-            told_unfinished.push((pipeline_id, scrolled_node));
+            self.told_unfinished
+                .borrow_mut()
+                .push((pipeline_id, scrolled_node, glide));
         }
 
         let _ = self.embedder_to_constellation_sender.send(
@@ -386,20 +443,54 @@ impl WebViewRenderer {
                     offsets,
                     unfinished,
                     stopped,
+                    glide,
+                    answer_only: answered.is_some(),
                 },
             ),
         );
     }
 
+    /// Take the node from those that script heard are on their way. Returns the number of its
+    /// last glide, if it was one of them.
+    fn take_told_unfinished(&self, pipeline_id: PipelineId, node: ExternalScrollId) -> Option<u32> {
+        let mut told_unfinished = self.told_unfinished.borrow_mut();
+        let index = told_unfinished
+            .iter()
+            .position(|&(told_pipeline, told, _)| told_pipeline == pipeline_id && told == node)?;
+        Some(told_unfinished.swap_remove(index).2)
+    }
+
+    /// Script asked for the glide with this number, and what it asked for has been done.
+    /// Script takes the node as gliding until it hears that it stands: the reports of a node
+    /// that is on its way will say so, and one that is not gets its answer now.
+    pub(crate) fn answer_glide(&self, pipeline_id: PipelineId, node: ExternalScrollId, glide: u32) {
+        if self.scroll_glides.is_moving(pipeline_id, node) {
+            self.take_told_unfinished(pipeline_id, node);
+            self.told_unfinished
+                .borrow_mut()
+                .push((pipeline_id, node, glide));
+        } else {
+            self.send_scroll_report(pipeline_id, node, false, Some(glide));
+        }
+    }
+
+    /// [`Self::answer_glide`] for a key that moves the viewport of the `WebView`.
+    pub(crate) fn answer_viewport_glide(&self, glide: u32) {
+        if let Some(root) = self.root_pipeline_id {
+            self.answer_glide(root, root.root_scroll_id(), glide);
+        }
+    }
+
     /// A glide can end without a last move: something stopped it, it had no way to go, or its
     /// area has ended. Script heard that its node was on its way, so say that it stands.
     fn report_stopped_glides(&self) {
-        let (moving, stopped): (Vec<_>, Vec<_>) = self
+        let stopped: Vec<_> = self
             .told_unfinished
-            .take()
-            .into_iter()
-            .partition(|&(pipeline_id, node)| self.scroll_glides.is_moving(pipeline_id, node));
-        self.told_unfinished.replace(moving);
+            .borrow()
+            .iter()
+            .filter(|&&(pipeline_id, node, _)| !self.scroll_glides.is_moving(pipeline_id, node))
+            .map(|&(pipeline_id, node, _)| (pipeline_id, node))
+            .collect();
         for (pipeline_id, node) in stopped {
             self.send_scroll_positions_to_layout_for_pipeline(pipeline_id, node);
         }
@@ -520,28 +611,182 @@ impl WebViewRenderer {
         true
     }
 
-    /// The hit test result for a release outside the page of a button pressed on it.
-    fn release_outside_the_page(
-        &self,
+    /// While a button that was pressed on the page is held, moves and buttons go to the
+    /// document of the press, also outside its frame and outside the page, with positions in
+    /// its own viewport (issue #2688). `None` if this event is not held by a press.
+    fn hit_test_for_held_press(
+        &mut self,
+        render_api: &RenderApi,
         event: &InputEvent,
         point: DevicePoint,
     ) -> Option<PaintHitTestResult> {
-        let InputEvent::MouseButton(button_event) = event else {
-            return None;
-        };
-        let size = self.rect.size();
-        let inside =
-            point.x >= 0. && point.y >= 0. && point.x < size.width && point.y < size.height;
-        if inside || button_event.action != MouseButtonAction::Up {
+        match event {
+            InputEvent::MouseMove(event) if !event.is_compatibility_event_for_touch => {},
+            InputEvent::MouseButton(event) => {
+                // A button cannot be pressed twice: its release was lost, and the press with it.
+                if event.action == MouseButtonAction::Down &&
+                    self.pressed_buttons
+                        .iter()
+                        .any(|(pressed, ..)| *pressed == event.button)
+                {
+                    self.pressed_buttons.clear();
+                }
+            },
+            _ => return None,
+        }
+
+        let pipeline_id = self.pressed_buttons.first()?.1.pipeline_id;
+        // The frame was removed or shows another document now: the press went with it.
+        if !self.connected_pipeline_ids().contains(&pipeline_id) {
+            self.pressed_buttons.clear();
             return None;
         }
-        let (_, pressed_hit, origin) = self
-            .pressed_buttons
-            .iter()
-            .find(|(button, ..)| *button == button_event.button)?;
+
+        let scale = self.device_pixels_per_page_pixel();
+        // Where the document of the press is still under the pointer, perhaps below something
+        // of another one, painting says where its viewport begins now.
+        if let Some(hit) = self
+            .hit_test(render_api, point)
+            .into_iter()
+            .find(|hit| hit.pipeline_id == pipeline_id)
+        {
+            let origin = point.to_vector() - (hit.point_in_viewport * scale).to_vector();
+            for (_, _, pressed_origin) in &mut self.pressed_buttons {
+                *pressed_origin = origin;
+            }
+            return Some(hit);
+        }
+
+        let (_, pressed_hit, origin) = self.pressed_buttons.first()?;
         let mut hit = pressed_hit.clone();
-        hit.point_in_viewport = (point - *origin) / self.device_pixels_per_page_pixel();
+        hit.point_in_viewport = (point - *origin) / scale;
         Some(hit)
+    }
+
+    /// What two fingers have made of the view, for the scroll bars.
+    pub(crate) fn zoomed_view(&self) -> ZoomedView {
+        let factor = self.pinch_zoom.zoom_factor().0;
+        if factor <= 1. {
+            return ZoomedView::NONE;
+        }
+        // From a length before the magnification to pixels of the page as it is seen.
+        let scale = factor / self.device_pixels_per_page_pixel().get();
+        let transform = self.pinch_zoom.transform();
+        let size = self.rect.size();
+        ZoomedView {
+            factor,
+            shift: (
+                -transform.m31 / factor * scale,
+                -transform.m32 / factor * scale,
+            ),
+            most: (
+                (size.width - size.width / factor) * scale,
+                (size.height - size.height / factor) * scale,
+            ),
+        }
+    }
+
+    /// The scroll bars that the page has now.
+    pub(crate) fn page_bars(&self) -> Option<PageBars> {
+        if !pref!(gfx_scroll_bars_enabled) || self.fullscreen {
+            return None;
+        }
+        let pipeline_id = self.root_pipeline_id?;
+        let tree = &self.pipelines.get(&pipeline_id)?.scroll_tree;
+        PageBars::of(
+            tree,
+            scroll_bar::root_node(pipeline_id),
+            self.zoomed_view(),
+            self.rect.size(),
+            self.hidpi_scale_factor.get(),
+        )
+    }
+
+    /// Returns whether the value changed.
+    pub(crate) fn set_fullscreen(&mut self, fullscreen: bool) -> bool {
+        std::mem::replace(&mut self.fullscreen, fullscreen) != fullscreen
+    }
+
+    /// Whether this event of the pointer is a scroll bar's, and not the page's.
+    fn take_for_scroll_bar(&mut self, event: &InputEvent) -> Taken {
+        let device =
+            |point: WebViewPoint| point.as_device_point(self.device_pixels_per_page_pixel());
+        let page_holds = !self.pressed_buttons.is_empty();
+        match event {
+            // A finger goes through the bar to the page (SB11).
+            InputEvent::MouseMove(event) if !event.is_compatibility_event_for_touch => {
+                let point = device(event.point);
+                self.bar_pointer.moved(self.page_bars(), point, page_holds)
+            },
+            InputEvent::MouseButton(event) => {
+                let point = device(event.point);
+                let bars = self.page_bars();
+                match event.action {
+                    MouseButtonAction::Down => {
+                        let zoomed = self.zoomed_view();
+                        let tree = self
+                            .root_pipeline_id
+                            .and_then(|id| self.pipelines.get(&id))
+                            .map(|details| &details.scroll_tree);
+                        self.bar_pointer.pressed(
+                            bars,
+                            tree,
+                            zoomed,
+                            self.root_pipeline_id,
+                            event.button,
+                            point,
+                            page_holds,
+                        )
+                    },
+                    MouseButtonAction::Up => self.bar_pointer.released(bars, event.button, point),
+                }
+            },
+            InputEvent::MouseLeftViewport(_) => self.bar_pointer.left_view(),
+            _ => Taken::No,
+        }
+    }
+
+    /// Tell the page that the pointer has left it for a scroll bar: its `:hover` ends, and
+    /// the pointer is an arrow, at once and not only when script has heard of it.
+    fn pointer_leaves_for_scroll_bar(&self) {
+        self.webview.set_default_cursor();
+        let event: InputEventAndId = InputEvent::MouseLeftViewport(Default::default()).into();
+        if let Err(error) = self.embedder_to_constellation_sender.send(
+            EmbedderToConstellationMessage::ForwardInputEvent(self.id, event, None),
+        ) {
+            warn!("Sending event to constellation failed ({error:?}).");
+        }
+    }
+
+    /// Move the page, and a zoomed view over it, to where a held thumb has them now. Of many
+    /// moves of the pointer between two pictures only the last counts.
+    pub(crate) fn follow_scroll_bar_drag(&mut self) -> (PinchZoomResult, Vec<ScrollResult>) {
+        let zoomed = self.zoomed_view();
+        let bars = self.page_bars();
+        let tree = self
+            .root_pipeline_id
+            .and_then(|id| self.pipelines.get(&id))
+            .map(|details| &details.scroll_tree);
+        let Some((axis, by)) =
+            self.bar_pointer
+                .drag_step(bars, tree, zoomed, self.root_pipeline_id)
+        else {
+            return (PinchZoomResult::DidNotPinchZoom, Vec::new());
+        };
+        let by = match axis {
+            scroll_bar::Axis::Vertical => LayoutVector2D::new(0., by),
+            scroll_bar::Axis::Horizontal => LayoutVector2D::new(by, 0.),
+        };
+        // As a wheel: the zoomed view first, and the page for the rest.
+        let (pinch_zoom_result, results) = self.scroll_viewport_by_delta(by);
+        if pinch_zoom_result == PinchZoomResult::DidPinchZoom && results.is_empty() {
+            self.send_pinch_zoom_infos_to_script();
+        }
+        if pinch_zoom_result == PinchZoomResult::DidPinchZoom {
+            self.webview.notify_viewport_updated();
+        }
+        self.report_stopped_glides();
+        (pinch_zoom_result, results)
     }
 
     fn dispatch_input_event_with_hit_testing(
@@ -566,8 +811,8 @@ impl WebViewRenderer {
                     InputEvent::Touch(_) => self.touch_handler.get_hit_test_result_cache_value(),
                     _ => None,
                 }
-                .or_else(|| self.hit_test(render_api, point).into_iter().nth(0))
-                .or_else(|| self.release_outside_the_page(&event.event, point));
+                .or_else(|| self.hit_test_for_held_press(render_api, &event.event, point))
+                .or_else(|| self.hit_test(render_api, point).into_iter().nth(0));
                 if hit_test_result.is_none() {
                     warn!("Empty hit test result for input event, ignoring.");
                     return None;
@@ -643,6 +888,17 @@ impl WebViewRenderer {
     ) -> bool {
         if let InputEvent::Touch(touch_event) = event_and_id.event {
             return self.on_touch_event(render_api, repaint_reason, touch_event, event_and_id.id);
+        }
+
+        match self.take_for_scroll_bar(&event_and_id.event) {
+            Taken::No => {},
+            taken => {
+                if taken == Taken::YesAndLeaves {
+                    self.pointer_leaves_for_scroll_bar();
+                }
+                // Not sent: the caller tells the embedder that it is handled.
+                return false;
+            },
         }
 
         let id = event_and_id.id;
@@ -1004,6 +1260,7 @@ impl WebViewRenderer {
                 scroll,
                 point: cursor,
                 scroll_type,
+                from_wheel: false,
             }));
     }
 
@@ -1017,7 +1274,8 @@ impl WebViewRenderer {
         &mut self,
         render_api: &RenderApi,
     ) -> (PinchZoomResult, Vec<ScrollResult>) {
-        if self.pending_scroll_zoom_events.is_empty() {
+        let released = self.take_released_steps(Instant::now());
+        if self.pending_scroll_zoom_events.is_empty() && released.is_empty() {
             return (PinchZoomResult::DidNotPinchZoom, Vec::new());
         }
 
@@ -1077,31 +1335,37 @@ impl WebViewRenderer {
             )
         }
 
+        let mut scroll_results = Vec::new();
+        let mut released_glides = Vec::new();
+        for held in released {
+            if held.glide {
+                released_glides.push(held);
+            } else {
+                // What scrolls at once takes over from the person's glides.
+                self.scroll_glides.drop_steps();
+                let result = self.scroll_hit_nodes(held.hits, held.step);
+                scroll_results.extend(self.finish_scroll(result));
+            }
+        }
+
         // What scrolls at once takes over from the person's glides, and from a smooth scroll
         // of the node that it moves.
         if combined_scroll_event.is_some() {
             self.scroll_glides.drop_steps();
         }
 
+        let mut held_back = false;
         let scroll_result = combined_scroll_event.and_then(|combined_event| {
-            self.scroll_node_at_device_point(
-                render_api,
-                combined_event.point.to_f32(),
-                combined_event.scroll,
-                combined_event.scroll_type,
-            )
+            let hits = self.hit_test_for_scroll(render_api, combined_event.point.to_f32());
+            if self.waits_for_layout(&hits, combined_event) {
+                self.hold_step(combined_event, false, hits);
+                held_back = true;
+                return None;
+            }
+            self.scroll_hit_nodes(hits, combined_event)
         });
-        if let Some(ref scroll_result) = scroll_result {
-            self.scroll_glides.cancel(
-                scroll_result.hit_test_result.pipeline_id,
-                scroll_result.external_scroll_id,
-            );
-            self.send_scroll_positions_to_layout_for_pipeline(
-                scroll_result.hit_test_result.pipeline_id,
-                scroll_result.external_scroll_id,
-            );
-        } else {
-            self.touch_handler.stop_fling_if_needed();
+        if !held_back {
+            scroll_results.extend(self.finish_scroll(scroll_result));
         }
         self.report_stopped_glides();
 
@@ -1115,9 +1379,14 @@ impl WebViewRenderer {
             self.webview.notify_viewport_updated();
         }
 
-        let mut scroll_results: Vec<_> = scroll_result.into_iter().collect();
-        if !glide_steps.is_empty() {
+        if !glide_steps.is_empty() || !released_glides.is_empty() {
             let now = Instant::now();
+            for held in released_glides {
+                if let Some(delta) = self.glide_delta(held.step) {
+                    self.scroll_glides.turn_back(delta, None);
+                    self.glide_over_hits(&held.hits, delta, held.step.scroll_type, now);
+                }
+            }
             for step in glide_steps {
                 self.start_glide(render_api, step, now);
             }
@@ -1134,15 +1403,108 @@ impl WebViewRenderer {
     /// chosen as if the glides that are on their way had arrived, so that a step at the end of
     /// an inner area passes on to the page, as it does without gliding.
     fn start_glide(&mut self, render_api: &RenderApi, step: ScrollEvent, now: Instant) {
-        let Scroll::Delta(delta) = step.scroll else {
+        let Some(delta) = self.glide_delta(step) else {
             return;
         };
-        let scale = self.device_pixels_per_page_pixel();
-        let delta: LayoutVector2D = (delta.as_device_vector(scale) / scale).cast_unit();
         self.scroll_glides.turn_back(delta, None);
 
+        let hits = self.hit_test(render_api, step.point);
+        if self.waits_for_layout(&hits, step) {
+            self.hold_step(step, true, hits);
+            return;
+        }
+        self.glide_over_hits(&hits, delta, step.scroll_type, now);
+    }
+
+    /// How far a step of a wheel goes, in the pixels of layout.
+    fn glide_delta(&self, step: ScrollEvent) -> Option<LayoutVector2D> {
+        let Scroll::Delta(delta) = step.scroll else {
+            return None;
+        };
+        let scale = self.device_pixels_per_page_pixel();
+        Some((delta.as_device_vector(scale) / scale).cast_unit())
+    }
+
+    /// Whether this step has to wait: it is a wheel's, the page that it is over has a layout
+    /// outstanding, and either the innermost box that it is over has nothing to scroll yet, so
+    /// that what is behind would move in its place, or nothing at all would move.
+    fn waits_for_layout(&self, hits: &[PaintHitTestResult], step: ScrollEvent) -> bool {
+        let Some(delta) = self.glide_delta(step) else {
+            return false;
+        };
+        let Some(first) = hits.first() else {
+            return false;
+        };
+        let Some(details) = self.pipelines.get(&first.pipeline_id) else {
+            return false;
+        };
+        // Zoomed in with two fingers, a step first moves what of the page is looked at.
+        if !step.from_wheel || !details.layout_outstanding || self.pinch_zoom.zoom_factor().0 != 1.0
+        {
+            return false;
+        }
+        if details
+            .scroll_tree
+            .innermost_box_has_no_room(first.external_scroll_id, delta)
+        {
+            return true;
+        }
         let mut previous_pipeline_id = None;
-        for hit_test_result in self.hit_test(render_api, step.point) {
+        !hits.iter().any(|hit| {
+            previous_pipeline_id.replace(hit.pipeline_id) != Some(hit.pipeline_id) &&
+                self.pipelines.get(&hit.pipeline_id).is_some_and(|details| {
+                    details
+                        .scroll_tree
+                        .scroll_target(hit.external_scroll_id, delta, step.scroll_type, |node| {
+                            self.scroll_glides.destination(hit.pipeline_id, node)
+                        })
+                        .is_some()
+                })
+        })
+    }
+
+    fn hold_step(&mut self, step: ScrollEvent, glide: bool, hits: Vec<PaintHitTestResult>) {
+        let limit = Duration::from_millis(pref!(input_wheel_layout_wait_ms).max(0) as u64);
+        self.held_steps.push(HeldStep {
+            step,
+            glide,
+            hits,
+            deadline: Instant::now() + limit,
+        });
+        self.new_script_wait = Some(limit);
+    }
+
+    /// The held steps that are to be tried now: a new list of the page has brought something
+    /// to scroll, or ended what was outstanding, or they have waited long enough.
+    fn take_released_steps(&mut self, now: Instant) -> Vec<HeldStep> {
+        let mut released = Vec::new();
+        for held in std::mem::take(&mut self.held_steps) {
+            let there = held.hits.first().is_some_and(|hit| {
+                self.pipelines.contains_key(&hit.pipeline_id) &&
+                    !self.left_pipelines.contains(&hit.pipeline_id)
+            });
+            if !there {
+                continue;
+            }
+            if held.deadline <= now || !self.waits_for_layout(&held.hits, held.step) {
+                released.push(held);
+            } else {
+                self.held_steps.push(held);
+            }
+        }
+        released
+    }
+
+    /// Glide the innermost node of these that a step by `delta` moves.
+    fn glide_over_hits(
+        &mut self,
+        hits: &[PaintHitTestResult],
+        delta: LayoutVector2D,
+        scroll_type: ScrollType,
+        now: Instant,
+    ) {
+        let mut previous_pipeline_id = None;
+        for hit_test_result in hits {
             let pipeline_id = hit_test_result.pipeline_id;
             if previous_pipeline_id.replace(pipeline_id) == Some(pipeline_id) {
                 continue;
@@ -1153,7 +1515,7 @@ impl WebViewRenderer {
             let target = details.scroll_tree.scroll_target(
                 hit_test_result.external_scroll_id,
                 delta,
-                step.scroll_type,
+                scroll_type,
                 |node| self.scroll_glides.destination(pipeline_id, node),
             );
             if let Some((node, destination)) = target &&
@@ -1413,7 +1775,7 @@ impl WebViewRenderer {
                 );
                 moved.or_else(|| tree.scroll_offset(node))
             });
-        self.send_scroll_report(pipeline_id, node, true);
+        self.send_scroll_report(pipeline_id, node, true, None);
         let Some(offset) = offset else {
             return vec![];
         };
@@ -1467,23 +1829,51 @@ impl WebViewRenderer {
     /// Script put this node somewhere: it stays there.
     pub(crate) fn cancel_scroll_glide(&mut self, pipeline_id: PipelineId, node: ExternalScrollId) {
         self.scroll_glides.cancel(pipeline_id, node);
-        self.told_unfinished
-            .borrow_mut()
-            .retain(|&told| told != (pipeline_id, node));
+        // No event for the glide: what script does to the node brings its own.
+        if let Some(glide) = self.take_told_unfinished(pipeline_id, node) {
+            self.send_scroll_report(pipeline_id, node, false, Some(glide));
+        }
     }
 
-    /// Perform a hit test at the given [`DevicePoint`] and apply the [`Scroll`]
-    /// scrolling to the applicable scroll node under that point. If a scroll was
-    /// performed, returns the hit test result contains [`PipelineId`] of the node
-    /// scrolled, the id, and the final scroll delta.
-    fn scroll_node_at_device_point(
+    /// What a scroll at the given [`DevicePoint`] is over.
+    fn hit_test_for_scroll(
         &mut self,
         render_api: &RenderApi,
         cursor: DevicePoint,
-        scroll: Scroll,
-        scroll_type: ScrollType,
+    ) -> Vec<PaintHitTestResult> {
+        self.touch_handler
+            .get_hit_test_result_cache_value()
+            .map(|result| vec![result])
+            .unwrap_or_else(|| self.hit_test(render_api, cursor))
+    }
+
+    /// What follows a scroll that does not glide.
+    fn finish_scroll(&mut self, scroll_result: Option<ScrollResult>) -> Option<ScrollResult> {
+        if let Some(ref scroll_result) = scroll_result {
+            self.scroll_glides.cancel(
+                scroll_result.hit_test_result.pipeline_id,
+                scroll_result.external_scroll_id,
+            );
+            self.send_scroll_positions_to_layout_for_pipeline(
+                scroll_result.hit_test_result.pipeline_id,
+                scroll_result.external_scroll_id,
+            );
+        } else {
+            self.touch_handler.stop_fling_if_needed();
+        }
+        scroll_result
+    }
+
+    /// Apply the [`Scroll`] of a step to the applicable scroll node of what was hit. If a scroll
+    /// was performed, returns the hit test result contains [`PipelineId`] of the node scrolled,
+    /// the id, and the final scroll delta.
+    fn scroll_hit_nodes(
+        &mut self,
+        hit_test_results: Vec<PaintHitTestResult>,
+        step: ScrollEvent,
     ) -> Option<ScrollResult> {
-        let scroll_location = match scroll {
+        let scroll_type = step.scroll_type;
+        let scroll_location = match step.scroll {
             Scroll::Delta(delta) => {
                 let device_pixels_per_page = self.device_pixels_per_page_pixel();
                 let calculate_delta =
@@ -1493,12 +1883,6 @@ impl WebViewRenderer {
             Scroll::Start => ScrollLocation::Start,
             Scroll::End => ScrollLocation::End,
         };
-
-        let hit_test_results: Vec<_> = self
-            .touch_handler
-            .get_hit_test_result_cache_value()
-            .map(|result| vec![result])
-            .unwrap_or_else(|| self.hit_test(render_api, cursor));
 
         // Iterate through all hit test results, processing only the first node of each pipeline.
         // This is needed to propagate the scroll events from a pipeline representing an iframe to
@@ -1646,6 +2030,8 @@ impl WebViewRenderer {
             return false;
         }
         self.send_window_size_message();
+        // The size of the `VisualViewport` is in CSS pixels, so it changes with the zoom.
+        self.send_pinch_zoom_infos_to_script();
         true
     }
 
@@ -1715,6 +2101,7 @@ impl WebViewRenderer {
         }
 
         self.send_window_size_message();
+        self.send_pinch_zoom_infos_to_script();
         true
     }
 
@@ -1834,19 +2221,21 @@ impl WebViewRenderer {
         let scroll = Scroll::Delta(scroll_delta.into());
         // With less motion the page jumps. So does a page that is zoomed in with two
         // fingers, where a scroll first moves what of it is looked at.
-        if wheel_event.glide && scroll_glides_allowed() && self.pinch_zoom.zoom_factor().0 == 1.0 {
-            let point = wheel_event
+        let step = ScrollEvent {
+            scroll,
+            point: wheel_event
                 .point
-                .as_device_point(self.device_pixels_per_page_pixel());
-            self.pending_scroll_zoom_events
-                .push(ScrollZoomEvent::Glide(ScrollEvent {
-                    scroll,
-                    point,
-                    scroll_type: ScrollType::InputEvents,
-                }));
+                .as_device_point(self.device_pixels_per_page_pixel()),
+            scroll_type: ScrollType::InputEvents,
+            from_wheel: true,
+        };
+        let glides =
+            wheel_event.glide && scroll_glides_allowed() && self.pinch_zoom.zoom_factor().0 == 1.0;
+        self.pending_scroll_zoom_events.push(if glides {
+            ScrollZoomEvent::Glide(step)
         } else {
-            self.notify_scroll_event(scroll, wheel_event.point);
-        }
+            ScrollZoomEvent::Scroll(step)
+        });
     }
 
     /// Get the transform applied for pinch zooming of this [`WebViewRenderer`].
@@ -1969,6 +2358,7 @@ mod tests {
         fn set_animating(&self, _: bool) {}
 
         fn notify_viewport_updated(&self) {}
+        fn set_default_cursor(&self) {}
     }
 
     impl EventLoopWaker for Nothing {
@@ -2018,6 +2408,7 @@ mod tests {
             Rc::new(refresh_driver),
             DocumentId::new(IdNamespace(1), 1),
             PropertyBindingKey::new(1),
+            BarKeys(2),
             DrawingWatch::new(Box::new(Nothing)),
         );
         for page in [page(1), page(2)] {
@@ -2072,6 +2463,60 @@ mod tests {
         // Nothing was on its way: nothing to say.
         renderer.smooth_scroll_node(page(1), node(page(1)), here);
         assert!(unfinished(&heard).is_empty());
+    }
+
+    /// The number of the glide, whether the node is on its way and whether nothing scrolled,
+    /// of each report that was heard since the last call.
+    fn glides(
+        heard: &crossbeam_channel::Receiver<EmbedderToConstellationMessage>,
+    ) -> Vec<(u32, bool, bool)> {
+        heard
+            .try_iter()
+            .filter_map(|message| match message {
+                EmbedderToConstellationMessage::SetScrollStates(_, update) => {
+                    Some((update.glide, update.unfinished, update.answer_only))
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_glide_that_script_asked_for_is_heard_to_end() {
+        let (mut renderer, heard) = renderer_and_what_it_says();
+        let node_1 = node(page(1));
+        let far = START + LayoutVector2D::new(0.0, 500.0);
+
+        // On its way: the reports of the move say that it ended, with the number.
+        renderer.smooth_scroll_node(page(1), node_1, far);
+        renderer.answer_glide(page(1), node_1, 7);
+        assert_eq!(glides(&heard), [(0, true, false)]);
+        renderer.advance_scroll_glides(Instant::now() + Duration::from_secs(5));
+        assert_eq!(glides(&heard), [(7, false, false)]);
+
+        // No way to go.
+        renderer.smooth_scroll_node(page(1), node_1, far);
+        renderer.answer_glide(page(1), node_1, 8);
+        assert_eq!(glides(&heard), [(8, false, true)]);
+
+        // A page that painting does not know.
+        renderer.answer_glide(page(3), node(page(3)), 9);
+        assert_eq!(glides(&heard), [(9, false, true)]);
+
+        // A script moves the node by itself.
+        renderer.smooth_scroll_node(page(1), node_1, START);
+        renderer.answer_glide(page(1), node_1, 10);
+        glides(&heard);
+        renderer.cancel_scroll_glide(page(1), node_1);
+        assert_eq!(glides(&heard), [(10, false, true)]);
+
+        // A finger stops it, as it stops every glide.
+        renderer.smooth_scroll_node(page(1), node_1, far);
+        renderer.answer_glide(page(1), node_1, 11);
+        glides(&heard);
+        renderer.scroll_glides.clear();
+        renderer.report_stopped_glides();
+        assert_eq!(glides(&heard), [(11, false, false)]);
     }
 
     fn offset(renderer: &WebViewRenderer, page: PipelineId) -> Option<LayoutVector2D> {

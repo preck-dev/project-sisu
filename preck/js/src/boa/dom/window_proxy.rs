@@ -833,6 +833,17 @@ impl HostExotic for WindowProxyData {
         keys.extend(host::own_property_keys(&window, ctx)?);
         Ok(keys)
     }
+
+    /// The names of the interfaces that the window has not made yet. `own_property_keys` gives them only to a realm
+    /// that may reach the window; any other one has names that a window defines itself.
+    fn is_late_name(object: &JsObject, key: &PropertyKey) -> bool {
+        match host_window(object) {
+            Some(HostWindow::Proxy(target)) => target
+                .and_then(local_window)
+                .is_some_and(|window| host::is_late_name(&window, key)),
+            _ => false,
+        }
+    }
 }
 
 impl HostExotic for LocationData {

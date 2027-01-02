@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 pub(crate) mod accessibility_data;
-mod animation_manager;
+pub(crate) mod animation_manager;
 #[expect(clippy::module_inception, reason = "The interface name is Document")]
 pub(crate) mod document;
 pub(crate) mod document_embedder_controls;
@@ -17,6 +17,7 @@ pub(crate) mod domparser;
 pub(crate) mod editing;
 pub(crate) mod favicon;
 pub(crate) mod focus;
+pub(crate) mod idle_callbacks;
 mod iframe_collection;
 mod interactive_element_command;
 mod name_filter;

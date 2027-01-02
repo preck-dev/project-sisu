@@ -40,6 +40,7 @@ icu_locale_core = { workspace = true }
 icu_properties = { workspace = true, features = ["compiled_data"] }
 icu_segmenter = { workspace = true }
 itertools = { workspace = true }
+krilla = { workspace = true }
 kurbo = { workspace = true }
 layout_api = { workspace = true }
 log = { workspace = true }

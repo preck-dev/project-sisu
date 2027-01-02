@@ -35,7 +35,8 @@ use background_hang_monitor_api::BackgroundHangMonitorRegister;
 use bitflags::bitflags;
 pub use container_timing_record::ContainerTimingRecord;
 use embedder_traits::{
-    NamedCursor, ScriptBlocks, ScriptToEmbedderChan, Theme, UntrustedNodeAddress, ViewportDetails,
+    NamedCursor, PaperSize, PdfError, ScriptBlocks, ScriptToEmbedderChan, Theme,
+    UntrustedNodeAddress, ViewportDetails,
 };
 use euclid::{Point2D, Rect};
 use fonts::{FontContext, WebFontDocumentContext, WebFontSetDifference};
@@ -345,7 +346,7 @@ pub enum PendingImageState {
 }
 
 /// The destination in layout where an image is needed.
-#[derive(Debug, MallocSizeOf)]
+#[derive(Debug, MallocSizeOf, PartialEq)]
 pub enum LayoutImageDestination {
     BoxTreeConstruction,
     DisplayListBuilding,
@@ -522,6 +523,10 @@ pub trait Layout {
     /// Returns true if this layout needs to produce a new display list for rendering updates.
     fn needs_new_display_list(&self) -> bool;
 
+    /// The page as a PDF, on sheets of `paper`, with its title and language.
+    fn write_pdf(&self, paper: PaperSize, title: &str, language: &str)
+    -> Result<Vec<u8>, PdfError>;
+
     /// Marks that this layout needs to produce a new display list for rendering updates.
     fn set_needs_new_display_list(&self);
 
@@ -673,8 +678,9 @@ pub trait Layout {
     /// See [Self::needs_accessibility_update()].
     fn set_force_accessibility_update_if_active(&self);
 
-    /// Handle an accessibility action.
-    fn handle_accessibility_action(&self, action_request: ActionRequest);
+    /// Add an accessibility action to the set of pending actions to be handled after the next
+    /// accessibility tree update.
+    fn add_pending_accessibility_action(&self, action_request: ActionRequest);
 
     fn font_context(&self) -> &Arc<FontContext>;
 }
@@ -723,6 +729,8 @@ pub enum BoxAreaType {
 pub enum ContentBoxMapping {
     ToDocument,
     FromDocument,
+    /// As `FromDocument`, but from the origin of the padding box.
+    FromDocumentToPaddingEdge,
 }
 
 pub type CSSPixelRectVec = Vec<Rect<Au, CSSPixel>>;
@@ -1033,8 +1041,11 @@ pub struct ReflowRequest {
     pub viewport_details: ViewportDetails,
     /// The goal of this reflow.
     pub reflow_goal: ReflowGoal,
-    /// Whether the viewport is on its way somewhere, gliding where the page is drawn.
-    pub viewport_gliding: bool,
+    /// The viewport and the boxes that are on their way somewhere, gliding where the page is
+    /// drawn, or about to start.
+    pub gliding: Vec<ExternalScrollId>,
+    /// Whether layout has asked for pictures that are content and that are not there yet.
+    pub box_images_outstanding: bool,
     /// The current window origin
     pub origin: ImmutableOrigin,
     /// The current animation timeline value.

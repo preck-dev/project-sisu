@@ -18,7 +18,7 @@ use servo_base::id::{BrowsingContextId, HistoryStateId, PipelineId, WebViewId, W
 #[cfg(feature = "multiprocess")]
 use servo_constellation_traits::TargetSnapshotParams;
 use servo_constellation_traits::{
-    LoadData, LoadOrigin, ServiceWorkerManagerFactory, determine_the_origin,
+    HistoryEntryKey, LoadData, LoadOrigin, ServiceWorkerManagerFactory, determine_the_origin,
 };
 use servo_url::{ImmutableOrigin, MutableOrigin, OriginSnapshot, ServoUrl};
 
@@ -140,6 +140,9 @@ pub struct Pipeline {
     /// alive are let go of in this order (issue #1170).
     pub left_at: Option<u64>,
 
+    /// The entry of its own that the document is on, as `history_state_id` is its state.
+    pub history_entry_key: Option<HistoryEntryKey>,
+
     /// For a page that history loaded again: where the one before was scrolled to, until this
     /// one has loaded.
     pub scroll_to_restore: Option<(f32, f32)>,
@@ -188,6 +191,7 @@ impl Drop for Pipeline {
 
 impl Pipeline {
     /// Possibly starts a script thread, in a new process if requested.
+    #[expect(clippy::fn_params_excessive_bools)]
     pub(crate) fn spawn<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory>(
         new_pipeline_info: NewPipelineInfo,
         event_loop: Rc<EventLoop>,
@@ -244,6 +248,7 @@ impl Pipeline {
 
     /// Creates a new `Pipeline`, after it has been spawned in its [`EventLoop`].
     #[expect(clippy::too_many_arguments)]
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn new_already_spawned(
         id: PipelineId,
         browsing_context_id: BrowsingContextId,
@@ -298,6 +303,7 @@ impl Pipeline {
             history_state_id: None,
             inherited_history_states: Default::default(),
             left_at: None,
+            history_entry_key: None,
             scroll_to_restore: None,
             sandboxing_flags,
             completely_loaded: false,
@@ -377,6 +383,7 @@ impl Pipeline {
     pub(crate) fn move_to_entry(
         &mut self,
         history_state_id: Option<HistoryStateId>,
+        history_entry_key: Option<HistoryEntryKey>,
         url: ServoUrl,
     ) -> bool {
         if !self.url.can_be_rewritten_to(&url) {
@@ -387,6 +394,7 @@ impl Pipeline {
             return false;
         }
         self.history_state_id = history_state_id;
+        self.history_entry_key = history_entry_key;
         self.set_url(url);
         true
     }

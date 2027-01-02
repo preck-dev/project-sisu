@@ -49,11 +49,19 @@ pub fn opens(item: &Item) -> bool {
 /// chevron of a row that opens a page, the switch of a setting, or a mode. A row that holds a
 /// list or a field has none.
 pub fn taps(row: &[Item]) -> Option<&Item> {
-    if stacked(row) {
+    // The row of a search engine takes a press on its head alone, so that one on its details
+    // chooses nothing.
+    if stacked(row) || of_engine(row) {
         return None;
     }
     row.iter()
         .find(|item| opens(item) || matches!(item.kind, Kind::Switch { .. } | Kind::Mode { .. }))
+}
+
+/// Whether a row is that of a search engine, which is drawn as one widget.
+pub fn of_engine(row: &[Item]) -> bool {
+    row.iter()
+        .any(|item| matches!(item.stop, Some(Stop::Details(_))))
 }
 
 /// Whether a row begins with a line of text that names its setting. A line that is a stop of the
@@ -123,9 +131,10 @@ pub fn blocks(items: &[Item]) -> Vec<Block> {
                 // mark, the lines after a switch of the mode) is not of the last one: it has a
                 // row of its own below them.
                 Some(row)
-                    if item.depth > 1 &&
-                        !matches!(item.kind, Kind::Mode { .. }) &&
-                        !matches!(items[row.start].kind, Kind::Mode { .. }) =>
+                    if matches!(item.stop, Some(Stop::Details(_) | Stop::Policy(_))) ||
+                        item.depth > 1 &&
+                            !matches!(item.kind, Kind::Mode { .. }) &&
+                            !matches!(items[row.start].kind, Kind::Mode { .. }) =>
                 {
                     row.end = index + 1
                 },

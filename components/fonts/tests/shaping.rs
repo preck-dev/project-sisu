@@ -40,6 +40,7 @@ use fonts::{
     SkrifaFont, SkrifaFontCache, TrailingWhiteSpace,
 };
 use read_fonts::{FontRef, TableProvider};
+use servo_base::text::Utf32CodeUnits;
 use skrifa::font::Blob;
 use style::computed_values::font_optical_sizing::T as FontOpticalSizing;
 use style::properties::longhands::font_variant_caps::computed_value::T as FontVariantCaps;
@@ -473,13 +474,13 @@ impl TestFont {
             variation_settings: vec![],
             synthesis_weight: FontSynthesis::Auto,
             synthesis_style: FontSynthesisStyle::Auto,
+            synthesis_small_caps: FontSynthesis::Auto,
             optical_sizing: FontOpticalSizing::Auto,
         };
         let font = Font::new(
             template,
             descriptor,
             Some(FontData::from_vec(bytes)),
-            None,
             skrifa_font_cache,
         )
         .unwrap_or_else(|error| panic!("{}: cannot make the font: {error}", path.display()));
@@ -506,7 +507,7 @@ fn differences(font: &TestFont, case: &Case, golden: &[GoldenGlyph]) -> Vec<Stri
     let shaped: Arc<ShapedText> = font.font.shape_text(case.text, &shaping_options(case));
     let actual: Vec<(u32, usize)> = shaped
         .glyphs()
-        .map(|glyph| (glyph.id(), glyph.character_count().0 as usize))
+        .map(|glyph| (glyph.id().to_u32(), glyph.character_count().0 as usize))
         .collect();
     let expected: Vec<(u32, usize)> = golden
         .iter()
@@ -722,6 +723,24 @@ fn a_cut_takes_no_cluster_apart() {
         .truncated_to_advance(slice.total_advance() - Au(1))
         .expect("the first syllable");
     assert_eq!(kept.glyph_count(), 2);
+    let (first, rest) = slice
+        .split_at_advance(slice.total_advance() - Au(1), false)
+        .expect("two syllables");
+    assert_eq!((first.glyph_count(), rest.glyph_count()), (2, 2));
+    assert_eq!(
+        first.total_advance() + rest.total_advance(),
+        slice.total_advance()
+    );
+    assert!(slice.split_at_advance(glyphs[0], false).is_none());
+    let (first, _) = slice
+        .split_at_advance(Au(0), true)
+        .expect("at least one syllable");
+    assert_eq!(first.glyph_count(), 2);
+    assert!(
+        slice
+            .split_at_advance(slice.total_advance(), false)
+            .is_none()
+    );
 
     // Right to left, with two points that do not advance on the first letter.
     let hebrew = TestFont::new(DEJAVU, 64, &cache);
@@ -746,6 +765,35 @@ fn a_cut_takes_no_cluster_apart() {
     assert_eq!(kept.glyph_count(), parts[1].0.len());
     assert_eq!(kept.character_count().0, 3);
     assert_eq!(kept.total_advance(), parts[1].1);
+    let (first, rest) = slice.split_at_advance(Au(0), true).expect("two letters");
+    assert_eq!(first.total_advance(), parts[1].1);
+    assert_eq!(rest.total_advance(), parts[0].1);
+    assert_eq!(
+        (first.character_count().0, rest.character_count().0),
+        (3, 1)
+    );
+    assert_eq!(rest.glyphs().count(), parts[0].0.len());
+
+    // A rest of nothing but trailing white space would be a line with nothing on it.
+    for trailing_white_space in [
+        TrailingWhiteSpace {
+            removable: Utf32CodeUnits(1),
+            ..Default::default()
+        },
+        TrailingWhiteSpace {
+            hangable: Utf32CodeUnits(1),
+            ..Default::default()
+        },
+    ] {
+        let shaped = devanagari.font.shape_text(
+            "कि ",
+            &shaping_options(&case("", NOTO_DEVANAGARI, "कि ", "Deva", false, "hi", &[])),
+        );
+        let slice = ShapedTextSlicer::new(shaped)
+            .slice_until_character_offset(Utf32CodeUnits(3), trailing_white_space, false)
+            .expect("a slice");
+        assert!(slice.split_at_advance(Au(0), true).is_none());
+    }
 }
 
 #[test]

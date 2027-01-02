@@ -67,7 +67,7 @@ The `unsafe` is two dereferences, of the `Context` and of the `Caller`, both in 
 
 **A function that is exported again is the same object.** Wasmtime gives an imported function another address in each instance that imports it, so an export whose index is that of an import is given the object that the import was linked to. A function read out of a table has the same trap, and there is no index to go by: a function is known by the two words of its `VMFuncRef` that every copy of it has, the call from the host and the context. That reads Wasmtime's own layout, which is why the version is pinned, and `a_function_read_from_a_table_is_the_exported_one` fails if it changes. A function that was never exported is named `"0"` when it is read out of a table (**a known difference:** the standard names it by its index).
 
-**The prelude** that makes the error types runs script when a realm is made. It runs with an interrupt flag of its own and without Boa's limits, and the host's are put back: a request that is pending neither stops it nor is lost.
+**The error types** are made with the namespace, which can be after any script of the realm ([`late-interfaces.md`](late-interfaces.md)). They are native functions made of the realm's intrinsics: no script runs for it, so they do not depend on the page's built-ins, and a request to stop that is pending neither stops it nor is lost.
 
 Tests, `preck/js/tests/wasm_bridge.rs`, on a plain Boa context:
 
@@ -237,7 +237,7 @@ A window that a page opened counts towards its opener's share of the compilers (
 | Off: JavaScript promise integration (`jsapi/jspi/`) | 40 |
 | Off: the legacy instructions for exceptions | 9 |
 | Missing: the JavaScript string built-ins (`jsapi/js-string/`) | 86 |
-| `Error.isError`, which Boa has behind its `experimental` feature | 12 |
+| `Error.isError`, which Boa had behind its `experimental` feature (on since pin 4045f18a; not run again) | 12 |
 | Wasm as an ES module (source phase, under a content security policy) | 2 |
 
 Without the 125 that are off it is 3,463 of 3,563 (97.2%). `wasm/core/` is not in the figure: its harness first makes a `memory64` table, and checks results with modules that use garbage collection types. With a harness that needs neither ([#2092](https://github.com/preck-dev/project-sisu/issues/2092)), Boa passes 99.89% of what SpiderMonkey's build passes in `wasm/core/` with the features that are on, and none of those that are off has to come before the switch: [the features that are off](wasm-features.md).

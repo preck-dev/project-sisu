@@ -951,6 +951,8 @@ struct Held {
     media_starts: VecDeque<Instant>,
     refusals: Vec<Refusal>,
     refused: usize,
+    /// The requests that named no page that the first process knows (check 45).
+    requests_of_no_known_page: u64,
     /// The channels on which a message of this process has passed the first process's rule at
     /// least once (at most one entry for each channel; [`ProcessRecord::note_passed`]).
     passed: Vec<&'static str>,
@@ -1138,6 +1140,8 @@ pub struct ProcessRecord {
     label: String,
     /// Why one of the process's channels or gates could not be made.
     start_failure: OnceLock<String>,
+    /// What waits for painting of what the process sent (#719).
+    pub(crate) painting_waits: crate::paint::Waiting,
     /// Which record this is, for the numbers that are counters (`crate::ids`).
     owner: Owner,
     /// See [`ProcessRecord::page_of_unknown_numbers`].
@@ -1217,6 +1221,7 @@ impl ProcessRecord {
             redirects: OnceLock::new(),
             followed_redirects: OnceLock::new(),
             start_failure: OnceLock::new(),
+            painting_waits: Default::default(),
             label,
             owner: Owner::next(),
             page_of_unknown_numbers: new_page_of_unknown_numbers(),
@@ -1265,6 +1270,7 @@ impl ProcessRecord {
             redirects: OnceLock::new(),
             followed_redirects: OnceLock::new(),
             start_failure: OnceLock::new(),
+            painting_waits: Default::default(),
             label,
             owner: Owner::next(),
             page_of_unknown_numbers: new_page_of_unknown_numbers(),
@@ -1748,32 +1754,51 @@ impl ProcessRecord {
     }
 
     /// The address of the page by which a request is judged (check 45): that of the tab that
-    /// `pipeline` is in, or was in when it was closed a moment ago. A request whose pipeline the
-    /// constellation does not know (a frame that the process has only just made a number for)
-    /// has that of a page that `webview` shows. `None` if the first process knows none.
-    pub fn page_of_request(
-        &self,
-        pipeline: Option<PipelineId>,
-        webview: Option<WebViewId>,
-    ) -> Option<ServoUrl> {
+    /// `pipeline` is in, or was in when it was closed a moment ago. `None` for a request with no
+    /// page, or with one that the first process does not know (a frame that the process has only
+    /// just made a number for): it is never given another page's, such as that of a page that
+    /// its tab shows (#2001).
+    pub fn page_of_request(&self, pipeline: Option<PipelineId>) -> Option<ServoUrl> {
+        let pipeline = pipeline?;
         let held = self.held();
-        let of_pipeline = pipeline.and_then(|pipeline| match held.pipelines.get(&pipeline) {
+        match held.pipelines.get(&pipeline) {
             Some(info) => info.page.as_ref(),
             None => Self::released_within_grace(&held)
                 .find(|gone| gone.pipeline == pipeline)
                 .and_then(|gone| gone.page.as_ref()),
-        });
-        of_pipeline
-            .or_else(|| {
-                held.pipelines
-                    .iter()
-                    .filter(|(_, info)| {
-                        Some(info.webview_id) == webview && info.in_tab == InTab::Yes
-                    })
-                    .min_by_key(|(id, _)| **id)
-                    .and_then(|(_, info)| info.page.as_ref())
-            })
-            .map(PageAddress::get)
+        }
+        .map(PageAddress::get)
+    }
+
+    /// Count a request for which [`page_of_request`](ProcessRecord::page_of_request) knows no
+    /// page. The line for the log is returned for the 1st, 2nd, 4th, 8th and so on, so that a
+    /// page cannot fill the log and the line still says how many there were.
+    pub(crate) fn note_request_of_no_known_page(&self) -> Option<String> {
+        let number = {
+            let mut held = self.held();
+            held.requests_of_no_known_page += 1;
+            held.requests_of_no_known_page
+        };
+        number.is_power_of_two().then(|| {
+            format!(
+                "preck-broker: content process {}: a request of no known page is judged by \
+                 itself, with blocking on (so far: {number})\n",
+                self.label
+            )
+        })
+    }
+
+    /// How many requests named no page that the first process knows (check 45).
+    pub fn requests_of_no_known_page(&self) -> u64 {
+        self.held().requests_of_no_known_page
+    }
+
+    /// Write a line to the log, unless this record is quiet.
+    pub(crate) fn write_to_log(&self, line: &str) {
+        if self.log {
+            // One write, so that a line is not cut in two by another process's line.
+            let _ = std::io::stderr().write_all(line.as_bytes());
+        }
     }
 
     /// The network answered the navigation of `pipeline` from `url`, with no redirect: a page at
@@ -1898,6 +1923,7 @@ impl ProcessRecord {
     /// the process may ask for something for the page as soon as it hears of it.
     ///
     /// The page has no sandboxing flags: [`hold_page`](ProcessRecord::hold_page) says which.
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn hold_pipeline_as(
         &self,
         pipeline: PipelineId,
@@ -1913,6 +1939,7 @@ impl ProcessRecord {
     /// As [`hold_pipeline_as`](ProcessRecord::hold_pipeline_as), saying the sandboxing flags
     /// that the constellation makes the page with
     /// ([`sandboxing_of`](ProcessRecord::sandboxing_of)).
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn hold_page(
         &self,
         pipeline: PipelineId,
@@ -5575,6 +5602,21 @@ mod tests {
         let passed = resource::rule(&record, CoreResourceMsg::RemoveCookieListener(id(2)));
         assert!(passed.is_none());
         assert_eq!(record.refused(), 1);
+    }
+
+    #[test]
+    fn requests_of_no_known_page_are_counted_and_a_page_cannot_fill_the_log() {
+        let record = ProcessRecord::quiet("ScriptEventLoopId(7)");
+        let lines: Vec<_> = (0..9)
+            .filter_map(|_| record.note_request_of_no_known_page())
+            .collect();
+        assert_eq!(record.requests_of_no_known_page(), 9);
+        assert_eq!(lines.len(), 4, "the 1st, 2nd, 4th and 8th: {lines:?}");
+        assert_eq!(
+            lines[3],
+            "preck-broker: content process ScriptEventLoopId(7): a request of no known page is \
+             judged by itself, with blocking on (so far: 8)\n"
+        );
     }
 
     #[test]

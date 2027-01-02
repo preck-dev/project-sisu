@@ -6,7 +6,7 @@
 
 # Specification: the address field
 
-- **Status:** proposed; it becomes the specification when its pull request is merged. The default search engine is Qwant (changed by decision 2 of the UX direction). This document first left the default open until the owner answered [decision 2 of the UX direction](../ux-direction.md#7-decisions-for-the-owner); that earlier statement is withdrawn
+- **Status:** proposed; it becomes the specification when its pull request is merged. The default search engine is Brave Search (changed on 1 January 2027, issue #2711); from 10 December 2026 until then it was Qwant. This document first left the default open until the owner answered [decision 2 of the UX direction](../ux-direction.md#7-decisions-for-the-owner); that earlier statement is withdrawn
 - **Date:** 10 December 2026
 - **Revised:** 10 December 2026, by issue [#132](https://github.com/Preckster/project-sisu/issues/132), to the owner's decision 2 of the UX direction. Each changed statement carries the mark "(changed by decision 2 of the UX direction)"; what was taken out is listed in [section 11](#11-for-the-owner)
 - **Issue:** [#74](https://github.com/Preckster/project-sisu/issues/74)
@@ -25,10 +25,10 @@ It is a specification for a browser that does not have this field yet. Nothing i
 | How are misleading addresses handled? | By four rules that do most of the work: only the site's name is strong (D7); a user name in front of an `@` is never shown and never sent (D3, S4); a long address is cut at its end and a long host from its front, never the other way round (D12); and letters that look like other letters are shown in their coded `xn--` form (D6). [Section 3.4](#34-worked-examples) works 41 examples through the rules. |
 | What does it suggest? | By default only what is already on the computer: open tabs, bookmarks and history, in that order, seven rows at most, each labelled in words. Above them, one line always says what Enter will do. |
 | What does Enter do? | It goes to the text if the text is an address, and searches for it otherwise. Nine rules decide which, with no network lookup ([section 5](#5-what-enter-does-an-address-or-a-search)). A leading `?` always searches. |
-| Which search engine? | Qwant, by default (changed by decision 2 of the UX direction). The engine is a setting (`search.engine`) that the person can change in Settings, under Search. There is always one: no screen asks the person to choose an engine first, and the state "none chosen yet" no longer exists (changed by decision 2 of the UX direction). |
-| What is sent while typing? | With default settings, nothing: no request, no name lookup, no connection opened in advance. A switch, off by default, lets the search engine suggest as the person types. With Qwant, the default engine, Qwant's suggestion service then receives the text typed so far, after each short pause, with the computer's IP address and the browser's name and version, and nothing else (changed by decision 2 of the UX direction). [Section 6](#6-the-switch-for-suggestions-from-the-search-engine) gives the wording and the full list of what is sent, and [section 6.4](#64-what-qwants-suggestion-service-receives) what Qwant says about it, with sources. |
+| Which search engine? | Brave Search, by default (changed on 1 January 2027, issue #2711). The engine is a setting (`search.engine`) that the person can change in Settings, under Search. There is always one: no screen asks the person to choose an engine first, and the state "none chosen yet" no longer exists (changed by decision 2 of the UX direction). |
+| What is sent while typing? | With default settings, nothing: no request, no name lookup, no connection opened in advance. A switch, off by default, lets the search engine suggest as the person types. Brave Search, the default engine, has no suggestion address on the list: it is looked at when suggestions are built, and they stay off. With Qwant, Qwant's suggestion service would receive the text typed so far, after each short pause, with the computer's IP address and the browser's name and version, and nothing else (changed by decision 2 of the UX direction). [Section 6](#6-the-switch-for-suggestions-from-the-search-engine) gives the wording and the full list of what is sent, and [section 6.4](#64-what-qwants-suggestion-service-receives) what Qwant says about it, with sources. |
 | How is "nothing" checked? | By a test that watches the whole program at the level of the operating system while a script types in the field, and fails on any network connection ([section 9.1](#91-t1-typing-with-default-settings-causes-no-network-request)). The method was tried on 10 December 2026 on a few small programs; it has not yet been run on the browser's window, which is not on `dev`. |
-| What is new for the owner? | Nothing to decide. Decision 2 is answered (Qwant); [section 11](#11-for-the-owner) says what it changed in this field, and [section 6.4](#64-what-qwants-suggestion-service-receives) says what is not known about Qwant's suggestion service (changed by decision 2 of the UX direction). |
+| What is new for the owner? | Nothing to decide. Decision 2 is answered (Brave Search; changed on 1 January 2027, issue #2711); [section 11](#11-for-the-owner) says what it changed in this field, and [section 6.4](#64-what-qwants-suggestion-service-receives) says what is not known about Qwant's suggestion service (changed by decision 2 of the UX direction). |
 
 ## 1. What issue #74 asks for, and where it is
 
@@ -55,8 +55,8 @@ It is a specification for a browser that does not have this field yet. Nothing i
 | Unsubmitted text | Text the person has typed or changed and not yet sent with Enter. |
 | The Enter line | The first line of the panel under the field. It says what pressing Enter will do. |
 | Row | One suggestion in the list under the Enter line. |
-| The engine | The search engine named by the setting `search.engine`: Qwant until the person changes it (changed by decision 2 of the UX direction). Not the browser's own engine, which this document calls "the browser's engine" where it has to. |
-| Example Search | A made-up engine name that drawings and examples use where it does not matter which engine is meant. With default settings the name shown to the person is Qwant (changed by decision 2 of the UX direction). |
+| The engine | The search engine named by the setting `search.engine`: Brave Search until the person changes it (changed on 1 January 2027, issue #2711). Not the browser's own engine, which this document calls "the browser's engine" where it has to. |
+| Example Search | A made-up engine name that drawings and examples use where it does not matter which engine is meant. With default settings the name shown to the person is Brave Search (changed on 1 January 2027, issue #2711). |
 
 Names such as `example.com`, `example.org`, `evil.test` and `tripwire.invalid` are reserved for documents and tests and belong to nobody.[18]
 
@@ -301,7 +301,7 @@ The first line of the panel is not a suggestion. It says what Enter will do with
 | --- | --- |
 | An address ([section 5](#5-what-enter-does-an-address-or-a-search)) | Enter: go to `example.org/guide`, with the address drawn by the rules of section 3 |
 | An address from which a user name was removed (S4) | Enter: go to `evil.test`. The part before @ is a user name, not the site. It will not be sent. |
-| Anything else | Enter: search with Qwant for "rust bo" (the name is that of the engine that is set; Qwant by default). The line "Enter: choose a search engine to search for …" for the case of no engine is withdrawn (changed by decision 2 of the UX direction). |
+| Anything else | Enter: search with Brave Search for "rust bo" (the name is that of the engine that is set; Brave Search by default). The line "Enter: choose a search engine to search for …" for the case of no engine is withdrawn (changed by decision 2 of the UX direction). |
 | A script (S3) | The address field does not run scripts. |
 | A kind of address the browser cannot open (S5) | This browser cannot open `ftp` addresses. |
 | A row is highlighted | Enter: switch to the tab "The Rust Book", or Enter: go to `doc.rust-lang.org/book` |
@@ -421,15 +421,16 @@ The address reader of the minimal window (`preck/shell/src/address.rs` in pull r
 
 ### 5.3 The engine is a setting
 
-- **`search.engine`** names the engine. It is **Qwant** until the person changes it in Settings, under Search (#79), and it is never empty (changed by decision 2 of the UX direction). The earlier text allowed it to be empty and left the default to [decision 2](../ux-direction.md#7-decisions-for-the-owner), then unanswered.
+- **`search.engine`** names the engine. It is **Brave Search** (changed on 1 January 2027, issue #2711) until the person changes it in Settings, under Search (#79), and it is never empty (changed by decision 2 of the UX direction). The earlier text allowed it to be empty and left the default to [decision 2](../ux-direction.md#7-decisions-for-the-owner), then unanswered.
 - **An engine is four things:** a name to show; a search address with one place for the text; optionally a suggestion address with one place for the text; and one honest line about it for the list in which a person chooses. Both addresses must be `https:`. An engine with a suggestion address that is not `https:` is treated as having none.
 - **The list of engines is a file in the repository,** reviewed like code. No entry carries a code that identifies this browser, a partner or an installation.
+- **Brave Search's entry,** the default (changed on 1 January 2027, issue #2711), has the search address `https://search.brave.com/search` with the text in the parameter `q`, and no suggestion address.
 - **Qwant's entry** has the search address `https://www.qwant.com/` with the text in the parameter `q`, and the suggestion address `https://api.qwant.com/api/suggest/` with the fixed parameter `client=opensearch` and the text in `q`.[23] Firefox's entry for Qwant has the same two addresses, with a partner code added to the search address;[23] ours has no partner code (above, and section 5.5) (changed by decision 2 of the UX direction). Section 6.4 says what is known about the suggestion address.
-- **Which other engines are on the list,** if any, still needs its own look; the owner's decision 2 names only Qwant (changed by decision 2 of the UX direction) ([follow-up 10](#12-proposed-follow-ups)).
+- **The other engines on the list,** what is said of each and how each gets its privacy level are in [search-engines.md](search-engines.md) (issue #2666). Of the others, none has a suggestion address yet.
 
 ### 5.4 There is always an engine
 
-This section replaces "When no engine is chosen" (changed by decision 2 of the UX direction). Qwant is set when the browser is first started, and the person is not asked to choose. Text that is not an address is searched for with it from the first Enter. The person changes the engine in Settings, under Search (#79), from a list in which each engine has one honest line about it. That is the only place: the welcome page has no choice of engine (section 5.13 of the UX direction), and no panel under the field offers one.
+This section replaces "When no engine is chosen" (changed by decision 2 of the UX direction). Brave Search is set when the browser is first started (changed on 1 January 2027, issue #2711), and the person is not asked to choose. Text that is not an address is searched for with it from the first Enter. The person changes the engine in Settings, under Search (#79), from a list in which each engine has one honest line about it. That is the only place: the welcome page has no choice of engine (section 5.13 of the UX direction), and no panel under the field offers one.
 
 Withdrawn by the same decision: the state with no engine chosen, the Enter line "Enter: choose a search engine to search for …", the small panel under the field with a list of engines, and the same list on the welcome page.
 
@@ -448,17 +449,17 @@ The setting is **`search.suggestions`**, off by default, and it stays off until 
 ### 6.2 The wording
 
 ```text
- Show suggestions from Qwant as you type                             [ Off ]
- Each letter you type in the address field is sent to Qwant as you
- type it, before you press Enter.
+ Show suggestions from Example Search as you type                    [ Off ]
+ Each letter you type in the address field is sent to Example Search
+ as you type it, before you press Enter.
  What is sent  >
 ```
 
-- The label and the sentence are those of [section 5.4 of the UX direction](../ux-direction.md#54-the-address-field), with the engine's name in place of "your search engine": Qwant with default settings, otherwise the name of the engine that is set (changed by decision 2 of the UX direction).
+- The label and the sentence are those of [section 5.4 of the UX direction](../ux-direction.md#54-the-address-field), with the engine's name in place of "your search engine": that of the engine that is set ("Example Search" stands for it here).
 - The switch shows its state in a word, "Off" or "On", not by colour alone.[13]
 - "What is sent" opens these two paragraphs:
 
-  > **Sent to Qwant:** the text in the address field, each time it changes while you type. As with any connection, Qwant also sees your IP address and the name and version of this browser.
+  > **Sent to Example Search:** the text in the address field, each time it changes while you type. As with any connection, Example Search also sees your IP address and the name and version of this browser.
   >
   > **Not sent:** cookies, or anything else that identifies you or this copy of the browser; the page you are on; your history, bookmarks or open tabs; anything you type in a private window; text that looks like an address or the path of a file, from its first dot, slash or colon on; text with an @ sign in it; text you paste, until you type after it.
 
@@ -493,7 +494,7 @@ Mullvad Browser leaves such suggestions off for the reason the sentence gives.[1
 
 ### 6.4 What Qwant's suggestion service receives
 
-This section is new (changed by decision 2 of the UX direction). With the switch on and Qwant as the engine, one request goes to Qwant's suggestion address for each time the text of the field has changed and then stayed the same for 150 milliseconds (W2). A person who types `rus` slowly causes these three, in this form (made up from the address in [23], not recorded from the browser):
+This section is new (changed by decision 2 of the UX direction). Nothing in it is said of Brave Search, the default since 1 January 2027 (issue #2711). With the switch on and Qwant as the engine, one request goes to Qwant's suggestion address for each time the text of the field has changed and then stayed the same for 150 milliseconds (W2). A person who types `rus` slowly causes these three, in this form (made up from the address in [23], not recorded from the browser):
 
 ```text
 GET https://api.qwant.com/api/suggest/?client=opensearch&q=r
@@ -701,13 +702,13 @@ Every row of the tables in [section 3.4](#34-worked-examples) is a test of the f
 
 ### 9.7 T7: the default engine
 
-This test is new (changed by decision 2 of the UX direction). With an empty profile folder, the settings read back as `search.engine` = Qwant and `search.suggestions` = off. The entry for Qwant has two addresses, both `https:`, as section 5.3 gives them, and neither carries a code that names this browser, a partner or an installation. A search for `rust programming` loads the search address with `rust programming` in `q` and nothing else added (section 5.5). T1 already shows that, with these settings, typing sends nothing.
+This test is new (changed by decision 2 of the UX direction). With an empty profile folder, the settings read back as `search.engine` = Brave Search (changed on 1 January 2027, issue #2711) and `search.suggestions` = off. The entry for Brave Search has one address, `https:`, as section 5.3 gives it, and it does not carry a code that names this browser, a partner or an installation. A search for `rust programming` loads the search address with `rust programming` in `q` and nothing else added (section 5.5). T1 already shows that, with these settings, typing sends nothing.
 
 ## 10. Settings this specification needs
 
 | Setting | Values | Default | Where a person changes it |
 | --- | --- | --- | --- |
-| `search.engine` | an engine from the list; never empty (changed by decision 2 of the UX direction) | Qwant (decision 2 of the UX direction) (changed by decision 2 of the UX direction) | Settings, Search (changed by decision 2 of the UX direction) |
+| `search.engine` | an engine from the list; never empty (changed by decision 2 of the UX direction) | Brave Search (changed on 1 January 2027, issue #2711) | Settings, Search (changed by decision 2 of the UX direction) |
 | `search.suggestions` | off, on | off, until the person turns it on (changed by decision 2 of the UX direction) | Settings, Search (changed by decision 2 of the UX direction) |
 
 The welcome page and the panel under the field, which this table used to name as places to change these settings, are gone from it (changed by decision 2 of the UX direction).
@@ -716,7 +717,7 @@ There is no setting for the number of rows, their order, or for hiding a kind of
 
 ## 11. For the owner
 
-**Decision 2, the search engine, is answered: Qwant is the default** (changed by decision 2 of the UX direction). This section used to say that the decision was open and what each of its options (a), (b) and (c) would mean for the field. That text is withdrawn. The owner's answer is closest to option (a), one engine from the first start, with two differences: Qwant is named, and a paid search arrangement with it is not ruled out. This document needs nothing from such an arrangement, and nothing in the field is sponsored (G1).
+**Decision 2, the search engine, is answered: Brave Search is the default** (changed on 1 January 2027, issue #2711). From 10 December 2026 until then the answer was Qwant, and the table below records what that answer changed. This section used to say that the decision was open and what each of its options (a), (b) and (c) would mean for the field. That text is withdrawn. The owner's answer is closest to option (a), one engine from the first start, with two differences: the engine is named, and a paid search arrangement with it is not ruled out. This document needs nothing from such an arrangement, and nothing in the field is sponsored (G1).
 
 What the answer changed in this document, so that a statement that was taken out can still be found:
 
@@ -753,7 +754,7 @@ None has been filed.
 7. **For #77:** the wording of "This browser cannot open … addresses" (S5), and the page that offers `http://` when `https://` does not answer.
 8. **For #81, the usability test:** the fixed order of G6 against one ranked list; whether people miss completion inside the field and a list on focus (section 4.5); A4 and A5 with people who use a screen reader; D10 with people who read a right-to-left script.
 9. **The minimal window's address reader** (pull request #64): bring it to S1 to S9 when search is built; until then its message for text that is not an address stands.
-10. **The list of engines:** whether it has any entry besides Qwant, with what honest line each, and the form of each one's suggestion answer. The owner's decision 2 names Qwant only (changed by decision 2 of the UX direction).
+10. **The list of engines:** the list is in [search-engines.md](search-engines.md), with Brave Search as the default (decision 2 of the UX direction, changed on 1 January 2027); open is the form of each engine's suggestion answer.
 11. **Delete the model** in `docs/design/ux/address-field/model/` when the unit tests of section 9.5 exist.
 12. **Qwant's suggestion service** (changed by decision 2 of the UX direction): find out, through whoever speaks for the project, and not before, whether the browser may call `https://api.qwant.com/api/suggest/`, on what terms, with what request, and in what form the answer comes, so that W10 can be tried against it (section 6.4). Until then the switch can be built and tested against a recorder (T4).
 
