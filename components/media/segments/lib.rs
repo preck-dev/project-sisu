@@ -22,8 +22,8 @@ mod mp4;
 mod webm;
 
 pub use buffer::{
-    Appended, MAX_PICTURE_BYTES, MAX_SOUND_BYTES, MediaType, SegmentBuffer, buffered_by_all,
-    parse_type,
+    Appended, MAX_PICTURE_BYTES, MAX_SOUND_BYTES, MediaType, SegmentBuffer, Update,
+    buffered_by_all, parse_type,
 };
 pub use frames::{Change, FrameList};
 

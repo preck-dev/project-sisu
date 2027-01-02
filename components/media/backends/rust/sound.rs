@@ -11,7 +11,8 @@ use std::sync::OnceLock;
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Indexing, Resampler};
 use symphonia::core::codecs::CodecParameters;
-use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
+use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::common::Tier;
 use symphonia::core::formats::Track;
@@ -72,6 +73,25 @@ impl SoundDecoder {
                 .as_ref()
                 .map_or(1, |channels| channels.count()),
         )?;
+        Self::from_parameters(parameters)
+    }
+
+    /// A decoder of Opus packets that come without their container. `head` is the `OpusHead`
+    /// of RFC 7845.
+    pub fn opus(head: &[u8]) -> Result<Self, String> {
+        // The longest has a channel table of 255 entries.
+        if !(19..=21 + 255).contains(&head.len()) || !head.starts_with(b"OpusHead") {
+            return Err("not an OpusHead".to_owned());
+        }
+        check_format(RATE, usize::from(head[9]))?;
+        let mut parameters = AudioCodecParameters::new();
+        parameters
+            .for_codec(CODEC_ID_OPUS)
+            .with_extra_data(head.into());
+        Self::from_parameters(&parameters)
+    }
+
+    fn from_parameters(parameters: &AudioCodecParameters) -> Result<Self, String> {
         let decoder = codecs()
             .make_audio_decoder(parameters, &AudioDecoderOptions::default())
             .map_err(|error| error.to_string())?;

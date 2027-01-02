@@ -822,6 +822,8 @@ impl GStreamerPlayer {
                 })?;
                 "servosrc://".to_value()
             },
+            // `GStreamerBackend::plays_frames` is false.
+            StreamType::Frames => return Err(PlayerError::SetStreamFailed),
         };
         player.set_property("uri", &uri);
 
@@ -1177,6 +1179,8 @@ impl GStreamerPlayer {
 
                         PlayerSource::Seekable(servosrc)
                     },
+                    // The pipeline is not made for frames: see the `uri` above.
+                    StreamType::Frames => return None,
                     StreamType::Stream => {
                         let media_stream_src = source
                             .dynamic_cast::<ServoMediaStreamSrc>()

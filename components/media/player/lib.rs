@@ -96,6 +96,44 @@ pub enum StreamType {
     Stream,
     /// The stream is seekable.
     Seekable,
+    /// No bytes of a file: coded frames that are already out of their container, as Media
+    /// Source Extensions give them. Only for a backend that says so (`Backend::plays_frames`).
+    Frames,
+}
+
+/// The codec of a track of a [`StreamType::Frames`] player.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum FrameCodec {
+    Opus,
+}
+
+/// What the decoder of a track needs before its first frame.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct TrackConfig {
+    pub codec: FrameCodec,
+    /// As the container holds it: for Opus, the `OpusHead`.
+    pub codec_data: Vec<u8>,
+}
+
+/// One coded frame.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct CodedFrame {
+    /// What [`FrameChange`] calls the frame by.
+    pub number: u64,
+    /// When it is presented, and for how long, in seconds.
+    pub time: f64,
+    pub duration: f64,
+    pub key: bool,
+    pub data: Vec<u8>,
+}
+
+/// What becomes of a frame that was appended. A number that the player does not have is
+/// passed over.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub enum FrameChange {
+    Removed(u64),
+    /// It now ends sooner: it lasts this many seconds.
+    Cut(u64, f64),
 }
 
 pub trait Player: Send + MediaInstance + MallocSizeOf {
@@ -120,6 +158,22 @@ pub trait Player: Send + MediaInstance + MallocSizeOf {
     /// to keep the bytes if the player is full, so that it does not have to copy them first.
     fn has_room(&self) -> bool;
     fn end_of_stream(&self) -> Result<(), PlayerError>;
+    /// The calls from here to `set_duration` are for [`StreamType::Frames`]. `track` is a
+    /// number of the caller's choice. A further call for the same track holds for the frames
+    /// appended after it. An error if the player cannot play the codec, or has no room for
+    /// another track.
+    fn add_track(&self, _track: u32, _config: TrackConfig) -> Result<(), PlayerError> {
+        Err(PlayerError::SetTrackFailed)
+    }
+    /// Forgets the track and its frames, and makes room for another. What is decoded already
+    /// may still be played.
+    fn remove_track(&self, _track: u32) {}
+    /// Frames of a track that was not added are passed over. Appending after `end_of_stream`
+    /// opens the stream again.
+    fn append_frames(&self, _track: u32, _frames: Vec<CodedFrame>) {}
+    fn change_frames(&self, _track: u32, _changes: &[FrameChange]) {}
+    /// The length of all of it in seconds; `None` if it has no end.
+    fn set_duration(&self, _duration: Option<f64>) {}
     /// Get the list of time ranges in seconds that have been buffered.
     fn buffered(&self) -> Vec<Range<f64>>;
     /// Set the stream to be played by the player.

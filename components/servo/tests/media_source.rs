@@ -402,3 +402,65 @@ fn test_the_timestamp_offset_stays_while_a_segment_has_not_ended() {
     );
     assert_eq!(log, "InvalidStateError 0 1");
 }
+
+/// A second of sound goes from `appendBuffer` to the player, which plays to its end. Only the
+/// backend that is written in Rust takes frames. The file holds sound only: a buffer of sound
+/// takes no pictures.
+#[cfg(feature = "media-rust")]
+#[test]
+fn test_appended_sound_plays_to_its_end() {
+    let bytes = include_bytes!("../../../tests/wpt/tests/media-source/webm/test-a-1s.webm");
+    let bytes: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    let log = log_of(&format!(
+        "const source = new MediaSource();\
+         const audio = new Audio();\
+         audio.src = URL.createObjectURL(source);\
+         await next(source, 'sourceopen');\
+         const buffer = source.addSourceBuffer('audio/webm; codecs=\\\"opus\\\"');\
+         const known = next(audio, 'loadedmetadata');\
+         const playable = next(audio, 'canplay');\
+         buffer.appendBuffer(new Uint8Array([{}]));\
+         await next(buffer, 'updateend');\
+         await known;\
+         await playable;\
+         source.endOfStream();\
+         const ended = next(audio, 'ended');\
+         await audio.play();\
+         await ended;\
+         log.push(audio.currentTime > 0.5, audio.currentTime === audio.duration)",
+        bytes.join(",")
+    ));
+    assert_eq!(log, "true true");
+}
+
+/// A duration that no player can hold, named by the page or by the file, stays the element's.
+#[cfg(feature = "media-rust")]
+#[test]
+fn test_a_huge_duration_stays_and_harms_nothing() {
+    let bytes = include_bytes!("../../../tests/wpt/tests/media-source/webm/test-a-1s.webm");
+    let bytes: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    let log = log_of(&format!(
+        "const bytes = new Uint8Array([{}]);\
+         const load = async (bytes, duration) => {{\
+           const source = new MediaSource();\
+           const audio = new Audio();\
+           audio.src = URL.createObjectURL(source);\
+           await next(source, 'sourceopen');\
+           if (duration) source.duration = duration;\
+           const buffer = source.addSourceBuffer('audio/webm; codecs=\\\"opus\\\"');\
+           const known = next(audio, 'loadedmetadata');\
+           buffer.appendBuffer(bytes);\
+           await known;\
+           log.push(audio.duration > 1e19, audio.duration === source.duration);\
+         }};\
+         await load(bytes, 1e300);\
+         const long = bytes.slice();\
+         const at = long.findIndex((byte, i) => byte === 0x44 && long[i + 1] === 0x89);\
+         const view = new DataView(long.buffer);\
+         if (long[at + 2] === 0x88) view.setFloat64(at + 3, 1e300);\
+         else view.setFloat32(at + 3, 1e38);\
+         await load(long)",
+        bytes.join(",")
+    ));
+    assert_eq!(log, "true true true true");
+}

@@ -150,6 +150,11 @@ fn the_tracks_say_what_they_hold() {
     let (tracks, _) = read("mp4/test-two-audiotracks-opus.mp4", usize::MAX);
     assert_eq!(tracks.len(), 2);
     assert!(tracks.iter().all(|track| track.codec == Codec::Opus));
+    assert!(
+        tracks
+            .iter()
+            .all(|track| track.codec_data.starts_with(b"OpusHead"))
+    );
 
     let (tracks, _) = read("webm/test.webm", usize::MAX);
     assert_eq!(tracks[0].codec, Codec::Vp8);

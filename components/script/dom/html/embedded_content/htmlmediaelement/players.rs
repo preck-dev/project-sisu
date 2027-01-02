@@ -303,6 +303,8 @@ impl HTMLMediaElement {
         self.other_holders(kind).iter().any(|element| {
             element.Paused() &&
                 !element.in_error_state() &&
+                // Not one of a `MediaSource`: see `can_be_suspended_after_a_seek`.
+                element.media_source.get().is_none() &&
                 (element.ready_state.get() < ReadyState::HaveCurrentData ||
                     element.player_use.state.get() == PlayerState::Resuming ||
                     element.seeking.get() && element.can_be_suspended_after_a_seek())
@@ -352,6 +354,8 @@ impl HTMLMediaElement {
     fn can_be_suspended_after_a_seek(&self) -> bool {
         if self.player_use.state.get() != PlayerState::Normal ||
             self.player.borrow().is_none() ||
+            // Its player holds the frames, which nothing can give again.
+            self.media_source.get().is_some() ||
             !(self.Paused() || self.Ended()) ||
             self.in_error_state() ||
             self.ready_state.get() < ReadyState::HaveCurrentData ||
@@ -545,10 +549,10 @@ impl HTMLMediaElement {
         self.player_use.resume_seek_sent.set(false);
         self.player_use.quiet_fetch.set(true);
         self.video_renderer.lock().unwrap().freeze();
-        let Some(url) = self.fetched_url() else {
+        if self.fetched_url().is_none() {
             return;
-        };
-        if self.create_media_player(&Resource::Url(url)).is_err() {
+        }
+        if self.create_media_player(StreamType::Seekable).is_err() {
             self.media_data_processing_fatal_steps(cx, MEDIA_ERR_NETWORK);
             return;
         }
