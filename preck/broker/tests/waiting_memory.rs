@@ -592,8 +592,17 @@ fn flood_storage<T, A>(
             count.fetch_add(1, Ordering::SeqCst);
         }
     });
-    thread::sleep(Duration::from_secs(3));
-    let ahead = sent.load(Ordering::SeqCst);
+    // Until no more leaves the sender. A fixed time would say little: a message of many small
+    // parts is read so slowly in a test build that few get through even without a limit.
+    let mut ahead = 0;
+    loop {
+        thread::sleep(Duration::from_secs(3));
+        let now = sent.load(Ordering::SeqCst);
+        if now == ahead {
+            break;
+        }
+        ahead = now;
+    }
     assert!(
         ahead <= MOST_AHEAD,
         "{ahead} messages of 1 MiB left the sender while the storage thread was behind"
