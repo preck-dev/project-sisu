@@ -19,7 +19,7 @@ use http::header::{CONTENT_TYPE, HeaderValue};
 use http_body_util::combinators::BoxBody;
 use hyper::body::{Bytes, Incoming};
 use hyper::{Request as HyperRequest, Response as HyperResponse};
-use net::test_util::{make_body, make_server};
+use net::test_util::{Server, make_body, make_server};
 use servo::{JSValue, LoadStatus, WebViewBuilder};
 use servo_config::opts;
 use url::Url;
@@ -27,7 +27,7 @@ use url::Url;
 use crate::common::{ServoTest, evaluate_javascript};
 use crate::{first_page_seen, page_limit, spin_for_at_most};
 
-tests![test_indexeddb_rollback];
+tests![test_indexeddb_rollback, test_indexeddb_left_by_a_link];
 
 /// What one run of the engine is to do: the name of a function of the page.
 const STEP_VARIABLE: &str = "SERVO_TEST_ROLLBACK_STEP";
@@ -235,6 +235,40 @@ async function pageGoesAway() {
     expect('the next writer', await ended, 'complete');
 }
 
+// Left by a navigation in the middle of a write to `values`; the page stays in the history,
+// and hears that the transaction was aborted when it comes back.
+async function leaveFor(where) {
+    const db = await open();
+    const records = values(db, 'readwrite');
+    const ended = end(records.transaction);
+    await done(records.put('left behind', 1));
+    hold(records, {});
+    location.href = '?' + where;
+    expect('the transaction of the page that was left', await ended, 'abort');
+}
+const leaveForOtherStore = () => leaveFor('nextOther');
+const leaveForSameStore = () => leaveFor('nextSame');
+
+// The page that the link leads to writes to the store `name`.
+async function next(name) {
+    at('the next page opens');
+    const db = await open();
+    at('the next page writes');
+    const transaction = db.transaction(name, 'readwrite');
+    const ended = end(transaction);
+    transaction.objectStore(name).put('from the next page', 7);
+    expect('the next page', await ended, 'complete');
+    expect('the record of the page that was left', await done(values(db).get(1)),
+        'written afterwards');
+}
+const nextOther = () => next('other');
+const nextSame = async () => {
+    await next('values');
+    history.back();
+    // The page that was left says how it went.
+    await new Promise(() => {});
+};
+
 // Where a step is, for the message of one that stands still.
 const at = where => window.at = where;
 
@@ -243,6 +277,8 @@ function run(step) {
     at('the start');
     step().then(() => window.said = 'done', error => window.said = String(error));
 }
+if (location.search === '?nextOther') run(nextOther);
+if (location.search === '?nextSame') run(nextSame);
 </script>"#;
 
 /// Run the function `step` of the page in the engine of this program. With a `marker`, make that
@@ -269,7 +305,8 @@ fn run_step(url: Url, storage: PathBuf, step: &str, marker: Option<PathBuf>) {
     let mut said = Ok(JSValue::String(String::new()));
     for _ in 0..800 {
         said = evaluate_javascript(&servo_test, webview.clone(), "window.said");
-        if said != Ok(JSValue::String(String::new())) {
+        // Between two pages there may be no answer yet.
+        if matches!(&said, Ok(JSValue::String(said)) if !said.is_empty()) {
             break;
         }
         spin_for_at_most(&servo_test, Duration::from_millis(10), || true);
@@ -290,42 +327,13 @@ fn run_step(url: Url, storage: PathBuf, step: &str, marker: Option<PathBuf>) {
 }
 
 fn test_indexeddb_rollback() {
-    if let Ok(step) = std::env::var(STEP_VARIABLE) {
-        let url = Url::parse(&std::env::var(URL_VARIABLE).expect("the URL")).expect("a URL");
-        let storage = PathBuf::from(std::env::var_os(STORAGE_VARIABLE).expect("the storage"));
-        let marker = std::env::var_os(MARKER_VARIABLE).map(PathBuf::from);
-        return run_step(url, storage, &step, marker);
-    }
-
-    let storage = tempfile::tempdir().expect("A directory for the storage");
+    let Some(engines) = engines("test_indexeddb_rollback") else {
+        return;
+    };
     let markers = tempfile::tempdir().expect("A directory for the markers");
-    // The server and an engine cannot be in one program: both start the async runtime.
-    let (_server, url) = make_server(
-        |_: HyperRequest<Incoming>, response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
-            response
-                .headers_mut()
-                .insert(CONTENT_TYPE, HeaderValue::from_static("text/html"));
-            *response.body_mut() = make_body(PAGE.as_bytes().to_vec());
-        },
-    );
-    let url = url.url().into_url();
-    let program = std::env::current_exe().expect("The test program should know its path");
-    let command = |step: &str| {
-        let mut command = Command::new(&program);
-        command
-            .arg("test_indexeddb_rollback")
-            .env(STEP_VARIABLE, step)
-            .env(URL_VARIABLE, url.as_str())
-            .env(STORAGE_VARIABLE, storage.path());
-        command
-    };
-    let run = |step: &str| {
-        let status = command(step)
-            .status()
-            .expect("The test program should be able to start itself");
-        assert!(status.success(), "{step} failed: {status}");
-    };
-    let kill_in = |step: &str| kill_at_marker(command(step), step, &markers.path().join(step));
+    let run = |step: &str| engines.run(step);
+    let kill_in =
+        |step: &str| kill_at_marker(engines.command(step), step, &markers.path().join(step));
 
     run("store");
     kill_in("halfWrite");
@@ -335,6 +343,76 @@ fn test_indexeddb_rollback() {
     run("aborted");
     run("meanwhile");
     run("pageGoesAway");
+}
+
+fn test_indexeddb_left_by_a_link() {
+    let Some(engines) = engines("test_indexeddb_left_by_a_link") else {
+        return;
+    };
+    engines.run("store");
+    engines.run("meanwhile");
+    engines.run("pageGoesAway");
+    engines.run("leaveForOtherStore");
+    engines.run("leaveForSameStore");
+}
+
+/// The engines of one test: the server and the storage that they share.
+struct Engines {
+    test: &'static str,
+    url: Url,
+    storage: tempfile::TempDir,
+    _server: Server,
+}
+
+impl Engines {
+    fn command(&self, step: &str) -> Command {
+        let program = std::env::current_exe().expect("The test program should know its path");
+        let mut command = Command::new(program);
+        command
+            .arg(self.test)
+            .env(STEP_VARIABLE, step)
+            .env(URL_VARIABLE, self.url.as_str())
+            .env(STORAGE_VARIABLE, self.storage.path());
+        command
+    }
+
+    fn run(&self, step: &str) {
+        let status = self
+            .command(step)
+            .status()
+            .expect("The test program should be able to start itself");
+        assert!(status.success(), "{step} failed: {status}");
+    }
+}
+
+/// In a program that `test` started for one step: run that step, and say `None`. In the
+/// program of the test itself: start the server.
+fn engines(test: &'static str) -> Option<Engines> {
+    if let Ok(step) = std::env::var(STEP_VARIABLE) {
+        let url = Url::parse(&std::env::var(URL_VARIABLE).expect("the URL")).expect("a URL");
+        let storage = PathBuf::from(std::env::var_os(STORAGE_VARIABLE).expect("the storage"));
+        let marker = std::env::var_os(MARKER_VARIABLE).map(PathBuf::from);
+        run_step(url, storage, &step, marker);
+        return None;
+    }
+
+    let storage = tempfile::tempdir().expect("A directory for the storage");
+    // The server and an engine cannot be in one program: both start the async runtime.
+    let (server, url) = make_server(
+        |_: HyperRequest<Incoming>, response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            response
+                .headers_mut()
+                .insert(CONTENT_TYPE, HeaderValue::from_static("text/html"));
+            *response.body_mut() = make_body(PAGE.as_bytes().to_vec());
+        },
+    );
+    let url = url.url().into_url();
+    Some(Engines {
+        test,
+        url,
+        storage,
+        _server: server,
+    })
 }
 
 /// Start `command`, and kill it once it has made the `marker`.

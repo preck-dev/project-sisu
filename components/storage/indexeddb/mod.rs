@@ -1168,6 +1168,13 @@ impl IndexedDBManager {
 
         let result = db.commit_waited_for(txn);
         db.schedule_transactions(origin.clone(), &db_name);
+        // An abandoned transaction has ended here, so no TransactionFinished will come for
+        // those whose commit waited for it.
+        let candidates = if db.txn_info.contains_key(&txn) {
+            Vec::new()
+        } else {
+            db.maybe_commit_candidates()
+        };
 
         for callback in callbacks {
             if callback
@@ -1184,6 +1191,10 @@ impl IndexedDBManager {
                     db_name, txn
                 );
             }
+        }
+
+        for candidate in candidates {
+            self.handle_txn_maybe_commit(origin.clone(), db_name.clone(), candidate);
         }
     }
 

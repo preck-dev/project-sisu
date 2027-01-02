@@ -492,6 +492,19 @@ impl IDBFactory {
         Ok(())
     }
 
+    pub(crate) fn abort_transactions_of_left_document(&self, cx: &mut JSContext) {
+        let transactions: Vec<DomRoot<IDBTransaction>> = self
+            .indexeddb_transactions
+            .borrow()
+            .iter()
+            .flat_map(|(_, bucket)| bucket.iter())
+            .map(|transaction| DomRoot::from_ref(&**transaction))
+            .collect();
+        for transaction in transactions {
+            transaction.abort_for_left_document(cx);
+        }
+    }
+
     pub(crate) fn abort_pending_upgrades_and_close_databases(&self) {
         let global = self.global();
         // An embedded document has opened nothing, and is given no bottle to say so for.

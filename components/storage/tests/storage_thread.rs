@@ -22,8 +22,8 @@ use storage_traits::client_storage::{
     StorageType,
 };
 use storage_traits::indexeddb::{
-    AsyncSchemaOperation, BackendError, ConnectionMsg, IndexedDBThreadMsg, IndexedDBTxnMode,
-    KeyPath, SyncOperation,
+    AsyncOperation, AsyncReadOnlyOperation, AsyncSchemaOperation, BackendError, ConnectionMsg,
+    IndexedDBKeyRange, IndexedDBThreadMsg, IndexedDBTxnMode, KeyPath, SyncOperation,
 };
 use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use uuid::Uuid;
@@ -281,6 +281,92 @@ fn test_end_of_private_session_empties_indexeddb() {
 
     GenericSend::send(&threads, IndexedDBThreadMsg::EndPrivateSession).unwrap();
     assert_eq!(databases(), 0);
+
+    shutdown_storage_group(&threads);
+    shutdown_storage_group(&public_threads);
+}
+
+/// A commit that waits for an abandoned transaction is answered when that one has ended, also
+/// when its own transaction asked for nothing (#2759).
+#[test]
+fn test_a_commit_behind_an_abandoned_transaction_is_answered() {
+    let (_directory, threads, public_threads) = private_threads();
+    let send = |message: IndexedDBThreadMsg| GenericSend::send(&threads, message).unwrap();
+    let sync = |operation: SyncOperation| send(IndexedDBThreadMsg::Sync(operation));
+    let name = || "db".to_string();
+
+    let (callback, opened) = idb_callback();
+    sync(SyncOperation::OpenDatabase(
+        callback,
+        origin(),
+        name(),
+        Some(1),
+        Uuid::new_v4(),
+        bottle(&threads, StorageIdentifier::IndexedDB),
+    ));
+    let ConnectionMsg::Upgrade { transaction, .. } = opened.recv().unwrap() else {
+        panic!("a new database is upgraded");
+    };
+    let commit = |txn: u64| {
+        let (callback, committed) = idb_callback();
+        sync(SyncOperation::Commit(callback, origin(), name(), txn));
+        committed
+    };
+    let finished = |txn: u64| {
+        sync(SyncOperation::TransactionFinished {
+            origin: origin(),
+            db_name: name(),
+            txn,
+        })
+    };
+    commit(transaction).recv().unwrap().result.unwrap();
+    sync(SyncOperation::UpgradeTransactionFinished {
+        origin: origin(),
+        db_name: name(),
+        txn: transaction,
+        committed: true,
+    });
+    finished(transaction);
+
+    let create = || {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        sync(SyncOperation::CreateTransaction {
+            sender,
+            origin: origin(),
+            db_name: name(),
+            mode: IndexedDBTxnMode::Readwrite,
+            scope: vec!["books".to_string()],
+        });
+        receiver.recv().unwrap().unwrap()
+    };
+    let ask = |txn: u64| {
+        send(IndexedDBThreadMsg::Async(
+            origin(),
+            name(),
+            "books".to_string(),
+            txn,
+            0,
+            IndexedDBTxnMode::Readwrite,
+            AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Count {
+                callback: GenericCallback::new(|_| {}).unwrap(),
+                key_range: IndexedDBKeyRange::default(),
+            }),
+        ))
+    };
+    // The writer, then one that asks for a record and one that asks for nothing.
+    let writer = create();
+    ask(writer);
+    let abandoned = create();
+    ask(abandoned);
+    let first = commit(abandoned);
+    finished(abandoned);
+    let empty = create();
+    let second = commit(empty);
+    finished(writer);
+
+    let wait = std::time::Duration::from_secs(10);
+    first.recv_timeout(wait).unwrap().result.unwrap();
+    second.recv_timeout(wait).unwrap().result.unwrap();
 
     shutdown_storage_group(&threads);
     shutdown_storage_group(&public_threads);
