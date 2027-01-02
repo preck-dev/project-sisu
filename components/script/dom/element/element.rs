@@ -50,6 +50,7 @@ use servo_arc::{Arc as ServoArc, ArcBorrow as ServoArcBorrow};
 use servo_url::ServoUrl;
 use style::applicable_declarations::ApplicableDeclarationBlock;
 use style::attr::{AttrValue, LengthOrPercentageOrAuto};
+use style::computed_values::visibility::T as Visibility;
 use style::context::QuirksMode;
 use style::invalidation::element::element_wrapper::ElementSnapshot;
 use style::invalidation::element::restyle_hints::RestyleHint;
@@ -67,7 +68,7 @@ use style::shared_lock::Locked;
 use style::str::string_as_ascii_lowercase;
 use style::stylesheets::layer_rule::LayerOrder;
 use style::stylesheets::{CssRuleType, UrlExtraData};
-use style::values::computed::{Overflow, UserSelect};
+use style::values::computed::{ContentVisibility, Overflow, UserSelect};
 use style::values::generics::NonNegative;
 use style::values::generics::position::PreferredRatio;
 use style::values::generics::ratio::Ratio;
@@ -93,8 +94,8 @@ use crate::dom::bindings::codegen::Bindings::AnimatableBinding::GetAnimationsOpt
 use crate::dom::bindings::codegen::Bindings::AttrBinding::AttrMethods;
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
 use crate::dom::bindings::codegen::Bindings::ElementBinding::{
-    ElementMethods, FullscreenOptions, GetHTMLOptions, ScrollIntoViewContainer,
-    ScrollLogicalPosition, ShadowRootInit,
+    CheckVisibilityOptions, ElementMethods, FullscreenOptions, GetHTMLOptions,
+    ScrollIntoViewContainer, ScrollLogicalPosition, ShadowRootInit,
 };
 use crate::dom::bindings::codegen::Bindings::EventHandlerBinding::EventHandlerNonNull;
 use crate::dom::bindings::codegen::Bindings::FunctionBinding::Function;
@@ -3792,6 +3793,57 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
             })
             .collect();
         DOMRectList::new(cx, &win, rects)
+    }
+
+    /// <https://drafts.csswg.org/cssom-view/#dom-element-checkvisibility>
+    fn CheckVisibility(&self, cx: &mut JSContext, options: &CheckVisibilityOptions) -> bool {
+        // Brings style and boxes up to date.
+        let Some(style) = self.style(cx) else {
+            return false;
+        };
+
+        // Step 1. If this does not have an associated box, return false.
+        // The elements inside an inline SVG have no boxes of their own here.
+        let node = self.upcast::<Node>();
+        let has_box = self.has_css_layout_box() ||
+            (*self.namespace() == ns!(svg) &&
+                !style.get_box().display.is_contents() &&
+                node.is_rendered_for_animations(None));
+        if !has_box {
+            return false;
+        }
+
+        // Step 2. If a shadow-including ancestor of this skips its contents due to
+        // `content-visibility: hidden`, return false.
+        let no_gc = cx.no_gc();
+        let ancestor_styles = || {
+            node.inclusive_ancestors_in_flat_tree_unrooted(no_gc)
+                .filter_map(|node| node.downcast::<Element>()?.style_without_reflow())
+        };
+        if ancestor_styles()
+            .skip(1)
+            .any(|style| style.get_box().content_visibility == ContentVisibility::Hidden)
+        {
+            return false;
+        }
+
+        // Step 3. Opacity of the element or of an ancestor.
+        if (options.opacityProperty || options.checkOpacity) &&
+            ancestor_styles().any(|style| style.get_effects().opacity == 0.0)
+        {
+            return false;
+        }
+
+        // Step 4. Visibility, which is inherited.
+        if (options.visibilityProperty || options.checkVisibilityCSS) &&
+            style.get_inherited_box().visibility != Visibility::Visible
+        {
+            return false;
+        }
+
+        // Step 5, `contentVisibilityAuto`: no element skips its contents for
+        // `content-visibility: auto` here, so there is nothing to look at.
+        true
     }
 
     /// <https://drafts.csswg.org/cssom-view/#dom-element-getboundingclientrect>
