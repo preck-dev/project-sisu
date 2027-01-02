@@ -128,6 +128,7 @@
 
 mod cell;
 mod conversions;
+mod handed;
 mod handle;
 mod inherit;
 pub mod interface;
@@ -149,6 +150,8 @@ mod world;
 mod wrap;
 
 pub use self::cell::{DomRefCell, Ref, RefCell, RefMut};
+pub(crate) use self::handed::check_call;
+pub use self::handed::{leave_calls_unchecked, value_for_script};
 pub use self::handle::{Dom, DomRoot, MAX_ALIGN};
 pub use self::inherit::{DomStruct, Inherits};
 pub use self::late_interfaces::{LateInterfaces, defer_interfaces};

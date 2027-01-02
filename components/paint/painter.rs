@@ -13,8 +13,8 @@ use crossbeam_channel::Sender;
 use dpi::PhysicalSize;
 use embedder_traits::{
     EventLoopWaker, InputEvent, InputEventAndId, InputEventId, InputEventResult,
-    PaintHitTestResult, ScreenshotCaptureError, ScriptBlocks, Scroll, TouchAction, ViewportDetails,
-    WebViewPoint, WebViewRect,
+    PaintHitTestResult, ScreenshotCaptureError, ScriptBlocks, Scroll, ScrollBarStyle, TouchAction,
+    ViewportDetails, WebViewPoint, WebViewRect,
 };
 use euclid::{Point2D, Rect, Scale, Size2D};
 use gleam::gl::RENDERER;
@@ -315,6 +315,9 @@ pub(crate) struct Painter {
     /// A counter used to generate new property binding keys for [`WebView`]s.
     property_binding_key_counter: Cell<u64>,
 
+    /// What the system wishes of the scroll bars; [`crate::Paint`] sets it.
+    scroll_bar_style: Rc<Cell<ScrollBarStyle>>,
+
     /// Which page embeds which, in the display lists that WebRender holds.
     embedded_pages: EmbeddedPages,
 
@@ -464,6 +467,7 @@ impl Painter {
                 (*timer_refresh_driver).clone(),
             ),
             property_binding_key_counter: Default::default(),
+            scroll_bar_style: paint.scroll_bar_style.clone(),
             embedded_pages: Default::default(),
         };
         painter.assert_gl_framebuffer_complete();
@@ -503,6 +507,23 @@ impl Painter {
         })
     }
 
+    /// Only colours of the bars change with the style, so no scene is built.
+    pub(crate) fn scroll_bar_style_changed(&mut self) {
+        if !self.has_scroll_bars() {
+            return;
+        }
+        let mut transaction = Transaction::new();
+        self.add_dynamic_properties_to_transaction(&mut transaction);
+        self.generate_frame(&mut transaction, RenderReasons::ANIMATED_PROPERTY);
+        self.send_transaction(transaction);
+    }
+
+    pub(crate) fn set_shift_held(&mut self, webview_id: WebViewId, held: bool) {
+        if let Some(webview_renderer) = self.webview_renderers.get_mut(&webview_id) {
+            webview_renderer.bar_pointer.shift = held;
+        }
+    }
+
     pub(crate) fn set_fullscreen(&mut self, webview_id: WebViewId, fullscreen: bool) {
         let changed = self
             .webview_renderer_mut(webview_id)
@@ -533,11 +554,17 @@ impl Painter {
                     script_wait_timer.schedule(wait);
                 }
                 need_zoom = need_zoom || (zoom == PinchZoomResult::DidPinchZoom);
+                // A press on the track of a scroll bar, which goes on while it is held.
+                let (zoom, paged, wait) = webview_renderer.follow_scroll_bar_track(now);
+                need_zoom = need_zoom || (zoom == PinchZoomResult::DidPinchZoom);
+                if let Some(wait) = wait {
+                    script_wait_timer.schedule(wait);
+                }
                 // A held thumb of a scroll bar comes last, on top of what else moved.
                 let (zoom, dragged) = webview_renderer.follow_scroll_bar_drag();
                 need_zoom = need_zoom || (zoom == PinchZoomResult::DidPinchZoom);
                 bars_changed |= webview_renderer.bar_pointer.take_changed();
-                scroll_results.into_iter().chain(dragged)
+                scroll_results.into_iter().chain(paged).chain(dragged)
             })
             .collect();
 
@@ -1259,6 +1286,7 @@ impl Painter {
                     &bars,
                     webview_renderer.bar_keys,
                     &webview_renderer.bar_pointer,
+                    self.scroll_bar_style.get(),
                     &details.scroll_tree,
                     scroll_bar::root_node(pipeline_id),
                     webview_renderer.zoomed_view(),
@@ -1388,6 +1416,7 @@ impl Painter {
                     &bars,
                     webview_renderer.bar_keys,
                     &webview_renderer.bar_pointer,
+                    self.scroll_bar_style.get(),
                     &details.scroll_tree,
                     scroll_bar::root_node(pipeline_id),
                     webview_renderer.zoomed_view(),
@@ -2692,7 +2721,7 @@ impl CanvasImageTimer {
 }
 
 /// Wakes the event loop, so that [`Painter::perform_updates`] looks at how long input has
-/// waited for script or for a layout.
+/// waited for script or for a layout, or whether a held track of a scroll bar goes on.
 struct ScriptWaitTimer {
     event_loop_waker: Box<dyn EventLoopWaker>,
     timer_refresh_driver: Rc<TimerRefreshDriver>,

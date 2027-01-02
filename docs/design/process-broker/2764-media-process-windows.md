@@ -7,8 +7,9 @@
 # The media process on Windows (issue #2764)
 
 Video is decoded in a process of its own ([the media page](454-media-process.md)). This page is about Windows: what the
-launcher starts today, what Windows' own decoders do under each piece of the lockdown, the lockdowns that are
-**proposed for them and not built**, and what is missing before the media process can be on by default.
+launcher starts today, what Windows' own decoders do under each piece of the lockdown, the lockdowns for them (the one
+for H.264 on the processor is built, [#2828](https://github.com/preck-dev/project-sisu/issues/2828); the other is
+**proposed and not built**), and what is missing before the media process can be on by default.
 
 ## What the launcher starts
 
@@ -20,7 +21,7 @@ makes no connection and starts nothing. `a_media_process_opens_nothing_makes_no_
 (`preck/process/tests/windows_lockdown.rs`) tries each on a real child.
 
 Nothing in the browser starts one on Windows yet (see [What is missing](#what-is-missing-before-it-can-be-on-by-default)),
-and Windows' own decoders do not work under these pieces.
+and Windows' own decoders do not work under these pieces. They have [a lockdown of their own](#lockdowns-for-windows-decoders).
 
 ## The probe
 
@@ -118,11 +119,12 @@ with a registered profile, and the program readable by every AppContainer:
   too. With a card, and for AV1 and VP9, it decodes only without `no-win32k`. `untrusted` is not among them: Windows
   sets an AppContainer's integrity level.
 - **The less privileged one** (`lpac`) does not get as far as COM (access denied, 0x80070005). That row had **no
-  capability** (the lockdown passes none), so the refusal says nothing about an LPAC that has the COM capability.
+  capability** (the lockdown passed none then), so the refusal says nothing about an LPAC that has capabilities
+  ([tried later](2850-graphics-card-video.md#the-two-tokens-that-were-not-measured)).
 
-## Lockdowns for Windows' decoders (proposed, not built)
+## Lockdowns for Windows' decoders
 
-To be read before they are built ([#2764](https://github.com/preck-dev/project-sisu/issues/2764)). An AppContainer
+Proposed in [#2764](https://github.com/preck-dev/project-sisu/issues/2764). An AppContainer
 without `no-win32k` is the only row that decoded all three codecs, on the processor and on the card, and it leaves much of
 the kernel within reach. So it is not the default: each codec gets the strictest process that decodes it, and each row
 below is a **kind of process of its own**.
@@ -130,8 +132,8 @@ below is a **kind of process of its own**.
 | What is decoded | Process | Default |
 |---|---|---|
 | AV1 | our Rust decoder ([#2698](https://github.com/preck-dev/project-sisu/issues/2698)) in the media process that the launcher starts today: token `lockdown`, every piece of the content lockdown, `no-new-code` | yes |
-| H.264, on the processor | Windows' decoder; the row "all, `appcontainer`": token `appcontainer` with `profile`, no capability, one container for each process; `job`, `job-ui`, `policies`, `no-new-code`, `no-win32k`, `system-fonts`, `no-child`, `strict-handles`, `desktop` | yes |
-| the card; VP9 and AV1 by Windows' decoders | the row "all but `no-win32k`, `appcontainer`": the same without `no-win32k` | **no: off**, never started in a published build ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)) |
+| H.264, on the processor | Windows' decoder; the row "all, `appcontainer`": token `appcontainer` with `profile`, no capability, one container for each process; `job`, `job-ui`, `policies`, `no-new-code`, `no-win32k`, `system-fonts`, `no-child`, `strict-handles`, `desktop` (`SystemDecoderLockdown` in `preck-process`) | yes |
+| the card; VP9 and AV1 by Windows' decoders | without `no-win32k`: for H.264 on the card an `lpac`; VP9 and AV1 need the plain `appcontainer` ([measured](2850-graphics-card-video.md)) | **no: off**, never started in a published build ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)) |
 
 One container for each process, because two processes in one AppContainer have the same identity.
 
@@ -142,12 +144,20 @@ Both AppContainer kinds, against a content process's lockdown:
 - **They are looser.** In the measurement of [5.1](../process-lockdown-windows.md#51-the-tokens) an AppContainer read a
   file of Windows and the user's registry, loaded libraries, and could listen on a port. It reads what every AppContainer
   may read. The registry is the one to weigh: a fault in a decoder could read what the user's programs keep there.
-- Its connection to a port of the same computer got no answer. That it reaches no other computer is what Microsoft says
-  of a container without the network capabilities; it was not tried.
+- Its connection to a port of the same computer got no answer: it timed out. A connection to another computer was
+  refused by Windows (10013) in the test of the decoder's lockdown
+  ([tried in the probe too](2850-graphics-card-video.md#what-each-stops)).
 - **The program must be readable by every AppContainer.** A folder under `Program Files` is; one that the user unpacked
   somewhere may not be, and then the process does not start. It must not be started with a looser token instead.
-- **A profile** is an entry in the user's registry and a folder, made for each process and deleted with it. One is left
-  behind where the first process ends without letting go of the child.
+- **A profile** is an entry in the user's registry and a folder, made for each process and deleted with it. The process
+  **may write in that folder and in a registry key of its own**, as Windows gives every AppContainer with a profile: a
+  fault in a decoder could fill the disk there, or leave data. Where the first process ends without letting go of the
+  child (a crash), the profile and what was written in it stay until the next start of such a process, which removes
+  the profiles of first processes that no longer run. A profile whose number has since gone to another running program
+  stays until that one has ended. **Deleting a profile follows no link in its folder:** in a test, a junction there to a
+  folder outside leaves that folder's file, when the profile is deleted with the process, when a later start removes a
+  left one, and when one of the same name is made again. The process can set a junction inside its own folder, and in
+  the test Windows refuses it one to the user's folder.
 
 The kind that is off reaches more, because it has no `no-win32k`:
 
@@ -158,18 +168,25 @@ The kind that is off reaches more, because it has no `no-win32k`:
 
 That is about what a browser's graphics process has, not what a page's process has.
 
-### Before it is built
+### What is built (#2828)
 
-- A refusal test for each thing that the process must not do: the user's files, a connection to this computer and to
-  another one, a program started.
-- A limit on the memory of the process, as the compiler's job has one.
-- **These rows in the probe.** None was tried; the lockdown cannot make the first two today.
+`SystemDecoderLockdown`, the second row, for a child of the kind `Media`. The launcher is given it; the child needs
+nothing, the lockdown that it takes by itself knows these pieces when the first process names them. Nothing in the
+browser starts such a process yet.
 
-| Row to add | Why | Result |
-|---|---|---|
-| an AppContainer on top of the restricted token | what Chromium does ([6.7](../process-lockdown-windows.md#67-an-appcontainer-later-and-on-top)); it would close the registry | not tried |
-| `lpac` with the COM capability | the `lpac` row above had no capability | not tried |
-| `microsoft-only` with the card, in the AppContainer | the card's user-mode driver is the vendor's; so far tried only on the token `low` | not tried |
+- The job lets it commit 1 GiB at most, which the first process and the child ask Windows about like every other piece,
+  and the first process is told to hold it to 256 threads. Whether that limit also counts shared memory
+  (`CreateFileMapping`) was not tried.
+- `the_decoders_process_opens_nothing_makes_no_connection_and_starts_nothing`
+  (`preck/process/tests/windows_lockdown.rs`) tries on a real child: the user's files, a connection to this computer
+  and one to another (refused by Windows, and not merely unanswered), a program, more memory than the limit, and the
+  library of the window system. It also writes a file in the container's own folder and a value in its registry key:
+  both work.
+
+**The rows that this page had not tried** are in part measured in [the graphics card for video](2850-graphics-card-video.md):
+`lpac` with capabilities decodes H.264, and the AppContainer on the restricted token did not start. `microsoft-only`
+with the card was tried only in the plain AppContainer. What is still open before the kind for the card is switched on
+is [listed there](2850-graphics-card-video.md#before-it-is-switched-on).
 
 ## What is missing before it can be on by default
 
@@ -200,10 +217,13 @@ That is about what a browser's graphics process has, not what a page's process h
    (`components/constellation/media_processes.rs`).
 7. The sound: the pipe to the first process, and the thread that plays it (`preck/media/src/sound.rs`,
    `MediaLockdown`), are Linux only.
-8. No limit on the memory of the process and no count of its threads: on Linux it has both.
+8. The strict process has no limit on its memory and no count of its threads: on Linux it has both. The one for
+   Windows' decoder has both.
 9. A test of the whole path, and the smoke test under the lockdown with a clip.
-10. For H.264 by Windows' decoder: the AppContainer kind above. The card, VP9 and AV1 by Windows are not needed for
-    it ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)).
+10. For H.264 by Windows' decoder: the decoder itself, and starting the AppContainer kind above. The card, VP9 and
+    AV1 by Windows are not needed for it ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)).
+11. For the same: **shared memory against the 1 GiB, measured** (a section of 1.5 GiB made and mapped in the child).
+    If the limit does not count it, something else has to hold it, or that is accepted in writing.
 
 ## The audit
 

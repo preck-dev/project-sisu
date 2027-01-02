@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -9,7 +10,7 @@ use profile::mem as profile_mem;
 use profile_traits::generic_callback::GenericCallback as IdbCallback;
 use profile_traits::time::ProfilerChan;
 use serde::{Deserialize, Serialize};
-use servo_base::generic_channel::{self, GenericCallback, GenericSend};
+use servo_base::generic_channel::{self, GenericCallback, GenericReceiver, GenericSend};
 use servo_base::id::{
     PIPELINE_NAMESPACE, PipelineNamespace, PipelineNamespaceId, TEST_PAINTER_ID, TEST_WEBVIEW_ID,
     WebViewId,
@@ -870,6 +871,249 @@ fn test_upgrade_version_writes_nothing() {
     let (_directory, threads, public_threads) = private_threads();
     upgrade_version_writes_nothing(&threads);
     upgrade_version_writes_nothing(&public_threads);
+    shutdown_storage_group(&threads);
+    shutdown_storage_group(&public_threads);
+}
+
+/// A storage proxy map as a content process that never answers writes it: the bottle is its own,
+/// and the handle leads to a channel that nothing reads.
+fn silent(map: &StorageProxyMap) -> (StorageProxyMap, GenericReceiver<ClientStorageThreadMessage>) {
+    let (sender, unread) = generic_channel::channel().unwrap();
+    let map = StorageProxyMap {
+        bottle_id: map.bottle_id,
+        handle: ClientStorageThreadHandle::new(sender),
+    };
+    (map, unread)
+}
+
+/// Longer than any of these answers takes, and shorter than the storage thread's own limit.
+const ANSWER: Duration = Duration::from_secs(5);
+
+/// #2903: IndexedDB asks client storage itself, not through the handle that a message carries.
+/// A handle that never answers holds up neither its own request nor anyone else's.
+#[test]
+fn test_indexeddb_does_not_wait_for_the_handle_in_a_message() {
+    let (_directory, threads, public_threads) = private_threads();
+    let map = bottle(&threads, StorageIdentifier::IndexedDB);
+    let (silent_map, _unread) = silent(&map);
+
+    let open = |name: &str, map: &StorageProxyMap| {
+        let (callback, answers) = idb_callback();
+        let id = Uuid::new_v4();
+        GenericSend::send(
+            &threads,
+            IndexedDBThreadMsg::Sync(SyncOperation::OpenDatabase(
+                callback,
+                storage_key(),
+                name.to_string(),
+                Some(1),
+                id,
+                map.clone(),
+            )),
+        )
+        .unwrap();
+        match answers.recv_timeout(ANSWER).expect("an answer to open") {
+            ConnectionMsg::Upgrade { transaction, .. } => (id, transaction),
+            other => panic!("{other:?}"),
+        }
+    };
+    let delete = |name: &str| {
+        let (callback, answers) = idb_callback();
+        GenericSend::send(
+            &threads,
+            IndexedDBThreadMsg::Sync(SyncOperation::DeleteDatabase(
+                callback,
+                storage_key(),
+                name.to_string(),
+                Uuid::new_v4(),
+                silent_map.clone(),
+            )),
+        )
+        .unwrap();
+        answers
+            .recv_timeout(ANSWER)
+            .expect("an answer to delete")
+            .unwrap()
+    };
+    let stored = |name: &str| {
+        let receiver = map.handle.create_database(map.bottle_id, name.to_string());
+        !receiver.recv().unwrap().unwrap().1
+    };
+
+    // A new database is made.
+    let (aborted, _) = open("aborted", &silent_map);
+    // Another page is not held up.
+    open("other", &map);
+    // The upgrade of the first is aborted: the database that it made is deleted.
+    GenericSend::send(
+        &threads,
+        IndexedDBThreadMsg::Sync(SyncOperation::AbortPendingUpgrades {
+            pending_upgrades: HashMap::from([("aborted".to_string(), HashSet::from([aborted]))]),
+            origin: origin(),
+        }),
+    )
+    .unwrap();
+    // A database that is open.
+    let (_, transaction) = open("open", &map);
+    let (callback, committed) = idb_callback();
+    GenericSend::send(
+        &threads,
+        IndexedDBThreadMsg::Sync(SyncOperation::Commit(
+            callback,
+            origin(),
+            "open".to_string(),
+            transaction,
+        )),
+    )
+    .unwrap();
+    let answer: TxnCompleteMsg = committed.recv_timeout(ANSWER).expect("the upgrade");
+    answer.result.unwrap();
+    GenericSend::send(
+        &threads,
+        IndexedDBThreadMsg::Sync(SyncOperation::UpgradeTransactionFinished {
+            origin: origin(),
+            db_name: "open".to_string(),
+            txn: transaction,
+            committed: true,
+        }),
+    )
+    .unwrap();
+    assert_eq!(delete("open"), 1);
+    // A database that nothing has opened.
+    assert!(!stored("unopened"));
+    assert_eq!(delete("unopened"), 0);
+    assert!(!stored("aborted"));
+    assert!(!stored("open"));
+    assert!(!stored("unopened"));
+
+    shutdown_storage_group(&threads);
+    shutdown_storage_group(&public_threads);
+}
+
+/// #2903: as the test above, for the cache storage thread, before `OpenCache` is opened to
+/// content processes.
+#[test]
+fn test_cache_storage_does_not_wait_for_the_handle_in_a_message() {
+    let (_directory, threads, public_threads) = private_threads();
+    let (silent_map, _unread) = silent(&bottle(&threads, StorageIdentifier::Caches));
+
+    let (callback, receiver) = GenericCallback::new_blocking().unwrap();
+    GenericSend::send(
+        &threads,
+        CacheStorageThreadMessage::OpenCache {
+            storage_key: storage_key(),
+            cache_name: cache_name("cache"),
+            callback,
+            proxy: silent_map.clone(),
+            writer: Default::default(),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        receiver.try_recv_timeout(ANSWER),
+        Ok(CacheStorageThreadResponse::OpenCacheResult(Ok(_)))
+    ));
+
+    let (callback, receiver) = GenericCallback::new_blocking().unwrap();
+    GenericSend::send(
+        &threads,
+        CacheStorageThreadMessage::DeleteCache {
+            storage_key: storage_key(),
+            cache_name: cache_name("cache"),
+            callback,
+            proxy: silent_map,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        receiver.try_recv_timeout(ANSWER),
+        Ok(CacheStorageThreadResponse::DeleteCacheResult(Ok(true)))
+    ));
+
+    shutdown_storage_group(&threads);
+    shutdown_storage_group(&public_threads);
+}
+
+/// #2903: a request that client storage refuses is answered with the error and leaves the queue of
+/// its database, so the next request for the same name is answered too.
+#[test]
+fn test_indexeddb_goes_on_after_client_storage_refuses_a_request() {
+    let (_directory, threads, public_threads) = private_threads();
+    let map = bottle(&threads, StorageIdentifier::IndexedDB);
+    let no_bottle = StorageProxyMap {
+        bottle_id: -1,
+        handle: map.handle.clone(),
+    };
+
+    let open = |map: &StorageProxyMap| {
+        let (callback, answers) = idb_callback();
+        GenericSend::send(
+            &threads,
+            IndexedDBThreadMsg::Sync(SyncOperation::OpenDatabase(
+                callback,
+                storage_key(),
+                "db".to_string(),
+                Some(1),
+                Uuid::new_v4(),
+                map.clone(),
+            )),
+        )
+        .unwrap();
+        answers.recv_timeout(ANSWER).expect("an answer to open")
+    };
+    let delete = |map: &StorageProxyMap| {
+        let (callback, answers) = idb_callback();
+        GenericSend::send(
+            &threads,
+            IndexedDBThreadMsg::Sync(SyncOperation::DeleteDatabase(
+                callback,
+                storage_key(),
+                "db".to_string(),
+                Uuid::new_v4(),
+                map.clone(),
+            )),
+        )
+        .unwrap();
+        answers.recv_timeout(ANSWER).expect("an answer to delete")
+    };
+
+    let answer = open(&no_bottle);
+    assert!(
+        matches!(answer, ConnectionMsg::DatabaseError { .. }),
+        "{answer:?}"
+    );
+    let transaction = match open(&map) {
+        ConnectionMsg::Upgrade { transaction, .. } => transaction,
+        other => panic!("{other:?}"),
+    };
+    let (callback, committed) = idb_callback();
+    GenericSend::send(
+        &threads,
+        IndexedDBThreadMsg::Sync(SyncOperation::Commit(
+            callback,
+            origin(),
+            "db".to_string(),
+            transaction,
+        )),
+    )
+    .unwrap();
+    let answer: TxnCompleteMsg = committed.recv_timeout(ANSWER).expect("the upgrade");
+    answer.result.unwrap();
+    GenericSend::send(
+        &threads,
+        IndexedDBThreadMsg::Sync(SyncOperation::UpgradeTransactionFinished {
+            origin: origin(),
+            db_name: "db".to_string(),
+            txn: transaction,
+            committed: true,
+        }),
+    )
+    .unwrap();
+
+    // The database is open.
+    assert!(delete(&no_bottle).is_err());
+    assert_eq!(delete(&map).unwrap(), 1);
+
     shutdown_storage_group(&threads);
     shutdown_storage_group(&public_threads);
 }

@@ -533,7 +533,7 @@ impl std::fmt::Debug for Opener {
 
 /// <https://fetch.spec.whatwg.org/#concept-http-network-or-cache-fetch>, step 8.10.5: the most
 /// that a `keepalive` request's body may hold.
-const KEPT_BODY_LIMIT: usize = 64 * 1024;
+pub const KEPT_BODY_LIMIT: usize = 64 * 1024;
 
 /// [`RequestBody::kept`] in a message.
 mod kept_body {
@@ -1700,8 +1700,9 @@ const INLINE_CHUNK_LIMIT: usize = 32 * 1024;
 /// (issue #2845).
 pub const BODY_PIECE_LIMIT: usize = 256 * 1024;
 
-/// The next piece of a streamed body, of `data` after the `sent` bytes that went before: at most
-/// [`BODY_PIECE_LIMIT`] bytes, and in one process at most what [`next_body_chunk`] gives.
+/// The next piece of a body, of `data` after the `sent` bytes that went before: at most
+/// [`BODY_PIECE_LIMIT`] bytes, and in one process fewer. Call it once for each
+/// [`BodyChunkRequest::Chunk`], so that one piece at most waits to be read.
 pub fn next_body_piece(data: &[u8], sent: &mut usize) -> GenericSharedMemory {
     let limit = if use_ipc() {
         BODY_PIECE_LIMIT
@@ -1711,23 +1712,6 @@ pub fn next_body_piece(data: &[u8], sent: &mut usize) -> GenericSharedMemory {
     let start = *sent;
     *sent = data.len().min(start + limit);
     GenericSharedMemory::from_bytes(&data[start..*sent])
-}
-
-/// The next chunk of a body whose bytes are all at hand, after the `sent` bytes that went before.
-/// Call it once for each [`BodyChunkRequest::Chunk`], so that one chunk at most waits to be read.
-pub fn next_body_chunk(data: &GenericSharedMemory, sent: &mut usize) -> GenericSharedMemory {
-    let start = *sent;
-    // In several processes the message holds only the handle of the shared memory.
-    *sent = if use_ipc() {
-        data.len()
-    } else {
-        data.len().min(start + INLINE_CHUNK_LIMIT)
-    };
-    if *sent - start == data.len() {
-        data.clone()
-    } else {
-        GenericSharedMemory::from_bytes(&data[start..*sent])
-    }
 }
 
 /// Send a piece of a request's body to the network. A piece for which no shared memory can be
@@ -1801,7 +1785,7 @@ pub fn request_body_on_demand_with_content(content: String) -> RequestBody {
                         return;
                     };
                     if sent < content_bytes.len() {
-                        let chunk = next_body_chunk(&content_bytes, &mut sent);
+                        let chunk = next_body_piece(&content_bytes, &mut sent);
                         send_body_chunk(sender, chunk);
                     } else {
                         let _ = sender.send(BodyChunkResponse::Done);

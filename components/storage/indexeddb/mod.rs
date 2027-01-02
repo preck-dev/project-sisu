@@ -34,6 +34,7 @@ use storage_traits::indexeddb::{
 };
 use uuid::Uuid;
 
+use crate::CLIENT_STORAGE_WAIT;
 use crate::indexeddb::engines::{KvsEngine, KvsOperation, KvsTransaction, SqliteEngine, Writer};
 use crate::quota::{Quota, site_of};
 use crate::shared::is_sqlite_disk_full_error;
@@ -980,16 +981,16 @@ fn backend_error_from_sqlite_error(err: RusqliteError) -> BackendError {
 /// Delete a database that is not open, and give the version that it had: 0 if there was none.
 /// A database that cannot be read is deleted too, as one of version 0.
 fn delete_stored_database(
-    proxy_map: &StorageProxyMap,
+    client_storage: &ClientStorageThreadHandle,
+    bottle_id: i64,
     key: &IndexedDBDescription,
     pool: Arc<ThreadPool>,
 ) -> Result<u64, String> {
     // Client storage says where a database is, and whether it made it just now.
-    let (path, created) = proxy_map
-        .handle
-        .create_database(proxy_map.bottle_id, key.name.clone())
-        .recv()
-        .map_err(|error| format!("Failed to communicate with client storage: {error:?}"))?
+    let (path, created) = client_storage
+        .create_database(bottle_id, key.name.clone())
+        .try_recv_timeout(CLIENT_STORAGE_WAIT)
+        .map_err(|_| "Failed to communicate with client storage".to_string())?
         .map_err(|error| format!("Client storage error: {error:?}"))?;
     let version = if created {
         0
@@ -1002,11 +1003,10 @@ fn delete_stored_database(
                 0
             })
     };
-    proxy_map
-        .handle
-        .delete_database(proxy_map.bottle_id, key.name.clone())
-        .recv()
-        .map_err(|error| format!("Failed to communicate with client storage: {error:?}"))?
+    client_storage
+        .delete_database(bottle_id, key.name.clone())
+        .try_recv_timeout(CLIENT_STORAGE_WAIT)
+        .map_err(|_| "Failed to communicate with client storage".to_string())?
         .map_err(|error| format!("Client storage error: {error:?}"))?;
     Ok(version)
 }
@@ -1020,7 +1020,7 @@ fn delete_databases_of_sites(client_storage: &ClientStorageThreadHandle, sites: 
         .send(ClientStorageThreadMessage::DeleteDatabasesOfSites { sites, sender })
         .is_ok()
     {
-        let _ = receiver.recv();
+        let _ = receiver.try_recv_timeout(CLIENT_STORAGE_WAIT);
     }
 }
 
@@ -1694,16 +1694,14 @@ impl IndexedDBManager {
                 // Note: ensure db is dropped before deleting directory,
                 // to get around windows file locks.
                 drop(db);
-                let response = proxy_map
-                    .handle
+                let response = self
+                    .client_storage
                     .delete_database(proxy_map.bottle_id, key.name.clone())
-                    .recv();
-                if response.is_err() {
-                    error!("Failed to communicate with client storage.");
-                    return;
-                }
-                if response.unwrap().is_err() {
-                    error!("Failed to delete database {:?}", key.name);
+                    .try_recv_timeout(CLIENT_STORAGE_WAIT);
+                match response {
+                    Err(_) => error!("Failed to communicate with client storage."),
+                    Ok(Err(_)) => error!("Failed to delete database {:?}", key.name),
+                    Ok(Ok(_)) => {},
                 }
             }
             return;
@@ -2102,10 +2100,10 @@ impl IndexedDBManager {
                 // with name name, version 0 (zero), and with no object stores.
                 // If this fails for any reason, return an appropriate error
                 // (e.g. a "QuotaExceededError" or "UnknownError" DOMException).
-                let Ok(response) = proxy_map
-                    .handle
+                let Ok(response) = self
+                    .client_storage
                     .create_database(proxy_map.bottle_id, db_name.clone())
-                    .recv()
+                    .try_recv_timeout(CLIENT_STORAGE_WAIT)
                 else {
                     if let Err(e) = sender.send(ConnectionMsg::DatabaseError {
                         id: *id,
@@ -2116,6 +2114,7 @@ impl IndexedDBManager {
                     }) {
                         debug!("Script exit during indexeddb database open {:?}", e);
                     }
+                    *processed = true;
                     return;
                 };
                 let (path, created) = match response {
@@ -2128,6 +2127,7 @@ impl IndexedDBManager {
                         }) {
                             debug!("Script exit during indexeddb database open {:?}", e);
                         }
+                        *processed = true;
                         return;
                     },
                 };
@@ -2154,10 +2154,10 @@ impl IndexedDBManager {
                 } else if !self.quota.admit(&directory, size) {
                     // Closed before its directory is deleted.
                     drop(engine);
-                    let _ = proxy_map
-                        .handle
+                    let _ = self
+                        .client_storage
                         .delete_database(proxy_map.bottle_id, db_name.clone())
-                        .recv();
+                        .try_recv_timeout(CLIENT_STORAGE_WAIT);
                     if let Err(e) = sender.send(ConnectionMsg::DatabaseError {
                         id: *id,
                         name: db_name.clone(),
@@ -2427,10 +2427,10 @@ impl IndexedDBManager {
             // Step 11: Delete db.
             // If this fails for any reason,
             // return an appropriate error (e.g. a QuotaExceededError, or an "UnknownError" DOMException).
-            let Ok(response) = proxy_map
-                .handle
+            let Ok(response) = self
+                .client_storage
                 .delete_database(proxy_map.bottle_id, db_name.clone())
-                .recv()
+                .try_recv_timeout(CLIENT_STORAGE_WAIT)
             else {
                 *processed = true;
                 if sender
@@ -2458,7 +2458,12 @@ impl IndexedDBManager {
             version
         } else {
             // Nothing has opened it since the browser started: it may be stored all the same.
-            match delete_stored_database(proxy_map, &key, self.thread_pool.clone()) {
+            match delete_stored_database(
+                &self.client_storage,
+                proxy_map.bottle_id,
+                &key,
+                self.thread_pool.clone(),
+            ) {
                 Ok(version) => version,
                 Err(error) => {
                     *processed = true;
@@ -3347,7 +3352,8 @@ mod tests {
             origin: test_origin(),
         };
 
-        let version = delete_stored_database(&proxy_map, &key, ThreadPool::global());
+        let version =
+            delete_stored_database(&handle, proxy_map.bottle_id, &key, ThreadPool::global());
 
         assert_eq!(version, Ok(0));
         let (_, made_anew) = create();

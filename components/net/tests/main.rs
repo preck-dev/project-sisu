@@ -11,6 +11,7 @@ mod broken_uploads;
 mod cache_apart;
 mod cache_wait;
 mod certificates;
+mod clearing_under_way;
 mod closed_connection;
 mod connections;
 mod connections_apart;
@@ -34,6 +35,7 @@ mod image_cache;
 mod network_partition;
 mod packed_bodies;
 mod preload;
+mod profile_saver;
 mod proxy;
 mod request_details;
 mod resource_thread;
@@ -206,6 +208,7 @@ fn new_fetch_context_with_cache(
 
     FetchContext {
         state: Arc::new(create_http_state(Some(sender.clone()), disk_cache_path)),
+        began: Default::default(),
         user_agent: DEFAULT_USER_AGENT.into(),
         devtools_chan,
         filemanager: FileManager::new(sender.clone(), BlobTokenCommunicator::stub_for_testing()),

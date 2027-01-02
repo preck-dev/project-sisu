@@ -877,6 +877,43 @@ const CURSOR_HTML: &str = "data:text/html,<!DOCTYPE html>\
     <body><div></div></body>\
 ";
 
+/// The cursor follows a change of the page under a pointer that does not move (issue #2831).
+#[test]
+fn test_cursor_follows_a_change_under_a_still_pointer() {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(
+            Url::parse(
+                "data:text/html,<!DOCTYPE html><style>div { width: 100px; height: 100px; \
+                 cursor: crosshair; }</style><body style=\"margin: 0\"><div></div></body>",
+            )
+            .unwrap(),
+        )
+        .build();
+
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+
+    webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(
+        DevicePoint::new(50., 50.).into(),
+    )));
+    let captured_delegate = delegate.clone();
+    servo_test.spin(move || !captured_delegate.cursor_changed.get());
+    assert_eq!(webview.cursor(), Cursor::Named(NamedCursor::Crosshair));
+
+    delegate.cursor_changed.set(false);
+    let _ = evaluate_javascript(
+        &servo_test,
+        webview.clone(),
+        "const style = document.querySelector('div').style; \
+         style.cursor = 'text'; style.background = 'green';",
+    );
+    let captured_delegate = delegate.clone();
+    servo_test.spin(move || !captured_delegate.cursor_changed.get());
+    assert_eq!(webview.cursor(), Cursor::Named(NamedCursor::Text));
+}
+
 /// This test tests that moving a cursor into a custom cursor area will change to a custom cursor.
 /// It then confirms that moving out of the area will revert to the default cursor.
 #[test]
@@ -3859,6 +3896,78 @@ fn test_many_discarded_pages_are_collected_while_a_page_is_in_use() {
     spin_with_the_pointer_moving(&servo_test, &webview, "the garbage to go", || {
         script_heap_bytes(&servo_test) < empty + (full - empty) / 2
     });
+    server.close();
+}
+
+fn servo_test_with_entries(entries: i64) -> ServoTest {
+    ServoTest::new_with_builder(move |builder| {
+        let mut preferences = Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        preferences.session_history_max_entries = entries;
+        builder.preferences(preferences)
+    })
+}
+
+/// Beyond the bound the oldest entry is forgotten, and its document is closed (issue #2638).
+#[test]
+fn test_the_oldest_entry_is_forgotten_with_its_document() {
+    let servo_test = servo_test_with_entries(3);
+    let slow = HeldServer::new();
+    let (server, url, _) = page_server();
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(Rc::new(WebViewDelegateImpl::default()))
+        .url(slow.url("/a"))
+        .build();
+    slow.wait_for_requests(&servo_test, "/a", 1);
+    slow.answer("/a", "<!DOCTYPE html><script>fetch('/held')</script>");
+    slow.wait_for_requests(&servo_test, "/held", 1);
+
+    for path in ["/b", "/c", "/d"] {
+        let page = url.join(path).unwrap();
+        webview.load(page.clone());
+        wait_for_page(&servo_test, &webview, &page);
+    }
+    slow.wait_for_close(&servo_test, "/held");
+    assert_eq!(
+        shown_and_history_length(&servo_test, &webview),
+        ("/d".into(), 3.0)
+    );
+
+    for path in ["/c", "/b"] {
+        webview.go_back(1);
+        wait_for_page(&servo_test, &webview, &url.join(path).unwrap());
+    }
+    assert!(!webview.can_go_back());
+    server.close();
+}
+
+/// A page's own entries count too: 50 are held unless the preference says otherwise.
+#[test]
+fn test_a_page_that_pushes_states_keeps_fifty_entries() {
+    let servo_test = ServoTest::new();
+    let (server, url, _) = page_server();
+    let first = url.join("/a").unwrap();
+    let webview = web_view_showing(&servo_test, &first);
+    run_script(
+        &servo_test,
+        &webview,
+        "for (let i = 1; i <= 60; i++) history.pushState(i, '', '/s' + i)",
+    );
+    spin_for(&servo_test, "the last state", || {
+        webview.url().is_some_and(|url| url.path() == "/s60")
+    });
+    spin_a_while(&servo_test);
+    assert_eq!(
+        shown_and_history_length(&servo_test, &webview),
+        ("/s60".into(), 50.0)
+    );
+
+    // The oldest entry that is left is that of the eleventh state.
+    webview.go_back(49);
+    spin_for(&servo_test, "the oldest entry", || {
+        webview.url().is_some_and(|url| url.path() == "/s11")
+    });
+    assert!(!webview.can_go_back());
     server.close();
 }
 

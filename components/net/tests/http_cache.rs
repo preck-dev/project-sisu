@@ -48,7 +48,7 @@ async fn test_refreshing_resource_sets_done_chan_the_appropriate_value() {
         // First, store the 'normal' response.
         let mut resource = {
             let guard = cache.get_or_guard(CacheKey::of_request(&request)).await;
-            guard.insert(&request, &response);
+            guard.insert(&request, &response, Default::default());
             cache.get_or_guard(CacheKey::of_request(&request)).await
         };
         // Second, mutate the response into a 304 response, and refresh the stored one.

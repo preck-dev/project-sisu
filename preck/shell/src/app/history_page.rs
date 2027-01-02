@@ -42,6 +42,10 @@ impl App {
     /// the cookies and site data and the cache through the engine, the list of downloads, and the
     /// answers given to sites. Nothing is sent (rule CL5).
     pub(super) fn carry_out_clearing(&mut self, request: Request) {
+        // Whatever was ticked and whatever the range: a crash report is no visit with a time.
+        if let Some(profile) = &self.options.profile {
+            crate::crash::remove(profile);
+        }
         // Whatever the range: neither list of closed tabs keeps the time of a visit.
         if request.has(Data::History) {
             self.tabs.forget_closed(|_| true);

@@ -1088,6 +1088,19 @@ pub(crate) fn read(
     data: StructuredSerializedData,
     rval: MutableHandleValue,
 ) -> Fallible<Vec<DomRoot<MessagePort>>> {
+    let mut realm = enter_auto_realm(cx, global);
+    read_in_current_realm(&mut realm, global, data, rval)
+}
+
+/// [`read`] into the realm that is running, which may be an isolated world of `global`: what is made is of that world.
+/// Nothing may have been transferred then, because a transferred object is given as the page's wrapper.
+#[cfg(feature = "boa")]
+pub(crate) fn read_in_current_realm(
+    cx: &mut JSContext,
+    global: &GlobalScope,
+    data: StructuredSerializedData,
+    rval: MutableHandleValue,
+) -> Fallible<Vec<DomRoot<MessagePort>>> {
     // Every field by name, so that a new one is not forgotten here.
     let StructuredSerializedData {
         serialized,
@@ -1111,8 +1124,6 @@ pub(crate) fn read(
     fn carries<K, V>(table: &Option<FxHashMap<K, V>>) -> bool {
         table.as_ref().is_some_and(|table| !table.is_empty())
     }
-    let mut realm = enter_auto_realm(cx, global);
-    let cx = &mut realm.current_realm();
 
     rooted_vec!(let mut roots);
     let mut sc_reader = StructuredDataReader {
@@ -1232,9 +1243,8 @@ where
         .as_mut()?
         .remove(&id)?;
     let object = T::deserialize(cx, owner, serialized).ok()?;
-    let reflector = script_bindings::reflector::DomObject::reflector(&*object)
-        .get_jsobject()
-        .get();
+    // The wrapper of the world that reads, which is not always the page's (`read_in_current_realm`).
+    let reflector = js::dom::wrap(&*object, cx);
     reader.roots.push(Heap::boxed(reflector));
     Some(reflector)
 }

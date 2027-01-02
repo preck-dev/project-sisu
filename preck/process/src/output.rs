@@ -31,12 +31,13 @@
 //! that stops in the middle of one keeps nobody else from writing.
 
 use std::fmt::Write as _;
-use std::io::{self, Read, Write};
+use std::io::{self, PipeReader, Read, Write};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::crash_trace::Watched;
 use crate::kind::ChildKind;
 
 /// The most bytes of a line that is passed on, with its mark and its newline. It is `PIPE_BUF`
@@ -96,12 +97,14 @@ pub(crate) struct Output {
 
 impl Output {
     /// Pass on what comes out of `output` and `error` to this process's standard output and
-    /// standard error, marked as written by process `pid`.
+    /// standard error, marked as written by process `pid`. `trace` is the pipe for its crash
+    /// trace, if it was given one: what comes out of it goes to the watch and nowhere else.
     pub(crate) fn forward(
         kind: ChildKind,
         pid: u32,
         output: impl Read + Send + 'static,
         error: impl Read + Send + 'static,
+        trace: Option<PipeReader>,
     ) -> io::Result<Output> {
         let (ends, ended) = channel();
         let mark = mark(kind, pid);
@@ -111,6 +114,17 @@ impl Output {
             PER_SECOND,
             Instant::now(),
         )));
+        if let Some(trace) = trace &&
+            let Some(watched) = Watched::new(kind, pid)
+        {
+            let (reading, ends) = (Reading::start(), ends.clone());
+            thread::Builder::new()
+                .name("ChildTrace".to_owned())
+                .spawn(move || {
+                    watched.read(trace);
+                    drop((reading, ends));
+                })?;
+        }
         read_on_a_thread(&mark, output, io::stdout(), &allowance, ends.clone())?;
         read_on_a_thread(&mark, error, io::stderr(), &allowance, ends)?;
         Ok(Output { ended })

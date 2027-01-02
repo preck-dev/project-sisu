@@ -952,13 +952,23 @@ fn exit_channel(what: &str) -> Option<(GenericSender<()>, GenericReceiver<()>)> 
     channel
 }
 
-/// Wait for the thread `what`, if it was told to leave.
-fn wait_for_exit(what: &str, channel: Option<(GenericSender<()>, GenericReceiver<()>)>) {
+/// How long a quit waits for the storage threads, all of them together. One that has not answered
+/// by then is left behind.
+const STORAGE_EXIT_WAIT: Duration = Duration::from_secs(5);
+
+/// Wait for the thread `what` until `deadline`, if it was told to leave.
+fn wait_for_exit(
+    what: &str,
+    channel: Option<(GenericSender<()>, GenericReceiver<()>)>,
+    deadline: Instant,
+) {
     if let Some((sender, receiver)) = channel {
         // So that a thread that has gone without an answer is not waited for.
         drop(sender);
-        if let Err(e) = receiver.recv() {
-            warn!("Exit {what} thread failed ({e:?})");
+        // Past the deadline an answer that is already there is still taken.
+        let left = deadline.saturating_duration_since(Instant::now());
+        if receiver.try_recv_timeout(left).is_err() {
+            warn!("Exit {what} thread failed");
         }
     }
 }
@@ -5313,14 +5323,16 @@ where
         {
             warn!("Exit resource thread failed ({:?})", e);
         }
-        wait_for_exit("public client storage", public_client_storage_exit);
-        wait_for_exit("private client storage", private_client_storage_exit);
-        wait_for_exit("private cache storage", private_cache_storage_exit);
-        wait_for_exit("public cache storage", public_cache_storage_exit);
-        wait_for_exit("public indexeddb", public_indexeddb_exit);
-        wait_for_exit("private indexeddb", private_indexeddb_exit);
-        wait_for_exit("public web storage", public_web_storage_exit);
-        wait_for_exit("private web storage", private_web_storage_exit);
+        let storage_deadline = Instant::now() + STORAGE_EXIT_WAIT;
+        let wait = |what, channel| wait_for_exit(what, channel, storage_deadline);
+        wait("public client storage", public_client_storage_exit);
+        wait("private client storage", private_client_storage_exit);
+        wait("private cache storage", private_cache_storage_exit);
+        wait("public cache storage", public_cache_storage_exit);
+        wait("public indexeddb", public_indexeddb_exit);
+        wait("private indexeddb", private_indexeddb_exit);
+        wait("public web storage", public_web_storage_exit);
+        wait("private web storage", private_web_storage_exit);
 
         debug!("Shutting-down IPC router thread in constellation.");
         ROUTER.shutdown();
@@ -9288,6 +9300,7 @@ where
             self.put_back_when_shown_again(pipeline_id, old_state_id, old_key, old_url);
         }
         // A new entry may have cut the ones ahead.
+        self.drop_oldest_entries(webview_id);
         self.prune_kept_history_states(webview_id);
         self.notify_history_changed(webview_id);
         if ended {
@@ -10456,6 +10469,7 @@ where
             self.put_back_when_shown_again(pipeline_id, old_state_id, old_key, old_url);
         }
         // A new entry may have cut the ones ahead.
+        self.drop_oldest_entries(webview_id);
         self.prune_kept_history_states(webview_id);
         self.notify_history_changed(webview_id);
         if ended {
@@ -12037,6 +12051,7 @@ where
 
     #[servo_tracing::instrument(skip_all)]
     fn trim_history(&mut self, webview_id: WebViewId) {
+        self.drop_oldest_entries(webview_id);
         let pipelines_to_evict = {
             let Some(webview) = self.webviews.get_mut(&webview_id) else {
                 return warn!("Not trimming history for non-existent WebView ({webview_id:}");
@@ -12082,6 +12097,27 @@ where
         // Every navigation ends here, also one that cut the entries ahead.
         self.prune_kept_history_states(webview_id);
         self.trim_kept_pages();
+    }
+
+    /// Forgets the entries beyond `session_history_max_entries` (issue #2638). A document that
+    /// no other entry holds and no frame shows is closed: nothing leads back to it.
+    fn drop_oldest_entries(&mut self, webview_id: WebViewId) {
+        let Some(webview) = self.webviews.get_mut(&webview_id) else {
+            return;
+        };
+        let most = pref!(session_history_max_entries) as usize;
+        let dropped = webview.session_history.drop_oldest(most);
+        let forgotten: Vec<_> = dropped
+            .iter()
+            .filter_map(|diff| diff.alive_old_pipeline())
+            .filter(|pipeline_id| {
+                !webview.session_history.holds(*pipeline_id) &&
+                    !is_shown(&self.pipelines, &self.browsing_contexts, *pipeline_id)
+            })
+            .collect();
+        for pipeline_id in forgotten {
+            self.close_pipeline(pipeline_id, DiscardBrowsingContext::No);
+        }
     }
 
     /// Lets go of the left pages that the histories of all tabs keep alive, beyond
@@ -13540,5 +13576,43 @@ where
                 error!("Could not send network online state to service worker: {error}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use servo_base::generic_channel;
+
+    use super::wait_for_exit;
+
+    /// #2903: a storage thread that never answers does not hold up the quit.
+    #[test]
+    fn a_thread_that_does_not_answer_is_waited_for_until_the_deadline() {
+        // Before the first channel, as every test of this crate that makes one.
+        crate::event_loop::tests::ipc();
+        let limit = Duration::from_millis(200);
+        // The sender in the message is still held, as by a thread that stands still.
+        let stuck = generic_channel::channel::<()>().unwrap();
+        let _held = stuck.0.clone();
+        // One that has answered, asked after the deadline.
+        let answered = generic_channel::channel::<()>().unwrap();
+        answered.0.send(()).unwrap();
+
+        let (done, waited) = crossbeam_channel::bounded(1);
+        thread::spawn(move || {
+            let start = Instant::now();
+            let deadline = start + limit;
+            wait_for_exit("stuck", Some(stuck), deadline);
+            wait_for_exit("answered", Some(answered), deadline);
+            let _ = done.send(start.elapsed());
+        });
+        let elapsed = waited
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the quit waits without an end");
+        // A channel between processes waits in whole milliseconds, rounded down.
+        assert!(elapsed >= limit - Duration::from_millis(10));
     }
 }

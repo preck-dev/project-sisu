@@ -6,11 +6,14 @@
 
 use std::default::Default;
 use std::ffi::CStr;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::ptr::NonNull;
 use std::rc::Rc;
 
 use js::context::JSContext;
-use js::jsapi::{Heap, IsCallable, JSObject};
+use js::jsapi::{GetNonCCWObjectGlobal, Heap, IsCallable, JSObject};
 use js::jsval::{JSVal, NullValue, ObjectValue, UndefinedValue};
+use js::realm::AutoRealm;
 use js::rust::wrappers2::{EnterRealm, JS_WrapObject, LeaveRealm};
 use js::rust::{HandleObject, MutableHandleValue};
 
@@ -19,7 +22,6 @@ use crate::error::{Error, Fallible};
 use crate::interfaces::{DocumentHelpers, DomHelpers, GlobalScopeHelpers};
 use crate::js::JS_GetProperty;
 use crate::permanent_root::PermanentRoot;
-use crate::realms::enter_auto_realm;
 use crate::reflector::DomObject;
 use crate::root::Dom;
 use crate::settings_stack::{run_a_callback, run_a_script};
@@ -472,6 +474,9 @@ pub(crate) fn wrap_call_this_value<T: ThisReflector>(
 /// This is the engine's half of `call_setup`, so that it can be tested without a `DomTypes`: the generated
 /// callbacks call `call_setup`, which calls this.
 ///
+/// If `f` panics, the realm is left before the panic goes on: on Boa what `EnterRealm` gives holds the realm that was
+/// left, and its window would outlive the thread's heap (issue #2752).
+///
 /// # Safety
 /// `callback` must point to a live object, which stays alive (rooted) for the call.
 #[doc(hidden)]
@@ -483,10 +488,11 @@ pub unsafe fn in_callback_realm<R>(
     f: impl FnOnce(&mut JSContext) -> R,
 ) -> R {
     let old_realm = unsafe { EnterRealm(cx, callback) };
-    let result = f(cx);
+    let result = catch_unwind(AssertUnwindSafe(|| f(cx)));
     unsafe {
         LeaveRealm(cx, old_realm);
     }
+    let result = result.unwrap_or_else(|panic| resume_unwind(panic));
     if handling == ExceptionHandling::Report {
         report(cx);
     }
@@ -512,6 +518,12 @@ pub(crate) fn call_setup<D: DomTypes, T: HasCallbackHolder<D = D>, R>(
     let realm_object = callback.callback_holder().realm_object();
     let global = unsafe { D::GlobalScope::from_object(realm_object) };
     let global = &global;
+    // The global object of the callback's own realm. Not that of `global`: in an isolated world that one is the
+    // page's. Taken before the call, because on Boa a listener that is a plain object has the realm of its
+    // prototypes, and the call can change those.
+    // SAFETY: the callback is alive, and nothing else uses the thread's context here.
+    rooted!(&in(cx) let realm_global = unsafe { GetNonCCWObjectGlobal(realm_object) });
+    let realm_global = realm_global.handle();
 
     // Step 8: Prepare to run script with relevant settings.
     run_a_script::<D, R, _>(cx, global, move |cx| {
@@ -523,7 +535,11 @@ pub(crate) fn call_setup<D: DomTypes, T: HasCallbackHolder<D = D>, R>(
                     realm_object,
                     handling,
                     |cx| {
-                        let mut realm = enter_auto_realm::<D>(cx, &**global);
+                        // In the callback's realm, or the page would be given the error of an isolated world as
+                        // its own.
+                        let object =
+                            NonNull::new(realm_global.get()).expect("a realm has a global");
+                        let mut realm = AutoRealm::new(cx, object);
                         let cx = &mut realm.current_realm();
                         <D as DomHelpers<D>>::report_pending_exception(cx);
                     },
