@@ -115,6 +115,7 @@ use style::values::computed::ScrollBehavior as ComputedScrollBehavior;
 use style_traits::CSSPixel;
 use stylo_atoms::Atom;
 use time::Duration as TimeDuration;
+use uuid::Uuid;
 use webrender_api::ExternalScrollId;
 use webrender_api::units::{
     DeviceIntSize, DevicePixel, LayoutPixel, LayoutPoint, LayoutRect, LayoutSize,
@@ -181,6 +182,7 @@ use crate::dom::html::htmlcollection::{CollectionFilter, HTMLCollection};
 use crate::dom::idbfactory::IDBFactory;
 use crate::dom::inputevent::HitTestResult;
 use crate::dom::location::Location;
+use crate::dom::media::mediasource::MediaSource;
 use crate::dom::medialist::MediaList;
 use crate::dom::mediaquerylist::{MediaQueryList, MediaQueryListMatchState};
 use crate::dom::mediaquerylistevent::MediaQueryListEvent;
@@ -205,6 +207,7 @@ use crate::dom::svg::used_copies::UsedCopies;
 use crate::dom::testrunner::TestRunner;
 use crate::dom::trustedtypes::trustedtypepolicyfactory::TrustedTypePolicyFactory;
 use crate::dom::types::{FontFace, ImageBitmap, SVGSVGElement, UIEvent};
+use crate::dom::url::URL;
 use crate::dom::visualviewport::{VisualViewport, VisualViewportChanges};
 #[cfg(feature = "webgpu")]
 use crate::dom::webgpu::identityhub::IdentityHub;
@@ -444,6 +447,10 @@ pub(crate) struct Window {
     /// All the MediaQueryLists we need to update
     media_query_lists: DOMTracker<MediaQueryList>,
 
+    /// The object URLs of `MediaSource`s. The first process never hears of them, so only
+    /// this window can open one (issue #2699).
+    media_source_urls: DomRefCell<FxHashMap<String, Dom<MediaSource>>>,
+
     #[cfg(feature = "bluetooth")]
     test_runner: MutNullableDom<TestRunner>,
 
@@ -630,6 +637,30 @@ impl Window {
 
     pub(crate) fn layout_mut(&self) -> RefMut<'_, Box<dyn Layout>> {
         self.layout.borrow_mut()
+    }
+
+    /// <https://w3c.github.io/media-source/#dom-url-createobjecturl>
+    pub(crate) fn add_media_source_url(&self, source: &MediaSource) -> String {
+        let origin = self.upcast::<GlobalScope>().origin();
+        let url = URL::unicode_serialization_blob_url(origin.immutable(), &Uuid::new_v4());
+        self.media_source_urls
+            .borrow_mut()
+            .insert(url.clone(), Dom::from_ref(source));
+        url
+    }
+
+    /// `false` if the URL is not one of a `MediaSource` of this window.
+    pub(crate) fn remove_media_source_url(&self, url: &str) -> bool {
+        self.media_source_urls.borrow_mut().remove(url).is_some()
+    }
+
+    pub(crate) fn media_source_for_url(&self, url: &ServoUrl) -> Option<DomRoot<MediaSource>> {
+        let url = url.as_str();
+        let url = url.split_once('#').map_or(url, |(url, _)| url);
+        self.media_source_urls
+            .borrow()
+            .get(url)
+            .map(|source| DomRoot::from_ref(&**source))
     }
 
     pub(crate) fn get_exists_mut_observer(&self) -> bool {
@@ -4989,6 +5020,7 @@ impl Window {
             devtools_markers: Default::default(),
             error_reporter,
             media_query_lists: DOMTracker::new(),
+            media_source_urls: Default::default(),
             #[cfg(feature = "bluetooth")]
             test_runner: Default::default(),
             #[cfg(feature = "webgl")]
