@@ -157,6 +157,24 @@ fn ipv4_within(address: Ipv6Addr) -> [Option<Ipv4Addr>; 2] {
     }
 }
 
+/// Whether `address` holds `v4` at one of the places where a NAT64 translator puts it (RFC 6052,
+/// section 2.2), whatever the prefix: a network may translate with a prefix of its own.
+fn is_translated_to(address: Ipv6Addr, v4: Ipv4Addr) -> bool {
+    // For a prefix of 32, 40, 48, 56, 64 and 96 bits. Byte 8 is never part of it.
+    const PLACES: [[usize; 4]; 6] = [
+        [4, 5, 6, 7],
+        [5, 6, 7, 9],
+        [6, 7, 9, 10],
+        [7, 9, 10, 11],
+        [9, 10, 11, 12],
+        [12, 13, 14, 15],
+    ];
+    let bytes = address.octets();
+    PLACES
+        .iter()
+        .any(|places| places.map(|place| bytes[place]) == v4.octets())
+}
+
 /// A public address at which this computer has been seen, as it is compared.
 #[derive(Clone, Copy, PartialEq)]
 enum Own {
@@ -183,7 +201,9 @@ impl Own {
     fn is_reached_by(self, to: IpAddr) -> bool {
         match (self, to) {
             (Self::V4(own), IpAddr::V4(to)) => own == to,
-            (Self::V4(own), IpAddr::V6(to)) => ipv4_within(to).contains(&Some(own)),
+            (Self::V4(own), IpAddr::V6(to)) => {
+                ipv4_within(to).contains(&Some(own)) || is_translated_to(to, own)
+            },
             (Self::V6(own), IpAddr::V6(to)) => own == to.segments()[..4],
             (Self::V6(_), IpAddr::V4(_)) => false,
         }

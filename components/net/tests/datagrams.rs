@@ -620,6 +620,45 @@ fn test_datagrams_a_public_address_seen_through_nat64() {
     );
 }
 
+/// A network may translate with a NAT64 prefix of its own, which nothing tells apart from other
+/// addresses: the IPv4 address is looked for at every place where RFC 6052 puts it.
+#[test]
+fn test_datagrams_a_public_address_behind_a_nat64_prefix_of_a_networks_own() {
+    let (rules, now) = (public_rules(), Instant::now());
+    let [page, other] = pages();
+    let four = socket(&rules, page, now);
+    let (six, _) = rules.add(page, Session::Ordinary, true, now).unwrap();
+    let (others, _) = rules.add(other, Session::Ordinary, true, now).unwrap();
+    told(&rules, four, server(1), "203.0.113.7", 1);
+    // Prefixes of 32, 40, 48, 56, 64 and 96 bits, and the one of RFC 8215.
+    for (number, to) in (2..).zip([
+        "[2001:db8:cb00:7107::]:9",
+        "[2001:db8:1cb:71:7::]:9",
+        "[2001:db8:1:cb00:71:700::]:9",
+        "[2001:db8:1:2cb:0:7107::]:9",
+        "[2001:db8:1:2:cb:71:700:0]:9",
+        "[2001:db8:64::203.0.113.7]:9",
+        "[64:ff9b:1::203.0.113.7]:9",
+    ]) {
+        assert!(rules.received(six, address(to), &check(number), now));
+        assert_eq!(
+            rules.may_send(six, address(to), &check(number), now),
+            Err(LocalAddress),
+            "{to}, also after a check from there"
+        );
+        assert!(rules.received(others, address(to), &check(number), now));
+        assert_eq!(
+            rules.may_send(others, address(to), &check(number), now),
+            Ok(()),
+            "{to}, another page"
+        );
+    }
+    assert_eq!(
+        rules.may_send(six, address("[2001:db8:64::203.0.113.8]:9"), &check(9), now),
+        Ok(())
+    );
+}
+
 /// What is against a datagram without asking the system is found without asking it.
 #[test]
 fn test_datagrams_the_system_is_asked_last() {

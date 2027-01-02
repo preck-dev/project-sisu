@@ -41,7 +41,7 @@ These are in `components/net/datagrams.rs`, for the first process is the one tha
 
 An address has **answered** a socket when a STUN response came from it with the transaction of a check that the socket sent to it. A check from the address is not that. Until then the page is given nothing from it but checks and such answers.
 
-**The public addresses of this computer** are learned from the `MAPPED-ADDRESS` and `XOR-MAPPED-ADDRESS` of STUN responses to its own checks. The page chooses the server, so what a server says holds only for the page whose socket asked: no other page can write it or find it out. At most 8 are kept for a page, the oldest goes first, and they go with the page. An IPv6 one stands for its /64; one seen through NAT64, 6to4 or Teredo stands for the IPv4 address in it. An IPv4 address is also recognised inside a NAT64, 6to4, Teredo or ISATAP address, and those forms of an address of the local network count as local.
+**The public addresses of this computer** are learned from the `MAPPED-ADDRESS` and `XOR-MAPPED-ADDRESS` of STUN responses to its own checks. The page chooses the server, so what a server says holds only for the page whose socket asked: no other page can write it or find it out. At most 8 are kept for a page, the oldest goes first, and they go with the page. An IPv6 one stands for its /64; one seen through NAT64, 6to4 or Teredo stands for the IPv4 address in it. An IPv4 address is also recognised inside a NAT64, 6to4, Teredo or ISATAP address, and those forms of an address of the local network count as local. A network may translate with a NAT64 prefix of its own, so a public IPv4 address of this computer is also looked for at every place where [RFC 6052](https://www.rfc-editor.org/rfc/rfc6052) can put it, in any IPv6 address. An address that holds it there by chance is refused too, to that page only.
 
 What costs nothing is refused first: the system is asked for its own address only about a datagram that nothing else is against.
 
@@ -55,7 +55,6 @@ What costs nothing is refused first: the system is asked for its own address onl
 - A computer of the local network that has a public address counts as one of the internet, unless it is an IPv6 one in this computer's /64 as above (another /64 of the same home, say).
 - A public address of this computer is not known before a server that the page asked has said it. So a page that asks no server is not refused the router's public address, unless the system says that it is this computer's own. A server that lies makes the page that chose it be refused an address that is not this computer's.
 - Two computers behind one public IPv4 address (one home, or an address that a provider shares among customers) need a relay: each is refused the address at which its server saw it, which is the other's too.
-- Nor is a public address of this computer recognised behind a NAT64 prefix of a network's own.
 - An answer is not lost with time: an address that answered once stays open as long as the socket. Consent to go on sending ([RFC 7675](https://www.rfc-editor.org/rfc/rfc7675)) is the library's.
 - A datagram that was already chosen may still leave just after a proxy is set.
 - One page can use up the 1,200 checks of all, and the limits for all pages let pages, private ones too, notice each other.
