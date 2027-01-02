@@ -426,11 +426,11 @@ impl Process {
                 false,
             ),
             (
-                PaintMessage::ScrollNodeByKey(view, page, node, offset, false),
+                PaintMessage::ScrollNodeByKey(view, page, node, offset, false, 1),
                 false,
             ),
             (
-                PaintMessage::SmoothScrollNode(view, page, node, offset),
+                PaintMessage::SmoothScrollNode(view, page, node, offset, 1),
                 false,
             ),
             (
@@ -438,7 +438,7 @@ impl Process {
                 true,
             ),
             (
-                PaintMessage::ScrollViewportByKey(view, offset, false),
+                PaintMessage::ScrollViewportByKey(view, offset, false, 1),
                 false,
             ),
             (

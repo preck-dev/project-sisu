@@ -53,6 +53,10 @@ dropped display list or epoch the window keeps the old picture until the page dr
 screenshot of a page that does nothing waits until then. A new kind of message is dropped unless
 `is_awaited` names it; `paint_waiting.rs` does not compile until it is listed there.
 
+A dropped `ScrollNodeByKey`, `SmoothScrollNode` or `ScrollViewportByKey` starts a glide that painting
+never answers, so the page counts the node as gliding until a later glide of it ends, a scroll jumps
+or it returns from the back/forward cache (#2716); that costs only speed.
+
 **In total, for all processes.** The constellation's readers are one for all processes, so their
 bounds are what all of them together can have waiting there. The window's bound is for each
 process; its large messages, of 2 MiB and more, share 64 MiB besides (`UNTAKEN_BYTES_OF_ALL`), in
