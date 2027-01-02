@@ -5,8 +5,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! One call between a library and a real browser (issue #2821):
-//! `trial-browser <rtc|rtc-prompt|str0m> <case> <library|browser> <bad of 1,000> <seconds> <round> <address>
-//! <second address> <relay or -> <folder> <command of the browser...>`
+//! `trial-browser <rtc|rtc-prompt|rtc-key|rtc-taken|str0m> <case> <library|browser> <bad of 1,000>
+//! <blind for so many ms> <seconds> <round> <dice> <address> <second address> <relay or -> <folder>
+//! <command of the browser...>`
+//!
+//! `rtc-taken` is `rtc` with the requests for a key picture read in our own interceptor.
 //!
 //! The program serves `page.html` to the browser on this computer and starts the browser with it.
 //! The page conducts: it asks the program for offers and answers, for tracks and for other
@@ -34,6 +37,22 @@ const PAGE: &str = include_str!("page.html");
 const SIZES: &[&str] = &["q", "h", "f"];
 /// How many messages each side sends over the data channel.
 const MESSAGES: usize = 40;
+
+/// What a library warns of goes to `program.log`. `rtc` says nowhere else that it could not read a
+/// datagram.
+struct Warnings;
+
+impl log::Log for Warnings {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        eprintln!("{}: {}", record.target(), record.args());
+    }
+
+    fn flush(&self) {}
+}
 
 /// What the page asks for, and where the answer goes.
 struct Question {
@@ -116,6 +135,9 @@ struct Call {
     /// The address has changed, and the next description has to tell.
     changed: bool,
     keys_wanted: u32,
+    /// `rtc-key`: a key picture of our own once RTP or RTCP of the other side arrives. Only then it
+    /// surely has ended its handshake. What we sent before that may be lost.
+    key_of_our_own: bool,
     states: Vec<String>,
     begin: Instant,
     folder: PathBuf,
@@ -207,17 +229,20 @@ impl Call {
                 self.net.change(self.second);
                 self.changed = true;
             },
+            "note" => std::fs::write(self.folder.join("page.log"), body).unwrap(),
             "say" => self.to_say.extend((0..MESSAGES).map(message)),
             "seen" => {
                 let report = self.audience.report();
                 return Ok(format!(
-                    "{report}t heard={} wrong_messages={} wrong_pictures={} keys_asked={} keys_wanted={} keys_came={} sent={} lost={} late={} states={}",
+                    "{report}t heard={} wrong_messages={} wrong_pictures={} keys_asked={} keys_wanted={} keys_came={} keys_at_socket={} keys_lost={} sent={} lost={} late={} states={}",
                     self.heard,
                     self.wrong_messages,
                     self.audience.wrong,
                     self.audience.keys_asked,
                     self.keys_wanted,
                     self.side.keys_came(),
+                    self.net.keys_at_socket.0,
+                    self.net.keys_at_socket.1,
                     self.net.sent,
                     self.net.lost,
                     self.net.late,
@@ -231,6 +256,12 @@ impl Call {
 
     fn step(&mut self) -> Result<()> {
         for (from, datagram) in self.net.receive() {
+            if self.key_of_our_own && self.connected && net::is_media(&datagram) {
+                self.key_of_our_own = false;
+                for (_, camera, _) in &mut self.cameras {
+                    camera.request_all_keys();
+                }
+            }
             self.side.receive(from, self.net.here, &datagram)?;
         }
         let mut out = Out::default();
@@ -332,8 +363,10 @@ fn main() {
         case,
         offers,
         bad,
+        blind,
         seconds,
         round,
+        dice,
         address,
         second,
         relay,
@@ -343,19 +376,23 @@ fn main() {
     else {
         panic!("see the head of main.rs");
     };
+    log::set_logger(&Warnings).unwrap();
+    log::set_max_level(log::LevelFilter::Warn);
     let folder = PathBuf::from(folder);
     std::fs::create_dir_all(&folder).unwrap();
     let address: SocketAddr = format!("{address}:0").parse().unwrap();
     let line = Line {
         bad: bad.parse().unwrap(),
         delay: Duration::from_millis(25),
+        blind: Duration::from_millis(blind.parse().unwrap()),
     };
-    let seed = round.parse().unwrap();
+    let seed = dice.parse().unwrap();
     let server = SocketAddr::new(address.ip(), 3_478);
     let net = Net::new(address, relay, server, line, seed);
     let side: Box<dyn Side> = match library.as_str() {
-        "rtc" => Box::new(with_rtc::WebrtcRs::new(false)),
-        "rtc-prompt" => Box::new(with_rtc::WebrtcRs::new(true)),
+        "rtc" | "rtc-key" => Box::new(with_rtc::WebrtcRs::new(false, false)),
+        "rtc-taken" => Box::new(with_rtc::WebrtcRs::new(false, true)),
+        "rtc-prompt" => Box::new(with_rtc::WebrtcRs::new(true, false)),
         "str0m" => Box::new(with_str0m::Str0m::new()),
         _ => panic!("which library?"),
     };
@@ -397,6 +434,7 @@ fn main() {
         second: format!("{second}:0").parse().unwrap(),
         changed: false,
         keys_wanted: 0,
+        key_of_our_own: library == "rtc-key",
         states: Vec::new(),
         begin: Instant::now(),
         folder,
@@ -411,5 +449,6 @@ fn main() {
             call.states.join(",")
         ),
     };
+    std::fs::write(call.folder.join("net.log"), &call.net.log).unwrap();
     println!("{library} | {case} | {offers} offers | {bad} bad | round {round} | {line}");
 }
