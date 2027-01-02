@@ -402,8 +402,8 @@ fn the_principals_of_a_realm_are_in_its_host_data_and_share_the_origin() {
 
 #[test]
 fn an_object_of_an_interface_that_the_window_does_not_define_is_wrapped_with_its_prototype() {
-    // `TestNoInterfaceObject` has no interface object, so a window defines nothing for it when it is made (on
-    // Boa, `define_all_exposed_interfaces` defines the interfaces that have one). The generated `Wrap` makes the
+    // `TestNoInterfaceObject` has no interface object, so a window never defines it by name (on
+    // Boa, `defer_all_exposed_interfaces` has the interfaces that have one). The generated `Wrap` makes the
     // prototype object when the first object of the interface is wrapped in the realm, as SpiderMonkey's does
     // (`script`'s `ServoParser` and `FontFaceSetLoadEvent` with its preference off are such objects: loading any
     // page on Boa made them, and stopped with "world 0 has no prototype for the interface").

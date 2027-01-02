@@ -11,7 +11,7 @@
 //! WebIDL files and a `Window` that does nothing. This makes the one that `script` makes: a `ScriptThread`, and the
 //! `Window`, `WindowProxy` and `Document` that it makes for `about:blank` when the constellation asks for a pipeline
 //! (`ScriptThread::spawn_pipeline`, the path of a page load that needs no network), with the real
-//! `define_all_exposed_interfaces` of the realm and the real generated `DomTypeHolder` behind every interface.
+//! `defer_all_exposed_interfaces` of the realm and the real generated `DomTypeHolder` behind every interface.
 //!
 //! What it is given and what it makes of its own:
 //!
@@ -71,8 +71,8 @@ use servo_base::id::{
     PipelineNamespaceId, PipelineNamespaceRequest, ScriptEventLoopId, WebViewId,
 };
 use servo_constellation_traits::{
-    BlobImpl, LoadData, MessagePortImpl, ScriptToConstellationMessage, StructuredSerializedData,
-    TargetSnapshotParams, TransferableOffscreenCanvas,
+    BlobImpl, LoadData, MessagePortImpl, PortMessageTask, ScriptToConstellationMessage,
+    StructuredSerializedData, TargetSnapshotParams, TransferableOffscreenCanvas,
 };
 use servo_url::ServoUrl;
 use storage_traits::StorageThreads;
@@ -84,6 +84,7 @@ use style::thread_state::{self, ThreadState};
 
 use crate::ScriptThread;
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
+use crate::dom::bindings::codegen::Bindings::MessagePortBinding::MessagePortMethods;
 use crate::dom::bindings::codegen::Bindings::NavigatorBinding::NavigatorMethods;
 use crate::dom::bindings::codegen::Bindings::ServiceWorkerContainerBinding::{
     RegistrationOptions, ServiceWorkerContainerMethods,
@@ -102,6 +103,7 @@ use crate::dom::document::Document;
 use crate::dom::event::{Event, EventBubbles, EventCancelable};
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::globalscope::GlobalScope;
+use crate::dom::messageport::MessagePort;
 use crate::dom::promise::Promise;
 use crate::dom::window::Window;
 use crate::dom::windowproxy::{CreatorBrowsingContextInfo, WindowProxy};
@@ -343,6 +345,16 @@ impl RealWindow<'_> {
         js::dom::testing::member_is_made(&mut *realm, interface as u16, member)
     }
 
+    /// The names of the interfaces that this window has made, in the order in which it made them.
+    pub fn made_interfaces(&mut self) -> Vec<&'static str> {
+        let window = self.window.clone();
+        let mut realm = enter_auto_realm(&mut *self.cx, &*window);
+        js::dom::testing::made_interfaces(&mut *realm)
+            .into_iter()
+            .map(PrototypeList::proto_id_to_name)
+            .collect()
+    }
+
     /// Performs a microtask checkpoint, which lets go what the script before it used, runs a collection, and
     /// performs a second checkpoint, which queues the tasks of the `FinalizationRegistry`s.
     pub fn collect(&mut self) {
@@ -350,6 +362,38 @@ impl RealWindow<'_> {
         global.perform_a_microtask_checkpoint(self.cx);
         js::dom::testing::collect();
         global.perform_a_microtask_checkpoint(self.cx);
+    }
+
+    /// Starts, and posts to, a port that the global no longer has: one that was closed and let
+    /// go, and one that was sent on. The answer of a shared worker can ask for the start this late.
+    pub fn use_ports_that_are_gone(&mut self) {
+        let window = self.window.clone();
+        let mut realm = enter_auto_realm(&mut *self.cx, &*window);
+        let cx = &mut realm.current_realm();
+        let global = window.upcast::<GlobalScope>();
+
+        let closed = MessagePort::new(cx, global);
+        global.track_message_port(&closed, None);
+        let sent_on = MessagePort::new(cx, global);
+        global.track_message_port(&sent_on, None);
+        // The global keeps its router while it has a port, so that the calls below reach the
+        // map of ports, and not a global that manages none.
+        let kept = MessagePort::new(cx, global);
+        global.track_message_port(&kept, None);
+        closed.Close(cx);
+        global.perform_a_message_port_garbage_collection_checkpoint();
+        global.mark_port_as_transferred(sent_on.message_port_id());
+
+        for port in [&closed, &sent_on] {
+            let id = *port.message_port_id();
+            assert!(!global.is_managing_port(&id));
+            global.start_message_port(cx, &id);
+            rooted!(&in(cx) let value = UndefinedValue());
+            let data = structuredclone::write(cx, value.handle(), None).expect("written");
+            let origin = global.origin().immutable().clone();
+            global.post_messageport_msg(id, PortMessageTask { origin, data });
+        }
+        assert!(global.is_managing_port(kept.message_port_id()));
     }
 
     /// Whether a call of `serviceWorker.register()` that fails for want of a storage key leaves the call before it

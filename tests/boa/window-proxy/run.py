@@ -6,7 +6,7 @@
 
 """Loads the pages of this folder from two origins in a servoshell (issues #625, #626, #632, #854, #1011, #1012,
 #1040, #1243, #1392, #1449, #1671, #1820, #1866, #1867, #1868, #1975, #1997,
-#2030, #2056, #2057 and #2120). The Boa build loads all of them; the SpiderMonkey build loads named.html, scripts.html,
+#2030, #2056, #2057, #2120 and #2679). The Boa build loads all of them; the SpiderMonkey build loads named.html, scripts.html,
 dictionaries.html and ports.html, which are about code that both engines share, and wasm-frames.html, open.html,
 circles.html, returning.html and third-thread.html, whose
 lines say what the Boa build is to do as SpiderMonkey does. It loads module-errors.html too: the engine tests are
@@ -41,6 +41,7 @@ PAGES = [
     ("prototypes.html", "W1011", 18, []),
     ("circles.html", "W2030", 50, []),
     ("caches.html", "W1040", 7, []),
+    ("late-interfaces.html", "W2679", 48, []),
     ("open.html", "W1243", 16, []),
     ("settings.html", "W854", 27, ["--pref", "dom_testbinding_enabled=true"]),
     ("incumbent.html", "W1449", 3, ["--pref", "dom_testbinding_enabled=true"]),

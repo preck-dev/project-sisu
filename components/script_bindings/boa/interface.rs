@@ -16,7 +16,7 @@
 //! | `create_callback_interface_object`, `create_callback_interface_objects` | [`create_callback_interface_objects`] |
 //! | `namespace.rs`: `create_namespace_object`, `create_namespace_interface_objects` | [`create_namespace_interface_objects`] (the common part: the object, `Symbol.toStringTag`, the constants, the name on the global; its members are in the `STATIC_MEMBERS` table that the generated entry points pass) |
 //! | `is_exposed_in(global, globals)`: the `global` of the class of the global object | [`is_exposed_in`]`(cx, global, globals)`: the globals that the realm's world is exposed as (`js::dom::set_world_exposure`) |
-//! | the resolve hook of the global (`resolve_global`, `enumerate_global`, `may_resolve_global`), `InterfaceObjectMap` made lazily | [`define_exposed_interfaces`] and [`define_all_exposed_interfaces`]: every interface that the global exposes is defined when the realm is made, **eagerly** (D7) |
+//! | the resolve hook of the global (`resolve_global`, `enumerate_global`, `may_resolve_global`), `InterfaceObjectMap` made lazily | [`defer_all_exposed_interfaces`]: an interface is defined when a script first names it, or one of its objects is first wrapped (issue 2679) |
 //! | `define_guarded_methods`, `define_guarded_properties`, `define_guarded_constants`: `Guard<&[JSFunctionSpec]>` | `js::dom::interface::define_members` and `define_constants`: each member or group has a `condition`, a function that the generator writes over [`Guard`](crate::guard::Guard) |
 //! | `InitLegacyUnforgeablePropertiesOnHolder` and the holder in the prototype object's reserved slot, `CopyLegacyUnforgeablePropertiesToInstance` | [`create_unforgeable_holder`]: the world's holder for the interface, made once for the realm; `js::dom::wrap` copies its properties to each new wrapper (issue 16) |
 //! | `CGDefineProxyHandler`, `RegisterProxyHandlers` and the handler in a static | [`create_proxy_handler`]: the handler of the interface's proxies in the realm, made with the other objects of the interface; `js::dom::wrap` makes the proxy (issue 20) |
@@ -33,16 +33,17 @@ use js::context::JSContext;
 use js::dom::interface::{
     ConstantGroup, FactoryFunction, InterfaceObjects, InterfaceSpec, JsObject, JsValue, Member,
     NativeFn, PrototypeBase, create_callback_interface_object,
-    create_interface as create_interface_objects, create_namespace_object,
-    create_unforgeable_holder as create_unforgeable_holder_object, define_constants,
-    define_legacy_window_aliases as define_legacy_window_aliases_of, define_members,
-    define_unscopables as define_unscopables_of, prototype_of_new_target,
+    create_interface as create_interface_objects,
+    create_interface_in_namespace as create_interface_objects_in_namespace,
+    create_namespace_object, create_unforgeable_holder as create_unforgeable_holder_object,
+    define_constants, define_legacy_window_aliases as define_legacy_window_aliases_of,
+    define_members, define_unscopables as define_unscopables_of, prototype_of_new_target,
 };
 use js::dom::proxy::{ProxyOperations, create_proxy_handler as create_proxy_handler_object};
 use js::dom::{
-    DomObject, DomRoot, HasPrototype, MaybeUnreflectedDom, PrototypeInitializer,
-    create_window_checked_handler as create_window_checked_handler_object, world_exposure,
-    world_interface_object, world_prototype,
+    DomObject, DomRoot, HasPrototype, LateInterfaces, MaybeUnreflectedDom, PrototypeInitializer,
+    create_window_checked_handler as create_window_checked_handler_object, defer_interfaces,
+    world_exposure, world_interface_object, world_prototype,
 };
 use js::interop::{object_to_pointer, pointer_to_object};
 use js::realm::AutoRealm;
@@ -118,8 +119,7 @@ pub fn define_dom_interface(
 }
 
 /// Defines every interface of `interfaces` that `global` exposes (`Interface::define` checks `enabled`), in the
-/// order given. This is what replaces the resolve hook of SpiderMonkey's global (decision D7): the realm has all
-/// its interface objects when it is made, instead of making each when script first asks for its name.
+/// order given, at once. A realm of the browser gets them by name instead ([`defer_all_exposed_interfaces`]).
 pub fn define_exposed_interfaces<'a>(
     cx: &mut JSContext,
     global: HandleObject,
@@ -130,28 +130,41 @@ pub fn define_exposed_interfaces<'a>(
     }
 }
 
-/// [`define_exposed_interfaces`] for the interfaces of `D`'s `InterfaceObjectMap` (the generated one: every
-/// interface that has an interface object, the legacy aliases of the window and the legacy factory functions as
-/// rows of their own).
-pub fn define_all_exposed_interfaces<D: crate::DomTypes>(cx: &mut JSContext, global: HandleObject) {
-    use crate::interfaces::DomHelpers;
-
+/// Has the interfaces of `D`'s `InterfaceObjectMap` (the generated one: every interface that has an interface object,
+/// the legacy aliases of the window and the legacy factory functions as rows of their own) defined on `global` when
+/// they are first named: what the resolve hook does for SpiderMonkey's global. `cx` is in the realm of `global`.
+pub fn defer_all_exposed_interfaces<D: crate::DomTypes>(cx: &mut JSContext, global: HandleObject) {
     let observer = DEFINITION_OBSERVER.with(Cell::get);
     if let Some(observer) = observer {
         observer(DefinitionPhase::Starting);
     }
-    define_exposed_interfaces(cx, global, <D as DomHelpers<D>>::interface_map().values());
+    defer_interfaces(cx, &object_of(global), const { &late_interfaces::<D>() });
     if let Some(observer) = observer {
         observer(DefinitionPhase::Finished);
     }
 }
 
-/// Which end of [`define_all_exposed_interfaces`] an observer is told about.
+/// `D`'s `InterfaceObjectMap`, as `js::dom` asks for it.
+const fn late_interfaces<D: crate::DomTypes>() -> LateInterfaces {
+    LateInterfaces {
+        find: |name| interface_map::<D>().get_key(name).copied(),
+        names: || interface_map::<D>().keys().copied().collect(),
+        enabled: |cx, global, name| (interface_map::<D>()[name].enabled)(cx, global),
+        define: |cx, global, name| (interface_map::<D>()[name].define)(cx, global),
+        window: Globals::WINDOW.bits() as u32,
+    }
+}
+
+fn interface_map<D: crate::DomTypes>() -> &'static phf::Map<&'static [u8], Interface> {
+    <D as crate::interfaces::DomHelpers<D>>::interface_map()
+}
+
+/// Which end of [`defer_all_exposed_interfaces`] an observer is told about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DefinitionPhase {
     /// Nothing of the realm's interfaces is defined yet.
     Starting,
-    /// Every interface of the realm is defined.
+    /// The names of the interfaces are known to the realm.
     Finished,
 }
 
@@ -159,8 +172,8 @@ thread_local! {
     static DEFINITION_OBSERVER: Cell<Option<fn(DefinitionPhase)>> = const { Cell::new(None) };
 }
 
-/// Sets the function that the thread calls at the start and at the end of [`define_all_exposed_interfaces`] (the
-/// definition of a realm's interfaces when the generated `Wrap` of its global makes the realm), or none. For the
+/// Sets the function that the thread calls at the start and at the end of [`defer_all_exposed_interfaces`] (what
+/// the generated `Wrap` of a global does for the interfaces when it makes the realm), or none. For the
 /// measurement of that definition inside a real page load
 /// (`docs/design/boa-swap/measure/define_interfaces_real.rs`); nothing else sets one, and a thread without one pays
 /// a read of a thread-local per realm.
@@ -261,28 +274,40 @@ pub fn create_interface(
     global: HandleObject,
     init: InterfaceInit<'_>,
 ) -> InterfaceObjects {
-    let global = object_of(global);
+    with_spec(init, |spec| {
+        create_interface_objects(cx, &object_of(global), spec)
+    })
+}
+
+/// [`create_interface`] for an interface with `[LegacyNamespace]`: its interface object is not defined on `global`.
+pub fn create_interface_in_namespace(
+    cx: &mut JSContext,
+    global: HandleObject,
+    init: InterfaceInit<'_>,
+) -> InterfaceObjects {
+    with_spec(init, |spec| {
+        create_interface_objects_in_namespace(cx, &object_of(global), spec)
+    })
+}
+
+fn with_spec<R>(init: InterfaceInit<'_>, make: impl FnOnce(&InterfaceSpec<'_>) -> R) -> R {
     let parent_prototype = init.parent_prototype.map(object_of);
     let parent_interface = init.parent_interface.map(object_of);
-    create_interface_objects(
-        cx,
-        &global,
-        &InterfaceSpec {
-            name: init.name,
-            prototype_id: init.prototype_id as u16,
-            constructor_id: init.constructor_id.map(|id| id as u16),
-            parent_prototype: parent_prototype.as_ref(),
-            base: init.base,
-            parent_interface: parent_interface.as_ref(),
-            members: init.members,
-            static_members: init.static_members,
-            constants: init.constants,
-            has_interface_object: init.has_interface_object,
-            length: init.length,
-            constructor: init.constructor,
-            factory_functions: init.factory_functions,
-        },
-    )
+    make(&InterfaceSpec {
+        name: init.name,
+        prototype_id: init.prototype_id as u16,
+        constructor_id: init.constructor_id.map(|id| id as u16),
+        parent_prototype: parent_prototype.as_ref(),
+        base: init.base,
+        parent_interface: parent_interface.as_ref(),
+        members: init.members,
+        static_members: init.static_members,
+        constants: init.constants,
+        has_interface_object: init.has_interface_object,
+        length: init.length,
+        constructor: init.constructor,
+        factory_functions: init.factory_functions,
+    })
 }
 
 /// `Symbol.unscopables` of the prototype object of an interface, which has the names of its members that have
@@ -352,7 +377,7 @@ pub fn create_window_checked_handler(
 /// against. `global` is given the global object, and the object is returned as a root.
 ///
 /// What it leaves to the generated `Wrap`, which enters the new realm after it: the interface objects
-/// ([`define_all_exposed_interfaces`]), the prototype ([`set_global_prototype`]) and the global's own properties
+/// ([`defer_all_exposed_interfaces`]), the prototype ([`set_global_prototype`]) and the global's own properties
 /// ([`define_global_properties`]). The `origin` of SpiderMonkey's version, which becomes the realm's principals, is not
 /// kept: Boa has no principals, and the checks of origin read the realm's principals (`window_access.rs`; `docs/design/boa-swap/global-interfaces.md`).
 ///

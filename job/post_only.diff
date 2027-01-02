@@ -1,0 +1,14 @@
+Copyright (c) Preck.Dev
+diff --git a/components/script/dom/globalscope/globalscope.rs b/components/script/dom/globalscope/globalscope.rs
+index b7b9eba05f..c925b974bf 100644
+--- a/components/script/dom/globalscope/globalscope.rs
++++ b/components/script/dom/globalscope/globalscope.rs
+@@ -1204,7 +1204,7 @@ impl GlobalScope {
+             MessagePortState::Managed(_id, message_ports) => {
+                 // As for `start_message_port`: a port that is not here does nothing.
+                 let Some(managed_port) = message_ports.get_mut(&port_id) else {
+-                    return;
++                    panic!("post_messageport_msg called on an unknown port.");
+                 };
+                 if let Some(port_impl) = managed_port.port_impl.as_mut() {
+                     port_impl.entangled_port_id()
