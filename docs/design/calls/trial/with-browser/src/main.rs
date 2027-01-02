@@ -210,12 +210,13 @@ impl Call {
             "seen" => {
                 let report = self.audience.report();
                 return Ok(format!(
-                    "{report}t heard={} wrong_messages={} wrong_pictures={} keys_asked={} keys_wanted={} sent={} lost={} late={} states={}",
+                    "{report}t heard={} wrong_messages={} wrong_pictures={} keys_asked={} keys_wanted={} keys_came={} sent={} lost={} late={} states={}",
                     self.heard,
                     self.wrong_messages,
                     self.audience.wrong,
                     self.audience.keys_asked,
                     self.keys_wanted,
+                    self.side.keys_came(),
                     self.net.sent,
                     self.net.lost,
                     self.net.late,

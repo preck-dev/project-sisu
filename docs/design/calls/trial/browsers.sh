@@ -9,7 +9,7 @@
 # Calls between a library and a real browser (issue #2821), as a job by hand on Linux
 # (docs/checks.md, "Jobs by hand"), with two parts: 1 is Chrome, 2 is Firefox. Everything stays on
 # the machine: the page, the relay (coturn) and both ends of each call.
-# TRIAL_ROUNDS, TRIAL_SECONDS, TRIAL_LIBRARIES and TRIAL_CASES make a smaller run.
+# TRIAL_ROUNDS, TRIAL_SECONDS, TRIAL_LIBRARIES, TRIAL_CASES and TRIAL_BAD make a smaller run.
 
 set -o errexit
 set -o nounset
@@ -21,6 +21,7 @@ rounds=${TRIAL_ROUNDS:-3}
 seconds=${TRIAL_SECONDS:-20}
 read -r -a libraries <<< "${TRIAL_LIBRARIES:-rtc str0m rtc-prompt}"
 read -r -a cases <<< "${TRIAL_CASES:-whole bad tracks sizes-in sizes-out rebind change relay-udp relay-tcp}"
+read -r -a lines <<< "${TRIAL_BAD:-10 50 100}"
 grep -m1 'model name' /proc/cpuinfo || true
 
 [[ -f Cargo.lock ]] || cargo generate-lockfile
@@ -102,7 +103,7 @@ for library in "${libraries[@]}"; do
             for offers in library browser; do
                 case "${case}" in
                     bad)
-                        for bad in 10 50 100; do
+                        for bad in "${lines[@]}"; do
                             call "${library}" whole "${offers}" "${bad}" "${round}"
                         done
                         ;;

@@ -8,6 +8,8 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use bytes::{Bytes, BytesMut};
@@ -77,6 +79,7 @@ pub struct WebrtcRs {
     /// What `OnOpen` said of a track, by its name: the receiver and the stream.
     open: HashMap<String, (RTCRtpReceiverId, String)>,
     channel: Option<RTCDataChannelId>,
+    keys_came: Arc<AtomicU32>,
 }
 
 fn opus() -> RTCRtpCodec {
@@ -121,9 +124,14 @@ impl WebrtcRs {
                 .with_payload_type(number);
             media.register_codec(parameters, kind).unwrap();
         }
+        let keys_came = Arc::new(AtomicU32::new(0));
+        let requests = KeyRequests {
+            came: keys_came.clone(),
+            ..Default::default()
+        };
         let registry = register_default_interceptors(Registry::new(), &mut media)
             .unwrap()
-            .with(Slot::App.wire_side(1), KeyRequests::default());
+            .with(Slot::App.wire_side(1), requests);
         let mut settings =
             SettingEngineBuilder::new().with_discard_local_candidates_during_ice_restart(true);
         if prompt {
@@ -144,6 +152,7 @@ impl WebrtcRs {
             incoming: HashMap::new(),
             open: HashMap::new(),
             channel: None,
+            keys_came,
         }
     }
 
@@ -497,12 +506,18 @@ impl Side for WebrtcRs {
             .write_rtcp(Instant::now(), vec![Box::new(loss)])
             .map_err(text)
     }
+
+    fn keys_came(&self) -> String {
+        self.keys_came.load(Ordering::Relaxed).to_string()
+    }
 }
 
 /// The library keeps the reports of the other side to itself unless an interceptor of the program
 /// marks them. Without this one a program never learns that a key picture is wanted.
 #[derive(Default)]
 struct KeyRequests {
+    /// Counted here, because the library can still drop a marked report on its way to the program.
+    came: Arc<AtomicU32>,
     read: VecDeque<TaggedPacket>,
     write: VecDeque<TaggedPacket>,
 }
@@ -521,6 +536,7 @@ impl Protocol<TaggedPacket, TaggedPacket, TaggedInterceptorEvent> for KeyRequest
                     packet.as_any().is::<FullIntraRequest>()
             })
         {
+            self.came.fetch_add(1, Ordering::Relaxed);
             message.message.add(Attribute::DeliverToApplication);
         }
         self.read.push_back(message);

@@ -66,4 +66,8 @@ pub trait Side {
     /// False if the library has no room for it now.
     fn send_message(&mut self, message: &str) -> Result<bool>;
     fn ask_key(&mut self, from: &str) -> Result<()>;
+    /// How many requests for a key picture came as far as the library, if it lets us look.
+    fn keys_came(&self) -> String {
+        "?".to_owned()
+    }
 }

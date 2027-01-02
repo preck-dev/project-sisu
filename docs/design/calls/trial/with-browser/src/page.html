@@ -90,7 +90,7 @@ function note(name, number, more = {}) {
     shown.set(name, seen);
 }
 
-function watch(track, stream, section) {
+function watch(track, from, section) {
     const video = document.createElement("video");
     video.muted = video.autoplay = video.playsInline = true;
     video.width = 160;
@@ -116,13 +116,13 @@ function watch(track, stream, section) {
             return;
         }
         const size = /^[qhf]$/.test(section) ? "/" + section : "";
-        note(`v${source}${size}`, number, {stream, size: `${video.videoWidth}x${video.videoHeight}`});
+        note(`v${source}${size}`, number, {stream: from.stream, size: `${video.videoWidth}x${video.videoHeight}`});
     };
     video.requestVideoFrameCallback(look);
     video.play().catch(() => {});
 }
 
-function listen(track, stream) {
+function listen(track, from) {
     // Chromium hands the sound of a call on only if an element plays it too.
     const element = new Audio();
     element.muted = true;
@@ -139,7 +139,7 @@ function listen(track, stream) {
         for (let i = 1; i < levels.length; i++) if (levels[i] > levels[most]) most = i;
         const source = (most * sounds.sampleRate / ear.fftSize - 300) / 100;
         if (levels[most] > -40 && Math.abs(source - Math.round(source)) < 0.2) {
-            note(`s${Math.round(source)}`, undefined, {stream});
+            note(`s${Math.round(source)}`, undefined, {stream: from.stream});
         }
     }, 50);
 }
@@ -147,13 +147,18 @@ function listen(track, stream) {
 // ---- The connection ----
 
 const pc = new RTCPeerConnection();
-const known = new Set();
+// A section that is used again brings the same track once more, in another stream.
+const known = new Map();
 pc.ontrack = event => {
-    if (known.has(event.track)) return;
-    known.add(event.track);
     const stream = event.streams[0]?.id || "-";
-    if (event.track.kind === "video") watch(event.track, stream, event.transceiver.mid);
-    else listen(event.track, stream);
+    if (known.has(event.track)) {
+        known.get(event.track).stream = stream;
+        return;
+    }
+    const from = {stream};
+    known.set(event.track, from);
+    if (event.track.kind === "video") watch(event.track, from, event.transceiver.mid);
+    else listen(event.track, from);
 };
 
 let waiting = [];
@@ -353,6 +358,9 @@ async function start() {
 async function whole() {
     await start();
     await sleep(2000);
+    // On a bad line the library's channel can come later than its pictures.
+    for (let i = 0; i < 100 && channel?.readyState !== "open"; i++) await sleep(100);
+    if (channel?.readyState !== "open") throw new Error("no channel after 10 s");
     const before = await statistics();
     const seen = await look(SECONDS * 1000, async () => {
         await tell("say");
@@ -382,6 +390,11 @@ async function whole() {
     notes.push(`longest pause ms: library ${v2.gap.toFixed(0)}, browser ${v12.gap.toFixed(0)}`);
     notes.push(`messages: library ${counters.heard}, browser ${heard} of 40`);
     notes.push(`key pictures: asked by library ${counters.keys_asked}, by browser ${counters.keys_wanted}`);
+    // Since the call began: what the browser says itself, and what came as far as the library.
+    const total = field => after.sum("inbound-rtp", "video", field);
+    notes.push(`the browser got ${total("framesReceived")} pictures, decoded ${total("framesDecoded")} ` +
+        `(${total("keyFramesDecoded")} key pictures), asked for a key picture ${total("pliCount") + total("firCount")} times, ` +
+        `of which ${counters.keys_came} came to the library`);
     notes.push(`sent again by browser ${after.sum("outbound-rtp", "video", "retransmittedPacketsSent")}, asked again by browser ${after.sum("inbound-rtp", "video", "nackCount")}`);
     const [sound, pictures, pause] = BAD ? [95 * (1 - BAD / 1000), 50, 2000] : [97, 85, 500];
     for (const [name, value] of Object.entries(figures)) {
