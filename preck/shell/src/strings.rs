@@ -388,9 +388,7 @@ pub const CONNECTION_UNKNOWN_MAKER: &str = "This page was made by another page."
 pub const CONNECTION_UNKNOWN_MAKER_MORE: &str = "Where that page came from is not known.";
 pub const CONNECTION_FAILED: &str = "This page could not be loaded.";
 
-pub fn nothing_from_is_on_screen(host: &str) -> String {
-    format!("Nothing from {host} is on screen.")
-}
+pub const CONNECTION_FAILED_MORE: &str = "Nothing from a site is on screen.";
 
 // What the button says about the connection and about blocking, for assistive tools and the
 // tooltip (rule SA1). The four sentences about a connection that is not secure are the ones the
@@ -507,6 +505,42 @@ pub const STEP_TWO_BUTTON: &str = "Tell us about it";
 /// The name of the last part of the panel, and its one button (rule SD8).
 pub const SECTION_SETTINGS: &str = "Settings";
 pub const SETTINGS_FOR_ALL: &str = "Settings for all sites";
+
+// The site's data (section 5.7).
+
+/// The name of the part of the panel about what the site has stored.
+pub const SECTION_SITE_DATA: &str = "Site data";
+pub const CLEAR_SITE_DATA: &str = "Clear this site's cookies and data";
+pub const CLEAR_PRIVATE: &str =
+    "In a private window, what a site stores is deleted when the last private window is closed.";
+pub const CLEAR_CANCEL: &str = "Cancel";
+pub const CLEAR_CONFIRM: &str = "Clear";
+
+/// The heading of the question before the site's data is cleared (rule SD3).
+pub fn clear_question(site: &str) -> String {
+    format!("Clear cookies and data for {site}?")
+}
+
+/// What the question says will happen (rule SD3). A private window clears only what private
+/// windows hold (rule SD7).
+pub fn clear_explanation(site: &str, private: bool) -> String {
+    if private {
+        return format!(
+            "You will be signed out of {site} in private windows, and what it has stored in \
+             private windows will be removed. Open pages of {site} in private windows will be \
+             reloaded."
+        );
+    }
+    format!(
+        "You will be signed out of {site}, and what it has stored on this computer will be \
+         removed. Open pages of {site} will be reloaded."
+    )
+}
+
+/// What is said once it is done (rule SA6).
+pub fn site_cleared(site: &str) -> String {
+    format!("Cookies and data cleared for {site}.")
+}
 
 // The list behind "Show" (section 8).
 pub const LIST_TITLE: &str = "Blocked on this page";

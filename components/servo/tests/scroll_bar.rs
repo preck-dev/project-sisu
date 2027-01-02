@@ -376,9 +376,11 @@ fn zoomed_with_two_fingers_a_drag_moves_the_view_and_the_page() {
     page.servo_test
         .spin(|| page.number("visualViewport.scale") != 2.);
     // The way is 1,500 of the page and 250 of the view; the thumb is 500 * 250 / 2,000.
-    page.wait_for_pixel(495, 60, GREY);
-    // Below it is the page, which shows its red line twice as large.
+    // Below it is the page, which shows its red line twice as large. Script hears of the zoom
+    // before the picture shows it, and the picture from before has a grey thumb of 125 at 60
+    // and at 70: only the red says that this is the zoomed one.
     page.wait_for_pixel(495, 70, [255, 0, 0]);
+    assert_eq!(page.pixel(495, 60), GREY);
     page.press(495., 30.);
     page.move_to(495., 900.);
     page.release(495., 900.);

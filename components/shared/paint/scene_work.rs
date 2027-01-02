@@ -24,6 +24,11 @@ pub const MOST_WINDOW_WORK: usize = 3 * MOST_SCENE_WORK;
 /// The most shadows that one piece of text is drawn with.
 pub const MOST_SHADOWS_TOGETHER: usize = 1024;
 
+/// The most work of the masks of `background-clip: text` in one display list: one for each glyph
+/// and each fragment that a mask goes through. Every box with such a background lists all the
+/// text below it again, so boxes in each other multiply it.
+pub const MOST_MASK_WORK: usize = 500_000;
+
 /// What the copy of an item counts, beside its glyphs.
 const ITEM: usize = 32;
 
@@ -56,10 +61,26 @@ pub struct SceneWork {
     outside_shadows: Clips,
     clip_work: usize,
     shadow_work: usize,
+    mask_work: usize,
     walks: usize,
 }
 
 impl SceneWork {
+    /// Counts `more` work of a text mask, if there is room for it. If not, no mask gets any more.
+    pub fn take_mask_work(&mut self, more: usize) -> bool {
+        if more > MOST_MASK_WORK - self.mask_work {
+            self.mask_work = MOST_MASK_WORK;
+            return false;
+        }
+        self.mask_work += more;
+        true
+    }
+
+    /// Whether the text masks have had all that they may.
+    pub fn mask_is_full(&self) -> bool {
+        self.mask_work == MOST_MASK_WORK
+    }
+
     /// The next clip chain, with so many clips of its own.
     pub fn define_clip_chain(&mut self, parent: Option<usize>, clips: usize) {
         let outer = parent.map_or(0, |parent| self.chains[parent].clips);
@@ -379,6 +400,19 @@ mod tests {
         let most = MOST_SHADOWS_TOGETHER;
         assert_eq!(work.take_shadows(most, None, 1, 1), most);
         assert_eq!(work.take_shadows(most + 1, None, 1, 1), most);
+    }
+
+    #[test]
+    fn the_text_masks_of_a_list_are_bounded() {
+        let mut work = SceneWork::default();
+        assert!(work.take_mask_work(MOST_MASK_WORK - 10));
+        assert!(!work.mask_is_full());
+        // Too much for what is left: nothing more is taken, also nothing small.
+        assert!(!work.take_mask_work(11));
+        assert!(work.mask_is_full());
+        assert!(!work.take_mask_work(1));
+        // The rest of the page is painted all the same.
+        assert!(!work.is_full() && !work.is_too_much());
     }
 
     #[test]

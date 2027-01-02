@@ -50,7 +50,7 @@ use net_traits::fetch::{
 };
 use net_traits::http_status::HttpStatus;
 use net_traits::policy_container::RequestPolicyContainer;
-use net_traits::pub_domains::is_same_site;
+use net_traits::pub_domains::{is_address_of_sites, is_same_site};
 use net_traits::request::{
     BODY_PIECE_LIMIT, BackpressureMode, BodyChunkRequest, BodyChunkResponse, CacheMode,
     CredentialsMode, Destination, Initiator, KEPT_BODY_LIMIT, Origin, RedirectMode, Referrer,
@@ -91,6 +91,7 @@ use tracing::Instrument;
 use uuid::Uuid;
 
 use crate::async_runtime::spawn_task;
+use crate::clearings::{Clearings, Kept, is_of_sites};
 use crate::connections::{self, ASKER, Asker, ConnectionHandle};
 use crate::connector::{
     CACertificates, CertificateErrorOverrideManager, ConnectionError, ConnectionUse, Distrust,
@@ -205,18 +206,45 @@ impl HttpState {
         self.road.read().clone()
     }
 
+    /// What the person cleared. What a fetch brings is stored only if it was not cleared since
+    /// the fetch began ([`FetchContext::began`]).
+    pub fn clearings(&self) -> &Clearings {
+        self.http_cache.clearings()
+    }
+
+    /// Clears the cookies of every site, and what goes with them: preflights, idle connections,
+    /// TLS sessions and the passwords of HTTP sign-ins.
+    pub(crate) fn clear_cookies(&self) {
+        self.clearings().note(&[Kept::Cookies], None);
+        self.cookie_jar.write().clear_storage(None);
+        self.forget_preflights_and_connections();
+        *self.auth_cache.write() = AuthCache::default();
+    }
+
     /// What goes with the cookies of every site, and with the cached files, when the person clears
     /// either: the preflights that are kept, idle connections and TLS sessions.
     pub(crate) fn forget_preflights_and_connections(&self) {
+        self.clearings()
+            .note(&[Kept::Preflights, Kept::Connections], None);
         *self.cors_cache.write() = CorsCache::default();
         self.road().forget_clients();
     }
 
     /// What the network keeps for the sites that are named `names`, when the person clears them:
-    /// their answers in the cache, preflights, idle connections, TLS sessions, what their hosts
-    /// asked for by HSTS, and the passwords of their HTTP sign-ins (`docs/design/kept-apart.md`,
-    /// "Clearing").
+    /// their cookies, their answers in the cache, preflights, idle connections, TLS sessions, what
+    /// their hosts asked for by HSTS, and the passwords of their HTTP sign-ins
+    /// (`docs/design/kept-apart.md`, "Clearing").
     pub(crate) fn forget_sites(&self, names: &[String]) {
+        self.clearings().note(
+            &[
+                Kept::Cookies,
+                Kept::Preflights,
+                Kept::Connections,
+                Kept::Hsts,
+            ],
+            Some(names),
+        );
+        self.cookie_jar.write().delete_cookies_for_sites(names);
         self.http_cache.clear_sites(names);
         self.cors_cache.write().clear_sites(names);
         self.road().forget_clients_of_sites(names);
@@ -1212,7 +1240,18 @@ async fn obtain_response(
         &partition,
         context.cancellation_listener.clone(),
     );
-    let client = road.client_for(&partition, url, new_connection);
+    // The request may name the browser by what was cleared, such as a cookie that it carries. So
+    // the server must not know its connection again by a later one.
+    let client = context
+        .state
+        .clearings()
+        .unless_cleared(
+            context.began,
+            Kept::Connections,
+            |names| is_of_sites(&partition, url, names),
+            || road.client_for(&partition, url, new_connection),
+        )
+        .unwrap_or_else(|| road.client_of_its_own());
     let response = connections::track(client.request(request), captured, asker.clone());
     let client_future = ASKER
         .scope(asker, response)
@@ -2529,7 +2568,15 @@ async fn http_network_or_cache_fetch(
                 // Ensure done_chan is None,
                 // since the network response will be replaced by the revalidated stored one.
                 *done_chan = None;
-                if let Some(guard) = cache_guard.try_as_mut() {
+                // After a clearing, what is stored is not what was asked about.
+                if !context
+                    .state
+                    .clearings()
+                    .is_cleared(context.began, Kept::Answers, |names| {
+                        request_key.is_of_sites(names)
+                    }) &&
+                    let Some(guard) = cache_guard.try_as_mut()
+                {
                     response = refresh(http_request, forward_response.clone(), done_chan, guard);
                 }
 
@@ -2557,7 +2604,12 @@ async fn http_network_or_cache_fetch(
                 if http_request.cache_mode != CacheMode::NoStore {
                     // Step 10.5.2 Store httpRequest and forwardResponse in httpCache, as per the
                     //             "Storing Responses in Caches" chapter of HTTP Caching.
-                    cache_guard.insert(http_request, forward_response);
+                    context.state.clearings().unless_cleared(
+                        context.began,
+                        Kept::Answers,
+                        |names| request_key.is_of_sites(names),
+                        || cache_guard.insert(http_request, forward_response, context.began),
+                    );
                 }
             }
             Some(validated)
@@ -3028,6 +3080,7 @@ async fn http_network_fetch(
                 tls_config,
                 dom_action_receiver,
                 context.cancellation_listener.clone(),
+                context.began,
             )
             .await
             {
@@ -3436,15 +3489,27 @@ async fn http_network_fetch(
     // TODO this step isn't possible yet
     // Step 15
     if credentials_flag && may_use_cookies(request, &url, context.state.is_private) {
-        set_cookies_from_headers(&url, &response.headers, &context.state.cookie_jar);
+        context.state.clearings().unless_cleared(
+            context.began,
+            Kept::Cookies,
+            |names| is_address_of_sites(&url, names),
+            || set_cookies_from_headers(&url, &response.headers, &context.state.cookie_jar),
+        );
     }
     // An embedded site makes the browser keep nothing of it: a list of hosts that are asked
     // over TLS from now on would name the person as a cookie does.
-    context
-        .state
-        .hsts_list
-        .write()
-        .update_hsts_list_from_response(&url, &response.headers, &partition);
+    context.state.clearings().unless_cleared(
+        context.began,
+        Kept::Hsts,
+        |names| is_address_of_sites(&url, names),
+        || {
+            context
+                .state
+                .hsts_list
+                .write()
+                .update_hsts_list_from_response(&url, &response.headers, &partition)
+        },
+    );
 
     // TODO these steps
     // Step 16
@@ -3952,7 +4017,7 @@ async fn cors_preflight_fetch(
         // Step 7.11 If the user agent does not provide for a cache, then return response.
         // NOTE: This can be ignored, we do have a CORS cache
 
-        {
+        let store = || {
             let mut cors_cache = context.state.cors_cache.write();
             // Step 7.12 For each method in methods for which there is a method cache entry match using request,
             // set matching entry’s max-age to max-age.
@@ -3974,7 +4039,13 @@ async fn cors_preflight_fetch(
                     max_age,
                 );
             }
-        }
+        };
+        context.state.clearings().unless_cleared(
+            context.began,
+            Kept::Preflights,
+            |names| is_of_sites(network_partition, &request.current_url(), names),
+            store,
+        );
 
         // Step 7.16 Return response.
         return response;

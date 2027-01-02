@@ -31,7 +31,7 @@ malloc_size_of_derive = { workspace = true }
 net_traits = { workspace = true }
 postcard = { workspace = true }
 profile_traits = { workspace = true }
-rusqlite = { workspace = true }
+rusqlite = { workspace = true, features = ["backup"] }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
 servo-base = { workspace = true }

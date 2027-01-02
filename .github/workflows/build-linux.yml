@@ -1086,6 +1086,16 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test clear_page
 
+      # The page test of clearing one site's cookies and data (issue #2876, docs/checks.md): of
+      # two sites on the loopback addresses, one is cleared from the panel's question and the
+      # other keeps its cookie and its value, also in a second run. It needs no display.
+      - name: Clearing one site's cookies and data (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test clear_site_page
+
       # The page test of downloads (issue #348, docs/design/ux/downloads.md, docs/checks.md): a
       # server on the loopback address sends files of known bytes slowly, and the engine hands
       # each to the window's download code as it does for the window. A download starts and shows
@@ -1431,6 +1441,7 @@ jobs:
         run: |
           command -v nasm || { sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm; }
           cargo test --locked -p servo-media-av1 --features media-video-in-page-process
+          cargo test --locked -p servo-media-rust --features media-video-in-page-process
 
       # The tests of generated glue (issue #301, docs/checks.md): a build of `servo-script-bindings`
       # with the small set of WebIDL files (the feature `generator-tests`), and a harness that

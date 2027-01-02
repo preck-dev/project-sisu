@@ -50,6 +50,7 @@ use tokio::sync::mpsc::{UnboundedReceiver as TokioReceiver, UnboundedSender as T
 use tokio::sync::{Mutex as TokioMutex, Notify, Semaphore, watch};
 
 use crate::async_runtime::spawn_task;
+use crate::clearings::Moment;
 use crate::connector::CACertificates;
 #[cfg(feature = "devtools")]
 use crate::devtools::{DevtoolsBodyBuffer, body_for_devtools};
@@ -272,6 +273,9 @@ pub type SharedInflightKeepAliveRecords = Arc<Mutex<InFlightKeepAliveRecords>>;
 #[derive(Clone)]
 pub struct FetchContext {
     pub state: Arc<HttpState>,
+    /// When the fetch began, for [`HttpState::clearings`]. Its preflights, the redirects that it
+    /// follows and a refresh in the background began with it.
+    pub began: Moment,
     pub user_agent: String,
     #[cfg(feature = "devtools")]
     pub devtools_chan: Option<crossbeam_channel::Sender<devtools_traits::DevtoolsControlMsg>>,

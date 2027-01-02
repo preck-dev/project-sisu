@@ -56,6 +56,8 @@ use crate::ids::{
 use crate::media::{MEDIA_START_WINDOW, MOST_MEDIA_PROCESSES, MOST_MEDIA_STARTS};
 use crate::orb::SniffedMedia;
 use crate::page::PageAddress;
+use crate::paint::{PaintingTotal, Waiting};
+use crate::redirects::{RedirectPlace, Told as ToldRedirect, WaitingRedirects, size_of_redirect};
 use crate::trail::{Step, Told};
 use crate::{Refused, resource};
 
@@ -1141,7 +1143,7 @@ pub struct ProcessRecord {
     /// Why one of the process's channels or gates could not be made.
     start_failure: OnceLock<String>,
     /// What waits for painting of what the process sent (#719).
-    pub(crate) painting_waits: crate::paint::Waiting,
+    pub(crate) painting_waits: Waiting,
     /// Which record this is, for the numbers that are counters (`crate::ids`).
     owner: Owner,
     /// See [`ProcessRecord::page_of_unknown_numbers`].
@@ -1177,13 +1179,15 @@ pub struct ProcessRecord {
     /// Told of the status of a redirect that the process is given to follow
     /// ([`on_redirect_within_the_site`](ProcessRecord::on_redirect_within_the_site)).
     followed_redirects: OnceLock<FollowedListener>,
+    /// What those two have been told and the constellation has not taken yet (#719).
+    waiting_redirects: WaitingRedirects,
 }
 
 /// Told of the page whose navigation the process is to follow a redirect for, and of its status.
-type FollowedListener = Box<dyn Fn(PipelineId, u16) + Send + Sync>;
+type FollowedListener = Box<dyn Fn(PipelineId, u16, RedirectPlace) + Send + Sync>;
 
 /// Told of the page whose navigation was redirected to another site, and of the redirect.
-type RedirectListener = Box<dyn Fn(PipelineId, PendingRedirect) + Send + Sync>;
+type RedirectListener = Box<dyn Fn(PipelineId, PendingRedirect, RedirectPlace) + Send + Sync>;
 
 impl ProcessRecord {
     pub(crate) fn fonts(&self) -> MutexGuard<'_, crate::paint::Fonts> {
@@ -1220,8 +1224,9 @@ impl ProcessRecord {
             unreadable: OnceLock::new(),
             redirects: OnceLock::new(),
             followed_redirects: OnceLock::new(),
+            waiting_redirects: WaitingRedirects::default(),
             start_failure: OnceLock::new(),
-            painting_waits: Default::default(),
+            painting_waits: Waiting::of(PaintingTotal::of_this_process()),
             label,
             owner: Owner::next(),
             page_of_unknown_numbers: new_page_of_unknown_numbers(),
@@ -1263,14 +1268,34 @@ impl ProcessRecord {
         bounds: AnswerBounds,
         budget: Arc<DescriptorBudget>,
     ) -> Arc<ProcessRecord> {
-        let label = label.into();
+        let total = PaintingTotal::with_the_engines_bounds();
+        ProcessRecord::quiet_with(label.into(), bounds, budget, total)
+    }
+
+    /// [`quiet`](ProcessRecord::quiet), with a total of what waits for painting that the test
+    /// shares between its processes (#719); the others have one each.
+    pub fn quiet_with_painting_total(
+        label: impl Into<String>,
+        total: Arc<PaintingTotal>,
+    ) -> Arc<ProcessRecord> {
+        let budget = DescriptorBudget::unlimited();
+        ProcessRecord::quiet_with(label.into(), AnswerBounds::default(), budget, total)
+    }
+
+    fn quiet_with(
+        label: String,
+        bounds: AnswerBounds,
+        budget: Arc<DescriptorBudget>,
+        total: Arc<PaintingTotal>,
+    ) -> Arc<ProcessRecord> {
         Arc::new(ProcessRecord {
             answers: Arc::new(Answers::new(&label, false, bounds, budget)),
             unreadable: OnceLock::new(),
             redirects: OnceLock::new(),
             followed_redirects: OnceLock::new(),
+            waiting_redirects: WaitingRedirects::default(),
             start_failure: OnceLock::new(),
-            painting_waits: Default::default(),
+            painting_waits: Waiting::of(total),
             label,
             owner: Owner::next(),
             page_of_unknown_numbers: new_page_of_unknown_numbers(),
@@ -1485,41 +1510,52 @@ impl ProcessRecord {
     }
 
     /// Set who is told of the status of each redirect that the network answers a navigation of
-    /// the process with and that stays in its site. The first call counts.
+    /// the process with and that stays in its site. The first call counts. The listener keeps
+    /// the [`RedirectPlace`] for as long as what it was told waits to be taken.
     pub fn on_redirect_within_the_site(
         &self,
-        listener: impl Fn(PipelineId, u16) + Send + Sync + 'static,
+        listener: impl Fn(PipelineId, u16, RedirectPlace) + Send + Sync + 'static,
     ) {
         let _ = self.followed_redirects.set(Box::new(listener));
     }
 
-    pub(crate) fn redirected_within_the_site(&self, pipeline: PipelineId, status: u16) {
-        if let Some(listener) = self.followed_redirects.get() {
-            listener(pipeline, status);
-        }
+    /// `false` if too many redirects of the process wait: the listener is not told, and the
+    /// process must not be given this one.
+    pub(crate) fn redirected_within_the_site(&self, pipeline: PipelineId, status: u16) -> bool {
+        let Some(listener) = self.followed_redirects.get() else {
+            return true;
+        };
+        let Some(place) = self.waiting_redirects.place(0) else {
+            return false;
+        };
+        listener(pipeline, status, place);
+        true
     }
 
     /// Set who is told of the navigations of the process that are redirected to another site.
-    /// The first call counts.
+    /// The first call counts. The [`RedirectPlace`] is as for
+    /// [`on_redirect_within_the_site`](ProcessRecord::on_redirect_within_the_site).
     pub fn on_redirect_to_another_site(
         &self,
-        listener: impl Fn(PipelineId, PendingRedirect) + Send + Sync + 'static,
+        listener: impl Fn(PipelineId, PendingRedirect, RedirectPlace) + Send + Sync + 'static,
     ) {
         let _ = self.redirects.set(Box::new(listener));
     }
 
     /// A navigation of the process was redirected to another site: say so to the listener.
-    /// `false` if there is none.
     pub(crate) fn redirected_to_another_site(
         &self,
         pipeline: PipelineId,
         redirect: PendingRedirect,
-    ) -> bool {
+    ) -> ToldRedirect {
         let Some(listener) = self.redirects.get() else {
-            return false;
+            return ToldRedirect::NoOne;
         };
-        listener(pipeline, redirect);
-        true
+        let Some(place) = self.waiting_redirects.place(size_of_redirect(&redirect)) else {
+            return ToldRedirect::TooMany;
+        };
+        listener(pipeline, redirect, place);
+        ToldRedirect::Taken
     }
 
     fn hold_redirect(held: &mut Held, pipeline: PipelineId, from: &ServoUrl, to: &ServoUrl) {

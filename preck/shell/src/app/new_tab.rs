@@ -139,7 +139,7 @@ impl App {
             .as_ref()
             .filter(|_| self.suggestions_below && self.shows_new_tab())?;
         let scale = self.pixel_scale();
-        Some(Box::new(move || {
+        let made = move || {
             let icons = self.suggestion_icons(panel);
             suggest_view::panel(
                 paint,
@@ -154,7 +154,11 @@ impl App {
                 Message::AddressSubmitted,
                 Message::SuggestionsHeld,
             )
-        }))
+        };
+        Some(new_tab_view::Suggested {
+            height: suggest_view::height(panel),
+            panel: Box::new(made),
+        })
     }
 
     /// The site icon of each row that has one.
@@ -228,7 +232,8 @@ impl App {
         }
     }
 
-    /// The background of the new tab page, drawn once for the window's size and kept.
+    /// The background of the new tab page for the window's size, kept. Its picture is drawn when
+    /// a graphics card first shows it.
     pub(super) fn backdrop(
         &self,
         chosen: Backdrop,
@@ -243,10 +248,17 @@ impl App {
             *which != chosen || (*drawn != size && !self.resizing)
         });
         if draw {
-            let (width, height, rgba) = chosen.draw(size.0, size.1)?;
+            let (width, height) = crate::backdrop::fitted(size.0, size.1);
+            if width == 0 || height == 0 {
+                return None;
+            }
+            let rgba = move || {
+                let (_, _, rgba) = chosen.draw(width, height).expect("a size with room");
+                rgba
+            };
             *kept = Some((
                 (size, chosen),
-                crate::backdrop_view::BackdropPicture::new(width, height, &rgba),
+                crate::backdrop_view::BackdropPicture::new(width, height, rgba, chosen.plain()),
             ));
         }
         kept.as_ref().map(|(_, picture)| picture.clone())

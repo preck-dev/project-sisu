@@ -138,9 +138,8 @@ impl Connection {
         }
     }
 
-    /// The two lines of the panel's connection section (section 4.2). `host` is the host that
-    /// was asked for, for the last kind.
-    pub fn lines(self, host: &str) -> (String, String) {
+    /// The two lines of the panel's connection section (section 4.2).
+    pub fn lines(self) -> (String, String) {
         let (first, second) = match self {
             Connection::Encrypted => (
                 strings::CONNECTION_ENCRYPTED,
@@ -166,12 +165,7 @@ impl Connection {
                 strings::CONNECTION_UNKNOWN_MAKER,
                 strings::CONNECTION_UNKNOWN_MAKER_MORE,
             ),
-            Connection::Failed => {
-                return (
-                    strings::CONNECTION_FAILED.to_owned(),
-                    strings::nothing_from_is_on_screen(host),
-                );
-            },
+            Connection::Failed => (strings::CONNECTION_FAILED, strings::CONNECTION_FAILED_MORE),
         };
         (first.to_owned(), second.to_owned())
     }
@@ -186,7 +180,7 @@ impl Connection {
             Connection::ThisComputer => strings::DESCRIPTION_THIS_COMPUTER.to_owned(),
             Connection::Unverified => strings::DESCRIPTION_UNVERIFIED.to_owned(),
             Connection::Weak => strings::DESCRIPTION_WEAK.to_owned(),
-            other => other.lines("the site").0,
+            other => other.lines().0,
         }
     }
 
@@ -607,12 +601,12 @@ mod tests {
             (
                 Connection::Failed,
                 "This page could not be loaded.",
-                "Nothing from example.org is on screen.",
+                "Nothing from a site is on screen.",
             ),
         ];
         for (kind, first, second) in table {
             assert_eq!(
-                kind.lines("example.org"),
+                kind.lines(),
                 (first.to_owned(), second.to_owned()),
                 "{kind:?}"
             );

@@ -98,8 +98,14 @@ pub fn set(preferences: Preferences) {
         "layout.css.has-selector.enabled",
         preferences.layout_css_has_selector_enabled
     );
+    // The two are switched on together: a page that fills its words with a background sets
+    // their fill colour to `transparent`, and without the clip they would vanish.
     stylo_static_prefs::set_pref!(
         "layout.css.webkit-text-fill-color.enabled",
+        preferences.layout_css_webkit_text_fill_color_enabled
+    );
+    stylo_static_prefs::set_pref!(
+        "layout.css.background-clip.text.enabled",
         preferences.layout_css_webkit_text_fill_color_enabled
     );
     stylo_static_prefs::set_pref!(
@@ -123,6 +129,8 @@ pub fn set(preferences: Preferences) {
         preferences.layout_css_writing_mode_enabled
     );
     stylo_static_prefs::set_pref!("layout.css.baseline-metric.modern.enabled", true);
+    // `counter-reset`, `counter-increment` and `counter-set`, which numbered lists need.
+    stylo_static_prefs::set_pref!("layout.css.counters.enabled", true);
     stylo_static_prefs::set_pref!("layout.css.display-grid-lanes.enabled", true);
 
     *PREFERENCES.write().unwrap() = preferences;
@@ -435,6 +443,9 @@ pub struct Preferences {
     pub js_mem_gc_high_frequency_high_limit_mb: u64,
     pub js_mem_gc_high_frequency_low_limit_mb: u64,
     pub js_mem_gc_high_frequency_time_limit_ms: u64,
+    /// How long, in milliseconds, a script thread shows nothing before its heap is collected;
+    /// after that it is collected again at this interval if the heap has grown. 0 or less: never.
+    pub js_mem_gc_hidden_delay_ms: i64,
     /// Whether or not incremental garbage collection is turned on. This is currently
     /// turned off by default as pre-barriers are not implemented yet. If turned on, it
     /// will likely lead to memory corruption.
@@ -785,6 +796,7 @@ impl Preferences {
             js_mem_gc_high_frequency_high_limit_mb: 500,
             js_mem_gc_high_frequency_low_limit_mb: 100,
             js_mem_gc_high_frequency_time_limit_ms: 1000,
+            js_mem_gc_hidden_delay_ms: 60_000,
             js_mem_gc_incremental_enabled: false,
             js_mem_gc_incremental_slice_ms: 10,
             js_mem_gc_low_frequency_heap_growth: 150,
@@ -816,7 +828,7 @@ impl Preferences {
             layout_css_scroll_behavior_enabled: true,
             layout_css_text_overflow_enabled: true,
             layout_css_word_break_break_word_enabled: true,
-            layout_css_webkit_text_fill_color_enabled: false,
+            layout_css_webkit_text_fill_color_enabled: true,
             layout_css_writing_mode_enabled: false,
             layout_display_list_interest_area: String::new(),
             layout_prefers_reduced_motion: false,

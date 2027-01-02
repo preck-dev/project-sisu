@@ -30,7 +30,7 @@ impl App {
         }
     }
 
-    /// The site of the address in the field.
+    /// The site of the page on screen ([`App::page_address`]).
     fn page_address_site(&self) -> Option<String> {
         crate::site::site_key(&self.page_address())
     }
@@ -42,7 +42,7 @@ impl App {
         }
     }
 
-    /// The button of the section "New tabs": the site in the address field is allowed to open
+    /// The button of the section "New tabs": the site on screen is allowed to open
     /// tabs by itself, or that is taken back.
     fn turn_new_tabs(&mut self) -> Task<Message> {
         let Some(site) = self.page_address_site() else {
@@ -80,8 +80,8 @@ impl App {
         })
     }
 
-    /// The button of the section "Embedded sites": the exception for the site in the address
-    /// field is made or taken back, and the page is loaded again. A private window keeps none.
+    /// The button of the section "Embedded sites": the exception for the site on screen
+    /// is made or taken back, and the page is loaded again. A private window keeps none.
     fn turn_embedded(&mut self) -> Task<Message> {
         let Some(site) = crate::site::site_key(&self.page_address()) else {
             return Task::none();
@@ -162,6 +162,10 @@ impl App {
         let focus = match control {
             Control::Show | Control::UpdateList => Focus::Panel(Control::Back),
             Control::Back => Focus::Panel(Control::Show),
+            // The question starts on "Cancel", and both its answers lead back to the button it
+            // came from (rules SD3 and SD5).
+            Control::ClearData => Focus::Panel(Control::ClearCancel),
+            Control::ClearCancel | Control::ClearConfirm => Focus::Panel(Control::ClearData),
             other => Focus::Panel(other),
         };
         let moved = self.set_focus(focus);
@@ -176,12 +180,35 @@ impl App {
                 }
                 Task::none()
             },
+            Pressed::Clear(site) => {
+                self.clear_site(site);
+                Task::none()
+            },
             Pressed::Copy(text) => {
                 self.tabs.active_mut().notice = Some(strings::LIST_COPIED.to_owned());
                 self.copy(text)
             },
         };
         Task::batch([moved, task])
+    }
+
+    /// Clears the cookies and data of `site` for the windows of this kind, and loads its open
+    /// pages again (rules SD5 and SD7). The other windows follow ([`App::reload_cleared`]).
+    fn clear_site(&mut self, site: String) {
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        engine.clear_site(&site, self.kind);
+        engine.reload_site(&site);
+        self.tabs.active_mut().notice = Some(strings::site_cleared(&site));
+        self.cleared_site = Some(site);
+    }
+
+    /// Another window of the same kind cleared `site`: its pages here are loaded again.
+    pub(super) fn reload_cleared(&self, site: &str) {
+        if let Some(engine) = &self.engine {
+            engine.reload_site(site);
+        }
     }
 
     /// The panel of the site button, with the rows of what the site may do (section 8).

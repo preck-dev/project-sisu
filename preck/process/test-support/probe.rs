@@ -116,6 +116,9 @@ pub struct PlainLockdown;
 
 impl Lockdown for PlainLockdown {}
 
+/// If this is set in the child's environment, it is locked down by the system's lockdown.
+pub const SYSTEM_VARIABLE: &str = "PRECK_PROCESS_TEST_SYSTEM_ENTER";
+
 /// A lockdown that does nothing but write down when its hooks run.
 pub struct RecordingLockdown {
     pub log: PathBuf,

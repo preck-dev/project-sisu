@@ -1041,6 +1041,18 @@ impl Document {
             .remove(&Dom::from_ref(context));
     }
 
+    /// Whether a media element plays here, or an audio context runs.
+    pub(crate) fn is_playing_media_or_audio(&self) -> bool {
+        self.active_media_elements
+            .borrow()
+            .iter()
+            .any(|element| element.is_potentially_playing()) ||
+            self.audio_contexts
+                .borrow()
+                .iter()
+                .any(|context| context.is_running())
+    }
+
     /// <https://webaudio.github.io/web-audio-api/#unloading-a-document>
     fn clean_up_audio_contexts(&self, cx: &mut JSContext) {
         let audio_contexts: Vec<DomRoot<BaseAudioContext>> = self
@@ -1297,6 +1309,10 @@ impl Document {
             // A frame of a page that is left is not unloaded, so it learns it only here.
             self.release_all_wake_locks(cx);
             self.embedder_controls().close_select_lists(cx.no_gc());
+            // A page kept in the history must not keep the writer of a database.
+            if let Some(factory) = self.window().upcast::<GlobalScope>().indexeddb_factory() {
+                factory.abort_transactions_of_left_document(cx);
+            }
 
             if !self.window_detached() {
                 self.window().suspend(cx);

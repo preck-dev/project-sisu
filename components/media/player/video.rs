@@ -74,4 +74,9 @@ impl VideoFrame {
 
 pub trait VideoFrameRenderer: Send + MallocSizeOf + 'static {
     fn render(&mut self, frame: VideoFrame);
+
+    /// Whether nobody can see the pictures now: a player may then decode none.
+    fn is_hidden(&self) -> bool {
+        false
+    }
 }

@@ -26,7 +26,7 @@ A list that breaks a rule is refused and counted, as [section 5.7a](../process-b
 | Depth | Spatial nodes, clips and stacking contexts are nested at most 512 deep (`MOST_NESTED`), each counted apart. A stacking context counts with its filters, and one more for a blend mode or a 3D context |
 | Size of the scene | The work of building the scene has a bound (`MOST_SCENE_WORK`, #1502): see below |
 | Masks | Only a stacking context has the image of a mask among its clips: no other item, no embedded page, and no parent of a clip chain. A stacking context with a mask is no 3D context and not directly in one, and neither is an embedded page |
-| Scroll frames and animations | The numbers that painting keeps for a whole window are those of the list's own page. So are the keys of what is bound for an animation: a colour, a transform of a reference frame, the opacity of a stacking context |
+| Scroll frames and animations | The numbers that painting keeps for a whole window are those of the list's own page. So are the keys of what is bound for an animation: a colour, a transform of a reference frame, the opacity of a stacking context. One other key is taken, `UNSET_BINDING_KEY` (#2756), for the colour of a rectangle that is transparent: nothing ever sets it, and layout needs such a rectangle to stay in the scene |
 | What layout never makes | Refused: snapshots, filters of SVG and filters with data, computed transforms, polygons, video in parts, debug markers, raster spaces other than the screen's, and flags for the parts of a browser's window |
 | The information's scroll tree | One tree: each node but the first has a parent before it, and is once among that parent's children. The frames of embedded pages are in nodes of it |
 

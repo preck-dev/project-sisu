@@ -405,10 +405,13 @@ fn refuse_to_keep(msg: CoreResourceMsg) -> Option<CoreResourceMsg> {
             let _ = events.send(DatagramEvent::Closed(DatagramRefusal::PageGone));
             None
         },
+        CoreResourceMsg::SetHistoryState(_, _, stored) => {
+            stored.send_or_ignore(());
+            None
+        },
         CoreResourceMsg::SetCookiesForUrl(..) |
         CoreResourceMsg::SetCookieForUrlAsync(..) |
         CoreResourceMsg::NewCookieListener(..) |
-        CoreResourceMsg::SetHistoryState(..) |
         CoreResourceMsg::NetworkMediator(..) |
         CoreResourceMsg::ToFileManager(
             FileManagerThreadMsg::PromoteMemory(..) |
@@ -942,10 +945,6 @@ impl ResourceChannelManager {
                 http_state.road().limits.page_gone(pipeline_id);
             },
             CoreResourceMsg::DeleteCookiesForSites(sites, sender) => {
-                http_state
-                    .cookie_jar
-                    .write()
-                    .delete_cookies_for_sites(&sites);
                 http_state.forget_sites(&sites);
                 self.save_after_clearing(false);
                 let _ = sender.send(());
@@ -956,13 +955,9 @@ impl ResourceChannelManager {
                 let _ = sender.send(());
             },
             CoreResourceMsg::DeleteCookies(request, sender) => {
-                http_state
-                    .cookie_jar
-                    .write()
-                    .clear_storage(request.as_ref());
-                if request.is_none() {
-                    http_state.forget_preflights_and_connections();
-                    *http_state.auth_cache.write() = AuthCache::default();
+                match &request {
+                    Some(url) => http_state.cookie_jar.write().clear_storage(Some(url)),
+                    None => http_state.clear_cookies(),
                 }
                 self.save_after_clearing(request.is_none());
                 if let Some(sender) = sender {
@@ -1096,9 +1091,7 @@ impl ResourceChannelManager {
                     ));
             },
             CoreResourceMsg::EmbedderClearCookies(operation_id) => {
-                http_state.cookie_jar.write().clear_storage(None);
-                http_state.forget_preflights_and_connections();
-                *http_state.auth_cache.write() = AuthCache::default();
+                http_state.clear_cookies();
                 self.save_after_clearing(true);
                 http_state
                     .embedder_proxy
@@ -1141,14 +1134,14 @@ impl ResourceChannelManager {
                 let history_states = http_state.history_states.read();
                 consumer.send_or_ignore(history_states.get(&history_state_id).cloned().flatten());
             },
-            CoreResourceMsg::SetHistoryState(history_state_id, structured_data) => {
+            CoreResourceMsg::SetHistoryState(history_state_id, structured_data, stored) => {
                 let mut history_states = http_state.history_states.write();
-                // A deleted state stays deleted. With several processes a page's state can
-                // arrive after the constellation, which hears of it on another channel, has
-                // deleted it.
+                // A deleted state stays deleted: a process that does not wait for the answer
+                // can send a state after the constellation has deleted it.
                 if history_states.get(&history_state_id) != Some(&None) {
                     history_states.insert(history_state_id, Some(structured_data));
                 }
+                stored.send_or_ignore(());
             },
             CoreResourceMsg::RemoveHistoryStates(states_to_remove) => {
                 let mut history_states = http_state.history_states.write();
@@ -1374,6 +1367,8 @@ impl CoreResourceManager {
         protocols: Arc<ProtocolRegistry>,
     ) {
         let http_state = http_state.clone();
+        // On the thread that also clears: what was asked for before a clearing began before it.
+        let began = http_state.clearings().now();
         #[cfg(feature = "devtools")]
         let devtools_chan = self.devtools_sender.clone();
         let filemanager = self.filemanager(is_private).clone();
@@ -1433,6 +1428,7 @@ impl CoreResourceManager {
             // todo service worker stuff
             let context = FetchContext {
                 state: http_state,
+                began,
                 user_agent: servo_config::pref!(user_agent),
                 #[cfg(feature = "devtools")]
                 devtools_chan,
@@ -1513,6 +1509,8 @@ impl CoreResourceManager {
         protocols: Arc<ProtocolRegistry>,
     ) {
         let http_state = http_state.clone();
+        // On the thread that also clears: what was asked for before a clearing began before it.
+        let began = http_state.clearings().now();
         #[cfg(feature = "devtools")]
         let devtools_chan = self.devtools_sender.clone();
         let filemanager = self.filemanager(is_private).clone();
@@ -1543,6 +1541,7 @@ impl CoreResourceManager {
                 Ok(request) => {
                     let context = FetchContext {
                         state: http_state,
+                        began,
                         user_agent: servo_config::pref!(user_agent),
                         #[cfg(feature = "devtools")]
                         devtools_chan,
