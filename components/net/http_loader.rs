@@ -4167,14 +4167,22 @@ mod tests {
         assert_eq!(network_partition(&request), network_partition(&request));
     }
 
+    /// Tests can share a program and run side by side: one of them starts the runtime.
+    fn start_runtime() {
+        static START: std::sync::Once = std::sync::Once::new();
+        START.call_once(|| {
+            if !async_runtime_initialized() {
+                // Not shut down: the runtime lasts as long as the test program.
+                std::mem::forget(init_async_runtime());
+            }
+        });
+    }
+
     /// A process that stalls keeps its sender, and with it the route. The copy of the body that
     /// the developer tools are given must end with the request all the same (issue #1423).
     #[test]
     fn test_route_of_a_request_body_does_not_keep_the_copy_of_it() {
-        if !async_runtime_initialized() {
-            // Not shut down: the runtime lasts as long as the test program.
-            std::mem::forget(init_async_runtime());
-        }
+        start_runtime();
         let (requester, asked) = ipc::channel().unwrap();
         let (sink, mut sent) = unbounded_channel();
         let (fetch_terminated, _terminated) = unbounded_channel();
@@ -4217,9 +4225,7 @@ mod tests {
 
     /// A streamed body of a process whose room is `room`, and what its writer holds.
     fn streamed(room: &StdArc<Semaphore>, report: UnreadableReport) -> Writer {
-        if !async_runtime_initialized() {
-            std::mem::forget(init_async_runtime());
-        }
+        start_runtime();
         let (requester, asked) = ipc::channel().unwrap();
         let (sink, sent) = unbounded_channel();
         let (fetch_terminated, terminated) = unbounded_channel();
