@@ -45,7 +45,9 @@ use servo_url::ServoUrl;
 use storage::{DataDirectory, new_private_storage_threads, new_storage_threads};
 use storage_traits::StorageThreads;
 use storage_traits::cache_storage::CacheStorageThreadMessage;
-use storage_traits::client_storage::{ClientStorageThreadMessage, StorageKey, StorageProxyMap};
+use storage_traits::client_storage::{
+    ClientStorageThreadMessage, StorageIdentifier, StorageKey, StorageProxyMap, StorageType,
+};
 use webrender_api::IdNamespace;
 
 #[path = "support/descriptor_limit.rs"]
@@ -641,12 +643,19 @@ fn what_one_process_sends_to_client_storage_does_not_pile_up() {
     });
     thread::sleep(Duration::from_secs(1));
     let (reply, answers) = channel().expect("a channel");
+    // A large origin of the site that the process holds: a page's process sends no other
+    // message of client storage that has a size of its own.
+    let large =
+        ServoUrl::parse(&format!("https://{}.own.example/", "x".repeat(EACH))).expect("an address");
+    let storage_key = StorageKey::new(large.origin()).expect("a storage key");
     let send = move || {
         GenericSend::send(
             &admitted,
-            ClientStorageThreadMessage::CreateDatabase {
-                bottle_id: 1,
-                name: "x".repeat(EACH),
+            ClientStorageThreadMessage::ObtainBottleMap {
+                storage_type: StorageType::Local,
+                webview: None,
+                storage_key: storage_key.clone(),
+                storage_identifier: StorageIdentifier::LocalStorage,
                 sender: reply.clone(),
             },
         )

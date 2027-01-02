@@ -1117,3 +1117,114 @@ fn test_indexeddb_goes_on_after_client_storage_refuses_a_request() {
     shutdown_storage_group(&threads);
     shutdown_storage_group(&public_threads);
 }
+
+/// #2964: with one process, what the storage threads ask of client storage after it has left, as
+/// it does when the browser closes, gets no answer. The request is answered with an error and the
+/// thread goes on.
+#[test]
+fn test_storage_threads_go_on_when_client_storage_has_left() {
+    let (_directory, threads, public_threads) = private_threads();
+    let databases = bottle(&threads, StorageIdentifier::IndexedDB);
+    let caches = bottle(&threads, StorageIdentifier::Caches);
+    let open_cache = |name: &str| {
+        let (callback, receiver) = GenericCallback::new_blocking().unwrap();
+        GenericSend::send(
+            &threads,
+            CacheStorageThreadMessage::OpenCache {
+                storage_key: storage_key(),
+                cache_name: cache_name(name),
+                callback,
+                proxy: caches.clone(),
+                writer: Default::default(),
+            },
+        )
+        .unwrap();
+        receiver.try_recv_timeout(ANSWER)
+    };
+    assert!(matches!(
+        open_cache("kept"),
+        Ok(CacheStorageThreadResponse::OpenCacheResult(Ok(_)))
+    ));
+
+    let (sender, receiver) = generic_channel::channel().unwrap();
+    GenericSend::send(&threads, ClientStorageThreadMessage::Exit(sender)).unwrap();
+    receiver.recv().unwrap();
+
+    // Twice each: the thread is still there after the first.
+    for _ in 0..2 {
+        let (callback, answers) = idb_callback();
+        GenericSend::send(
+            &threads,
+            IndexedDBThreadMsg::Sync(SyncOperation::OpenDatabase(
+                callback,
+                storage_key(),
+                "db".to_string(),
+                Some(1),
+                Uuid::new_v4(),
+                databases.clone(),
+            )),
+        )
+        .unwrap();
+        let answer = answers.recv_timeout(ANSWER).expect("an answer to open");
+        assert!(
+            matches!(answer, ConnectionMsg::DatabaseError { .. }),
+            "{answer:?}"
+        );
+
+        let (callback, answers) = idb_callback();
+        GenericSend::send(
+            &threads,
+            IndexedDBThreadMsg::Sync(SyncOperation::DeleteDatabase(
+                callback,
+                storage_key(),
+                "db".to_string(),
+                Uuid::new_v4(),
+                databases.clone(),
+            )),
+        )
+        .unwrap();
+        let answer = answers.recv_timeout(ANSWER).expect("an answer to delete");
+        assert!(answer.is_err(), "{answer:?}");
+
+        assert!(matches!(
+            open_cache("new"),
+            Ok(CacheStorageThreadResponse::OpenCacheResult(Err(_)))
+        ));
+    }
+
+    let (callback, receiver) = GenericCallback::new_blocking().unwrap();
+    GenericSend::send(
+        &threads,
+        CacheStorageThreadMessage::DeleteCache {
+            storage_key: storage_key(),
+            cache_name: cache_name("kept"),
+            callback,
+            proxy: caches.clone(),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        receiver.try_recv_timeout(ANSWER),
+        Ok(CacheStorageThreadResponse::DeleteCacheResult(Err(_)))
+    ));
+
+    // Both still read their channels.
+    let (sender, receiver) = generic_channel::channel().unwrap();
+    GenericSend::send(&threads, CacheStorageThreadMessage::Exit(sender.into())).unwrap();
+    assert!(
+        receiver.try_recv_timeout(ANSWER).is_ok(),
+        "cache storage left"
+    );
+    let (sender, receiver) = generic_channel::channel().unwrap();
+    GenericSend::send(
+        &threads,
+        IndexedDBThreadMsg::Sync(SyncOperation::Exit(sender)),
+    )
+    .unwrap();
+    assert!(receiver.try_recv_timeout(ANSWER).is_ok(), "IndexedDB left");
+    let (sender, receiver) = generic_channel::channel().unwrap();
+    GenericSend::send(&threads, WebStorageThreadMsg::Exit(sender)).unwrap();
+    receiver.recv().unwrap();
+
+    shutdown_storage_group(&public_threads);
+}
