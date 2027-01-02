@@ -5,6 +5,8 @@
 use std::cell::Cell;
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
@@ -22,6 +24,7 @@ use net_traits::request::{
 use net_traits::{
     CoreResourceMsg, FetchChannels, MessageData, WebSocketDomAction, WebSocketNetworkEvent,
 };
+use parking_lot::Mutex;
 use profile_traits::generic_callback::GenericCallback as ProfileGenericCallback;
 use script_bindings::cell::DomRefCell;
 use script_bindings::reflector::{DomObject, reflect_weak_referenceable_dom_object_with_proto};
@@ -101,6 +104,43 @@ fn fail_the_websocket_connection(address: Trusted<WebSocket>, task_source: &Send
     });
 }
 
+/// The sender of a WebSocket's actions to the network, let go of at the network's last event.
+///
+/// The object may live much longer than its connection, and a task of a document that was left
+/// may never run, so this waits for neither.
+struct ActionSender {
+    sender: Mutex<Option<LazyCallback<WebSocketDomAction>>>,
+    ended: AtomicBool,
+}
+
+impl ActionSender {
+    fn new(sender: LazyCallback<WebSocketDomAction>) -> Self {
+        ActionSender {
+            sender: Mutex::new(Some(sender)),
+            ended: AtomicBool::new(false),
+        }
+    }
+
+    fn send(&self, action: WebSocketDomAction) {
+        if let Some(sender) = self.sender.lock().as_ref() {
+            let _ = sender.send(action);
+        }
+        // `end` came while the lock was held here, and left the sender to this.
+        if self.ended.load(Ordering::SeqCst) {
+            self.sender.lock().take();
+        }
+    }
+
+    /// Called where the network's events arrive, which must not wait here: with one process,
+    /// `send` can wait for the network to have taken the receiver.
+    fn end(&self) {
+        self.ended.store(true, Ordering::SeqCst);
+        if let Some(mut sender) = self.sender.try_lock() {
+            sender.take();
+        }
+    }
+}
+
 #[dom_struct]
 pub(crate) struct WebSocket {
     eventtarget: EventTarget,
@@ -110,20 +150,21 @@ pub(crate) struct WebSocket {
     buffered_amount: Cell<u64>,
     clearing_buffer: Cell<bool>, // Flag to tell if there is a running thread to clear buffered_amount
     #[no_trace]
-    callback: LazyCallback<WebSocketDomAction>,
+    #[ignore_malloc_size_of = "A channel"]
+    actions: Arc<ActionSender>,
     binary_type: Cell<BinaryType>,
     protocol: DomRefCell<String>, // Subprotocol selected by server
 }
 
 impl WebSocket {
-    fn new_inherited(url: ServoUrl, callback: LazyCallback<WebSocketDomAction>) -> WebSocket {
+    fn new_inherited(url: ServoUrl, actions: Arc<ActionSender>) -> WebSocket {
         WebSocket {
             eventtarget: EventTarget::new_inherited(),
             url,
             ready_state: Cell::new(WebSocketRequestState::Connecting),
             buffered_amount: Cell::new(0),
             clearing_buffer: Cell::new(false),
-            callback,
+            actions,
             binary_type: Cell::new(BinaryType::Blob),
             protocol: Default::default(),
         }
@@ -134,11 +175,11 @@ impl WebSocket {
         global: &GlobalScope,
         proto: Option<HandleObject>,
         url: ServoUrl,
-        sender: LazyCallback<WebSocketDomAction>,
+        actions: Arc<ActionSender>,
     ) -> DomRoot<WebSocket> {
         let websocket = reflect_weak_referenceable_dom_object_with_proto(
             cx,
-            Rc::new(WebSocket::new_inherited(url, sender)),
+            Rc::new(WebSocket::new_inherited(url, actions)),
             global,
             proto,
         );
@@ -190,7 +231,7 @@ impl WebSocket {
 
     /// <https://datatracker.ietf.org/doc/html/rfc6455#section-7.1.7>
     fn fail_the_websocket_connection(&self) {
-        let _ = self.callback.send(WebSocketDomAction::Abort);
+        self.actions.send(WebSocketDomAction::Abort);
 
         // Once studown starts, another cleanup call can not restart it, this make the WS teardown
         // idempotent prevents duplicate shutdown actions and tasks.
@@ -208,7 +249,7 @@ impl WebSocket {
 
     /// <https://datatracker.ietf.org/doc/html/rfc6455#section-7.1.2>
     fn start_the_websocket_closing_handshake(&self, code: Option<u16>, reason: Option<String>) {
-        let _ = self.callback.send(WebSocketDomAction::Close(code, reason));
+        self.actions.send(WebSocketDomAction::Close(code, reason));
         // Once studown starts, another cleanup call can not restart it, this make the WS teardown
         // idempotent prevents duplicate shutdown actions and tasks.
         self.ready_state.set(WebSocketRequestState::Closing);
@@ -316,7 +357,8 @@ impl WebSocketMethods<crate::DomTypeHolder> for WebSocket {
         let (dom_action_sender, resource_action_receiver) = lazy_callback();
 
         // Step 12. Establish a WebSocket connection given urlRecord, protocols, and client.
-        let ws = WebSocket::new(cx, global, proto, url_record.clone(), dom_action_sender);
+        let actions = Arc::new(ActionSender::new(dom_action_sender));
+        let ws = WebSocket::new(cx, global, proto, url_record.clone(), actions.clone());
         let address = Trusted::new(&*ws);
 
         // https://websockets.spec.whatwg.org/#concept-websocket-establish
@@ -364,9 +406,11 @@ impl WebSocketMethods<crate::DomTypeHolder> for WebSocket {
                     task_source.queue(message_thread);
                 },
                 WebSocketNetworkEvent::Fail => {
+                    actions.end();
                     fail_the_websocket_connection(address.clone(), &task_source);
                 },
                 WebSocketNetworkEvent::Close(code, reason) => {
+                    actions.end();
                     close_the_websocket_connection(address.clone(), &task_source, code, reason);
                 },
             })
@@ -431,8 +475,7 @@ impl WebSocketMethods<crate::DomTypeHolder> for WebSocket {
         let send_data = self.send_impl(data_byte_len)?;
 
         if send_data {
-            let _ = self
-                .callback
+            self.actions
                 .send(WebSocketDomAction::SendMessage(MessageData::Text(data.0)));
         }
 
@@ -450,8 +493,7 @@ impl WebSocketMethods<crate::DomTypeHolder> for WebSocket {
 
         if send_data {
             let bytes = blob.get_bytes().unwrap_or_default();
-            let _ = self
-                .callback
+            self.actions
                 .send(WebSocketDomAction::SendMessage(MessageData::Binary(
                     bytes.to_vec(),
                 )));
@@ -467,8 +509,7 @@ impl WebSocketMethods<crate::DomTypeHolder> for WebSocket {
         let send_data = self.send_impl(data_byte_len as u64)?;
 
         if send_data {
-            let _ = self
-                .callback
+            self.actions
                 .send(WebSocketDomAction::SendMessage(MessageData::Binary(bytes)));
         }
         Ok(())
@@ -481,8 +522,7 @@ impl WebSocketMethods<crate::DomTypeHolder> for WebSocket {
         let send_data = self.send_impl(data_byte_len as u64)?;
 
         if send_data {
-            let _ = self
-                .callback
+            self.actions
                 .send(WebSocketDomAction::SendMessage(MessageData::Binary(bytes)));
         }
         Ok(())
