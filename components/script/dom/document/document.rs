@@ -475,6 +475,9 @@ pub(crate) struct NavigationTiming {
 #[dom_struct]
 pub(crate) struct Document {
     node: Node,
+    #[no_trace]
+    #[ignore_malloc_size_of = "job only"]
+    probe_alive: servo_base::probe::Alive,
     document_or_shadow_root: DocumentOrShadowRoot,
     window: Dom<Window>,
     implementation: MutNullableDom<DOMImplementation>,
@@ -5019,6 +5022,7 @@ impl Document {
 
         Document {
             node: Node::new_document_node(),
+            probe_alive: servo_base::probe::Alive::new(&servo_base::probe::DOCUMENTS),
             document_or_shadow_root: DocumentOrShadowRoot::new(window),
             window: Dom::from_ref(window),
             has_browsing_context,

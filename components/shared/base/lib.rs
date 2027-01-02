@@ -15,6 +15,7 @@ pub mod gpu_name;
 #[macro_use]
 pub mod id;
 pub mod print_tree;
+pub mod probe;
 mod rope;
 pub mod system_memory;
 pub mod text;

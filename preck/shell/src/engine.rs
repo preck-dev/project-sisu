@@ -2616,9 +2616,39 @@ impl Engine {
         self.give(due);
         self.ask_for_the_gathered();
         self.servo.spin_event_loop();
+        self.probe_memory();
         self.views.iter().for_each(View::settle_move);
         self.run_find_steps();
         self.follow_location();
+    }
+
+    /// Job only: when `PRECK_PROBE_DIR\ask` names a file, write the memory report there.
+    fn probe_memory(&self) {
+        let Some(dir) = std::env::var_os("PRECK_PROBE_DIR").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let Ok(name) = std::fs::read_to_string(dir.join("ask")) else {
+            return;
+        };
+        let _ = std::fs::remove_file(dir.join("ask"));
+        let out = dir.join(name.trim());
+        let callback = servo_base::generic_channel::GenericCallback::new(
+            move |result: Result<servo::profile_traits::mem::MemoryReportResult, _>| {
+                let Ok(result) = result else { return };
+                let mut text = String::new();
+                for process in result.results {
+                    for report in process.reports {
+                        let path = report.path.join("/");
+                        text += &format!("{}\t{}\t{path}\n", process.pid, report.size);
+                    }
+                }
+                text += &servo_base::probe::lines(std::process::id());
+                let _ = std::fs::write(&out, text);
+            },
+        );
+        if let Ok(callback) = callback {
+            self.servo.create_memory_report(callback);
+        }
     }
 
     /// Whether the engine draws no more, so that the browser has to be started again

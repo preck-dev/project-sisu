@@ -621,6 +621,7 @@ impl ScriptThreadFactory for ScriptThread {
             .name(format!("Script#{script_thread_id}"))
             .stack_size(SCRIPT_STACK_SIZE)
             .spawn(move || {
+                let _alive = servo_base::probe::Alive::new(&servo_base::probe::SCRIPT_THREADS);
                 // First, before the thread has a heap (issue #1449).
                 #[cfg(not(feature = "spidermonkey"))]
                 servo_base::generic_channel::use_ipc_thread_storage();
@@ -3591,6 +3592,18 @@ impl ScriptThread {
         let urls = itertools::join(documents.iter().map(|(_, d)| d.url().to_string()), ", ");
 
         let mut reports = vec![];
+        for (pipeline_id, document) in documents.iter() {
+            reports.push(profile_traits::mem::Report {
+                path: vec![
+                    "probe-doc".to_owned(),
+                    format!("{:?}", thread::current().id()),
+                    format!("{pipeline_id}"),
+                    document.url().to_string().chars().take(120).collect(),
+                ],
+                kind: profile_traits::mem::ReportKind::NonExplicitSize,
+                size: 0,
+            });
+        }
         let mut computed_objects = HashSet::new();
         perform_memory_report(|ops| {
             for (_, document) in documents.iter() {
