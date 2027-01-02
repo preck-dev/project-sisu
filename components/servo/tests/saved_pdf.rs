@@ -490,19 +490,20 @@ const BOXES: [(&str, &str); 25] = [
          clip-path: inset(0 round 999px)'></div>",
     ),
     // The last cell that the viewport has room for. Its lines: a colour of the words' own;
-    // none for their fill, in an inner box; none at all; and a table's row without words.
+    // none for their fill, in an inner box; none at all; and beside them, a table's row.
     (
         "background cut to text",
-        "<div style='position: absolute; left: 8px; font: bold 28px/30px sans-serif; \\
-         --blue: rgb(0,100,200)'>\\
-         <div style='background: var(--blue); background-clip: text; color: var(--blue)'>HHH</div>\\
-         <div style='background: var(--blue); background-clip: text; color: var(--blue); \\
-         -webkit-text-fill-color: transparent'><span>HHH</span></div>\\
-         <div style='background: var(--blue); background-clip: text; color: transparent'>HHH</div>\\
-         </div>\\
-         <table style='position: absolute; left: 10px; top: 91px; border-spacing: 0'>\\
-         <tr style='background: red; background-clip: text'>\\
-         <td style='height: 8px'></td><td style='height: 8px'></td></tr></table>",
+        "<div style='position: absolute; left: 8px; font: bold 28px/30px sans-serif; \
+         --blue: rgb(0,100,200)'>\
+         <div style='background: var(--blue); background-clip: text; color: var(--blue)'>HHH</div>\
+         <div style='background: var(--blue); background-clip: text; color: var(--blue); \
+         -webkit-text-fill-color: transparent'><span>HHH</span></div>\
+         <div style='background: var(--blue); background-clip: text; color: transparent'>HHH</div>\
+         </div>\
+         <table style='position: absolute; left: 72px; top: 30px; border-spacing: 0'>\
+         <tr style='background: rgb(0,100,200); background-clip: text; color: rgb(0,100,200)'>\
+         <td style='font: bold 28px/30px sans-serif; -webkit-text-fill-color: transparent'>\
+         H<br>H</td></tr></table>",
     ),
 ];
 

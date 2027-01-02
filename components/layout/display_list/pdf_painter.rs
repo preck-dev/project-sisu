@@ -296,6 +296,8 @@ impl PdfPainter<'_, '_> {
             for extra_background in extra_backgrounds {
                 let style = extra_background.style.borrow();
                 if is_cut_to_text(bottom_clip(&style)) {
+                    // Before the box's own background, which may have the last word.
+                    self.keep_words_readable(&fragment.children, &style);
                     continue;
                 }
                 let color = style.resolve_color(&style.get_background().background_color);
@@ -314,15 +316,7 @@ impl PdfPainter<'_, '_> {
         let clip = bottom_clip(style);
         if is_cut_to_text(clip) {
             // Filled, the box would hide the words or stand there without them.
-            let readable = [style.get_inherited_text().color, color]
-                .into_iter()
-                .map(rgba)
-                .find(|color| color.a > 0.);
-            if let Some(readable) = readable {
-                for child in &fragment.children {
-                    self.keep_readable(child, readable);
-                }
-            }
+            self.keep_words_readable(&fragment.children, style);
             return;
         }
         let (rect, radii) = match clip {
@@ -343,6 +337,21 @@ impl PdfPainter<'_, '_> {
             BackgroundClip::BorderAreaText => (builder.border_rect, builder.border_radius()),
         };
         fill_rounded_rect(self.surface, rect, radii, rgba(color));
+    }
+
+    /// For a box or table row with `style` whose background is cut to its text: gives the text
+    /// in `fragments` a colour to fall back on, that of `style` or else of its background.
+    fn keep_words_readable(&mut self, fragments: &[Fragment], style: &ComputedValues) {
+        let background = style.resolve_color(&style.get_background().background_color);
+        let readable = [style.get_inherited_text().color, background]
+            .into_iter()
+            .map(rgba)
+            .find(|color| color.a > 0.);
+        if let Some(readable) = readable {
+            for fragment in fragments {
+                self.keep_readable(fragment, readable);
+            }
+        }
     }
 
     /// Notes `color` for all text in `fragment`. An inner box that is cut to its text is
