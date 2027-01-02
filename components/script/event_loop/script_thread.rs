@@ -69,7 +69,7 @@ use js::jsval::UndefinedValue;
 use js::rust::wrappers2::JS_GC;
 #[cfg(feature = "spidermonkey")]
 use js::rust::wrappers2::{JS_AddInterruptCallback, SetWindowProxyClass};
-use layout_api::{LayoutConfig, LayoutFactory, RestyleReason, ScriptThreadFactory};
+use layout_api::{LayoutConfig, LayoutFactory, QueryMsg, RestyleReason, ScriptThreadFactory};
 use media::WindowGLContext;
 use metrics::MAX_TASK_NS;
 use net_traits::blob_url_store::UrlWithBlobClaim;
