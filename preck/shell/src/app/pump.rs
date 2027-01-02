@@ -130,6 +130,7 @@ impl App {
         self.note_visits(visited);
         // What the tabs that are behind were told, and what they asked.
         self.pump_behind();
+        self.note_icons();
         self.location_follow();
         self.pump_downloads();
         self.permissions_step(asks);

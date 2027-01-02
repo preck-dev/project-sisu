@@ -187,22 +187,19 @@ That the terms do not limit the rights in the source code is not for the person 
 # Fonts. Must print nothing, or only files that the licence page names.
 unzip -Z1 "$zip" | grep -i -E '\.(ttf|otf|ttc|woff2?|pfb|bdf)$'
 
-# Everything that is not the program, a library (step 9), README.txt, or a file of steps 2, 5, 6 and 9 is a file of the tag.
-unzip -Z1 "$zip" | grep -v -E '^(preck-shell\.exe|LICENSE|README\.txt|SOURCE\.txt|TERMS\.txt|PRIVACY\.txt|LICENCES\.html|licences/.*|[^/]*\.dll)$' | grep -v '/$' | sort > "$dir/in-package.txt"
-{ git ls-tree -r --name-only "$tag" resources
-  git ls-tree -r --name-only "$tag" components/default-resources/resources \
-    | sed 's|^components/default-resources/resources/|resources/named_resources/|'; } | sort > "$dir/in-tree.txt"
-diff "$dir/in-package.txt" "$dir/in-tree.txt"        # must print nothing
+# Everything that is not a program, a library (step 9), README.txt, or a file of steps 2, 5, 6 and 9. Must print nothing:
+# the window reads no file of `resources`, so the package holds no such folder (issue #2736).
+unzip -Z1 "$zip" | grep -v -E '^(preck-shell\.exe|preck-wasm-compiler\.exe|LICENSE|README\.txt|SOURCE\.txt|TERMS\.txt|PRIVACY\.txt|LICENCES(-preck-wasm-compiler)?\.html|licences/.*|[^/]*\.dll)$' | grep -v '/$'
 
-# The files among them that this fork added. Each is ours, or has a row in docs/licences.md and a place on the licence page.
-git diff --name-only --diff-filter=A origin/servo-upstream "$tag" -- resources components/default-resources/resources
+# The files that are compiled into the program and that this fork added. Each is ours, or has a row in docs/licences.md and a place on the licence page.
+git diff --name-only --diff-filter=A origin/servo-upstream "$tag" -- components/default-resources/resources
 ```
 
-The two lists compare names, and not what the files hold. The rest of the files in `in-package.txt` came with Servo. [licences.md](licences.md#files-from-other-projects-that-came-with-servo) says that such files keep the notices Servo left with them, and that it does not list them, so the commands do not settle them: whoever ticks reads the list and writes down, for each file that is another project's work, where the licence page names it.
+The list of the package compares names, and not what the files hold. The files of `components/default-resources/resources` are inside the program, and most came with Servo. [licences.md](licences.md#files-from-other-projects-that-came-with-servo) says that such files keep the notices Servo left with them, and that it does not list them, so the commands do not settle them: whoever ticks reads the folder and writes down, for each file that is another project's work, where the licence page names it.
 
-Before the tag, for what the tag will hold: `git ls-tree -r --name-only "$release" resources components/default-resources/resources | grep -i -E '\.(ttf|otf|ttc|woff2?|pfb|bdf)$'` must print nothing, and the last command above, with `"$release"` in place of `"$tag"`, lists what the fork has added.
+Before the tag, for what the tag will hold: `git ls-tree -r --name-only "$release" components/default-resources/resources | grep -i -E '\.(ttf|otf|ttc|woff2?|pfb|bdf)$'` must print nothing, and the last command above, with `"$release"` in place of `"$tag"`, lists what the fork has added.
 
-**Today.** Not met. Since issue #2733 the page names every font inside the two programs (the release builds fail otherwise, `etc/ci/check_fonts.py`) and, for `public_domains.txt`, `hsts_preload.fstmap` and `gatt_blocklist.txt`, their origin, licence and source: for these three files the step is Met. It is not met for the resources that a download holds and the program does not need (fix G). In 0.9.0 no font lies in the package as a file, but the program for Linux holds one that its licence page does not name. The 31 files under `resources` were read one by one; two are ours, the others came with Servo. The review that found this is [licences-review-0.9.0.md](licences-review-0.9.0.md), fixes B, D and G. Three of the files are data from other projects. For two, the commands that fetch them say so (`python/servo/bootstrap_commands.py`): `public_domains.txt`, the list of public suffixes from publicsuffix.org, and `hsts_preload.fstmap`, made from the Chromium project's list of sites that are reached over HTTPS only. The third, `gatt_blocklist.txt`, names in its own first lines the project it comes from and where that project's licence is.
+**Today.** Not met in 0.9.0. There no font lies in the package as a file, but the program for Linux holds one that its licence page does not name. The 31 files under `resources` were read one by one; two are ours, the others came with Servo. The review that found this is [licences-review-0.9.0.md](licences-review-0.9.0.md), fixes B, D and G. All three are made since, and the next release is the first that holds them: since issue #2733 the page names every font inside the two programs (the release builds fail otherwise, `etc/ci/check_fonts.py`) and, for `public_domains.txt`, `hsts_preload.fstmap` and `gatt_blocklist.txt`, their origin, licence and source; since issue #2736 no download of a release holds the folder `resources`. Three of the files are data from other projects. For two, the commands that fetch them say so (`python/servo/bootstrap_commands.py`): `public_domains.txt`, the list of public suffixes from publicsuffix.org, and `hsts_preload.fstmap`, made from the Chromium project's list of sites that are reached over HTTPS only. The third, `gatt_blocklist.txt`, names in its own first lines the project it comes from and where that project's licence is.
 
 ### 8. The release note says where the source of the release is
 

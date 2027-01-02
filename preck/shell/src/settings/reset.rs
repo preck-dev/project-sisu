@@ -201,7 +201,7 @@ mod tests {
     }
 
     const COLOURS: &str = "Colours: \"Dark\" becomes \"The same as the system\".";
-    const SEARCH: &str = "Search engine: \"Example Search\" becomes \"Qwant\".";
+    const SEARCH: &str = "Search engine: \"Example Search\" becomes \"Brave Search\".";
     const CLOSE: &str = "Cookies and site data on close: \"Kept\" becomes \"Deleted, except for sites you choose to keep\".";
 
     fn check(number: usize, context: &Context, profile: &Profile, ticked: bool, row: Row<'_>) {
@@ -260,7 +260,7 @@ mod tests {
                 asks: true,
                 says: "",
                 rows: &format!("{SEARCH} {COLOURS}"),
-                warns: "What you search for will be sent to Qwant.",
+                warns: "What you search for will be sent to Brave Search.",
                 box_shown: Some(false),
                 still: &[],
             },
@@ -742,7 +742,7 @@ mod tests {
         }
         let engine_back =
             profile.in_force(context, "search.engine") != after.in_force(context, "search.engine");
-        let warning = words::fill(words::RESET_WARN_ENGINE, &[("engine", "Qwant")]);
+        let warning = words::fill(words::RESET_WARN_ENGINE, &[("engine", "Brave Search")]);
         assert_eq!(todo.warnings.contains(&warning), engine_back);
     }
 }

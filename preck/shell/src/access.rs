@@ -180,6 +180,7 @@ const PRIVATE_PAGE_LINE: u64 = 46;
 /// [`ours_button_node`].
 const START_PAGE: NodeId = NodeId(58);
 const START_BLOCKED: NodeId = NodeId(59);
+const START_SITES_NOTE: NodeId = NodeId(87);
 /// Holds the graft. It is hidden while the window shows one of its own pages instead of a page
 /// of the web, so that the engine's blank page behind it is not offered to anyone.
 pub const PAGE_HOLDER: NodeId = NodeId(31);
@@ -303,6 +304,8 @@ const MESSAGE_FIELD: NodeId = NodeId(6);
 const MESSAGE_TICK: NodeId = NodeId(7);
 const MESSAGE_CANCEL: NodeId = NodeId(8);
 const MESSAGE_ACCEPT: NodeId = NodeId(9);
+/// The first of the colours of the box for a colour field; the others follow it.
+const MESSAGE_SWATCH: u64 = 500_000;
 const SELECT_GROUP: u64 = 2_000_000_000;
 const SELECT_OPTION: u64 = 3_000_000_000;
 const SELECT_SPAN: u64 = 1_000_000_000;
@@ -315,7 +318,7 @@ const DOWNLOADS_PAGE_TITLE: NodeId = NodeId(72);
 const DOWNLOADS_PAGE_SENTENCE: NodeId = NodeId(73);
 const DOWNLOADS_PANEL_NOTE: NodeId = NodeId(74);
 /// The headings of the page of downloads and the lists under them, by their number.
-const DOWNLOAD_PAGE_HEADING: u64 = 870_000;
+const DOWNLOAD_PAGE_HEADING: u64 = 890_000;
 const DOWNLOAD_PAGE_LIST: u64 = 880_000;
 const DOWNLOAD_PANEL_ROW: u64 = 800_000;
 const DOWNLOAD_PANEL_TEXT: u64 = 810_000;
@@ -1437,7 +1440,7 @@ fn keyboard_node(state: &State) -> NodeId {
         (state
             .start
             .as_ref()
-            .is_some_and(|page| index < page.tiles.len() + page.closed.len()) ||
+            .is_some_and(|page| index < page.stops.len() + page.closed.len()) ||
             state
                 .ours
                 .as_ref()

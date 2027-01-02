@@ -41,7 +41,12 @@ impl App {
         let open = self.tab_menu?;
         match open.about {
             About::Tab(tab) if open.shown == self.tabs.active().id => {
-                Some(TabMenu::new(&self.tabs, tab)?.with_windows(&self.other_windows))
+                let menu = TabMenu::new(&self.tabs, tab)?.with_windows(&self.other_windows);
+                let place = self.tabs.place_of(tab)?;
+                Some(match self.pinnable(place) {
+                    Some(_) => menu.with_pin(),
+                    None => menu,
+                })
             },
             _ => None,
         }
@@ -166,6 +171,9 @@ impl App {
             }
             let back = self.before_tab_menu(open);
             return closed.chain(self.set_focus(back));
+        }
+        if stop == Stop::Pin {
+            self.pin_tab(index);
         }
         let done = crate::tab_menu::choose(&mut self.tabs, tab, stop);
         let moved = done

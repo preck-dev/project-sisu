@@ -349,7 +349,7 @@ mod tests {
         found
             .found
             .iter()
-            .map(|thing| format!("{}: {}", thing.cat.name(), thing.name_with("Qwant")))
+            .map(|thing| format!("{}: {}", thing.cat.name(), thing.name_with("Brave Search")))
             .collect()
     }
 
@@ -413,20 +413,20 @@ mod tests {
                 &[
                     "General: Proxy",
                     "Privacy and protection: Keep the blocking lists up to date",
-                    "Search: Show suggestions from Qwant as you type",
+                    "Search: Show suggestions from Brave Search as you type",
                     "About: Check now",
                     "About: Check for updates automatically",
                 ],
                 "5 settings match \"ip\".",
             ),
             (
-                "qwant",
+                "brave",
                 false,
                 &[
                     "Search: Search engine",
-                    "Search: Show suggestions from Qwant as you type",
+                    "Search: Show suggestions from Brave Search as you type",
                 ],
-                "2 settings match \"qwant\".",
+                "2 settings match \"brave\".",
             ),
             (
                 "8 weeks",
@@ -488,7 +488,7 @@ mod tests {
                     "General: Show how much was blocked",
                     "Privacy and protection: Your place",
                     "Search: Search engine",
-                    "Search: Show suggestions from Qwant as you type",
+                    "Search: Show suggestions from Brave Search as you type",
                     "About: Report a problem",
                 ],
                 "5 settings match \"sent\".",
@@ -556,8 +556,8 @@ mod tests {
         let profile = Profile::new(&context);
         let mut tried = 0;
         for thing in shown_things().filter(|thing| profile.shown(&context, thing)) {
-            let mut own_words: Vec<String> = words_of(&thing.name_with("Qwant"));
-            own_words.extend(words_of(&thing.says_with("Qwant")));
+            let mut own_words: Vec<String> = words_of(&thing.name_with("Brave Search"));
+            own_words.extend(words_of(&thing.says_with("Brave Search")));
             own_words.extend(thing.words.iter().flat_map(|phrase| words_of(phrase)));
             for word in own_words {
                 tried += 1;

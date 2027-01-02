@@ -45,6 +45,7 @@ impl App {
         // Whatever the range: neither list of closed tabs keeps the time of a visit.
         if request.has(Data::History) {
             self.tabs.forget_closed(|_| true);
+            self.clear_sites();
         }
         if let Some(engine) = &self.engine {
             if request.has(Data::History) {
@@ -165,6 +166,9 @@ impl App {
 
     /// Writes the history if it changed, and says so if it could not be written.
     pub(super) fn save_history(&mut self) {
+        if self.history.is_changed() {
+            self.sites_follow_history();
+        }
         if let Err(error) = history::write_changes(&mut self.history, self.history_store.as_ref()) {
             note!("preck-shell: the history could not be written: {error}");
             self.tabs.active_mut().notice = Some(strings::history::NOT_KEPT.to_owned());
@@ -318,9 +322,9 @@ impl App {
 
     /// Something an assistive tool asked of an item of the history page.
     pub(super) fn history_node_action(&mut self, request: &ActionRequest) -> Task<Message> {
-        let Some(stop) = access::history_item_of(request.target_node)
+        let Some((stop, expanded)) = access::history_item_of(request.target_node)
             .and_then(|index| self.history_items.get(index))
-            .and_then(|item| item.stop.clone())
+            .and_then(|item| Some((item.stop.clone()?, item.expanded)))
         else {
             return Task::none();
         };
@@ -328,6 +332,14 @@ impl App {
         note!("{}", node_action_line(request.action, &stop));
         match request.action {
             AccessAction::Click => self.history_act(stop),
+            // The dots of a row: pressed only where that gives what was asked for.
+            AccessAction::Expand | AccessAction::Collapse => {
+                if expanded == Some(request.action == AccessAction::Collapse) {
+                    self.history_act(stop)
+                } else {
+                    Task::none()
+                }
+            },
             _ => {
                 if self.history.stops().contains(&stop) {
                     self.history.focus = stop;

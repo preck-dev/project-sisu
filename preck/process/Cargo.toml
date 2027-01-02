@@ -24,6 +24,10 @@ path = "src/lib.rs"
 # Linux lockdown does not ban new machine code (PR_SET_MDWE) in a child that could not run under
 # the ban. Servo's `js_jit` turns it on. Without it the ban is on.
 engine-makes-machine-code = []
+# Set by an engine that reads the system's time zone itself in a content process (SpiderMonkey, for
+# `Date`), so that the Linux lockdown leaves it the zone's files (issue #1976). Servo's
+# `spidermonkey` turns it on.
+engine-reads-the-time-zone = []
 
 # The child that the tests start. It stands in for servoshell: a program that the embedder names
 # (gap G14 of docs/design/process-split.md) and that calls `preck_process::enter_with` at once.

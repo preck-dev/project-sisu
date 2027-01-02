@@ -8,6 +8,7 @@
 //! that has no engine. No look is run: the test answers for it.
 
 use super::*;
+use crate::sites::edit::Control;
 use crate::start_page::{StartPage, Stop};
 
 /// An ordinary or a private window on the new tab page, with one tile and one closed page.
@@ -52,9 +53,17 @@ fn count_one_blocked(app: &mut App) {
 #[test]
 fn the_new_tab_page_has_a_stop_and_a_node_for_each_tile_and_closed_page() {
     let app = new_tab_window(WindowKind::Ordinary);
-    assert_eq!(app.page_stops(), vec![Stop::Site(0), Stop::Closed(0)]);
+    assert_eq!(
+        app.page_stops(),
+        vec![
+            Stop::Tiles(Control::Tile(0)),
+            Stop::Tiles(Control::Add),
+            Stop::Closed(0)
+        ]
+    );
     let start = app.access_state().start.expect("the page");
-    assert_eq!(start.tiles, vec!["Example".to_owned()]);
+    assert_eq!(start.tiles, 1);
+    assert_eq!(start.stops[0].0, "Example");
     assert_eq!(start.closed.len(), 1);
 }
 

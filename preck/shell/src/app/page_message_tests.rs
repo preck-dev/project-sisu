@@ -20,6 +20,7 @@ use iced::advanced::widget::{Operation, Tree};
 use super::super::question_tests::{lowest, under_toolbar};
 use super::*;
 use crate::commands::{Key, Shortcut};
+use crate::page_message::colour_box;
 
 const PAGE: &str = "https://example.org/a";
 
@@ -428,4 +429,20 @@ fn a_box_lies_over_an_open_list_and_none_opens_over_it() {
     let _ = app.set_focus(Focus::Page);
     let _ = app.follow_select_of(Some(2), ask(2));
     assert!(app.select.is_none());
+}
+
+#[test]
+fn a_colour_is_pressed_or_typed_and_ok_wants_one() {
+    let mut app = window();
+    let _ = app.follow_page_message_of(Some(colour_box(1, "#000000")));
+    assert_eq!(app.focus, Focus::Message(Stop::Field));
+    let _ = app.message_swatch(4);
+    assert_eq!(app.page_message.as_ref().expect("the box").value, "#ff0000");
+    assert_eq!(app.focus, Focus::Message(Stop::Swatch(4)));
+    let _ = app.message_typed("#ff");
+    let _ = app.answer_shown_message(true);
+    assert!(app.page_message.is_some(), "OK with no colour");
+    let _ = app.answer_shown_message(false);
+    assert!(app.page_message.is_none());
+    assert_eq!(app.focus, Focus::Page);
 }
