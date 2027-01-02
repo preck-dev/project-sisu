@@ -1596,12 +1596,10 @@ impl IndexedDBManager {
                     .client_storage
                     .delete_database(proxy_map.bottle_id, key.name.clone())
                     .try_recv_timeout(CLIENT_STORAGE_WAIT);
-                if response.is_err() {
-                    error!("Failed to communicate with client storage.");
-                    return;
-                }
-                if response.unwrap().is_err() {
-                    error!("Failed to delete database {:?}", key.name);
+                match response {
+                    Err(_) => error!("Failed to communicate with client storage."),
+                    Ok(Err(_)) => error!("Failed to delete database {:?}", key.name),
+                    Ok(Ok(_)) => {},
                 }
             }
             return;

@@ -13588,6 +13588,7 @@ mod tests {
         let elapsed = waited
             .recv_timeout(Duration::from_secs(10))
             .expect("the quit waits without an end");
-        assert!(elapsed >= limit);
+        // A channel between processes waits in whole milliseconds, rounded down.
+        assert!(elapsed >= limit - Duration::from_millis(10));
     }
 }
