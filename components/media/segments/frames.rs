@@ -22,8 +22,18 @@ const MICROSECONDS: i64 = 1_000_000;
 /// Two frames this close are one buffered range: containers round their times.
 const LARGEST_GAP: i64 = 2_000;
 
-/// Decode time, then the order of arrival.
-type Id = (i64, u64);
+/// The group of the track, the decode time, then the frame's number. Frames depend only on
+/// frames of their own group, and two groups may mix in decode time.
+type Id = (u64, i64, u64);
+
+/// What the list did to a frame that it held, so that whoever has its bytes can do the same.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Change {
+    /// The frame with this number is gone.
+    Removed(u64),
+    /// The frame with this number now ends sooner: it lasts this many seconds.
+    Cut(u64, f64),
+}
 
 struct Entry {
     presentation: i64,
@@ -35,7 +45,7 @@ struct Entry {
 struct TrackList {
     id: u64,
     timescale: u32,
-    /// In decode order.
+    /// By group, and in decode order within one.
     frames: BTreeMap<Id, Entry>,
     /// The same frames in presentation order.
     shown: BTreeSet<(i64, Id)>,
@@ -44,6 +54,8 @@ struct TrackList {
     last_duration: i64,
     highest_end: Option<i64>,
     need_key: bool,
+    /// The number of the group that is being appended.
+    group: u64,
 }
 
 impl TrackList {
@@ -52,24 +64,26 @@ impl TrackList {
         self.last = None;
         self.highest_end = None;
         self.need_key = true;
+        self.group += 1;
     }
 
     /// Removes one frame, and returns its size.
-    fn take(&mut self, id: Id) -> Option<usize> {
+    fn take(&mut self, id: Id, changes: &mut Vec<Change>) -> Option<usize> {
         let entry = self.frames.remove(&id)?;
         self.shown.remove(&(entry.presentation, id));
+        changes.push(Change::Removed(id.2));
         Some(entry.size)
     }
 
     /// Removes the frames shown from `start` to before `end`, and those that depend on them:
-    /// all that follow in decode order up to the next key frame. Returns how many frames and
-    /// bytes went.
-    fn remove(&mut self, start: i64, end: i64) -> (usize, usize) {
+    /// all that follow in their group, in decode order, up to its next key frame. Returns how
+    /// many frames and bytes went.
+    fn remove(&mut self, start: i64, end: i64, changes: &mut Vec<Change>) -> (usize, usize) {
         let (mut count, mut bytes) = (0, 0);
         if start >= end {
             return (count, bytes);
         }
-        let first = (i64::MIN, 0);
+        let first = (0, i64::MIN, 0);
         let hit: Vec<Id> = self
             .shown
             .range((start, first)..(end, first))
@@ -77,15 +91,15 @@ impl TrackList {
             .collect();
         for id in hit {
             // It may have gone as a dependant of an earlier one.
-            let Some(size) = self.take(id) else {
+            let Some(size) = self.take(id, changes) else {
                 continue;
             };
             (count, bytes) = (count + 1, bytes + size);
             while let Some((&next, entry)) = self.frames.range(id..).next() {
-                if entry.key {
+                if next.0 != id.0 || entry.key {
                     break;
                 }
-                bytes += self.take(next).unwrap_or(0);
+                bytes += self.take(next, changes).unwrap_or(0);
                 count += 1;
             }
         }
@@ -95,7 +109,7 @@ impl TrackList {
     /// The presentation time of the first key frame shown at `time` or later.
     fn next_key(&self, time: i64) -> Option<i64> {
         self.shown
-            .range((time, (i64::MIN, 0))..)
+            .range((time, (0, i64::MIN, 0))..)
             .find(|(_, id)| self.frames[id].key)
             .map(|&(presentation, _)| presentation)
     }
@@ -122,6 +136,7 @@ pub struct FrameList {
     count: usize,
     bytes: usize,
     arrived: u64,
+    changes: Vec<Change>,
 }
 
 impl FrameList {
@@ -139,12 +154,14 @@ impl FrameList {
                     last_duration: 0,
                     highest_end: None,
                     need_key: true,
+                    group: 0,
                 })
                 .collect(),
             offset: 0,
             count: 0,
             bytes: 0,
             arrived: 0,
+            changes: Vec::new(),
         }
     }
 
@@ -167,11 +184,18 @@ impl FrameList {
         self.bytes
     }
 
-    /// Takes in one appended frame, in place of what it overlaps. A frame of a track that the
-    /// list does not have is passed over, and so is one that needs a frame that is not there.
-    pub fn add(&mut self, frame: &Frame) -> Result<(), Error> {
+    /// What `add`, `remove` and `evict` did to frames since the last call, in order. Take it
+    /// after each of them, also after an error.
+    pub fn take_changes(&mut self) -> Vec<Change> {
+        std::mem::take(&mut self.changes)
+    }
+
+    /// Takes in one appended frame, in place of what it overlaps, and returns the number that
+    /// `Change` calls it by. A frame of a track that the list does not have is passed over
+    /// (`None`), and so is one that needs a frame that is not there.
+    pub fn add(&mut self, frame: &Frame) -> Result<Option<u64>, Error> {
         let Some(index) = self.tracks.iter().position(|track| track.id == frame.track) else {
-            return Ok(());
+            return Ok(None);
         };
         let timescale = self.tracks[index].timescale;
         let time = |ticks| scaled(ticks, timescale).saturating_add(self.offset);
@@ -181,7 +205,7 @@ impl FrameList {
 
         // A step back, or a hole, in decode time: nothing is tied to what was before.
         let track = &self.tracks[index];
-        if let Some((last, _)) = track.last &&
+        if let Some((_, last, _)) = track.last &&
             (decode < last ||
                 decode.saturating_sub(last) > track.last_duration.saturating_mul(2))
         {
@@ -190,23 +214,32 @@ impl FrameList {
 
         let track = &mut self.tracks[index];
         if track.need_key && !frame.key {
-            return Ok(());
+            return Ok(None);
         }
         track.need_key = false;
 
         let end = presentation.saturating_add(duration);
         let mut gone = (0, 0);
-        // A group that starts inside a frame that is there takes its place.
+        // A group that starts inside a frame that is there ends it at that point. Only if
+        // both start together does the new frame take its place.
         if track.last.is_none() {
             let under = track
                 .shown
-                .range(..(presentation, (i64::MIN, 0)))
+                .range(..(presentation, (0, i64::MIN, 0)))
                 .next_back()
                 .copied();
             if let Some((start, id)) = under &&
-                presentation < start.saturating_add(track.frames[&id].duration)
+                let Some(entry) = track.frames.get_mut(&id) &&
+                presentation < start.saturating_add(entry.duration)
             {
-                gone = track.remove(start, start.saturating_add(1));
+                // Containers round their times, so a microsecond counts as together.
+                if presentation.saturating_sub(start) <= 1 {
+                    gone = track.remove(start, start.saturating_add(1), &mut self.changes);
+                } else {
+                    entry.duration = presentation.saturating_sub(start);
+                    self.changes
+                        .push(Change::Cut(id.2, seconds(entry.duration)));
+                }
             }
         }
         let from = match track.highest_end {
@@ -214,7 +247,7 @@ impl FrameList {
             Some(highest) => (highest <= presentation).then_some(highest),
         };
         if let Some(from) = from {
-            let (count, bytes) = track.remove(from, end);
+            let (count, bytes) = track.remove(from, end, &mut self.changes);
             gone = (gone.0 + count, gone.1 + bytes);
         }
         self.count -= gone.0;
@@ -223,7 +256,8 @@ impl FrameList {
         if self.count >= MAX_FRAMES {
             return Err(Error::TooLarge("the number of frames in one buffer"));
         }
-        let id = (decode, self.arrived);
+        let number = self.arrived;
+        let id = (track.group, decode, number);
         self.arrived += 1;
         track.frames.insert(
             id,
@@ -240,7 +274,7 @@ impl FrameList {
         track.highest_end = Some(track.highest_end.map_or(end, |highest| highest.max(end)));
         self.count += 1;
         self.bytes += frame.data.len();
-        Ok(())
+        Ok(Some(number))
     }
 
     /// What `abort()` and a new initialization segment do: the next frame of each track must
@@ -258,7 +292,7 @@ impl FrameList {
     fn remove_microseconds(&mut self, start: i64, end: i64) {
         for track in &mut self.tracks {
             let until = track.next_key(end).unwrap_or(i64::MAX);
-            let (count, bytes) = track.remove(start, until);
+            let (count, bytes) = track.remove(start, until, &mut self.changes);
             self.count -= count;
             self.bytes -= bytes;
             // Frames that would follow one that is gone cannot be decoded.
@@ -281,7 +315,7 @@ impl FrameList {
             .map(|track| {
                 track
                     .shown
-                    .range(..=(position, (i64::MAX, u64::MAX)))
+                    .range(..=(position, (u64::MAX, i64::MAX, u64::MAX)))
                     .rev()
                     .find(|(_, id)| track.frames[id].key)
                     .map_or(i64::MIN, |&(presentation, _)| presentation)

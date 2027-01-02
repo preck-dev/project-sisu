@@ -20,7 +20,7 @@ mod frames;
 mod mp4;
 mod webm;
 
-pub use frames::FrameList;
+pub use frames::{Change, FrameList};
 
 /// The largest initialization segment.
 pub const MAX_INIT_SEGMENT: usize = 1024 * 1024;

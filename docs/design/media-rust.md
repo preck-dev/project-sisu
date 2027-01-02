@@ -295,7 +295,7 @@ Today a player takes the bytes of one file (`push_data`). It gets a third `Strea
 
 `end_of_stream`, `seek`, `play` and `pause` stay. A seek starts at the last key frame before the target. Where nothing is held the player waits, says `NeedData`, and goes on when the frames arrive.
 
-The player holds the bytes. Script holds a list of each frame's times, size and key flag, from which it makes `buffered`, decides what to drop and counts the quota. Which frames an append replaces is decided by that list and sent as `remove`.
+The player holds the bytes. Script holds a list of each frame's times, size and key flag, from which it makes `buffered`, decides what to drop and counts the quota. Which frames an append replaces or cuts short is decided by that list, which says so by the number of each frame; the player is sent the same.
 
 ### Limits
 

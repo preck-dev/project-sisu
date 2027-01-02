@@ -6,7 +6,7 @@
 
 //! The list of a buffer's frames: what is replaced, removed, dropped and reported.
 
-use servo_media_segments::{Error, Frame, FrameList, MAX_FRAMES};
+use servo_media_segments::{Change, Error, Frame, FrameList, MAX_FRAMES};
 
 /// A frame of one second, shown when it is decoded. One tick is one millisecond.
 fn frame(track: u64, second: f64, key: bool) -> Frame {
@@ -80,9 +80,68 @@ fn test_an_append_replaces_what_it_overlaps_and_what_depends_on_it() {
     list.add(&new).unwrap();
     assert_eq!(list.buffered(false), [(0., 5.)]);
     assert_eq!((list.len(), list.bytes()), (5, 41));
-    // A group that starts inside a frame takes its place, and what depended on it.
+    // A group that starts inside a frame ends it there. What it overlaps goes.
     list.add(&frame(1, 1.5, true)).unwrap();
-    assert_eq!(list.buffered(false), [(0., 1.), (1.5, 2.5), (4., 5.)]);
+    assert_eq!(list.buffered(false), [(0., 2.5), (4., 5.)]);
+    assert_eq!((list.len(), list.bytes()), (4, 31));
+}
+
+#[test]
+fn test_a_group_that_starts_with_a_frame_takes_its_place() {
+    // One tick is one microsecond.
+    let mut first = frame(1, 0., true);
+    first.duration = 1_000_000;
+    for (start, held) in [(1, 1), (2, 2)] {
+        let mut list = FrameList::new(&[(1, 1_000_000)]);
+        list.add(&first).unwrap();
+        list.reset();
+        let mut next = first.clone();
+        (next.presentation_time, next.decode_time) = (start, start);
+        list.add(&next).unwrap();
+        assert_eq!(list.len(), held, "a start after {start} microseconds");
+    }
+}
+
+#[test]
+fn test_what_depends_on_a_frame_is_in_its_own_group() {
+    let mut list = FrameList::new(&[(1, 1000)]);
+    let add = |list: &mut FrameList, shown: i64, decoded: i64, key| {
+        let mut next = frame(1, 0., key);
+        (next.presentation_time, next.decode_time) = (shown, decoded);
+        list.add(&next).unwrap();
+    };
+    for (second, shown) in [0, 4, 1, 2, 3].into_iter().enumerate() {
+        add(&mut list, shown * 1000, second as i64 * 1000, second == 0);
+    }
+    list.reset();
+    // The new group mixes with the old one in decode time.
+    add(&mut list, 2000, 500, true);
+    add(&mut list, 3000, 1500, false);
+    add(&mut list, 4000, 2500, false);
+    assert_eq!(list.buffered(false), [(0., 1.), (2., 5.)]);
+    assert_eq!(list.len(), 4);
+}
+
+#[test]
+fn test_the_list_says_what_it_did_to_the_frames_it_held() {
+    let mut list = FrameList::new(&[(1, 1000)]);
+    for second in 0..4u32 {
+        let number = list.add(&frame(1, second.into(), second == 0)).unwrap();
+        assert_eq!(number, Some(second.into()));
+    }
+    assert_eq!(list.take_changes(), []);
+    assert_eq!(list.add(&frame(1, 1.5, true)).unwrap(), Some(4));
+    assert_eq!(
+        list.take_changes(),
+        [Change::Cut(1, 0.5), Change::Removed(2), Change::Removed(3)]
+    );
+    list.remove(0., 1.);
+    assert_eq!(
+        list.take_changes(),
+        [Change::Removed(0), Change::Removed(1)]
+    );
+    // A frame that is passed over has no number.
+    assert_eq!(list.add(&frame(2, 5., true)).unwrap(), None);
 }
 
 #[test]
