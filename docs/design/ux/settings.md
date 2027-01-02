@@ -222,7 +222,11 @@ General
     Ask where to save each file  [switch, `downloads.ask`]
   New tab page
     Show how much was blocked  [switch, `new_tab.blocked_count`]
+    Your sites  [switch, `new_tab.sites`]
     Add sites I visit often  [switch, `new_tab.sites_often`]
+    Search field  [switch, `new_tab.search`]
+    Cards  [switch, `new_tab.cards`]
+    Background  [choice, `new_tab.background`]
   Pages
     Run pages in processes of their own  [switch, `pages.separate_processes`; Windows only]
   Scrolling
@@ -385,7 +389,11 @@ The table that opens each of the sections 5.1 to 5.7 was printed by the model. "
 | `downloads.folder` | Save downloaded files in (folder) | Files you download are saved in this folder. | the system's folder for downloads, for this account | the system's folder for downloads, for this account | Nothing | [the UX direction](../ux-direction.md#59-settings), section 5.9, "downloads folder" |
 | `downloads.ask` | Ask where to save each file (switch) | Each file you download waits in the downloads panel, with its name and folder, until you choose Save. Nothing is fetched while it waits. | `off`: Off | `off`: Off | Nothing | [Downloads](downloads.md), rule DL3 (issue #348) |
 | `new_tab.blocked_count` | Show how much was blocked (switch) | The new tab page shows one line that counts the requests blocked in the last 7 days, counted on this computer and sent nowhere. | `on`: On | `on`: On | Nothing | [the UX direction](../ux-direction.md#55-the-new-tab-page), section 5.5: the line "can be hidden". Shown when the new tab page has that line, which waits for the blocker |
+| `new_tab.sites` | Your sites (switch) | The new tab page shows your sites in a row, and the button that adds one. | `on`: On | `on`: On | Nothing | issue #2661 |
 | `new_tab.sites_often` | Add sites I visit often (switch) | The new tab page shows, after the sites you pinned, the ones you visit often, read from the history on this computer. | `on`: On | `on`: On | Nothing | issue #2662: nothing is fetched for a tile. None with the history off |
+| `new_tab.search` | Search field (switch) | The new tab page has a field that searches with the chosen search engine or opens an address. | `on`: On | `on`: On | Nothing | issue #2661 |
+| `new_tab.cards` | Cards (switch) | The new tab page shows how much was blocked and the pages that were closed last, each where there is something to show. | `on`: On | `on`: On | Nothing | issue #2661 |
+| `new_tab.background` | Background (choice) | The drawn picture behind the new tab page. It is not shown in high contrast or in a private window. | `night`: Night | `night`: Night | Nothing | issue #2661 |
 | `pages.separate_processes` | Run pages in processes of their own (switch) | A page that fails then usually does not end the whole browser, and the browser uses more memory. This does not protect you from a harmful page. It takes effect when you next start the browser. | `on`: On | `on`: On | Nothing | [the process split](../process-split/README.md), issue #2584. Shown on Windows |
 | `scrolling.middle_button` | Scroll with the middle button (switch) | A click with the middle mouse button on a page shows a sign, and the page moves the way you move the pointer from it. | `on`: On (Windows); elsewhere `off`: Off | the same | Nothing | issue #1227 |
 | `network.proxy` | Proxy (choice) | Decides whether this browser connects to sites itself or sends everything, names included, through a proxy, which then sees which sites you contact. | `none`: No proxy | `none`: No proxy | `none`: nothing more. `system`, `manual`: every request and name lookup goes to the proxy | [the design of proxy settings](../proxy.md), sections 2 and 5 (changed with the proxy, #539) |
@@ -988,6 +996,11 @@ Rows 7, 12 and 14 are the cases in which the question has no rows: only a settin
 | `downloads.folder` | Put back to its usual value |
 | `downloads.ask` | Put back to its usual value |
 | `new_tab.blocked_count` | Put back to its usual value |
+| `new_tab.sites` | Put back to its usual value |
+| `new_tab.sites_often` | Put back to its usual value |
+| `new_tab.search` | Put back to its usual value |
+| `new_tab.cards` | Put back to its usual value |
+| `new_tab.background` | Put back to its usual value |
 | `pages.separate_processes` | Put back to its usual value |
 | `scrolling.middle_button` | Put back to its usual value |
 | `network.proxy` | Left alone (changed with the proxy, #539) |
@@ -1224,6 +1237,11 @@ The other specifications proposed names "for #79, which owns how settings are na
 | `downloads.folder` | a folder | the system's folder for downloads, for this account | the system's folder for downloads, for this account | this document |
 | `downloads.ask` | `on`, `off` | `off` | `off` | this document |
 | `new_tab.blocked_count` | `on`, `off` | `on` | `on` | this document |
+| `new_tab.sites` | `on`, `off` | `on` | `on` | issue #2661 |
+| `new_tab.sites_often` | `on`, `off` | `on` | `on` | issue #2661 |
+| `new_tab.search` | `on`, `off` | `on` | `on` | issue #2661 |
+| `new_tab.cards` | `on`, `off` | `on` | `on` | issue #2661 |
+| `new_tab.background` | `night`, `dusk`, `forest` | `night` | `night` | issue #2661 |
 | `scrolling.middle_button` | `on`, `off` | `on` on Windows, else `off` | the same | issue #1227 |
 | `network.proxy` | `none`, `system`, `manual` | `none` | `none` | the design of proxy settings |
 | `network.proxy_server` | none, or `http://` or `socks5://`, then an optional user name, the server and the port; never a password | none | none | the design of proxy settings |

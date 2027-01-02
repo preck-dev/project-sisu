@@ -566,9 +566,10 @@ impl App {
         }
     }
 
-    /// The names of the pages that the new tab page offers again. A private window offers none.
+    /// The names of the pages that the new tab page offers again. A private window offers none,
+    /// and nor does a page without cards.
     pub(super) fn closed_names(&self) -> Vec<String> {
-        if self.kind.is_private() {
+        if self.kind.is_private() || !self.new_tab_shows().cards {
             return Vec::new();
         }
         self.tabs
