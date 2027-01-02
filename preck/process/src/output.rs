@@ -74,6 +74,12 @@ pub fn watch_child_errors(watch: fn(ChildKind) -> ErrorWatch) {
     let _ = WATCH.set(watch);
 }
 
+/// Whether [`watch_child_errors`] has been called: for the tests of who calls it.
+#[doc(hidden)]
+pub fn child_errors_watched() -> bool {
+    WATCH.get().is_some()
+}
+
 /// An [`ErrorWatch`] with the means to end the child that it watches.
 struct Watched {
     watch: ErrorWatch,

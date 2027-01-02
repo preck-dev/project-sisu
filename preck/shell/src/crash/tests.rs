@@ -162,6 +162,8 @@ fn a_crash_of_a_child_is_said_and_the_first_process_writes_it() {
     if let Some(profile) = second_run_profile() {
         if profile.join("crash-here").exists() {
             install(Process::Child);
+            // As another thread may leave it: the mark is not to end up behind it.
+            eprint!("half a line");
             the_function_that_crashes();
             return;
         }
@@ -200,6 +202,33 @@ fn a_crash_of_a_child_is_said_and_the_first_process_writes_it() {
     assert!(holds_the_function(text.lines()), "{text}");
     assert!(!text.contains("?+0x0\n"), "{text}");
     assert!(trace_file(profile.path(), 2).is_none());
+}
+
+/// With no profile the window's process still ends a crashed child whose handler is stuck
+/// (`preck-process` tests the ending itself).
+#[test]
+fn the_children_are_watched_in_a_run_without_a_profile() {
+    if let Some(profile) = second_run_profile() {
+        install(Process::Child);
+        assert!(!preck_process::child_errors_watched());
+        install(Process::Window);
+        assert!(preck_process::child_errors_watched());
+        let mut watch = watch(ChildKind::Content);
+        assert!(watch(Some(format!("{MARK}{KIND}").as_bytes())));
+        watch(None);
+        assert!(!profile.join(FOLDER).exists());
+        return;
+    }
+    let profile = tempfile::tempdir().expect("a profile");
+    let output = second_run(
+        "the_children_are_watched_in_a_run_without_a_profile",
+        profile.path(),
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]

@@ -165,6 +165,8 @@ pub use crate::lockdown_log::LogCalls;
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub use crate::media_lockdown::{MediaLockdown, PathRule, hold_media_paths_only, media_sound_pipe};
+#[doc(hidden)]
+pub use crate::output::child_errors_watched;
 pub use crate::output::{ErrorWatch, drain_child_output, watch_child_errors};
 pub use crate::process::{ChildProcess, EndWatch};
 #[cfg(windows)]

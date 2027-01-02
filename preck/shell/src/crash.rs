@@ -18,7 +18,8 @@
 //! name of a function is looked up here, which would open the program's file and write the
 //! folders of the source.
 //!
-//! What a handler does neither allocates nor takes a lock of ours.
+//! What a handler does takes no lock of ours. On Linux it does not allocate either; on Windows
+//! the file is written with `std::fs`, which does.
 
 use std::ffi::c_void;
 use std::fmt::Write as _;
@@ -148,6 +149,7 @@ pub fn keep_in(profile: &Path) {
     if FILES.set(files).is_err() {
         return;
     }
+    // `install` has said this already, but not in a test that only keeps traces.
     preck_process::watch_child_errors(watch);
     watch_panics();
 }
@@ -341,8 +343,9 @@ static HANG: AtomicBool = AtomicBool::new(false);
 /// window's process the file. Called from a handler.
 fn trace(kind: Kind, fault: usize) {
     let child = IS_CHILD.load(Ordering::SeqCst);
-    // First, so that the first process counts the time from here.
-    file::say(&line(format_args!("{MARK}{kind}")));
+    // First, so that the first process counts the time from here. On a line of its own:
+    // another thread may have written half of one.
+    file::say(&line(format_args!("\n{MARK}{kind}")));
     #[cfg(test)]
     while HANG.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_secs(1));
@@ -662,19 +665,30 @@ fn write_place(buffer: &mut [u8; PLACE_CAPACITY], file: &[u8], offset: usize) ->
 
 // The handlers.
 
+/// What [`install`] does first on every system that has handlers.
+#[cfg(any(target_os = "linux", windows))]
+fn set_up(process: Process) {
+    IS_CHILD.store(process == Process::Child, Ordering::SeqCst);
+    // Also in a run that keeps no profile, where nothing is written: on Linux the first
+    // process is what ends a crashed child whose handler does not come to its end.
+    if process == Process::Window {
+        preck_process::watch_child_errors(watch);
+    }
+}
+
 /// Have a crash of this process leave its trace. Called at the start of the process, before a
 /// child locks itself down: the handlers change nothing of the lockdown, and under it use only
 /// what it lets through. The process ends as it would have without this.
 #[cfg(target_os = "linux")]
 pub fn install(process: Process) {
-    IS_CHILD.store(process == Process::Child, Ordering::SeqCst);
+    set_up(process);
     linux::install();
 }
 
 /// As above.
 #[cfg(windows)]
 pub fn install(process: Process) {
-    IS_CHILD.store(process == Process::Child, Ordering::SeqCst);
+    set_up(process);
     windows::install();
 }
 
@@ -875,6 +889,8 @@ mod windows {
             if let Some(watchdog) = WATCHDOG.get() {
                 watchdog.unpark();
             }
+            // A second thread that crashes meanwhile is not held here, unlike on Linux: it
+            // can end the process under this one, and the trace is then cut short.
             trace(Kind::Exception(code), record.ExceptionAddress.addr());
             CODE.store(0, Ordering::SeqCst);
         }
