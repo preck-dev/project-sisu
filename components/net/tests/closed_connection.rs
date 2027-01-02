@@ -278,6 +278,8 @@ enum End {
     GoAway,
     /// Not the connection: only that request is refused, as a fault of the request.
     Reset,
+    /// The first connection goes away under its first request, with words of the server's own.
+    GoAwayWithWords,
 }
 
 fn frame(stream: &mut impl Write, kind: u8, flags: u8, id: u32, payload: &[u8]) -> io::Result<()> {
@@ -315,6 +317,10 @@ fn serve_h2(
             // HEADERS: a request.
             1 => {
                 seen.lock().push((connection, String::new()));
+                if end == End::GoAwayWithWords && connection == 0 {
+                    // No stream was worked on; ENHANCE_YOUR_CALM, then the debug data.
+                    return frame(stream, 7, 0, 0, b"\0\0\0\0\0\0\0\x0b<b>x</b>");
+                }
                 if connection == 0 && number == 1 {
                     match end {
                         End::Close => return Ok(()),
@@ -324,6 +330,7 @@ fn serve_h2(
                         },
                         // RST_STREAM with PROTOCOL_ERROR.
                         End::Reset => frame(stream, 3, 0, id, &[0, 0, 0, 1])?,
+                        End::GoAwayWithWords => unreachable!("gone at the first request"),
                     }
                 } else {
                     // `:status: 200`, the end of the headers and of the stream.
@@ -389,4 +396,19 @@ fn test_a_request_that_an_h2_server_resets_is_not_sent_again() {
     let (response, connections) = over_h2(End::Reset);
     assert_lost(&response);
     assert_eq!(connections, [0, 0]);
+}
+
+#[test]
+fn test_the_words_of_a_server_that_goes_away_are_not_part_of_the_error() {
+    let (url, seen) = h2_server(End::GoAwayWithWords);
+    let mut context = context_through(ProxyConfig::direct());
+    let response = load(&mut context, Method::GET, &url);
+    assert_eq!(
+        response.get_network_error(),
+        Some(&NetworkError::HttpError(format!(
+            "client error (SendRequest): {}",
+            h2::Reason::ENHANCE_YOUR_CALM
+        )))
+    );
+    assert_eq!(connections(&seen), [0]);
 }

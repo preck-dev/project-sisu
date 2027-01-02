@@ -10913,6 +10913,7 @@ dependencies = [
  "crossbeam-channel",
  "data-url",
  "encoding_rs",
+ "h2",
  "headers",
  "http",
  "hyper-util",
