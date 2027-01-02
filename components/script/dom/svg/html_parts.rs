@@ -592,9 +592,16 @@ fn has_only_transforms(element: &Element) -> bool {
 }
 
 fn view_box(element: &Element) -> Option<SVGViewBox> {
-    let view_box: svgtypes::ViewBox = attribute(element, "viewBox")?.parse().ok()?;
-    let ratio = attribute(element, "preserveAspectRatio")
-        .and_then(|value| value.parse::<svgtypes::AspectRatio>().ok());
+    parse_view_box(
+        &attribute(element, "viewBox")?,
+        attribute(element, "preserveAspectRatio").as_deref(),
+    )
+}
+
+/// The values of the `viewBox` and `preserveAspectRatio` attributes, as layout takes them.
+pub(crate) fn parse_view_box(view_box: &str, ratio: Option<&str>) -> Option<SVGViewBox> {
+    let view_box: svgtypes::ViewBox = view_box.trim().parse().ok()?;
+    let ratio = ratio.and_then(|value| value.trim().parse::<svgtypes::AspectRatio>().ok());
     let (align, slice) = match ratio {
         None => (Some((0.5, 0.5)), false),
         Some(ratio) => {
