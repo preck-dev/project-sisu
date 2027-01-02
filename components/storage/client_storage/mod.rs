@@ -711,16 +711,22 @@ mod tests {
     /// The news of a tab comes to the thread that deletes, whatever the IndexedDB thread does.
     #[test]
     fn test_a_site_that_got_a_tab_after_it_was_chosen_stays() {
-        let (mut thread, [a, b]) =
-            thread_with_two_sites(SqliteEngine::without_files().unwrap(), 100);
-        assert!(thread.quota.grow(&a, 100));
-        assert_eq!(thread.quota.try_grow(&b, 100), Room::Wanted);
-        let chosen = thread.quota.doomed();
+        // The client storage thread cannot be moved: it is made on the thread that runs it.
+        let (made, started) = std::sync::mpsc::channel();
+        let running = std::thread::spawn(move || {
+            let (mut thread, [a, b]) =
+                thread_with_two_sites(SqliteEngine::without_files().unwrap(), 100);
+            assert!(thread.quota.grow(&a, 100));
+            assert_eq!(thread.quota.try_grow(&b, 100), Room::Wanted);
+            made.send((thread.quota.clone(), thread.sender.clone()))
+                .unwrap();
+            thread.start();
+        });
+        let (quota, sender) = started.recv().unwrap();
+        let chosen = quota.doomed();
         assert_eq!(chosen, ["a.test"]);
 
-        let quota = thread.quota.clone();
-        let client = ClientStorageThreadHandle::new(thread.sender.clone());
-        let running = std::thread::spawn(move || thread.start());
+        let client = ClientStorageThreadHandle::new(sender);
         client
             .send(ClientStorageThreadMessage::SitesInTabs(vec![
                 "https://a.test".to_owned(),

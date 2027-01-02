@@ -500,7 +500,7 @@ fn storage_arms_of_the_first_process() -> Vec<Arm> {
         named(
             "indexed-db",
             "MakeRoom",
-            Message::IndexedDb(IndexedDBThreadMsg::MakeRoom(channel().0)),
+            Message::IndexedDb(IndexedDBThreadMsg::MakeRoom(sender())),
         ),
         named(
             "client-storage",
