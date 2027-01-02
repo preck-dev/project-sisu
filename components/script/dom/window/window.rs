@@ -4228,6 +4228,11 @@ impl Window {
         self.pending_media_query_evaluation.set(true);
     }
 
+    /// Whether a `resize` event for the `VisualViewport` waits to be sent.
+    pub(crate) fn has_pending_visual_viewport_resize(&self) -> bool {
+        self.has_changed_visual_viewport_dimension.get()
+    }
+
     /// Returns true and clears the flag if a media-feature change has
     /// occurred since the last call.
     pub(crate) fn take_pending_media_query_evaluation(&self) -> bool {
@@ -4350,6 +4355,15 @@ impl Window {
             "Running resize steps for pipeline {:?} with viewport {new_size:?}",
             self.pipeline_id(),
         );
+
+        // The visual viewport of a frame is its layout viewport. `Paint` only reports the
+        // one of the top-level page, and a frame of another event loop hears of its size here.
+        if !self.is_top_level() {
+            self.maybe_update_visual_viewport(
+                cx,
+                PinchZoomInfos::new_from_viewport_size(current_viewport.size),
+            );
+        }
 
         // http://dev.w3.org/csswg/cssom-view/#resizing-viewports
         if size_type == WindowSizeType::Resize {

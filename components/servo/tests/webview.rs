@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use dpi::PhysicalSize;
 use embedder_traits::{NamedCursor, RefreshDriver, UrlRequest};
 use euclid::default::Size2D as UntypedSize2D;
-use euclid::{Point2D, Size2D};
+use euclid::{Point2D, Scale, Size2D};
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use http_body_util::combinators::BoxBody;
 use hyper::body::{Bytes, Incoming};
@@ -1229,6 +1229,154 @@ fn test_pinch_zoom_update_dom_visual_viewport() {
     assert_eq!(eval_visual_viewport("height"), Some(100.));
     assert_eq!(eval_visual_viewport("offsetLeft"), Some(100.));
     assert_eq!(eval_visual_viewport("offsetTop"), Some(100.));
+}
+
+/// A page finds `window.visualViewport` without a preference (#2790), and its size
+/// follows the zoom of the page and the scale of the screen.
+#[test]
+fn test_visual_viewport_is_there_and_follows_the_page_zoom() {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(Url::parse("data:text/html,<!DOCTYPE html><body>Hello world!</body>").unwrap())
+        .build();
+
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    let eval = |script: &str| evaluate_javascript(&servo_test, webview.clone(), script);
+
+    // The script asks for the object before anything changes, so that it has to be updated.
+    assert_eq!(
+        eval(
+            "window.resizes = 0; visualViewport.onresize = () => window.resizes++; \
+             [visualViewport.width, visualViewport.height, visualViewport.scale].join()"
+        ),
+        Ok(JSValue::String("500,500,1".into()))
+    );
+
+    webview.set_page_zoom(2.0);
+    wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+    assert_eq!(
+        eval("[visualViewport.width, visualViewport.height, window.resizes].join()"),
+        Ok(JSValue::String("250,250,1".into()))
+    );
+
+    webview.set_hidpi_scale_factor(Scale::new(2.0));
+    wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+    assert_eq!(
+        eval("[visualViewport.width, visualViewport.height, window.resizes].join()"),
+        Ok(JSValue::String("125,125,2".into()))
+    );
+}
+
+/// Evaluates `script` until it gives the string `expected`, for ten seconds at most.
+fn wait_for_string(servo_test: &ServoTest, webview: &WebView, script: &str, expected: &str) {
+    let expected = Ok(JSValue::String(expected.into()));
+    let start = Instant::now();
+    loop {
+        let result = evaluate_javascript(servo_test, webview.clone(), script);
+        if result == expected {
+            return;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{script}: {result:?} instead of {expected:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// `resize`, `scroll` and `scrollend` of the `VisualViewport` under a pinch zoom, and its
+/// offset after the window got smaller.
+#[test]
+fn test_visual_viewport_events_and_smaller_window() {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(Url::parse("data:text/html,<!DOCTYPE html><body>Hello world!</body>").unwrap())
+        .build();
+
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    let _ = evaluate_javascript(
+        &servo_test,
+        webview.clone(),
+        "window.seen = []; for (const type of ['resize', 'scroll', 'scrollend']) \
+         visualViewport.addEventListener(type, () => seen.push(type));",
+    );
+
+    // Around the origin only the size changes, and nothing else asks for a rendering update.
+    webview.adjust_pinch_zoom(5., DevicePoint::zero());
+    wait_for_string(&servo_test, &webview, "seen.join()", "resize");
+
+    let _ = evaluate_javascript(&servo_test, webview.clone(), "seen = []");
+    webview.notify_scroll_event(
+        Scroll::Delta(WebViewVector::Device(DeviceVector2D::new(10000., 10000.))),
+        WebViewPoint::Device(DevicePoint::zero()),
+    );
+    wait_for_string(&servo_test, &webview, "seen.join()", "scroll,scrollend");
+    let offset =
+        "[visualViewport.offsetLeft, visualViewport.offsetTop, visualViewport.width].join()";
+    wait_for_string(&servo_test, &webview, offset, "400,400,100");
+
+    webview.resize(PhysicalSize::new(250, 250));
+    wait_for_string(&servo_test, &webview, offset, "200,200,50");
+}
+
+/// A page that comes back from the history has the `VisualViewport` of the zoom of today.
+#[test]
+fn test_visual_viewport_of_a_page_from_the_history() {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(Url::parse("data:text/html,<!DOCTYPE html><title>a</title>").unwrap())
+        .build();
+
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    wait_for_string(
+        &servo_test,
+        &webview,
+        "window.kept = 'yes'; String(visualViewport.width)",
+        "500",
+    );
+    webview.load(Url::parse("data:text/html,<!DOCTYPE html><title>b</title>").unwrap());
+    wait_for_string(&servo_test, &webview, "document.title", "b");
+
+    webview.set_page_zoom(2.0);
+    wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+    webview.go_back(1);
+    wait_for_string(
+        &servo_test,
+        &webview,
+        "[document.title, window.kept, visualViewport.width].join()",
+        "a,yes,250",
+    );
+}
+
+/// The `VisualViewport` of a frame of another origin follows the size of the frame.
+#[test]
+fn test_visual_viewport_of_a_frame_of_another_origin() {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let page = "data:text/html,<!DOCTYPE html>\
+        <script>onmessage = event => window.got = event.data</script>\
+        <iframe style='width: 300px; border: 0' src=\"data:text/html,<script>\
+        const tell = () => parent.postMessage(String(visualViewport.width), '*');\
+        visualViewport.onresize = tell; tell()</script>\"></iframe>";
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(Url::parse(page).unwrap())
+        .build();
+
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    wait_for_string(&servo_test, &webview, "String(window.got)", "300");
+    let _ = evaluate_javascript(
+        &servo_test,
+        webview.clone(),
+        "document.querySelector('iframe').style.width = '200px'",
+    );
+    wait_for_string(&servo_test, &webview, "String(window.got)", "200");
 }
 
 #[test]

@@ -37,6 +37,8 @@ impl PinchZoom {
 
     pub(crate) fn resize_unscaled_viewport(&mut self, webview_rect: DeviceRect) {
         self.unscaled_viewport_size = webview_rect.size();
+        // A smaller viewport may leave the offset outside of it.
+        self.set_transform(self.transform);
     }
 
     /// The boundary of the pinch zoom viewport relative to the unscaled viewport. For the
