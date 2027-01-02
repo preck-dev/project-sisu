@@ -230,7 +230,7 @@ The window keeps three things of sites between runs ([data-folder.md](ux/data-fo
 - **Why HSTS goes for the site:** its pages can ask their own subdomains by `http:` and see which of them are remembered, and so read a mark that outlives the cookies. And nothing else would end it: the list is written to `hsts_list.json` at close. After everything is cleared, the window deletes that file, which is why the list may stay in memory until then.
 - **Why not all of it:** it protects the person. Without its entry, the next visit by an `http:` address can be read and changed on the way until the site has asked again. That price is paid for the site that the person cleared, and for no other.
 - **An open page goes on,** with new connections, and can keep things again. So can an answer that was asked for before and comes after. To reload such pages is for the window ([SD5](ux/site-button.md#57-the-sites-data)).
-- The window has no button for one site yet (#2876). It is to call `clear_site_data`.
+- The window's button for one site, "Clear this site's cookies and data" in the panel of the site button (#2876), calls `clear_site_data`.
 
 ## The steps
 
