@@ -513,6 +513,12 @@ pub struct ScriptThread {
     /// When input last reached a page of this thread, or a tab's page was last discarded in it.
     last_use: Cell<Option<Instant>>,
 
+    /// When input last reached a page of this thread.
+    last_input: Cell<Option<Instant>>,
+
+    /// Since when so many discarded pages wait that a page in use no longer holds them back.
+    many_pages_since: Cell<Option<Instant>>,
+
     #[cfg(feature = "devtools")]
     debugger_global: Option<Dom<DebuggerGlobalScope>>,
 
@@ -1230,6 +1236,8 @@ impl ScriptThread {
                     pages_to_collect: Default::default(),
                     pages_to_collect_due: Default::default(),
                     last_use: Default::default(),
+                    last_input: Default::default(),
+                    many_pages_since: Default::default(),
                     #[cfg(feature = "devtools")]
                     debugger_global: debugger_global
                         .map(|debugger_global| debugger_global.as_traced()),
@@ -1343,15 +1351,15 @@ impl ScriptThread {
         let waiting = self.pages_to_collect.get();
         self.pages_to_collect.set(waiting + 1);
         if waiting == 0 {
-            self.look_at_pages_to_collect_later();
+            self.look_at_pages_to_collect_later(Duration::from_secs(1));
         }
     }
 
-    fn look_at_pages_to_collect_later(&self) {
+    fn look_at_pages_to_collect_later(&self, duration: Duration) {
         let due = self.pages_to_collect_due.clone();
         self.schedule_timer(TimerEventRequest {
             callback: Box::new(move || due.store(true, Ordering::Relaxed)),
-            duration: Duration::from_secs(1),
+            duration,
         });
     }
 
@@ -1359,10 +1367,13 @@ impl ScriptThread {
     /// pages. A thread that shows nothing (hidden tabs, kept pages) is collected at once: nobody
     /// waits for it. One with a page on view waits until that has been at rest for a while, and
     /// then one collection does for all the pages left since. The bound keeps a page in use
-    /// without an end from keeping them all.
+    /// without an end from keeping them all; then the collection still waits for a moment without
+    /// input, so that it does not begin in the middle of a scroll.
     fn collect_garbage_of_a_page_if_due(&self, cx: &mut JSContext) {
         const REST: Duration = Duration::from_secs(30);
         const MOST_PAGES_WAITING: usize = 10;
+        const PAUSE: Duration = Duration::from_secs(1);
+        const LONGEST_WAIT_FOR_A_PAUSE: Duration = Duration::from_secs(10);
 
         if !self.pages_to_collect_due.swap(false, Ordering::Relaxed) {
             return;
@@ -1375,11 +1386,26 @@ impl ScriptThread {
             .last_use
             .get()
             .is_none_or(|last_use| last_use.elapsed() >= REST);
-        if on_view && !at_rest && self.pages_to_collect.get() < MOST_PAGES_WAITING {
-            self.look_at_pages_to_collect_later();
-            return;
+        if on_view && !at_rest {
+            if self.pages_to_collect.get() < MOST_PAGES_WAITING {
+                self.look_at_pages_to_collect_later(PAUSE);
+                return;
+            }
+            let since = self.many_pages_since.get().unwrap_or_else(Instant::now);
+            self.many_pages_since.set(Some(since));
+            let pause_left = self
+                .last_input
+                .get()
+                .and_then(|last_input| PAUSE.checked_sub(last_input.elapsed()));
+            if let Some(pause_left) = pause_left &&
+                since.elapsed() < LONGEST_WAIT_FOR_A_PAUSE
+            {
+                self.look_at_pages_to_collect_later(pause_left);
+                return;
+            }
         }
         self.pages_to_collect.set(0);
+        self.many_pages_since.set(None);
         #[expect(unsafe_code)]
         unsafe {
             JS_GC(cx, GCReason::API);
@@ -2611,6 +2637,7 @@ impl ScriptThread {
             },
             ScriptThreadMessage::SendInputEvent(webview_id, id, event) => {
                 self.last_use.set(Some(Instant::now()));
+                self.last_input.set(Some(Instant::now()));
                 self.handle_input_event(webview_id, id, event)
             },
             #[cfg(feature = "webgpu")]

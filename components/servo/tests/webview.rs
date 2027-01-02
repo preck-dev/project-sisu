@@ -3621,18 +3621,42 @@ fn test_a_thread_of_kept_pages_only_is_collected() {
     server.close();
 }
 
+/// Leaves the large page and nine after it while the pointer moves.
+fn leave_ten_pages_with_the_pointer_moving(servo_test: &ServoTest, webview: &WebView, url: &Url) {
+    for n in 0..10 {
+        let next = url.join(&format!("/{n}")).unwrap();
+        webview.load(next.clone());
+        spin_with_the_pointer_moving(servo_test, webview, next.as_str(), || {
+            webview.url().as_ref() == Some(&next) && webview.load_status() == LoadStatus::Complete
+        });
+    }
+}
+
+/// Also with so many pages waiting that they are collected under a page in use, the collection
+/// waits for a moment without input, not to begin in the middle of a scroll (issue #2638).
+#[test]
+fn test_many_discarded_pages_wait_for_a_pause_in_the_input() {
+    let (servo_test, server, url, webview, empty, full) = large_page_in_a_tab_that_keeps_none();
+
+    leave_ten_pages_with_the_pointer_moving(&servo_test, &webview, &url);
+    let left = Instant::now();
+    spin_with_the_pointer_moving(&servo_test, &webview, "three seconds", || {
+        left.elapsed() >= Duration::from_secs(3)
+    });
+    assert!(script_heap_bytes(&servo_test) > empty + (full - empty) / 2);
+
+    spin_for(&servo_test, "the discarded page's garbage to go", || {
+        script_heap_bytes(&servo_test) < empty + (full - empty) / 2
+    });
+    server.close();
+}
+
 /// Input without an end does not keep the discarded pages for ever (issue #2638).
 #[test]
 fn test_many_discarded_pages_are_collected_while_a_page_is_in_use() {
     let (servo_test, server, url, webview, empty, full) = large_page_in_a_tab_that_keeps_none();
 
-    for n in 0..10 {
-        let next = url.join(&format!("/{n}")).unwrap();
-        webview.load(next.clone());
-        spin_with_the_pointer_moving(&servo_test, &webview, next.as_str(), || {
-            webview.url().as_ref() == Some(&next) && webview.load_status() == LoadStatus::Complete
-        });
-    }
+    leave_ten_pages_with_the_pointer_moving(&servo_test, &webview, &url);
     spin_with_the_pointer_moving(&servo_test, &webview, "the garbage to go", || {
         script_heap_bytes(&servo_test) < empty + (full - empty) / 2
     });
