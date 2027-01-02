@@ -59,6 +59,8 @@ const CHECK: &str = r#"(() => {
 
 #[test]
 fn test_measure_takes_the_names_of_performance_timing() {
+    // The engine comes first: it starts the network's runtime itself.
+    let servo_test = ServoTest::new();
     let (_server, url) = make_server(
         |_: HyperRequest<Incoming>, response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
             response
@@ -67,7 +69,6 @@ fn test_measure_takes_the_names_of_performance_timing() {
             *response.body_mut() = make_body(b"<!DOCTYPE html><p>A page</p>".to_vec());
         },
     );
-    let servo_test = ServoTest::new();
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .delegate(Rc::new(WebViewDelegateImpl::default()))
         .url(url.url().into_url())
