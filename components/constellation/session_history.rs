@@ -398,7 +398,7 @@ impl JointSessionHistory {
 
     /// The names of the entries of the page `pipeline_id` as they follow each other, the first
     /// one first: the order that [`Self::split_lost_document`] asks for their new ids in.
-    /// A page with no entries within it has one, `None`.
+    /// Empty if no change leads from one entry of the page to another.
     pub(crate) fn entry_keys_in_order(
         &self,
         pipeline_id: PipelineId,
@@ -412,9 +412,6 @@ impl JointSessionHistory {
                 }
                 keys.push(new_entry_key);
             }
-        }
-        if keys.is_empty() {
-            keys.push(None);
         }
         keys
     }
@@ -1072,7 +1069,7 @@ mod tests {
             future: vec![added(1, 2)],
         };
         assert_eq!(history.entry_keys_in_order(id(1)), keys.map(Some));
-        assert_eq!(history.entry_keys_in_order(id(2)), [None]);
+        assert!(history.entry_keys_in_order(id(2)).is_empty());
     }
 
     /// The entries of a lost document load it again, each at its own address, and the one the

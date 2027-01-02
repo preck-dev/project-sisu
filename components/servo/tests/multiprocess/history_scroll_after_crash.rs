@@ -30,6 +30,8 @@ tests![
     test_back_after_a_reload_and_a_crash_has_the_first_entrys_own_place,
     test_back_after_a_reload_and_a_crash_has_the_first_entrys_own_mode,
     test_back_after_a_crash_without_a_reload_has_the_first_entrys_own_place,
+    test_back_after_a_cut_a_reload_and_a_crash_has_the_first_entrys_own_place,
+    test_back_after_a_cut_and_a_crash_without_a_reload_has_the_first_entrys_own_place,
 ];
 
 /// A long page that notes the mode that it has when its first script runs.
@@ -40,7 +42,10 @@ const PAGE: &str = "<!DOCTYPE html><title>long</title><body style='margin: 0; he
 /// The first entry is left at 100 by a link within the page, and the second is at 700, with
 /// `mode_of_second`. Then the page's process is lost, Reload is pressed on the crash page, and
 /// Back leads to the first entry, which must be at 100 and `auto`.
-fn back_after_a_crash(reload_first: bool, mode_of_second: &str) {
+///
+/// With `cut_second`, the tab first goes Back to the first entry and on to another page, which
+/// cuts the second. Only the history holds the first page when the process is lost.
+fn back_after_a_crash(reload_first: bool, mode_of_second: &str, cut_second: bool) {
     let list = PathBuf::from(
         std::env::var(CONTENT_PROCESS_LIST_VARIABLE)
             .expect("The test program should have been started with a list of processes"),
@@ -86,6 +91,25 @@ fn back_after_a_crash(reload_first: bool, mode_of_second: &str) {
         assert!(comes_true(&servo_test, &tab, loaded));
     }
 
+    if cut_second {
+        tab.go_back(1);
+        assert!(comes_true(
+            &servo_test,
+            &tab,
+            "location.hash === '' && scrollY === 100"
+        ));
+        // Let the traversal end in the engine too before the next load.
+        spin_for_at_most(&servo_test, Duration::from_millis(300), || true);
+        let mut other = url.url().into_url();
+        other.set_path("/other");
+        tab.load(other);
+        assert!(comes_true(
+            &servo_test,
+            &tab,
+            "location.pathname === '/other' && document.readyState === 'complete'"
+        ));
+    }
+
     kill(
         *content_processes(&list)
             .last()
@@ -106,9 +130,11 @@ fn back_after_a_crash(reload_first: bool, mode_of_second: &str) {
     assert!(comes_true(&servo_test, &tab, loaded));
 
     tab.go_back(1);
-    let first = format!("location.hash === '' && ({loaded}) && scrollY === 100");
+    let first = format!(
+        "location.pathname === '/' && location.hash === '' && ({loaded}) && scrollY === 100"
+    );
     if !comes_true(&servo_test, &tab, &first) {
-        let found = run(&servo_test, &tab, "`${location.hash} ${scrollY}`");
+        let found = run(&servo_test, &tab, "`${location.href} ${scrollY}`");
         panic!("wanted the first entry at 100, got {found:?}");
     }
     assert_eq!(
@@ -126,13 +152,21 @@ fn run(servo_test: &ServoTest, tab: &WebView, script: &str) -> JSValue {
 }
 
 fn test_back_after_a_reload_and_a_crash_has_the_first_entrys_own_place() {
-    back_after_a_crash(true, "auto");
+    back_after_a_crash(true, "auto", false);
 }
 
 fn test_back_after_a_reload_and_a_crash_has_the_first_entrys_own_mode() {
-    back_after_a_crash(true, "manual");
+    back_after_a_crash(true, "manual", false);
 }
 
 fn test_back_after_a_crash_without_a_reload_has_the_first_entrys_own_place() {
-    back_after_a_crash(false, "auto");
+    back_after_a_crash(false, "auto", false);
+}
+
+fn test_back_after_a_cut_a_reload_and_a_crash_has_the_first_entrys_own_place() {
+    back_after_a_crash(true, "manual", true);
+}
+
+fn test_back_after_a_cut_and_a_crash_without_a_reload_has_the_first_entrys_own_place() {
+    back_after_a_crash(false, "manual", true);
 }
