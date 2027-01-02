@@ -137,6 +137,11 @@ impl CspReporting for Option<CspList> {
 
     /// <https://www.w3.org/TR/CSP/#can-compile-wasm-bytes>
     fn is_wasm_evaluation_allowed(&self, cx: &mut JSContext, global: &GlobalScope) -> bool {
+        #[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
+        if let Some(allowed) = crate::boa::isolated_world::allows_wasm(cx) {
+            return allowed;
+        }
+
         let Some(csp_list) = self else {
             return true;
         };

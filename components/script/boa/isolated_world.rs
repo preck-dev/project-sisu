@@ -53,6 +53,19 @@ pub(crate) fn allows_strings(cx: &mut JSContext, source: &str) -> Option<bool> {
     ask_the_policy(cx, |policy| policy.is_js_evaluation_allowed(source).0)
 }
 
+/// Whether the isolated world that is running may compile WebAssembly. `None` as for [`allows_strings`].
+pub(crate) fn allows_wasm(cx: &mut JSContext) -> Option<bool> {
+    ask_the_policy(cx, |policy| policy.is_wasm_evaluation_allowed().0)
+}
+
+/// Whether the realm that is running is an isolated world, and not a page's or a worker's.
+///
+/// Trusted types are not asked of one, whatever its policy says: there is one default policy for each `Window`, a
+/// function of the page, which would read and could change what an extension's script writes.
+pub(crate) fn is_running(cx: &mut JSContext) -> bool {
+    world_number(cx).is_some_and(|number| number != PAGE_WORLD)
+}
+
 /// Whether the isolated world that is running may give `element` the inline script or style `source`. `None` as for
 /// [`allows_strings`]. What is allowed runs in the page's world, as every script of an element does.
 pub(crate) fn allows_inline(
@@ -71,7 +84,7 @@ pub(crate) fn allows_inline(
 /// A world without a policy is allowed nothing. What the policy refuses is not reported: a report is an event in the
 /// page, which would tell it of the extension.
 fn ask_the_policy(cx: &mut JSContext, ask: impl FnOnce(&CspList) -> CheckResult) -> Option<bool> {
-    if world_number(cx).is_none_or(|number| number == PAGE_WORLD) {
+    if !is_running(cx) {
         return None;
     }
     Some(world_policy::<CspList>(cx).is_some_and(|policy| ask(&policy) == CheckResult::Allowed))

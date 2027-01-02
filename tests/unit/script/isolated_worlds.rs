@@ -242,6 +242,97 @@ fn a_page_is_not_told_what_the_policy_of_a_world_refused() {
     });
 }
 
+/// A default policy of the page that keeps what it was given in the global `heard`.
+const DEFAULT_POLICY: &str = "globalThis.heard = [];
+    const hear = text => { heard.push(text); return text; };
+    trustedTypes.createPolicy('default', { createHTML: hear, createScript: hear });";
+
+/// Counts in the global `reports` what the page is told of refusals.
+const COUNT_REPORTS: &str = "globalThis.reports = 0;
+    document.addEventListener('securitypolicyviolation', () => { reports++; });";
+
+/// Compiles an empty module.
+const COMPILE_WASM: &str =
+    "new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); return true;";
+
+/// Row 8, trusted types: the default policy is a function of the page, so it would read what a content script writes.
+#[test]
+fn the_default_policy_of_a_page_does_not_hear_an_isolated_world() {
+    in_two_worlds(OPEN, |page, world| {
+        set_policy_of_the_page(page, "require-trusted-types-for 'script'");
+        run(page, DEFAULT_POLICY);
+        page.in_isolated_world(world, |content| {
+            run(content, "document.body.innerHTML = '<b>content</b>';");
+            run(
+                content,
+                "document.body.setHTMLUnsafe('<i>content</i>', { runScripts: true });",
+            );
+            content.check("return setTimeout('1') !== 0;");
+        });
+        page.check("return heard.length === 0 && document.body.innerHTML === '<i>content</i>';");
+        // The policy works: it hears the page.
+        run(page, "document.body.innerHTML = '<b>page</b>';");
+        page.check("return heard.length === 1 && heard[0] === '<b>page</b>';");
+    });
+}
+
+/// Row 8, trusted types, on a page that has no default policy.
+#[test]
+fn trusted_types_of_a_page_refuse_an_isolated_world_nothing_and_report_nothing() {
+    beside_a_page(OPEN, |thread, page, world| {
+        thread.with_window(page, |page| {
+            run(page, COUNT_REPORTS);
+            set_policy_of_the_page(page, "require-trusted-types-for 'script'");
+            page.in_isolated_world(world, |content| {
+                run(content, "document.body.innerHTML = '<b>content</b>';");
+                // Options that need vetting: refused to the page without a default policy.
+                run(
+                    content,
+                    "document.body.setHTMLUnsafe('<i>content</i>', { runScripts: true });",
+                );
+                content.check("return setTimeout('1') !== 0;");
+            });
+        });
+        run_what_is_queued(thread, page);
+        thread.with_window(page, |page| {
+            page.check("return reports === 0;");
+            assert!(page.throws("TypeError", "document.body.innerHTML = '<b>page</b>';"));
+        });
+        run_what_is_queued(thread, page);
+        thread.with_window(page, |page| page.check("return reports === 1;"));
+    });
+}
+
+/// Row 8, WebAssembly.
+#[test]
+fn a_strict_world_does_not_compile_webassembly_where_the_page_may() {
+    in_two_worlds(STRICT, |page, world| {
+        page.in_isolated_world(world, |content| {
+            assert!(content.throws("WebAssembly.CompileError", COMPILE_WASM));
+        });
+        page.check(COMPILE_WASM);
+    });
+}
+
+/// Row 8, WebAssembly.
+#[test]
+fn an_open_world_compiles_webassembly_where_the_page_may_not_and_reports_nothing() {
+    beside_a_page(OPEN, |thread, page, world| {
+        thread.with_window(page, |page| {
+            run(page, COUNT_REPORTS);
+            set_policy_of_the_page(page, "script-src 'none'");
+            page.in_isolated_world(world, |content| content.check(COMPILE_WASM));
+        });
+        run_what_is_queued(thread, page);
+        thread.with_window(page, |page| {
+            page.check("return reports === 0;");
+            assert!(page.throws("WebAssembly.CompileError", COMPILE_WASM));
+        });
+        run_what_is_queued(thread, page);
+        thread.with_window(page, |page| page.check("return reports === 1;"));
+    });
+}
+
 /// Where the worlds still meet. Every test here is expected to fail: see the head of the file.
 mod leaks {
     use super::*;
