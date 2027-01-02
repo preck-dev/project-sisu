@@ -28,10 +28,11 @@ use crate::{BUSY_MACHINE_LIMIT, spin_for_at_most};
 tests![test_a_background_is_cut_to_the_text];
 
 /// The glyph `X` of Ahem is a square of the size of the font, and a space draws nothing. Every
-/// box is 200 by 50 pixels for each line, on yellow, with lime behind the text.
+/// box is 200 by 50 pixels for each line, on yellow, with lime behind the text. The yellow of
+/// `<body>` is the canvas background, which `background-clip` must leave whole.
 const PAGE: &str = "<!DOCTYPE html><title>loading</title><style>\
     @font-face { font-family: ahem; src: url(/ahem.ttf) } \
-    body { margin: 0; background: yellow } \
+    body { margin: 0; background: yellow; background-clip: text } \
     div { position: absolute; left: 0; width: 200px; height: 50px; \
     font: 50px/50px ahem; white-space: pre; \
     background: linear-gradient(lime, lime); -webkit-background-clip: text; \

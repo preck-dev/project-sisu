@@ -1566,26 +1566,9 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             .union(&self.fragment_tree.scrollable_overflow())
             .to_webrender();
 
-        let fragment_builder = BuilderForBoxFragment::new(
-            &fragment,
-            self.fragment_tree.initial_containing_block.origin,
-        );
-        let painter = BackgroundPainter {
-            style: &source_style,
-            painting_area_override: Some(painting_area),
-            positioning_area_override: None,
-        };
-        let background = source_style.get_background();
-        let all_clip_to_text = painter.all_layers_clip_to_text();
-        let mask = fragment_builder.begin_text_mask(self, state, all_clip_to_text);
-
-        let background_color = source_style.resolve_color(&background.background_color);
+        let background_color =
+            source_style.resolve_color(&source_style.get_background().background_color);
         if background_color.alpha > 0.0 {
-            let color_mask = fragment_builder.begin_text_mask(
-                self,
-                state,
-                !all_clip_to_text && painter.clips_to_text(background.background_image.0.len() - 1),
-            );
             let common = self.common_properties(state, painting_area, &source_style);
             let color = rgba(background_color);
             self.wr_for(&common)
@@ -1597,11 +1580,18 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             if background_color != self.shell_background_color {
                 self.mark_is_paintable();
             }
-            fragment_builder.end_text_mask(self, state, &painter, color_mask);
         }
 
+        let fragment_builder = BuilderForBoxFragment::new(
+            &fragment,
+            self.fragment_tree.initial_containing_block.origin,
+        );
+        let painter = BackgroundPainter {
+            style: &source_style,
+            painting_area_override: Some(painting_area),
+            positioning_area_override: None,
+        };
         fragment_builder.build_background_image(self, state, &painter);
-        fragment_builder.end_text_mask(self, state, &painter, mask);
     }
 
     fn visit_box_for_outline(&mut self, state: &TraversalState, fragment: &Arc<BoxFragment>) {
@@ -2263,7 +2253,7 @@ impl<'a> BuilderForBoxFragment<'a> {
         // The group changes nothing outside of its own bounds, so it has to reach over all
         // of the background. WebRender drops a transparent rectangle, but not one whose
         // colour is bound to a property. Nothing ever sets this one.
-        let cover = painter.painting_area_override.unwrap_or(self.border_rect);
+        let cover = self.border_rect;
         let common = builder.common_properties(state, cover, painter.style);
         builder.wr_for(&common).push_rect_with_animation(
             &common,

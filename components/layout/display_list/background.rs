@@ -59,9 +59,13 @@ pub(super) struct BackgroundPainter<'a> {
 
 impl<'a> BackgroundPainter<'a> {
     /// Whether the layer is only painted where the text of the element and of its
-    /// descendants is.
+    /// descendants is. Never the canvas background: `background-clip` has no effect on the
+    /// root element, nor on a `<body>` background that is propagated to it.
+    /// <https://drafts.csswg.org/css-backgrounds/#root-background>
     pub(super) fn clips_to_text(&self, layer_index: usize) -> bool {
-        *get_cyclic(&self.style.get_background().background_clip.0, layer_index) == Clip::Text
+        self.painting_area_override.is_none() &&
+            *get_cyclic(&self.style.get_background().background_clip.0, layer_index) ==
+                Clip::Text
     }
 
     /// Whether all layers, and so the colour too, are cut to the text: one mask does then.
