@@ -15,7 +15,7 @@ The library that speaks ICE runs in the page's process, which may not open a soc
 | Rule | Where |
 | --- | --- |
 | The page that the socket is for is one that the process holds or made | `resource::check` |
-| A process has at most 16 sockets at once (`MOST_DATAGRAM_SOCKETS`), each with its descriptors in the budget | `resource::watch` |
+| A process has at most 8 sockets at once (`MOST_DATAGRAM_SOCKETS`), each with its descriptors in the budget | `resource::watch` |
 | A process whose record is closed gets no socket | `resource::may_be_passed_on` |
 
 A refused request is answered with `Closed`.

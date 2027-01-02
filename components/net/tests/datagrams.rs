@@ -8,8 +8,8 @@
 //! refusal. Its own program: one test changes preferences of the whole process.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use DatagramRefusal::*;
@@ -41,8 +41,15 @@ impl EventLoopWaker for NoWaker {
     }
 }
 
-/// The network of public pages, and what has to be kept while it is used.
-fn network() -> (GenericSender<CoreResourceMsg>, Box<dyn std::any::Any>) {
+/// The network of public pages. A program starts it once; what has to be kept while it is used
+/// is never let go.
+fn network() -> GenericSender<CoreResourceMsg> {
+    static NETWORK: OnceLock<Mutex<GenericSender<CoreResourceMsg>>> = OnceLock::new();
+    let network = NETWORK.get_or_init(|| Mutex::new(start_network()));
+    network.lock().expect("the network").clone()
+}
+
+fn start_network() -> GenericSender<CoreResourceMsg> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (profiler, profiler_port) = generic_channel::channel().unwrap();
     let (memory, memory_port) = generic_channel::channel().unwrap();
@@ -63,7 +70,7 @@ fn network() -> (GenericSender<CoreResourceMsg>, Box<dyn std::any::Any>) {
         Arc::new(ProtocolRegistry::default()),
     );
     let network = threads.core_thread.clone();
-    let kept = (
+    std::mem::forget((
         threads,
         private_threads,
         factory,
@@ -71,8 +78,8 @@ fn network() -> (GenericSender<CoreResourceMsg>, Box<dyn std::any::Any>) {
         profiler_port,
         memory_port,
         directory,
-    );
-    (network, Box::new(kept))
+    ));
+    network
 }
 
 /// A local network of 10.0.0.0/8, in which this computer is 10.0.0.1.
@@ -549,7 +556,7 @@ fn open_on(datagrams: &Arc<Datagrams>, page: PipelineId, gate: &Gate) -> Open {
 #[test]
 fn test_datagrams_go_and_come() {
     // The network's runtime, on which a socket is served.
-    let _network = network();
+    network();
     let rules = Datagrams::new(Surroundings {
         is_local: |_| false,
         own: |_| None,
@@ -637,7 +644,7 @@ fn test_datagrams_of_the_network() {
         prefs::set(preferences);
     };
     set(false, "none");
-    let (network, _kept) = network();
+    let network = network();
     let page = TEST_PIPELINE_ID;
 
     assert_eq!(

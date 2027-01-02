@@ -2185,7 +2185,7 @@ fn watch(record: &Arc<ProcessRecord>, message: CoreResourceMsg) -> Option<CoreRe
                 unreadable_report: record.unreadable_report(),
             }),
             Err(reason) => {
-                record.refuse_asked(CHANNEL, "OpenDatagrams", reason.clone());
+                record.refuse_asked(CHANNEL, "OpenDatagrams", reason);
                 let _ = events.send(DatagramEvent::Closed(DatagramRefusal::TooManySockets));
                 None
             },

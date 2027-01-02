@@ -787,11 +787,12 @@ impl Answers {
         Slot::take(&self.counters.prefetches, MOST_PREFETCHES)
     }
 
-    /// A place for one more WebSocket of this process.
+    /// A place for one more datagram socket of this process.
     pub(crate) fn datagram_slot(&self) -> Option<Slot> {
         Slot::take(&self.counters.datagram_sockets, MOST_DATAGRAM_SOCKETS)
     }
 
+    /// A place for one more WebSocket of this process.
     pub(crate) fn websocket_slot(&self) -> Option<Slot> {
         Slot::take(&self.counters.websockets, MOST_WEBSOCKETS)
     }
