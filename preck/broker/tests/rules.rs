@@ -53,7 +53,8 @@ use servo_default_resources as _;
 use servo_url::{ImmutableOrigin, ServoUrl};
 use storage_traits::cache_storage::CacheStorageThreadMessage;
 use storage_traits::client_storage::{
-    ClientStorageThreadHandle, ClientStorageThreadMessage, StorageProxyMap,
+    ClientStorageThreadHandle, ClientStorageThreadMessage, StorageIdentifier, StorageKey,
+    StorageProxyMap, StorageType,
 };
 use storage_traits::indexeddb::{IndexedDBThreadMsg, SyncOperation};
 use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
@@ -74,6 +75,10 @@ fn other() -> ServoUrl {
 
 fn origin(url: &ServoUrl) -> ImmutableOrigin {
     url.origin()
+}
+
+fn key(url: &ServoUrl) -> StorageKey {
+    StorageKey::new(url.origin()).expect("a storage key")
 }
 
 /// A process that holds one site: the pages that the tests navigate, in one tab.
@@ -652,25 +657,28 @@ fn check_2_storage_of_an_origin_that_the_process_does_not_hold_is_refused() {
     let databases = |of: &ServoUrl| {
         let callback =
             profile_traits::generic_callback::GenericCallback::new(|_| {}).expect("a callback");
-        IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(callback, origin(of)))
+        IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(callback, key(of)))
     };
     assert!(storage::check_indexed_db(&record, &databases(&other())).is_err());
     assert!(storage::check_indexed_db(&record, &databases(&own())).is_ok());
 
-    let persisted = |of: &ServoUrl| {
-        let (callback, _r) = GenericCallback::new_blocking().expect("a callback");
-        ClientStorageThreadMessage::Persisted {
-            origin: origin(of),
-            sender: callback,
+    let bottle = |of: &ServoUrl| {
+        let (sender, _r) = channel().expect("a channel");
+        ClientStorageThreadMessage::ObtainBottleMap {
+            storage_type: StorageType::Local,
+            webview: None,
+            storage_key: key(of),
+            storage_identifier: StorageIdentifier::LocalStorage,
+            sender,
         }
     };
-    assert!(storage::check_client_storage(&record, &persisted(&other())).is_err());
-    assert!(storage::check_client_storage(&record, &persisted(&own())).is_ok());
+    assert!(storage::check_client_storage(&record, &bottle(&other())).is_err());
+    assert!(storage::check_client_storage(&record, &bottle(&own())).is_ok());
 
     let names = |of: &ServoUrl| {
         let (callback, _r) = GenericCallback::new_blocking().expect("a callback");
         CacheStorageThreadMessage::CacheNames {
-            origin: origin(of),
+            storage_key: key(of),
             callback,
         }
     };
@@ -713,7 +721,7 @@ fn check_62_no_service_worker_is_started_while_they_are_off() {
         )),
         ScriptToConstellationMessage::ServiceWorkerAlgorithm(
             ServiceWorkerAlgorithm::MatchServiceWorkerRegistration {
-                storage_key: origin(&own()),
+                storage_key: key(&own()),
                 client_url: own(),
                 result_handler: GenericCallback::new(|_| {}).expect("a callback"),
             },
@@ -736,10 +744,10 @@ fn check_2_no_handle_to_a_cache_is_given_while_the_cache_api_is_off() {
     record.grant_bottle(41);
     let (callback, _answers) = GenericCallback::new_blocking().expect("a callback");
     let open = CacheStorageThreadMessage::OpenCache {
-        cache_name: "c".to_owned(),
-        callback,
+        storage_key: key(&own()),
+        cache_name: "c".encode_utf16().collect(),
         proxy: proxy(41),
-        origin: origin(&own()),
+        callback,
         writer: Default::default(),
     };
     let refused = storage::check_cache_storage(&record, &open).expect_err("no gate looks at it");
@@ -748,6 +756,19 @@ fn check_2_no_handle_to_a_cache_is_given_while_the_cache_api_is_off() {
     // The gate's rule drops it and counts it.
     assert!(storage::cache_storage_rule(&record, open).is_none());
     assert_eq!(record.refused(), 1);
+
+    let (callback, _answers) = GenericCallback::new_blocking().expect("a callback");
+    let all = CacheStorageThreadMessage::CachesForMatch {
+        storage_key: key(&own()),
+        cache_name: None,
+        callback,
+        writer: Default::default(),
+    };
+    let refused = storage::check_cache_storage(&record, &all).expect_err("no gate looks at it");
+    assert_eq!(refused.message, "CachesForMatch");
+    assert!(refused.counts);
+    assert!(storage::cache_storage_rule(&record, all).is_none());
+    assert_eq!(record.refused(), 2);
 }
 
 /// Check 3, bottles: `bottle_of` in `src/storage.rs`.
@@ -768,7 +789,7 @@ fn check_3_a_bottle_that_the_first_process_did_not_give_is_refused() {
         profile_traits::generic_callback::GenericCallback::new(|_| {}).expect("a callback");
     let open = IndexedDBThreadMsg::Sync(SyncOperation::OpenDatabase(
         callback,
-        origin(&own()),
+        key(&own()),
         "d".to_owned(),
         None,
         Uuid::nil(),
@@ -781,10 +802,10 @@ fn check_3_a_bottle_that_the_first_process_did_not_give_is_refused() {
 
     let (callback, _c) = GenericCallback::new_blocking().expect("a callback");
     let has = CacheStorageThreadMessage::HasCache {
-        cache_name: "c".to_owned(),
-        callback,
+        storage_key: key(&own()),
+        cache_name: "c".encode_utf16().collect(),
         proxy: proxy(41),
-        origin: origin(&own()),
+        callback,
     };
     assert!(storage::check_cache_storage(&record, &has).is_err());
 
@@ -799,10 +820,10 @@ fn check_3_a_bottle_that_the_first_process_did_not_give_is_refused() {
     assert!(storage::check_client_storage(&record, &create).is_ok());
     let (callback, _e) = GenericCallback::new_blocking().expect("a callback");
     let has = CacheStorageThreadMessage::HasCache {
-        cache_name: "c".to_owned(),
-        callback,
+        storage_key: key(&own()),
+        cache_name: "c".encode_utf16().collect(),
         proxy: proxy(41),
-        origin: origin(&own()),
+        callback,
     };
     assert!(storage::check_cache_storage(&record, &has).is_ok());
 }

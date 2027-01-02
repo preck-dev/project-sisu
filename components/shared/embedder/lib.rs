@@ -954,6 +954,25 @@ impl WebResourceResponse {
     }
 }
 
+/// What the system wishes of the scroll bar of a page (rule SB10 of
+/// `docs/design/ux/scroll-bars.md`). It goes to `Paint` alone: no page is told of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollBarStyle {
+    /// The thumb is wide also without the pointer on it: Windows, "Always show scrollbars".
+    pub wide: bool,
+    /// The colours of a contrast theme, in which the thumb is wide too.
+    pub contrast: Option<ScrollBarColours>,
+}
+
+/// The colours of the scroll bar in a contrast theme, as red, green and blue.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollBarColours {
+    /// The theme's colour of text.
+    pub thumb: [u8; 3],
+    /// The theme's colour of a window.
+    pub track: [u8; 3],
+}
+
 /// The type of platform theme.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, MallocSizeOf, PartialEq, Serialize)]
 pub enum Theme {

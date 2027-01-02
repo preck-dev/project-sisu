@@ -47,7 +47,10 @@ impl HstsEntry {
         max_age: Option<Duration>,
     ) -> Option<HstsEntry> {
         let expires_at = max_age.map(|duration| {
-            unix_timestamp_to_nonzerou64((UtcDateTime::now() + duration).unix_timestamp())
+            let seconds = i64::try_from(duration.as_secs()).unwrap_or(i64::MAX);
+            unix_timestamp_to_nonzerou64(
+                UtcDateTime::now().unix_timestamp().saturating_add(seconds),
+            )
         });
         if host.parse::<Ipv4Addr>().is_ok() || host.parse::<Ipv6Addr>().is_ok() {
             None
@@ -224,6 +227,14 @@ impl HstsList {
             }
         }
         entries.retain(|e| !e.is_expired());
+    }
+
+    /// Forget what the hosts of the sites that are named `names` asked for. The list that comes
+    /// with the browser still holds for them.
+    pub fn clear_sites(&mut self, names: &[String]) {
+        for name in names {
+            self.entries_map.remove(name);
+        }
     }
 
     /// Step 10 of <https://fetch.spec.whatwg.org/#concept-main-fetch>, for a request of `partition`.

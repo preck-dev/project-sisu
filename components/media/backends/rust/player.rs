@@ -674,6 +674,7 @@ impl Control {
         self.0.strong_count() == 0
     }
 
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn set_context(&self, muted: bool, suspended: bool) {
         if let Some(shared) = self.0.upgrade() {
             let mut state = shared.lock();

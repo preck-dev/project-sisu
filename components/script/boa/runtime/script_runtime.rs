@@ -59,6 +59,7 @@ use script_bindings::script_runtime::mark_runtime_dead;
 use script_bindings::settings_stack::{run_a_callback, run_a_script};
 use servo_config::pref;
 
+use crate::boa::isolated_world::allows_strings;
 use crate::boa::promise::start_rejection_tracker;
 use crate::boa::scripting::modules::MODULE_HOOKS;
 use crate::dom::bindings::codegen::UnionTypes::TrustedScriptOrString;
@@ -282,6 +283,10 @@ fn run_in_incumbent_settings(
 /// `JSSecurityCallbacks`; Boa's hook is `HostHooks::ensure_can_compile_strings`, which the stand-in passes on here
 /// (`js::jobs::check_compiled_strings_with`). The refusal is reported to the global, and the hook throws.
 fn content_security_policy_allows(cx: &mut JSContext, strings: &StringsToCompile) -> bool {
+    // An isolated world has a policy of its own, and what the page asks of trusted types is not for it.
+    if let Some(allowed) = allows_strings(cx, &strings.code_string) {
+        return allowed;
+    }
     let mut realm = CurrentRealm::assert(cx);
     let global = GlobalScope::from_current_realm(&mut realm);
     let cx: &mut JSContext = &mut realm;

@@ -31,10 +31,9 @@ use std::path::PathBuf;
 
 use malloc_size_of_derive::MallocSizeOf;
 use serde::{Deserialize, Serialize};
-use servo_base::generic_channel::{
-    self, GenericCallback, GenericReceiver, GenericSender, SendResult,
-};
+use servo_base::generic_channel::{self, GenericCallback, GenericReceiver, GenericSender};
 use servo_base::id::WebViewId;
+use servo_config::pref;
 use servo_url::ImmutableOrigin;
 pub use vedro_types::{BucketMode, StorageIdentifier, StorageType};
 
@@ -56,8 +55,8 @@ impl ClientStorageThreadHandle {
         &self,
         storage_type: StorageType,
         webview: Option<WebViewId>,
+        storage_key: StorageKey,
         storage_identifier: StorageIdentifier,
-        origin: ImmutableOrigin,
     ) -> GenericReceiver<Result<StorageProxyMap, String>> {
         let Some((sender, receiver)) = generic_channel::channel() else {
             log::warn!("Client storage is not asked: no channel could be made");
@@ -66,8 +65,8 @@ impl ClientStorageThreadHandle {
         let message = ClientStorageThreadMessage::ObtainBottleMap {
             storage_type,
             webview,
+            storage_key,
             storage_identifier,
-            origin,
             sender,
         };
         self.sender.send(message).unwrap();
@@ -108,37 +107,6 @@ impl ClientStorageThreadHandle {
         };
         self.sender.send(message).unwrap();
         receiver
-    }
-
-    pub fn persisted(
-        &self,
-        origin: ImmutableOrigin,
-        sender: GenericCallback<Result<bool, String>>,
-    ) -> SendResult {
-        self.sender
-            .send(ClientStorageThreadMessage::Persisted { origin, sender })
-    }
-
-    pub fn persist(
-        &self,
-        origin: ImmutableOrigin,
-        permission_granted: bool,
-        sender: GenericCallback<Result<bool, String>>,
-    ) -> SendResult {
-        self.sender.send(ClientStorageThreadMessage::Persist {
-            origin,
-            permission_granted,
-            sender,
-        })
-    }
-
-    pub fn estimate(
-        &self,
-        origin: ImmutableOrigin,
-        sender: GenericCallback<Result<(u64, u64), String>>,
-    ) -> SendResult {
-        self.sender
-            .send(ClientStorageThreadMessage::Estimate { origin, sender })
     }
 }
 
@@ -191,7 +159,9 @@ impl StorageKey {
         }
 
         // Step 3. If the user has disabled storage, then return failure.
-        // Note: not implemented.
+        if !pref!(storage_enabled) {
+            return None;
+        }
 
         // Step 4. Return key.
         Some(StorageKey { origin })
@@ -222,8 +192,8 @@ pub enum ClientStorageThreadMessage {
     ObtainBottleMap {
         storage_type: StorageType,
         webview: Option<WebViewId>,
+        storage_key: StorageKey,
         storage_identifier: StorageIdentifier,
-        origin: ImmutableOrigin,
         sender: GenericSender<Result<StorageProxyMap, String>>,
     },
     CreateDatabase {
@@ -237,18 +207,15 @@ pub enum ClientStorageThreadMessage {
         name: String,
         sender: GenericSender<Result<(), String>>,
     },
-    Persisted {
-        origin: ImmutableOrigin,
-        sender: GenericCallback<Result<bool, String>>,
+    /// The origin of every database there is, once for each database.
+    DatabaseOrigins {
+        sender: GenericSender<Vec<String>>,
     },
-    Persist {
-        origin: ImmutableOrigin,
-        permission_granted: bool,
-        sender: GenericCallback<Result<bool, String>>,
-    },
-    Estimate {
-        origin: ImmutableOrigin,
-        sender: GenericCallback<Result<(u64, u64), String>>,
+    /// Delete the databases of every origin of these sites. Sent by the IndexedDB thread once
+    /// it has closed them.
+    DeleteDatabasesOfSites {
+        sites: Vec<String>,
+        sender: GenericSender<()>,
     },
     /// Sent after an authority, such as the constellation, approves
     /// `storage_key` for a new connection. Tests may send this directly.
@@ -258,4 +225,26 @@ pub enum ClientStorageThreadMessage {
         client: GenericCallback<ToClient>,
     },
     Exit(GenericSender<()>),
+}
+
+#[cfg(test)]
+mod tests {
+    use servo_config::prefs;
+    use servo_url::ServoUrl;
+
+    use super::*;
+
+    #[test]
+    fn test_no_storage_key_if_storage_is_disabled() {
+        let origin = ServoUrl::parse("https://example.com").unwrap().origin();
+        assert!(StorageKey::new(origin.clone()).is_some());
+
+        let old_preferences = prefs::get().clone();
+        let mut preferences = old_preferences.clone();
+        preferences.storage_enabled = false;
+        prefs::set(preferences);
+        let storage_key = StorageKey::new(origin);
+        prefs::set(old_preferences);
+        assert!(storage_key.is_none());
+    }
 }

@@ -7,7 +7,8 @@
 //! Connections and TLS sessions are kept apart by the site in the address field
 //! (`docs/design/kept-apart.md`). Counted at the server.
 
-use std::net::TcpListener;
+use std::collections::HashMap;
+use std::net::{Ipv4Addr, TcpListener};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -22,10 +23,11 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use net::connections::ConnectionLimits;
 use net::connector::{CACertificates, CertificateErrorOverrideManager, Road, verifier_for};
 use net::door::ProxyConfig;
-use net_traits::ResourceThreads;
+use net::test_util::replace_host_table;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{Destination, Referrer, RequestBuilder, RequestMode};
 use net_traits::third_party::{self, Above};
+use net_traits::{CoreResourceThread, ResourceThreads};
 use parking_lot::{Mutex, RwLock};
 use rustls::HandshakeKind;
 use rustls_pki_types::pem::PemObject;
@@ -73,7 +75,12 @@ impl Site {
         config.alpn_protocols = vec![protocol.as_bytes().to_vec()];
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
 
-        let listener = TcpListener::bind("[::]:0").unwrap();
+        // Both names lead to this server.
+        let address = Ipv4Addr::LOCALHOST;
+        replace_host_table(HashMap::from(
+            ["localhost", "a.test"].map(|name| (name.to_owned(), address.into())),
+        ));
+        let listener = TcpListener::bind((address, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
         let handshakes = Arc::new(Mutex::new(Vec::new()));
@@ -216,6 +223,30 @@ impl Site {
 
     fn connects(&self, above: &[&str], document: Option<&ImmutableOrigin>) -> bool {
         !self.ask(Method::GET, above, document, "/").is_empty()
+    }
+
+    /// [`Self::ask`] of a network thread, by a document in `page`, which is noted already. `path`
+    /// can be a whole address too.
+    fn ask_thread(
+        &self,
+        thread: &CoreResourceThread,
+        page: PipelineId,
+        document: &ImmutableOrigin,
+        path: &str,
+    ) -> Vec<HandshakeKind> {
+        let request = RequestBuilder::new(
+            None,
+            UrlWithBlobClaim::from_url_without_having_claimed_blob(self.url.join(path).unwrap()),
+            Referrer::NoReferrer,
+        )
+        .origin(document.clone())
+        .pipeline_id(Some(page))
+        .policy_container(Default::default());
+        let before = self.handshakes.lock().len();
+        assert!(is_answered(thread, request));
+        // Time for the connection to be given back to the pool.
+        thread::sleep(Duration::from_millis(100));
+        self.handshakes.lock()[before..].to_vec()
     }
 }
 
@@ -385,21 +416,7 @@ fn test_clearing_ends_connections_and_tls_sessions() {
         for (thread, is_private) in [(&public, false), (&private, true)] {
             third_party::note_page(page, Above::Nothing, is_private);
             let site = Site::new("http/1.1", closes);
-            let ask = || {
-                let request = RequestBuilder::new(
-                    None,
-                    UrlWithBlobClaim::from_url_without_having_claimed_blob(site.url.clone()),
-                    Referrer::NoReferrer,
-                )
-                .origin(origin(A))
-                .pipeline_id(Some(page))
-                .policy_container(Default::default());
-                let before = site.handshakes.lock().len();
-                assert!(is_answered(thread, request));
-                // Time for the connection to be given back to the pool.
-                thread::sleep(Duration::from_millis(100));
-                site.handshakes.lock()[before..].to_vec()
-            };
+            let ask = || site.ask_thread(thread, page, &origin(A), "/");
             assert_eq!(ask(), [full]);
             for (name, clear) in CLEARINGS {
                 let what = format!("{name}, closes: {closes}, private: {is_private}");
@@ -408,6 +425,112 @@ fn test_clearing_ends_connections_and_tls_sessions() {
                 assert_eq!(ask(), [full], "after clearing {what}");
             }
         }
+        exit(&public);
+    }
+}
+
+/// Clearing one site ends the idle connections and forgets the TLS sessions of its pages and of all
+/// that they embed, and those to its own server, whoever asked there, in ordinary and in private
+/// windows. The pages stay open and go on with new ones. `closes` says whether the server ends each
+/// connection after one answer.
+fn clearing_a_site_ends_its_connections_and_tls_sessions(closes: bool) {
+    let numbered = |index| PipelineId {
+        namespace_id: PipelineNamespaceId(2744),
+        index: Index::new(index).unwrap(),
+    };
+    let below = |address| Above::Nothing.with(&origin(address));
+    let full = HandshakeKind::Full;
+    let again = if closes {
+        vec![HandshakeKind::Resumed]
+    } else {
+        vec![]
+    };
+    let (public, private) = network_threads_that_trust_anyone();
+    for (thread, is_private) in [(&public, false), (&private, true)] {
+        let site = Site::new("http/1.1", closes);
+        // The same server, as one of a.
+        let of_a = format!("https://a.test:{}/", site.url.port().unwrap());
+        let of_a = of_a.as_str();
+        let pages = [
+            // A page of a, and a frame of another site in it.
+            (numbered(1), origin(A), Above::Nothing, "/", true),
+            (numbered(2), origin(E), below(A), "/", true),
+            // A page of b, and a frame of a in it, which ask the server of a. A frame of e there
+            // shares its client with that of a, and has to connect anew as well.
+            (numbered(3), origin(B), Above::Nothing, of_a, true),
+            (numbered(4), origin(E), below(B), "/", true),
+            (numbered(5), origin(A), below(B), of_a, true),
+            // A page of e, and a frame of b in it: nothing there has asked the server of a.
+            (numbered(6), origin(E), Above::Nothing, "/", false),
+            (numbered(7), origin(B), below(E), "/", false),
+        ];
+        for (page, _, above, ..) in &pages {
+            third_party::note_page(*page, above.clone(), is_private);
+        }
+        let ask = || {
+            pages
+                .iter()
+                .map(|(page, document, _, url, _)| site.ask_thread(thread, *page, document, url))
+                .collect::<Vec<_>>()
+        };
+        let what = format!("closes: {closes}, private: {is_private}");
+        let kept = vec![again.clone(); pages.len()];
+        assert_eq!(ask(), vec![vec![full]; pages.len()], "{what}");
+        assert_eq!(ask(), kept, "{what}");
+        ResourceThreads::new(thread.clone()).clear_cookies_for_sites(&["a.test"]);
+        let expected: Vec<_> = pages
+            .iter()
+            .map(|(.., goes)| if *goes { vec![full] } else { again.clone() })
+            .collect();
+        assert_eq!(ask(), expected, "after clearing, {what}");
+        assert_eq!(ask(), kept, "later, {what}");
+    }
+    exit(&public);
+}
+
+#[test]
+fn test_clearing_a_site_ends_its_connections() {
+    clearing_a_site_ends_its_connections_and_tls_sessions(false);
+}
+
+#[test]
+fn test_clearing_a_site_forgets_its_tls_sessions() {
+    clearing_a_site_ends_its_connections_and_tls_sessions(true);
+}
+
+/// A request that is under way when its site is cleared gets its whole answer, and its connection
+/// is not used again.
+#[test]
+fn test_clearing_a_site_breaks_off_no_request() {
+    let page = PipelineId {
+        namespace_id: PipelineNamespaceId(2745),
+        index: Index::new(1).unwrap(),
+    };
+    third_party::note_page(page, Above::Nothing, false);
+    let a = origin(A);
+    for (clears, later) in [(false, vec![]), (true, vec![HandshakeKind::Full])] {
+        let (public, _private) = network_threads_that_trust_anyone();
+        let site = Site::new("http/1.1", false);
+        thread::scope(|scope| {
+            let asking = public.clone();
+            let (site, a) = (&site, &a);
+            let slow = scope.spawn(move || site.ask_thread(&asking, page, a, "/slow"));
+            while site.slow.load(Ordering::SeqCst) == 0 {
+                assert!(!slow.is_finished());
+                thread::sleep(Duration::from_millis(10));
+            }
+            if clears {
+                ResourceThreads::new(public.clone()).clear_cookies_for_sites(&["a.test"]);
+            }
+            site.go_on.notify_one();
+            // `ask_thread` fails if the answer does not come.
+            assert_eq!(slow.join().unwrap(), [HandshakeKind::Full]);
+        });
+        assert_eq!(
+            site.ask_thread(&public, page, &a, "/"),
+            later,
+            "clears: {clears}"
+        );
         exit(&public);
     }
 }

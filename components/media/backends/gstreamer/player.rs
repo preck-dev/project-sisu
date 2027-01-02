@@ -72,6 +72,7 @@ fn is_near_the_end(position: gstreamer::ClockTime, duration: gstreamer::ClockTim
 ///
 /// Tells from two looks at the position, `LOST_END_PATIENCE` apart, whether that happened.
 /// `input_ended` says that the pipeline has been given the end of the stream.
+#[expect(clippy::fn_params_excessive_bools)]
 fn end_is_lost(
     input_ended: bool,
     playing: bool,

@@ -21,9 +21,10 @@ use net::test_util::{make_body, make_server};
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{CacheMode, Referrer, RequestBuilder};
 use net_traits::response::{Response, ResponseBody};
-use net_traits::third_party::NetworkPartition;
+use net_traits::third_party::{self, Above, NetworkPartition};
 use net_traits::{ResourceFetchTiming, ResourceTimingType};
 use parking_lot::Mutex;
+use servo_base::id::{Index, PipelineId, PipelineNamespaceId};
 use servo_config::prefs::Preferences;
 use servo_url::{ImmutableOrigin, ServoUrl};
 
@@ -105,6 +106,85 @@ fn only_what_a_later_run_can_ask_for_is_written_to_disk() {
         disk_cache.keys_in_database(),
         ["https://servo.org  https://www.servo.org/kept"]
     );
+}
+
+/// Clearing one site deletes what it keeps as its own, with what it embeds, what it keeps embedded
+/// below another one, and what another site has of its address.
+#[test]
+fn clearing_a_site_deletes_what_it_has_on_disk() {
+    const A: &str = "https://www.a.test/";
+    const B: &str = "https://b.test/";
+
+    let _runtime = async_runtime::init_async_runtime();
+    let folder = tempfile::tempdir().unwrap();
+    servo_config::prefs::set(Preferences {
+        network_http_disk_cache_enabled: true,
+        ..Default::default()
+    });
+    let path = folder.path().to_owned();
+    let state = new_fetch_context_with_cache(None, None, None, Some(path)).state;
+    let disk_cache = state.http_cache.disk_cache().expect("a disk cache");
+
+    // Who asks for a file of a and one of c: a page of a and one of b, and a frame of each below
+    // the other.
+    let urls = ["https://www.a.test/file", "https://c.test/?https://a.test/"]
+        .map(|url| ServoUrl::parse(url).unwrap());
+    let origin = |address| ServoUrl::parse(address).unwrap().origin();
+    let requests = [
+        (Above::Nothing, A),
+        (Above::Nothing.with(&origin(A)), B),
+        (Above::Nothing, B),
+        (Above::Nothing.with(&origin(B)), A),
+    ]
+    .into_iter()
+    .zip(1..)
+    .flat_map(|((above, document), index)| {
+        let page = PipelineId {
+            namespace_id: PipelineNamespaceId(2869),
+            index: Index::new(index).unwrap(),
+        };
+        third_party::note_page(page, above, false);
+        urls.clone().map(|url| {
+            RequestBuilder::new(None, UrlWithBlobClaim::new(url, None), Referrer::NoReferrer)
+                .pipeline_id(Some(page))
+                .origin(origin(document))
+                .build()
+        })
+    })
+    .collect::<Vec<_>>();
+    let cache = state.clone();
+    spawn_blocking_task(async move {
+        for request in requests {
+            let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
+            let mut response = Response::new(request.current_url(), timing);
+            response
+                .headers
+                .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
+            *response.body.lock() = ResponseBody::Done(vec![0; 100]);
+            cache.http_cache.store(&request, &response).await;
+        }
+        cache.http_cache.drain_to_disk().await;
+    });
+    let keys = || {
+        let mut keys = disk_cache.keys_in_database();
+        keys.sort();
+        keys
+    };
+    let all = [
+        "https://a.test  https://c.test/?https://a.test/",
+        "https://a.test  https://www.a.test/file",
+        "https://a.test https://b.test https://c.test/?https://a.test/",
+        "https://a.test https://b.test https://www.a.test/file",
+        "https://b.test  https://c.test/?https://a.test/",
+        "https://b.test  https://www.a.test/file",
+        "https://b.test https://a.test https://c.test/?https://a.test/",
+        "https://b.test https://a.test https://www.a.test/file",
+    ];
+    assert_eq!(keys(), all);
+    state.http_cache.clear_sites(&["test".to_owned()]);
+    assert_eq!(keys(), all);
+    state.http_cache.clear_sites(&["a.test".to_owned()]);
+    assert_eq!(keys(), [all[4]]);
 }
 
 #[test]
@@ -284,30 +364,20 @@ fn disk_cache_evict_oldest_entry_first() {
         .recv_deadline(Instant::now() + Duration::from_secs(2))
         .expect("Deadline reached");
 
+    // There is only enough space for one entry.
     servo_config::prefs::set(Preferences {
-        network_http_cache_size: 1,
         network_http_disk_cache_enabled: true,
         network_http_disk_cache_size: ((serialized_size as f64) * 1.5).round() as u64,
         ..Default::default()
     });
 
     let mut fetch_context = new_fetch_context_with_cache(None, None, None, Some(disk_cache_path));
-    {
-        let cache = &fetch_context.state.http_cache;
-        let disk_cache = cache.disk_cache();
-        assert!(disk_cache.is_some());
-        let disk_cache = disk_cache.unwrap();
-        assert!(disk_cache.keys_in_database().is_empty());
-    }
+    let disk_cache = fetch_context.state.http_cache.disk_cache().unwrap();
+    assert!(disk_cache.keys_in_database().is_empty());
 
-    let mut key_to_bytes: HashMap<CacheKey, Vec<u8>> = HashMap::new();
-    let mut keys_in_order = vec![];
-
-    // Put 4 elements in the cache. As the memory size is 1, 3 should be evicted.
     for _i in 0..4 {
         let mut bytes = vec![0u8; BODY_SIZE];
         rand::fill(&mut bytes);
-        let bytes_clone = bytes.clone();
         let handler =
             move |_request: HyperRequest<Incoming>,
                   response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
@@ -327,37 +397,20 @@ fn disk_cache_evict_oldest_entry_first() {
             .policy_container(Default::default())
             .build();
 
-        key_to_bytes.insert(key_of(&url.url()), bytes_clone);
-        keys_in_order.push(key_of(&url.url()).on_disk().unwrap());
-
         let _response = fetch_with_context(request, &mut fetch_context);
         server.close();
-        // Disk Cache has a granularity of seconds.
-        std::thread::sleep(Duration::from_secs(1) + Duration::from_millis(1));
+
+        // Don't wait for the memory cache to evict the entry. Which one it
+        // evicts depends on whether the response is already complete when it
+        // is inserted.
+        spawn_blocking_task(fetch_context.state.http_cache.drain_to_disk());
+
+        // The previous entry had to go.
+        assert_eq!(
+            disk_cache.keys_in_database(),
+            vec![key_of(&url.url()).on_disk().unwrap()]
+        );
     }
-
-    let disk_cache = fetch_context.state.http_cache.disk_cache();
-    assert!(disk_cache.is_some());
-    let disk_cache = disk_cache.unwrap();
-    let disk_cache_clone = disk_cache.clone();
-
-    // Preventing race as sending to disk cache is lazy
-    let now = Instant::now();
-    while Instant::now() < now + Duration::from_secs(3) {
-        if disk_cache_clone.keys_in_database() == vec![keys_in_order.get(3).unwrap().clone()] {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-
-    let values_in_database = disk_cache.keys_in_database();
-
-    // We put 1,2,3,4 in the cache. We cannot guarantee which element stays in the memory cache.
-    // If 1 stays in memory, 4 is in disk and, hence, 2 should not be in it.
-    // If 4 is in memory, then 3 is in disk, hence, 2 is not in it.
-    let value1 = values_in_database[0].clone();
-
-    assert!((Some(&value1) == keys_in_order.get(2)) || (Some(&value1) == keys_in_order.get(3)));
 }
 
 /// An answer whose connection was cut off is not written to disk.
