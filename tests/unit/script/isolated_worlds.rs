@@ -705,6 +705,52 @@ fn an_error_that_a_listener_of_a_world_throws_is_null_in_the_page() {
     });
 }
 
+/// A listener that is an object, and has lost its prototype when it throws `error`: on Boa the prototypes of a plain
+/// object say of which realm it is.
+fn add_a_listener_that_drops_its_prototype(window: &mut RealWindow, error: &str) {
+    run(
+        window,
+        &format!(
+            "document.addEventListener('ping', {{ handleEvent() {{
+                 Object.setPrototypeOf(this, null);
+                 throw {error};
+             }} }});"
+        ),
+    );
+}
+
+/// Keeps in the global `errors` what the page is told of errors.
+const KEEP_ERRORS: &str = "globalThis.errors = [];
+    addEventListener('error', e => { errors.push(e.error); });";
+
+/// Row 6, a part: the error is reported in the realm that the listener had before the call.
+#[test]
+fn an_error_of_a_listener_of_a_world_that_drops_its_prototype_is_null_in_the_page() {
+    in_two_worlds(STRICT, |page, world| {
+        run(page, KEEP_ERRORS);
+        page.leave_listeners_unchecked();
+        page.in_isolated_world(world, |content| {
+            add_a_listener_that_drops_its_prototype(content, "new Error('x')");
+        });
+        run(page, "document.dispatchEvent(new Event('ping'));");
+        page.check("return errors.length === 1 && errors[0] === null;");
+    });
+}
+
+/// The other way: the page is given its own error, also when a content script dispatches the event.
+#[test]
+fn an_error_of_a_listener_of_the_page_that_drops_its_prototype_is_the_pages_own() {
+    in_two_worlds(STRICT, |page, world| {
+        run(page, KEEP_ERRORS);
+        run(page, "globalThis.own = new Error('y');");
+        add_a_listener_that_drops_its_prototype(page, "own");
+        page.in_isolated_world(world, |content| {
+            run(content, "document.dispatchEvent(new Event('ping'));");
+        });
+        page.check("return errors.length === 1 && errors[0] === own;");
+    });
+}
+
 /// Row 11. The window's module map would give a world the page's own module, so `import()` is refused there. Nothing
 /// answers a fetch in this program: without the refusal the promise stays pending.
 #[test]
@@ -857,6 +903,35 @@ mod leaks {
                 page,
                 "row 6: a page does not hear of an error in another world",
                 "return seen === 'nothing';",
+            );
+        });
+    }
+
+    /// Row 6. A listener that never had a prototype has no realm that Boa could find, so it is called in the realm of
+    /// whoever dispatches the event, and its error is reported there. Step B3.
+    #[test]
+    #[should_panic(
+        expected = "row 6: a page is not given the error of a listener without a prototype"
+    )]
+    fn row_6_a_page_is_not_given_the_error_of_a_listener_without_a_prototype() {
+        in_two_worlds(STRICT, |page, world| {
+            run(page, KEEP_ERRORS);
+            page.leave_listeners_unchecked();
+            page.in_isolated_world(world, |content| {
+                run(
+                    content,
+                    "document.addEventListener('ping', {
+                         __proto__: null,
+                         handleEvent() { throw new Error('x'); },
+                     });",
+                );
+            });
+            run(page, "document.dispatchEvent(new Event('ping'));");
+            page.check("return errors.length === 1;");
+            rule(
+                page,
+                "row 6: a page is not given the error of a listener without a prototype",
+                "return errors[0] === null;",
             );
         });
     }

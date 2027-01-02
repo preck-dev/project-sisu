@@ -11,7 +11,7 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 
 use js::context::JSContext;
-use js::jsapi::{Heap, IsCallable, JSObject};
+use js::jsapi::{GetNonCCWObjectGlobal, Heap, IsCallable, JSObject};
 use js::jsval::{JSVal, NullValue, ObjectValue, UndefinedValue};
 use js::realm::AutoRealm;
 use js::rust::wrappers2::{EnterRealm, JS_WrapObject, LeaveRealm};
@@ -518,6 +518,12 @@ pub(crate) fn call_setup<D: DomTypes, T: HasCallbackHolder<D = D>, R>(
     let realm_object = callback.callback_holder().realm_object();
     let global = unsafe { D::GlobalScope::from_object(realm_object) };
     let global = &global;
+    // The global object of the callback's own realm. Not that of `global`: in an isolated world that one is the
+    // page's. Taken before the call, because on Boa a listener that is a plain object has the realm of its
+    // prototypes, and the call can change those.
+    // SAFETY: the callback is alive, and nothing else uses the thread's context here.
+    rooted!(&in(cx) let realm_global = unsafe { GetNonCCWObjectGlobal(realm_object) });
+    let realm_global = realm_global.handle();
 
     // Step 8: Prepare to run script with relevant settings.
     run_a_script::<D, R, _>(cx, global, move |cx| {
@@ -529,11 +535,10 @@ pub(crate) fn call_setup<D: DomTypes, T: HasCallbackHolder<D = D>, R>(
                     realm_object,
                     handling,
                     |cx| {
-                        // The callback's realm and not its global's: in an isolated world that one is the page's,
-                        // and the page would be given the error as its own. Asked anew, because the call may
-                        // have moved the object.
-                        let object = callback.callback_holder().realm_object();
-                        let object = NonNull::new(object).expect("a callback is an object");
+                        // In the callback's realm, or the page would be given the error of an isolated world as
+                        // its own.
+                        let object =
+                            NonNull::new(realm_global.get()).expect("a realm has a global");
                         let mut realm = AutoRealm::new(cx, object);
                         let cx = &mut realm.current_realm();
                         <D as DomHelpers<D>>::report_pending_exception(cx);
