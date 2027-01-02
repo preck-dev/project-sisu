@@ -411,6 +411,15 @@ impl WeakLayoutBox {
 #[derive(Default, MallocSizeOf)]
 pub struct DOMLayoutData(AtomicRefCell<InnerDOMLayoutData>);
 
+/// Drop the kept style of this element's `::marker`. Styling has only a generic node,
+/// which [`NodeExt`] is not implemented for.
+pub(crate) fn forget_marker_style<'dom>(node: impl LayoutNode<'dom>) {
+    if let Some(data) = node.layout_data() {
+        let data = data.as_any().downcast_ref::<DOMLayoutData>().unwrap();
+        data.0.borrow_mut().marker_style = None;
+    }
+}
+
 // The implementation of this trait allows the data to be stored in the DOM.
 impl LayoutDataTrait for DOMLayoutData {}
 impl GenericLayoutDataTrait for DOMLayoutData {
