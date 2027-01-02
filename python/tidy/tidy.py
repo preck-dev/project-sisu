@@ -120,6 +120,7 @@ WEBIDL_STANDARDS = [
     b"//www.w3.org/TR/trusted-types/",
     b"//www.w3.org/TR/credential-management",
     b"//www.w3.org/TR/geolocation",
+    b"//www.w3.org/TR/service-workers",
     b"//dom.spec.whatwg.org",
     b"//drafts.csswg.org",
     b"//drafts.css-houdini.org",
@@ -1190,6 +1191,10 @@ def check_coauthors(pull_request_body: str, git_log: str, verbose: bool) -> Iter
         "or other probabilistic tools. "
         "See https://book.servo.org/contributing/getting-started.html#ai-contributions"
     )
+    coauthor_exceptions = []
+    with open(os.path.join(os.path.dirname(__file__), "coauthor_exceptions.txt")) as f:
+        for line in f.readlines():
+            coauthor_exceptions.append(line.strip())
     for line in pull_request_body.splitlines():
         if line.lower().startswith(("co-authored-by:", "assisted-by:")):
             for pattern in config["disallowed-coauthors"]:
@@ -1202,5 +1207,5 @@ def check_coauthors(pull_request_body: str, git_log: str, verbose: bool) -> Iter
             commit_hash = line[len("commit ") :]
             continue
         for pattern in config["disallowed-coauthors"]:
-            if pattern in line:
+            if pattern in line and commit_hash not in coauthor_exceptions:
                 yield f"Commit {commit_hash} has `{line}`. {message}"

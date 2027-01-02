@@ -179,11 +179,10 @@ fn test_not_set_start_time_to_redirect_start_if_zero_tao() {
 }
 
 #[test]
-fn test_not_set_start_time_to_redirect_start_if_nonzero_no_tao() {
+fn test_set_start_time_to_redirect_start_if_nonzero_no_tao() {
     let mut resource_timing: ResourceFetchTiming =
         ResourceFetchTiming::new(ResourceTimingType::Resource);
     resource_timing.mark_timing_check_failed();
-    // Note: properly-behaved redirect_start should never be nonzero once TAO check has failed
     resource_timing.redirect_start = Some(CrossProcessInstant::now());
     assert!(
         resource_timing.start_time.is_none(),
@@ -194,13 +193,14 @@ fn test_not_set_start_time_to_redirect_start_if_nonzero_no_tao() {
         "`redirect_start` should have a positive value"
     );
 
-    // verify that setting `start_time` to `redirect_start` fails if TAO check fails
+    // Timing is recorded even when the timing allow check fails and the entry is
+    // created from an opaque timing info instead.
     resource_timing.set_attribute(ResourceAttribute::StartTime(
         ResourceTimeValue::RedirectStart,
     ));
-    assert_ne!(
+    assert_eq!(
         resource_timing.start_time, resource_timing.redirect_start,
-        "`start_time` should *not* equal `redirect_start`"
+        "`start_time` should equal `redirect_start`"
     );
 }
 
@@ -269,6 +269,63 @@ fn test_reset_start_time() {
 }
 
 #[test]
+fn test_create_opaque_timing_info() {
+    let mut resource_timing: ResourceFetchTiming =
+        ResourceFetchTiming::new(ResourceTimingType::Resource);
+    let start_time = CrossProcessInstant::now();
+    resource_timing.start_time = Some(start_time);
+    resource_timing.fetch_start = Some(CrossProcessInstant::now());
+    resource_timing.response_end = Some(CrossProcessInstant::now());
+    resource_timing.redirect_count = 2;
+    resource_timing.redirect_start = Some(CrossProcessInstant::now());
+    resource_timing.redirect_end = Some(CrossProcessInstant::now());
+    resource_timing.request_start = Some(CrossProcessInstant::now());
+    resource_timing.response_start = Some(CrossProcessInstant::now());
+    resource_timing.set_attribute(ResourceAttribute::SecureConnectionStart);
+    resource_timing.preloaded = true;
+    resource_timing.mark_timing_check_failed();
+
+    let opaque = resource_timing.create_opaque_timing_info();
+
+    assert_eq!(
+        opaque.start_time,
+        Some(start_time),
+        "`start_time` should be preserved"
+    );
+    assert_eq!(
+        opaque.fetch_start,
+        Some(start_time),
+        "`fetch_start` should equal `start_time`"
+    );
+    assert_eq!(
+        opaque.response_end, resource_timing.response_end,
+        "`response_end` should be preserved"
+    );
+    assert_eq!(opaque.redirect_count, 0, "`redirect_count` should be zero");
+    assert!(
+        opaque.redirect_start.is_none(),
+        "`redirect_start` should be zero"
+    );
+    assert!(
+        opaque.redirect_end.is_none(),
+        "`redirect_end` should be zero"
+    );
+    assert!(
+        opaque.request_start.is_none(),
+        "`request_start` should be zero"
+    );
+    assert!(
+        opaque.response_start.is_none(),
+        "`response_start` should be zero"
+    );
+    assert!(
+        opaque.final_connection_timing_info.is_none(),
+        "`final_connection_timing_info` should be null"
+    );
+    assert!(!opaque.preloaded, "`preloaded` should be false");
+}
+
+#[test]
 fn parse_blob_url_with_opaque_origin() {
     let input = ServoUrl::parse("blob:null/93947d57-a49f-4b00-bdcc-fbf1ed8b60ab").unwrap();
     let expected_uuid = Uuid::from_str("93947d57-a49f-4b00-bdcc-fbf1ed8b60ab").unwrap();
@@ -292,4 +349,29 @@ fn test_a_request_to_a_resource_thread_that_has_ended_is_a_network_error() {
         send_blocking_fetch(&core_resource_thread, request),
         Err(NetworkError::ConnectionFailure)
     ));
+}
+
+/// What a failed timing allow check leaves for the process that asked: the mark of a preload, and
+/// for a new document nothing of the redirects, also when one came after the check.
+#[test]
+fn test_what_the_asker_is_told_after_a_failed_timing_check() {
+    let mut timing = ResourceFetchTiming::new(ResourceTimingType::Resource);
+    timing.mark_timing_check_failed();
+    timing.preloaded = true;
+    timing.redirect_count = 2;
+    timing.redirect_start = Some(CrossProcessInstant::now());
+    timing.redirect_end = Some(CrossProcessInstant::now());
+    timing.request_start = Some(CrossProcessInstant::now());
+
+    let told = timing.for_the_asker(false);
+    assert!(told.preloaded);
+    assert!(!told.timing_check_passed);
+    assert!(told.request_start.is_none());
+
+    let told = timing.for_the_asker(true);
+    assert!(!told.timing_check_passed);
+    assert_eq!(told.redirect_count, 0);
+    assert!(told.redirect_start.is_none());
+    assert!(told.redirect_end.is_none());
+    assert_eq!(told.request_start, timing.request_start);
 }
