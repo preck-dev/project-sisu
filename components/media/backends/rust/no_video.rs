@@ -40,6 +40,10 @@ impl VideoQueue {
     pub fn held(&self) -> usize {
         0
     }
+
+    pub fn holds_reader(&self, _: bool) -> bool {
+        false
+    }
 }
 
 pub fn spawn(_: Arc<Shared>, _: Arc<Mutex<dyn VideoFrameRenderer>>) -> Result<(), String> {

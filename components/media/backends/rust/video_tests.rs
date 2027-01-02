@@ -6,7 +6,10 @@
 
 //! Players with pictures. The files hold one second of FFmpeg's test picture, 64 by 64, 12
 //! pictures a second, a key frame at every fourth; `av1-sound.mp4` has two seconds of sound
-//! beside it, `av1-short-sound.mp4` a third of a second. Sound is taken at the pace of a device, which the pictures follow.
+//! beside it, `av1-short-sound.mp4` a third of a second. In `av1-gaps.mp4` and
+//! `av1-gaps-sound.mp4` there are 12 s from one of three pictures to the next, the second with a
+//! third of a second of sound. Sound is taken at the pace of a device, which the pictures
+//! follow.
 
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,12 +24,15 @@ use servo_media_player::{Player, PlayerEvent};
 
 use super::{Element, Options, Pace};
 use crate::reader::Reader;
-use crate::video::to_bgra;
+use crate::video::{Hooks, to_bgra};
 
 const WEBM: &[u8] = include_bytes!("testdata/av1.webm");
 const MP4: &[u8] = include_bytes!("testdata/av1.mp4");
 const WITH_SOUND: &[u8] = include_bytes!("testdata/av1-sound.mp4");
 const SHORT_SOUND: &[u8] = include_bytes!("testdata/av1-short-sound.mp4");
+
+const GAPS: &[u8] = include_bytes!("testdata/av1-gaps.mp4");
+const GAPS_SOUND: &[u8] = include_bytes!("testdata/av1-gaps-sound.mp4");
 
 /// What the element was shown.
 #[derive(Clone, Default, MallocSizeOf)]
@@ -83,8 +89,13 @@ fn pictures() -> Vec<Vec<u8>> {
 }
 
 fn element(file: &[u8], screen: &Screen) -> Element {
+    hooked(file, screen, Hooks::default())
+}
+
+fn hooked(file: &[u8], screen: &Screen, hooks: Hooks) -> Element {
     let options = Options {
         renderer: Some(Arc::new(Mutex::new(screen.clone()))),
+        hooks,
         ..Default::default()
     };
     Element::with_output(file.to_vec(), options, Box::new(Pace::default()))
@@ -211,4 +222,88 @@ fn sound_that_is_longer_than_the_pictures() {
     element.player.play().unwrap();
     element.play_to_the_end();
     assert!((element.player.clock().now() - 2.).abs() < 0.1);
+}
+
+#[test]
+fn long_silences_beside_pictures_are_played_whole() {
+    for (name, file) in [("without sound", GAPS), ("sound that ends", GAPS_SOUND)] {
+        let screen = Screen::default();
+        let mut element = element(file, &screen);
+        let (length, ..) = metadata(&mut element);
+        assert!((length - 36.).abs() < 0.1, "{name}: {length}");
+        element.player.set_playback_rate(16.).unwrap();
+        element.player.play().unwrap();
+        element.play_to_the_end();
+        let at = element.player.clock().now();
+        assert!((at - 36.).abs() < 0.1, "{name}: {at}");
+        assert!(screen.count() >= 3, "{name}: {}", screen.count());
+    }
+}
+
+#[test]
+fn a_seek_past_the_end_of_the_sound_plays_the_pictures() {
+    let pictures = pictures();
+    let screen = Screen::default();
+    let mut element = element(SHORT_SOUND, &screen);
+    metadata(&mut element);
+    seek(&mut element, 0.7);
+    screen.shows(&pictures[8]);
+    let started = Instant::now();
+    element.player.play().unwrap();
+    element.play_to_the_end();
+    // 0.3 s of pictures are left.
+    assert!(started.elapsed() > Duration::from_millis(150));
+    screen.shows(&pictures[11]);
+}
+
+#[test]
+fn the_reader_waits_for_the_decoder() {
+    let pictures = pictures();
+    let screen = Screen::default();
+    let hooks = Hooks {
+        hold_limit: Some(0),
+        ..Default::default()
+    };
+    let mut element = hooked(SHORT_SOUND, &screen, hooks);
+    metadata(&mut element);
+    screen.shows(&pictures[0]);
+    thread::sleep(Duration::from_millis(300));
+    // Paused, with sound queued: the file is not read to its end.
+    assert!(element.player.shared.lock().end.is_none());
+    // And the wait ends, also when the sound is over.
+    element.player.play().unwrap();
+    element.play_to_the_end();
+    screen.shows(&pictures[11]);
+}
+
+#[test]
+fn a_decoder_slower_than_the_film_shows_pictures() {
+    let screen = Screen::default();
+    let hooks = Hooks {
+        decode_delay: Duration::from_millis(400),
+        ..Default::default()
+    };
+    let mut element = hooked(WEBM, &screen, hooks);
+    metadata(&mut element);
+    // Four seconds, with a picture every 333 ms.
+    element.player.set_playback_rate(0.25).unwrap();
+    element.player.play().unwrap();
+    element.play_to_the_end();
+    assert!(screen.count() >= 3, "{}", screen.count());
+}
+
+#[test]
+fn a_broken_last_picture_does_not_fail_the_resource() {
+    let pictures = pictures();
+    let screen = Screen::default();
+    let hooks = Hooks {
+        fail_drain: true,
+        ..Default::default()
+    };
+    let mut element = hooked(WEBM, &screen, hooks);
+    metadata(&mut element);
+    element.player.play().unwrap();
+    element.play_to_the_end();
+    // `Element::until` panics at an error.
+    screen.shows(&pictures[11]);
 }

@@ -1430,7 +1430,8 @@ jobs:
         timeout-minutes: 15
         run: |
           command -v nasm || { sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm; }
-          cargo test --locked -p servo-media-av1 -p servo-media-rust --features servo-media-rust/media-video-in-page-process,servo-media-av1/media-video-in-page-process
+          cargo test --locked -p servo-media-av1 --features media-video-in-page-process
+          cargo test --locked -p servo-media-rust --features media-video-in-page-process
 
       # The tests of generated glue (issue #301, docs/checks.md): a build of `servo-script-bindings`
       # with the small set of WebIDL files (the feature `generator-tests`), and a harness that

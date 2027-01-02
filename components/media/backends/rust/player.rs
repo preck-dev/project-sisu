@@ -45,8 +45,10 @@ const BROKEN_PACKETS: usize = 100;
 const PRE_ROLL: f64 = 0.2;
 /// A declared length that is this near to what was decoded is kept.
 const LENGTH_SLACK: f64 = 0.05;
-/// The most silence that is made at once, for a video without sound: 10 s.
-const SILENCE_LIMIT: f64 = 10.;
+/// The most silence that is made at once, where pictures have no sound beside them.
+const SILENCE_PIECE: f64 = 0.5;
+/// Pictures that are read this far past the sound show that the sound is over, or has a gap.
+const SOUND_LEAD: f64 = 10.;
 
 /// Where the sound goes.
 pub trait Output: Send {
@@ -98,6 +100,8 @@ pub struct Options {
     pub renderer: Option<Arc<Mutex<dyn VideoFrameRenderer>>>,
     #[cfg(test)]
     pub panic_in_decoder: bool,
+    #[cfg(all(test, feature = "media-video-in-page-process"))]
+    pub hooks: video::Hooks,
     /// Called when a seek has opened the resource again, before it seeks in it.
     #[cfg(test)]
     pub opened_again: Option<Box<dyn FnMut() + Send>>,
@@ -386,6 +390,10 @@ fn decode(shared: &Arc<Shared>, options: &mut Options) -> Result<(), String> {
     if video.is_some() &&
         let Some(renderer) = &options.renderer
     {
+        #[cfg(all(test, feature = "media-video-in-page-process"))]
+        {
+            shared.lock().video.hooks = options.hooks;
+        }
         video::spawn(shared.clone(), renderer.clone())?;
     }
 
@@ -397,14 +405,27 @@ fn decode(shared: &Arc<Shared>, options: &mut Options) -> Result<(), String> {
     let mut passed: Option<f64> = None;
     // Where the last picture that was read ends.
     let mut video_end: f64 = 0.;
+    // All of the file has been read.
+    let mut ended = false;
     let mut broken = 0;
     let mut samples = Vec::new();
     loop {
+        // The frames of silence that are to be made before anything more is read: up to the end
+        // of the pictures, once the sound is over.
+        let due = match sound_id {
+            Some(_) if !ended => video_end - SOUND_LEAD,
+            _ => video_end,
+        };
+        let silence = next_time.map_or(0, |time| {
+            ((due - time).clamp(0., SILENCE_PIECE) * f64::from(RATE)).round() as usize
+        });
         let seek = {
             let mut state = shared.lock();
             while !state.closed &&
                 state.seek.is_none() &&
-                (state.end.is_some() || state.queued >= AHEAD)
+                (state.end.is_some() ||
+                    state.queued >= AHEAD ||
+                    !ended && silence == 0 && state.video.holds_reader(state.queued > 0))
             {
                 state = shared.wait(state);
             }
@@ -426,6 +447,7 @@ fn decode(shared: &Arc<Shared>, options: &mut Options) -> Result<(), String> {
             next_time = None;
             passed = None;
             video_end = 0.;
+            ended = false;
             target = Some(to);
             let sought = if behind || reader.seeks_only_when_new() || video.is_some() {
                 Err(Error::SeekError(SeekErrorKind::ForwardOnly))
@@ -482,74 +504,94 @@ fn decode(shared: &Arc<Shared>, options: &mut Options) -> Result<(), String> {
             }
         }
 
+        // A seek has made what was counted above void.
+        let silence = if seek.is_some() { 0 } else { silence };
         samples.clear();
         let mut at_end = false;
-        match reader.next_packet() {
-            Ok(Some(read)) => {
-                let track = read.packet.track_id;
-                let pictures = video.as_ref().is_some_and(|video| video.id == track);
-                if pictures {
-                    let time = read.time.unwrap_or(video_end);
-                    video_end = video_end.max(time + read.duration.unwrap_or(0.));
-                    let mut state = shared.lock();
-                    // What was read before a seek is not shown after it.
-                    if state.seek.is_none() {
-                        state
-                            .video
-                            .push(time, read.key, &read.packet.data, shared.clock.now());
-                        shared.changed.notify_all();
-                    }
-                    drop(state);
-                    // Without sound, the pictures make the silence that the clock follows.
-                    if sound_id.is_some() {
+        // Nothing is left to read or to make.
+        let mut last = false;
+        if silence > 0 {
+            samples.resize(silence * CHANNELS, 0.);
+        } else if ended {
+            last = true;
+        } else {
+            match reader.next_packet() {
+                Ok(Some(read)) => {
+                    let track = read.packet.track_id;
+                    let pictures = video.as_ref().is_some_and(|video| video.id == track);
+                    if pictures {
+                        let time = read.time.unwrap_or(video_end);
+                        video_end = video_end.max(time + read.duration.unwrap_or(0.));
+                        let mut state = shared.lock();
+                        // What was read before a seek is not shown after it.
+                        if state.seek.is_none() {
+                            state
+                                .video
+                                .push(time, read.key, &read.packet.data, shared.clock.now());
+                            shared.changed.notify_all();
+                        }
+                        drop(state);
+                        // A seek to a place past the sound finds pictures only.
+                        if sound_id.is_some() {
+                            if next_time.is_none() {
+                                next_time = target.filter(|to| *to < video_end - SOUND_LEAD);
+                            }
+                            continue;
+                        }
+                    } else if sound_id != Some(track) {
                         continue;
                     }
-                } else if sound_id != Some(track) {
-                    continue;
-                }
-                let before_the_place = target
-                    .zip(read.time)
-                    .is_some_and(|(to, time)| time + read.duration.unwrap_or(0.) < to - PRE_ROLL);
-                if passes_over(&reader) && before_the_place {
-                    passed = read.time;
-                    continue;
-                }
-                #[cfg(test)]
-                assert!(!options.panic_in_decoder, "wanted");
-                if next_time.is_none() {
-                    next_time = Some(read.time.or(target).unwrap_or(0.).max(0.));
-                }
-                match &mut decoder {
-                    Some(decoder) if !pictures => {
-                        if decoder.decode(&read.packet, &mut samples)? {
-                            broken = 0;
-                        } else {
-                            broken += 1;
-                            if broken > BROKEN_PACKETS {
-                                return Err("the resource is broken".to_owned());
+                    let before_the_place = target.zip(read.time).is_some_and(|(to, time)| {
+                        time + read.duration.unwrap_or(0.) < to - PRE_ROLL
+                    });
+                    if passes_over(&reader) && before_the_place {
+                        passed = read.time;
+                        continue;
+                    }
+                    #[cfg(test)]
+                    assert!(!options.panic_in_decoder, "wanted");
+                    if next_time.is_none() {
+                        next_time = Some(read.time.or(target).unwrap_or(0.).max(0.));
+                    }
+                    match &mut decoder {
+                        Some(decoder) if !pictures => {
+                            if decoder.decode(&read.packet, &mut samples)? {
+                                broken = 0;
+                            } else {
+                                broken += 1;
+                                if broken > BROKEN_PACKETS {
+                                    return Err("the resource is broken".to_owned());
+                                }
                             }
-                        }
-                    },
-                    _ => silence_to(&mut samples, next_time, video_end),
-                }
-            },
-            Ok(None) => at_end = true,
-            // A file that breaks off plays as far as it goes.
-            Err(Error::IoError(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
-                at_end = true;
-            },
-            // The next link of a chain of streams has tracks of its own, and is not played.
-            Err(Error::ResetRequired) => at_end = true,
-            // A seek that came while the reader waited for bytes.
-            Err(_) if shared.lock().seek.is_some() => continue,
-            Err(error) => return Err(error.to_string()),
+                        },
+                        // Without sound, the pictures make the silence that the clock follows.
+                        _ => continue,
+                    }
+                },
+                Ok(None) => at_end = true,
+                // A file that breaks off plays as far as it goes.
+                Err(Error::IoError(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    at_end = true;
+                },
+                // The next link of a chain of streams has tracks of its own, and is not played.
+                Err(Error::ResetRequired) => at_end = true,
+                // A seek that came while the reader waited for bytes.
+                Err(_) if shared.lock().seek.is_some() => continue,
+                Err(error) => return Err(error.to_string()),
+            }
         }
         if at_end {
+            ended = true;
             if let Some(decoder) = &mut decoder {
                 decoder.finish(&mut samples)?;
             }
-            // Pictures that go on after the sound are played in silence.
-            silence_to(&mut samples, next_time, video_end);
+            // No sound was played from here: the silence begins at the place that was asked for.
+            if next_time.is_none() && video_end > 0. {
+                next_time = match target {
+                    Some(to) => Some(to).filter(|to| *to < video_end),
+                    None => Some(0.),
+                };
+            }
         }
 
         let mut start = next_time.unwrap_or(0.);
@@ -561,7 +603,7 @@ fn decode(shared: &Arc<Shared>, options: &mut Options) -> Result<(), String> {
             let dropped = before.min(samples.len() / CHANNELS);
             samples.drain(..dropped * CHANNELS);
             start += dropped as f64 / f64::from(RATE);
-            if !samples.is_empty() || at_end {
+            if !samples.is_empty() || last {
                 target = None;
                 // Said before the sound is queued, so that no position comes before it.
                 let mut state = shared.lock();
@@ -587,7 +629,7 @@ fn decode(shared: &Arc<Shared>, options: &mut Options) -> Result<(), String> {
                 shared.changed.notify_all();
             }
         }
-        if at_end {
+        if last {
             // A seek can find the end at once, with no packet that says where it is.
             let end = next_time
                 .or(shared.lock().duration)
@@ -595,17 +637,6 @@ fn decode(shared: &Arc<Shared>, options: &mut Options) -> Result<(), String> {
                 .unwrap_or(start);
             finish(shared, end);
         }
-    }
-}
-
-/// Makes `samples`, which begin at `start`, go on in silence to `end`.
-fn silence_to(samples: &mut Vec<f32>, start: Option<f64>, end: f64) {
-    let Some(start) = start else {
-        return;
-    };
-    let frames = ((end - start).clamp(0., SILENCE_LIMIT) * f64::from(RATE)).round() as usize;
-    if frames * CHANNELS > samples.len() {
-        samples.resize(frames * CHANNELS, 0.);
     }
 }
 

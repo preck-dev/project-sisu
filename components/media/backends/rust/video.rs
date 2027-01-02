@@ -9,11 +9,14 @@
 //!
 //! A tab that is hidden decodes nothing. The queue drops what is before the last key frame whose
 //! time has come, so one that is shown again has no more than that to catch up with.
+//!
+//! The queue holds what the decoder has not had. While that is much, the reader of the file
+//! waits ([`VideoQueue::holds_reader`]).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use malloc_size_of_derive::MallocSizeOf;
 use servo_media_av1::{Decoder, Picture};
@@ -27,6 +30,11 @@ use crate::player::Shared;
 
 /// Coded pictures that one player holds.
 const QUEUE_LIMIT: usize = 64 * 1024 * 1024;
+/// With more than this that the decoder has not had, the reader waits.
+const HOLD_LIMIT: usize = 16 * 1024 * 1024;
+/// While playing, a late picture is shown if none was for this long: else a decoder that is
+/// slower than the film would show none.
+const LATE: Duration = Duration::from_millis(250);
 /// Decoded pictures that are held ahead of the clock.
 const AHEAD: usize = 3;
 /// Packets in a row that may be broken before the resource is given up.
@@ -65,32 +73,50 @@ pub fn track(tracks: &[Track]) -> Option<VideoTrack> {
     })
 }
 
-#[derive(Clone)]
 struct Coded {
     time: f64,
     key: bool,
     data: Arc<[u8]>,
 }
 
-/// Coded pictures in the order in which they are decoded. The first is a key frame.
+/// What a test changes in the thread of the pictures.
+#[cfg(test)]
+#[derive(Clone, Copy, Default)]
+pub struct Hooks {
+    /// Time that each packet takes the decoder.
+    pub decode_delay: Duration,
+    /// The first call for the last pictures fails.
+    pub fail_drain: bool,
+    /// Takes the place of [`HOLD_LIMIT`].
+    pub hold_limit: Option<usize>,
+}
+
+/// The coded pictures that the decoder has not had, in the order in which they are decoded.
 #[derive(Default)]
 pub struct VideoQueue {
     packets: VecDeque<Coded>,
-    /// The packet that the decoder is given next.
-    next: usize,
     bytes: usize,
+    /// A key frame has come, and nothing is missing after it: other frames are taken.
+    started: bool,
     /// Counts the times that the decoder has to forget what it was given.
     generation: u64,
     /// The element has no video track selected.
     off: bool,
+    /// The tab is hidden.
+    hidden: bool,
+    /// The decoder has its pictures ahead, and takes no more before the clock goes on.
+    full: bool,
+    #[cfg(test)]
+    pub hooks: Hooks,
 }
 
 impl VideoQueue {
     /// Adds the next packet of the track. `now` is the clock.
     pub fn push(&mut self, time: f64, key: bool, data: &[u8], now: f64) {
-        if self.packets.is_empty() && !key {
+        if !self.started && !key {
             return;
         }
+        self.started = true;
         self.bytes += data.len();
         self.packets.push_back(Coded {
             time,
@@ -99,8 +125,12 @@ impl VideoQueue {
         });
         self.prune(now);
         // A group of pictures that does not fit goes, and decoding starts at the next one.
-        while self.bytes > QUEUE_LIMIT || self.packets.front().is_some_and(|packet| !packet.key) {
-            self.drop_front(1);
+        if self.bytes > QUEUE_LIMIT {
+            while self.bytes > QUEUE_LIMIT || self.packets.front().is_some_and(|packet| !packet.key)
+            {
+                self.drop_front(1);
+            }
+            self.started = !self.packets.is_empty();
         }
     }
 
@@ -115,6 +145,7 @@ impl VideoQueue {
         }
     }
 
+    /// Drops packets that the decoder has not had: it starts anew.
     fn drop_front(&mut self, count: usize) {
         if count == 0 {
             return;
@@ -122,17 +153,13 @@ impl VideoQueue {
         for packet in self.packets.drain(..count) {
             self.bytes -= packet.data.len();
         }
-        // What is dropped before the decoder had it leaves a hole: it starts anew.
-        if self.next < count {
-            self.generation += 1;
-        }
-        self.next = self.next.saturating_sub(count);
+        self.generation += 1;
     }
 
     pub fn clear(&mut self) {
         self.packets.clear();
         self.bytes = 0;
-        self.next = 0;
+        self.started = false;
         self.generation += 1;
     }
 
@@ -144,14 +171,24 @@ impl VideoQueue {
         self.bytes
     }
 
+    /// Whether the reader of the file is to wait. Not when nothing would end the wait: a decoder
+    /// that waits for the clock needs sound, which the reader may have to read first.
+    pub fn holds_reader(&self, sound_queued: bool) -> bool {
+        #[cfg(test)]
+        let limit = self.hooks.hold_limit.unwrap_or(HOLD_LIMIT);
+        #[cfg(not(test))]
+        let limit = HOLD_LIMIT;
+        self.bytes > limit && !self.off && !self.hidden && (sound_queued || !self.full)
+    }
+
     fn take_next(&mut self) -> Option<Coded> {
-        let packet = self.packets.get(self.next)?.clone();
-        self.next += 1;
+        let packet = self.packets.pop_front()?;
+        self.bytes -= packet.data.len();
         Some(packet)
     }
 
     fn next_time(&self) -> Option<f64> {
-        self.packets.get(self.next).map(|packet| packet.time)
+        self.packets.front().map(|packet| packet.time)
     }
 }
 
@@ -277,6 +314,10 @@ fn run(shared: &Shared, renderer: &Mutex<dyn VideoFrameRenderer>) -> Result<(), 
     // The decoder has given its last pictures.
     let mut drained = false;
     let mut broken = 0;
+    // When a picture was last shown, or none was wanted.
+    let mut shown_at = Instant::now();
+    #[cfg(test)]
+    let mut hooks = shared.lock().video.hooks;
     loop {
         let hidden = renderer
             .lock()
@@ -297,11 +338,18 @@ fn run(shared: &Shared, renderer: &Mutex<dyn VideoFrameRenderer>) -> Result<(), 
                 in_work.clear();
                 drained = false;
             }
-            let packet = if off || ready.len() >= AHEAD {
+            let full = ready.len() >= AHEAD;
+            let packet = if off || full {
                 None
             } else {
                 state.video.take_next()
             };
+            // The reader may wait for one of these.
+            if packet.is_some() || state.video.full != full || state.video.hidden != hidden {
+                state.video.full = full;
+                state.video.hidden = hidden;
+                shared.changed.notify_all();
+            }
             (
                 packet,
                 now,
@@ -315,6 +363,8 @@ fn run(shared: &Shared, renderer: &Mutex<dyn VideoFrameRenderer>) -> Result<(), 
 
         let mut busy = packet.is_some();
         if let Some(packet) = packet {
+            #[cfg(test)]
+            thread::sleep(hooks.decode_delay);
             in_work.push_back(packet.time);
             let timestamp = (packet.time * MICROSECONDS).round() as i64;
             match decoder.decode(&packet.data, timestamp, &mut decoded) {
@@ -328,11 +378,29 @@ fn run(shared: &Shared, renderer: &Mutex<dyn VideoFrameRenderer>) -> Result<(), 
             }
             drained = false;
         } else if at_end && !off && !drained && coming.is_none() && ready.len() < AHEAD {
-            decoder
-                .finish(&mut decoded)
-                .map_err(|error| error.to_string())?;
-            drained = true;
-            in_work.clear();
+            let finished = decoder.finish(&mut decoded);
+            #[cfg(test)]
+            let finished = if std::mem::take(&mut hooks.fail_drain) {
+                // EINVAL
+                Err(servo_media_av1::Error(-22))
+            } else {
+                finished
+            };
+            // A picture that is broken is passed over, as before the end.
+            match finished {
+                Ok(()) => drained = true,
+                Err(error) => {
+                    broken += 1;
+                    if broken > BROKEN_PACKETS {
+                        log::warn!("The last pictures are not decoded: {error}");
+                        drained = true;
+                    }
+                },
+            }
+            if drained {
+                in_work.clear();
+            }
+            busy = true;
         }
         for picture in decoded.drain(..) {
             // Half a microsecond: the decoder is told the time in whole ones.
@@ -345,8 +413,13 @@ fn run(shared: &Shared, renderer: &Mutex<dyn VideoFrameRenderer>) -> Result<(), 
             ready.push_back(picture);
         }
 
+        if !playing || seeking {
+            shown_at = Instant::now();
+        }
+        let overdue = shown_at.elapsed() >= LATE;
+
         // A picture whose successor is due too is late, and is not shown.
-        while ready.len() >= 2 && time_of(&ready[1]) <= now {
+        while !overdue && ready.len() >= 2 && time_of(&ready[1]) <= now {
             ready.pop_front();
             busy = true;
         }
@@ -363,10 +436,11 @@ fn run(shared: &Shared, renderer: &Mutex<dyn VideoFrameRenderer>) -> Result<(), 
         if due &&
             !off &&
             !seeking &&
-            successor.is_none_or(|time| time > now.max(0.05)) &&
+            (overdue || successor.is_none_or(|time| time > now.max(0.05))) &&
             let Some(picture) = ready.pop_front()
         {
             show(shared, renderer, &picture)?;
+            shown_at = Instant::now();
             busy = true;
         }
 
@@ -456,5 +530,17 @@ mod tests {
         queue.prune(5.);
         assert_eq!(queue.held(), 12);
         assert_eq!(queue.take_next().map(|packet| packet.time), Some(4.));
+    }
+
+    #[test]
+    fn what_the_decoder_has_had_does_not_count() {
+        let mut queue = VideoQueue::default();
+        let packet = vec![0; 1024 * 1024];
+        // One group of pictures of 100 MiB, which the decoder keeps up with.
+        for number in 0..100 {
+            queue.push(f64::from(number), number == 0, &packet, 0.);
+            assert!(queue.take_next().is_some(), "{number}");
+        }
+        assert_eq!((queue.held(), queue.generation), (0, 0));
     }
 }
