@@ -26,7 +26,7 @@ pub fn bookmarks_node(index: usize) -> NodeId {
 pub fn bookmarks_item_of(node: NodeId) -> Option<usize> {
     node.0
         .checked_sub(BOOKMARKS_FIRST)
-        .filter(|index| *index < SUGGESTION_FIRST - BOOKMARKS_FIRST)
+        .filter(|index| *index < LIST_SPAN)
         .and_then(|index| usize::try_from(index).ok())
 }
 

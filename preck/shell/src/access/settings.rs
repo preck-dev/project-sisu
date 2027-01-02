@@ -26,8 +26,8 @@ pub fn settings_node(index: usize) -> NodeId {
 pub fn settings_item_of(node: NodeId) -> Option<usize> {
     node.0
         .checked_sub(SETTINGS_FIRST)
-        // The nodes from BOOKMARKS_FIRST on belong to others, the sidebar among them.
-        .filter(|index| *index < BOOKMARKS_FIRST - SETTINGS_FIRST)
+        // The nodes from SUGGESTION_FIRST on belong to others, the sidebar among them.
+        .filter(|index| *index < SUGGESTION_FIRST - SETTINGS_FIRST)
         .and_then(|index| usize::try_from(index).ok())
 }
 
