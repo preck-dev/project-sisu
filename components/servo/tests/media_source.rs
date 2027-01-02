@@ -108,7 +108,7 @@ fn log_of(body: &str) -> String {
          window.result"
     );
     let (servo_test, webview) = page(true);
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(15);
     let mut script = start.as_str();
     loop {
         match evaluate_javascript(&servo_test, webview.clone(), script) {
@@ -219,4 +219,42 @@ fn test_a_media_source_ended_with_an_error_fails_its_element() {
                   thrown(() => URL.createObjectURL({})))",
     );
     assert_eq!(log, "ended 4 NotSupportedError 4 true TypeError");
+}
+
+#[test]
+fn test_an_object_url_revoked_right_after_src_is_set_still_opens() {
+    let log = log_of(
+        "const source = new MediaSource();\
+         const audio = new Audio();\
+         const url = URL.createObjectURL(source);\
+         const opened = next(source, 'sourceopen');\
+         const failed = next(audio, 'error');\
+         audio.src = url;\
+         URL.revokeObjectURL(url);\
+         await Promise.race([opened, failed]);\
+         log.push(source.readyState, audio.error === null)",
+    );
+    assert_eq!(log, "open true");
+}
+
+#[test]
+fn test_the_next_source_child_detaches_a_media_source_that_failed() {
+    let log = log_of(
+        "const first = new MediaSource();\
+         const second = new MediaSource();\
+         const video = document.createElement('video');\
+         for (const source of [first, second]) {\
+           const child = document.createElement('source');\
+           child.src = URL.createObjectURL(source);\
+           video.append(child);\
+         }\
+         await next(first, 'sourceopen');\
+         let closed = false;\
+         first.onsourceclose = () => closed = true;\
+         const opened = next(second, 'sourceopen');\
+         first.endOfStream('decode');\
+         await opened;\
+         log.push(closed, first.readyState, second.readyState)",
+    );
+    assert_eq!(log, "true closed open");
 }

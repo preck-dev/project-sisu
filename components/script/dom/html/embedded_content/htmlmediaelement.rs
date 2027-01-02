@@ -1218,6 +1218,9 @@ impl HTMLMediaElement {
             elem: Dom::from_ref(self),
             generation_id: self.generation_id.get(),
             base_url: self.owner_document().base_url(),
+            media_source: self
+                .media_source_of_src_attribute()
+                .map(|source| Dom::from_ref(&*source)),
         };
 
         // FIXME(nox): This will later call the resource_selection_algorithm_sync
@@ -1227,8 +1230,26 @@ impl HTMLMediaElement {
         ScriptThread::await_stable_state(cx, Box::new(task));
     }
 
+    /// The `MediaSource` whose object URL the `src` attribute is. Looked up when the load
+    /// algorithm runs: a page may revoke the URL right after it has set `src`.
+    fn media_source_of_src_attribute(&self) -> Option<DomRoot<MediaSource>> {
+        let src = self
+            .upcast::<Element>()
+            .get_attribute_string_value(&local_name!("src"))?;
+        let document = self.owner_document();
+        let url = document
+            .encoding_parse_a_url_with_base(&src, &document.base_url())
+            .ok()?;
+        self.owner_window().media_source_for_url(&url)
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#concept-media-load-algorithm>
-    fn resource_selection_algorithm_sync(&self, cx: &mut JSContext, base_url: ServoUrl) {
+    fn resource_selection_algorithm_sync(
+        &self,
+        cx: &mut JSContext,
+        base_url: ServoUrl,
+        media_source: Option<DomRoot<MediaSource>>,
+    ) {
         // TODO Step 5. If the media element's blocked-on-parser flag is false, then populate the
         // list of pending text tracks.
         // FIXME(ferjm): Implement blocked_on_parser logic
@@ -1292,7 +1313,7 @@ impl HTMLMediaElement {
             },
             Mode::Attribute(src) => {
                 // => "If mode is attribute"
-                self.load_from_src_attribute(cx, base_url, &src);
+                self.load_from_src_attribute(cx, base_url, &src, media_source);
             },
             Mode::Children(source) => {
                 // => "Otherwise (mode is children)""
@@ -1313,11 +1334,21 @@ impl HTMLMediaElement {
         // load failed.
         // Note that the resource fetch algorithm itself takes care of the cleanup in case
         // of failure itself.
-        self.resource_fetch_algorithm(cx, Resource::Object);
+        let media_source = match *self.src_object.borrow() {
+            Some(SrcObject::MediaSource(ref source)) => Some(DomRoot::from_ref(&**source)),
+            _ => None,
+        };
+        self.resource_fetch_algorithm(cx, Resource::Object, media_source);
     }
 
     /// <https://html.spec.whatwg.org/multipage/#concept-media-load-algorithm>
-    fn load_from_src_attribute(&self, cx: &mut JSContext, base_url: ServoUrl, src: &str) {
+    fn load_from_src_attribute(
+        &self,
+        cx: &mut JSContext,
+        base_url: ServoUrl,
+        src: &str,
+        media_source: Option<DomRoot<MediaSource>>,
+    ) {
         self.load_state.set(LoadState::LoadingFromSrcAttribute);
 
         // Step 9.attribute.1. If the src attribute's value is the empty string, then end
@@ -1347,7 +1378,7 @@ impl HTMLMediaElement {
         // then the load failed.
         // Note that the resource fetch algorithm itself takes care
         // of the cleanup in case of failure itself.
-        self.resource_fetch_algorithm(cx, Resource::Url(url_record));
+        self.resource_fetch_algorithm(cx, Resource::Url(url_record), media_source);
     }
 
     /// <https://html.spec.whatwg.org/multipage/#concept-media-load-algorithm>
@@ -1422,7 +1453,8 @@ impl HTMLMediaElement {
         // algorithm returns without aborting this one, then the load failed.
         // Note that the resource fetch algorithm itself takes care
         // of the cleanup in case of failure itself.
-        self.resource_fetch_algorithm(cx, Resource::Url(url_record));
+        let media_source = self.owner_window().media_source_for_url(&url_record);
+        self.resource_fetch_algorithm(cx, Resource::Url(url_record), media_source);
     }
 
     /// <https://html.spec.whatwg.org/multipage/#concept-media-load-algorithm>
@@ -1663,9 +1695,19 @@ impl HTMLMediaElement {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#concept-media-load-resource>
-    fn resource_fetch_algorithm(&self, cx: &mut JSContext, resource: Resource) {
+    fn resource_fetch_algorithm(
+        &self,
+        cx: &mut JSContext,
+        resource: Resource,
+        media_source: Option<DomRoot<MediaSource>>,
+    ) {
+        // A `<source>` child may follow one whose `MediaSource` failed.
+        if let Some(source) = self.media_source.take() {
+            source.detach();
+        }
+
         // A `MediaSource` is not fetched, whatever `preload` says, and has no player yet.
-        if let Some(source) = self.media_source_of(&resource) {
+        if let Some(source) = media_source {
             self.attach_media_source(cx, &source);
             return;
         }
@@ -1703,17 +1745,6 @@ impl HTMLMediaElement {
                 self.refused_a_player.set(true);
                 self.resource_selection_algorithm_failure_steps(cx);
             },
-        }
-    }
-
-    /// The `MediaSource` behind a media provider object or an object URL.
-    fn media_source_of(&self, resource: &Resource) -> Option<DomRoot<MediaSource>> {
-        match resource {
-            Resource::Object => match *self.src_object.borrow() {
-                Some(SrcObject::MediaSource(ref source)) => Some(DomRoot::from_ref(&**source)),
-                _ => None,
-            },
-            Resource::Url(url) => self.owner_window().media_source_for_url(url),
         }
     }
 
@@ -4184,6 +4215,7 @@ pub(crate) enum MediaElementMicrotask {
         generation_id: u32,
         #[no_trace]
         base_url: ServoUrl,
+        media_source: Option<Dom<MediaSource>>,
     },
     PauseIfNotInDocument {
         elem: Dom<HTMLMediaElement>,
@@ -4219,9 +4251,13 @@ impl MicrotaskRunnable for MediaElementMicrotask {
                 ref elem,
                 generation_id,
                 ref base_url,
+                ref media_source,
             } => {
                 if generation_id == elem.generation_id.get() {
-                    elem.resource_selection_algorithm_sync(cx, base_url.clone());
+                    let media_source = media_source
+                        .as_ref()
+                        .map(|source| DomRoot::from_ref(&**source));
+                    elem.resource_selection_algorithm_sync(cx, base_url.clone(), media_source);
                 }
             },
             // https://html.spec.whatwg.org/multipage/#playing-the-media-resource:remove-an-element-from-a-document
