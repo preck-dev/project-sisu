@@ -12,7 +12,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crossbeam_channel::{Sender, unbounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use embedder_traits::WebResourceResponseMsg;
 use ipc_channel::ipc;
 use ipc_channel::router::ROUTER;
@@ -192,6 +192,83 @@ fn test_an_unreadable_websocket_action_ends_the_websocket_and_not_the_router() {
     );
     sender.send(7).unwrap();
     assert_eq!(arrived.recv_timeout(WAIT), Ok(7));
+}
+
+/// The page's end of a channel of actions, as it is with several processes.
+fn actions_over_ipc() -> (
+    ipc::IpcSender<WebSocketDomAction>,
+    CallbackSetter<WebSocketDomAction>,
+) {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    enum Raw {
+        Ipc(ipc::IpcReceiver<WebSocketDomAction>),
+    }
+    let (page, from_page) = ipc::channel::<WebSocketDomAction>().unwrap();
+    let (sender, receiver) = ipc::channel::<CallbackSetter<WebSocketDomAction>>().unwrap();
+    sender
+        .to_opaque()
+        .to::<Raw>()
+        .send(Raw::Ipc(from_page))
+        .unwrap();
+    (page, receiver.recv().unwrap())
+}
+
+/// The first process counts a WebSocket until the network has dropped every sender of its events.
+fn still_held(events: &Receiver<WebSocketNetworkEvent>) {
+    assert_eq!(
+        events.recv_timeout(Duration::from_millis(300)).err(),
+        Some(RecvTimeoutError::Timeout)
+    );
+}
+
+fn given_back(events: &Receiver<WebSocketNetworkEvent>) {
+    assert_eq!(
+        events.recv_timeout(WAIT).err(),
+        Some(RecvTimeoutError::Disconnected)
+    );
+}
+
+#[test]
+fn test_websockets_are_held_until_both_sides_have_let_go() {
+    let directory = TempDir::new().unwrap();
+    let network = network(&directory);
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut open = Vec::new();
+    // Each side ends first twice. Every look at a held one takes its whole wait.
+    for round in 0..4 {
+        let (page, action_receiver) = actions_over_ipc();
+        let (events, received) = unbounded();
+        let (_, connection) = connect(&network, &server, action_receiver, events);
+        let mut socket = tungstenite::accept(connection).expect("a handshake");
+        assert!(matches!(
+            received.recv_timeout(WAIT),
+            Ok(WebSocketNetworkEvent::ConnectionEstablished { .. })
+        ));
+        if round % 2 == 0 {
+            // The server ends first.
+            socket.close(None).unwrap();
+            socket.flush().unwrap();
+            assert!(matches!(
+                received.recv_timeout(WAIT),
+                Ok(WebSocketNetworkEvent::Close(..))
+            ));
+        } else {
+            // The page ends first, and is told when the network is done.
+            page.send(WebSocketDomAction::Abort).unwrap();
+            assert!(matches!(
+                received.recv_timeout(WAIT),
+                Ok(WebSocketNetworkEvent::Fail)
+            ));
+            wait_for_the_close(socket.get_mut());
+        }
+        still_held(&received);
+        open.push((page, received));
+    }
+    for (page, received) in open {
+        still_held(&received);
+        drop(page);
+        given_back(&received);
+    }
 }
 
 /// A server that sends its headers and a part of the body holds the request no longer than

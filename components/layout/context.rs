@@ -72,6 +72,11 @@ pub(crate) struct LayoutContext<'a> {
 
     /// Set by the style traversal when it styles a query container for the inline size.
     pub met_size_container: AtomicBool,
+    /// Set by styling when it met an element that may show a counter.
+    pub met_counter_use: AtomicBool,
+    /// Set by styling when it met an element whose boxes have to be made again, which may
+    /// change the values of the counters after it.
+    pub met_box_damage: AtomicBool,
 
     /// How many elements the style traversal gave a new style.
     pub styled_element_count: AtomicU32,

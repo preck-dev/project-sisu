@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>A file field whose type is set back by script has the size it had</title>
+<link rel="match" href="file_input_type_set_back_ref.html">
+<style>
+  input { border: 1px solid black; }
+</style>
+<p><input type="file" id="a"></p>
+<p><input type="file" id="b"></p>
+<p>After</p>
+<script>
+  // With a layout between the two changes and without one.
+  a.type = "text";
+  a.offsetHeight;
+  a.type = "file";
+  b.type = "text";
+  b.type = "file";
+</script>

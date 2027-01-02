@@ -88,6 +88,29 @@ where
         + Sync
         + 'static,
 {
+    serve(handler, false)
+}
+
+/// Like [`make_server`], but reads the whole request body before the handler answers. A server
+/// that answers and leaves a body unread closes the connection. A client that still writes the
+/// body then gets a reset, on Windows instead of the answer (issue #2937).
+pub fn make_server_that_reads_bodies<H>(handler: H) -> (Server, UrlWithBlobClaim)
+where
+    H: Fn(HyperRequest<Incoming>, &mut HyperResponse<BoxBody<Bytes, hyper::Error>>)
+        + Send
+        + Sync
+        + 'static,
+{
+    serve(handler, true)
+}
+
+fn serve<H>(handler: H, reads_bodies: bool) -> (Server, UrlWithBlobClaim)
+where
+    H: Fn(HyperRequest<Incoming>, &mut HyperResponse<BoxBody<Bytes, hyper::Error>>)
+        + Send
+        + Sync
+        + 'static,
+{
     if !async_runtime_initialized() {
         let _ = &*ASYNC_RUNTIME;
     }
@@ -123,11 +146,17 @@ where
             let http = http1::Builder::new();
             let conn = http.serve_connection(
                 TokioIo::new(stream),
-                service_fn(move |req: HyperRequest<Incoming>| {
-                    let mut response =
-                        HyperResponse::new(Empty::new().map_err(|_| unreachable!()).boxed());
-                    handler(req, &mut response);
-                    ready(Ok::<_, Infallible>(response))
+                service_fn(move |mut req: HyperRequest<Incoming>| {
+                    let handler = handler.clone();
+                    async move {
+                        if reads_bodies {
+                            let _ = req.body_mut().collect().await;
+                        }
+                        let mut response =
+                            HyperResponse::new(Empty::new().map_err(|_| unreachable!()).boxed());
+                        handler(req, &mut response);
+                        Ok::<_, Infallible>(response)
+                    }
                 }),
             );
             let conn = graceful.watch(conn);
