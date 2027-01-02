@@ -127,6 +127,10 @@ type DevtoolsResponse = Option<devtools_traits::ChromeToDevtoolsControlMsg>;
 #[cfg(not(feature = "devtools"))]
 type DevtoolsResponse = Option<()>;
 
+/// The longest that the answer to a CORS preflight is kept, whatever
+/// `Access-Control-Max-Age` says. Chromium has the same limit.
+const MAX_PREFLIGHT_MAX_AGE: Duration = Duration::from_secs(2 * 60 * 60);
+
 /// The various states an entry of the HttpCache can be in.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HttpCacheEntryState {
@@ -3621,7 +3625,7 @@ async fn cors_preflight_fetch(request: &Request, context: &FetchContext) -> Resp
         let max_age = max_age.unwrap_or(Duration::from_secs(5));
 
         // Step 7.10 If max-age is greater than an imposed limit on max-age, then set max-age to the imposed limit.
-        // TODO: Need to define what an imposed limit on max-age is
+        let max_age = max_age.min(MAX_PREFLIGHT_MAX_AGE);
 
         // Step 7.11 If the user agent does not provide for a cache, then return response.
         // NOTE: This can be ignored, we do have a CORS cache
