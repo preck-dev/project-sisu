@@ -8,8 +8,8 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::{Bytes, BytesMut};
@@ -80,6 +80,8 @@ pub struct WebrtcRs {
     open: HashMap<String, (RTCRtpReceiverId, String)>,
     channel: Option<RTCDataChannelId>,
     keys_came: Arc<AtomicU32>,
+    /// The sources that `KeyRequests` took requests for, if it takes them.
+    taken: Option<Arc<Mutex<Vec<u32>>>>,
 }
 
 fn opus() -> RTCRtpCodec {
@@ -108,7 +110,8 @@ fn vp8() -> RTCRtpCodec {
 impl WebrtcRs {
     /// `prompt`: takes the first way that works. By default the library, when it offers, waits one
     /// second before it takes an address that it learned from a check, and two before a relay.
-    pub fn new(prompt: bool) -> Self {
+    /// `take`: requests for a key picture are read in our interceptor and not handed on.
+    pub fn new(prompt: bool, take: bool) -> Self {
         let mut media = MediaEngine::default();
         let again = RTCRtpCodec::default()
             .with_mime_type(MIME_TYPE_RTX.to_owned())
@@ -125,8 +128,10 @@ impl WebrtcRs {
             media.register_codec(parameters, kind).unwrap();
         }
         let keys_came = Arc::new(AtomicU32::new(0));
+        let taken = take.then(Arc::default);
         let requests = KeyRequests {
             came: keys_came.clone(),
+            taken: taken.clone(),
             ..Default::default()
         };
         let registry = register_default_interceptors(Registry::new(), &mut media)
@@ -153,6 +158,7 @@ impl WebrtcRs {
             open: HashMap::new(),
             channel: None,
             keys_came,
+            taken,
         }
     }
 
@@ -229,6 +235,16 @@ impl WebrtcRs {
         }
         size.sequence = size.sequence.wrapping_add(1);
         sender.write_rtp(Instant::now(), packet).map_err(text)
+    }
+
+    fn want_keys(&self, wanted: &[u32], out: &mut Out) {
+        for (place, track) in self.tracks.iter().enumerate() {
+            for (number, size) in track.sizes.iter().enumerate() {
+                if wanted.contains(&size.ssrc) {
+                    out.keys.push((place, number));
+                }
+            }
+        }
     }
 
     /// The first packet of a source.
@@ -422,29 +438,17 @@ impl Side for WebrtcRs {
                     }
                 },
                 RTCMessage::RtcpPacket(_, packets) => {
-                    let mut wanted = Vec::new();
-                    for packet in &packets {
-                        let packet = packet.as_any();
-                        if let Some(loss) = packet.downcast_ref::<PictureLossIndication>() {
-                            wanted.push(loss.media_ssrc);
-                        }
-                        if let Some(request) = packet.downcast_ref::<FullIntraRequest>() {
-                            wanted.extend(request.fir.iter().map(|entry| entry.ssrc));
-                        }
-                    }
-                    for (place, track) in self.tracks.iter().enumerate() {
-                        for (number, size) in track.sizes.iter().enumerate() {
-                            if wanted.contains(&size.ssrc) {
-                                out.keys.push((place, number));
-                            }
-                        }
-                    }
+                    self.want_keys(&sources_wanted(&packets), out);
                 },
                 RTCMessage::DataChannelMessage(_, message) => {
                     out.messages.push(message.data.to_vec());
                 },
                 _ => {},
             }
+        }
+        if let Some(taken) = &self.taken {
+            let wanted = std::mem::take(&mut *taken.lock().unwrap());
+            self.want_keys(&wanted, out);
         }
         for (ssrc, incoming) in &mut self.incoming {
             let Some(builder) = &mut incoming.builder else {
@@ -512,12 +516,32 @@ impl Side for WebrtcRs {
     }
 }
 
+/// The sources that a bundle of reports wants a key picture of.
+fn sources_wanted(packets: &[Box<dyn rtc::rtcp::Packet>]) -> Vec<u32> {
+    let mut wanted = Vec::new();
+    for packet in packets {
+        let packet = packet.as_any();
+        if let Some(loss) = packet.downcast_ref::<PictureLossIndication>() {
+            wanted.push(loss.media_ssrc);
+        }
+        if let Some(request) = packet.downcast_ref::<FullIntraRequest>() {
+            wanted.extend(request.fir.iter().map(|entry| entry.ssrc));
+        }
+    }
+    wanted
+}
+
 /// The library keeps the reports of the other side to itself unless an interceptor of the program
 /// marks them. Without this one a program never learns that a key picture is wanted.
+///
+/// Marking them is not enough (issue #2896): the library then drops a whole bundle if its first
+/// report begins with our stream of packets sent again. So a real program takes the requests here.
 #[derive(Default)]
 struct KeyRequests {
     /// Counted here, because the library can still drop a marked report on its way to the program.
     came: Arc<AtomicU32>,
+    /// If set, the sources go here, and nothing is marked.
+    taken: Option<Arc<Mutex<Vec<u32>>>>,
     read: VecDeque<TaggedPacket>,
     write: VecDeque<TaggedPacket>,
 }
@@ -530,14 +554,17 @@ impl Protocol<TaggedPacket, TaggedPacket, TaggedInterceptorEvent> for KeyRequest
     type Time = Instant;
 
     fn handle_read(&mut self, mut message: TaggedPacket) -> std::result::Result<(), Error> {
-        if let Packet::Rtcp(packets) = &message.message.packet &&
-            packets.iter().any(|packet| {
-                packet.as_any().is::<PictureLossIndication>() ||
-                    packet.as_any().is::<FullIntraRequest>()
-            })
-        {
+        let wanted = match &message.message.packet {
+            Packet::Rtcp(packets) => sources_wanted(packets),
+            _ => Vec::new(),
+        };
+        if !wanted.is_empty() {
             self.came.fetch_add(1, Ordering::Relaxed);
-            message.message.add(Attribute::DeliverToApplication);
+            if let Some(taken) = &self.taken {
+                taken.lock().unwrap().extend(wanted);
+            } else {
+                message.message.add(Attribute::DeliverToApplication);
+            }
         }
         self.read.push_back(message);
         Ok(())

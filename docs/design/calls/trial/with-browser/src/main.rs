@@ -5,9 +5,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! One call between a library and a real browser (issue #2821):
-//! `trial-browser <rtc|rtc-prompt|rtc-key|str0m> <case> <library|browser> <bad of 1,000>
+//! `trial-browser <rtc|rtc-prompt|rtc-key|rtc-taken|str0m> <case> <library|browser> <bad of 1,000>
 //! <blind for so many ms> <seconds> <round> <dice> <address> <second address> <relay or -> <folder>
 //! <command of the browser...>`
+//!
+//! `rtc-taken` is `rtc` with the requests for a key picture read in our own interceptor.
 //!
 //! The program serves `page.html` to the browser on this computer and starts the browser with it.
 //! The page conducts: it asks the program for offers and answers, for tracks and for other
@@ -388,8 +390,9 @@ fn main() {
     let server = SocketAddr::new(address.ip(), 3_478);
     let net = Net::new(address, relay, server, line, seed);
     let side: Box<dyn Side> = match library.as_str() {
-        "rtc" | "rtc-key" => Box::new(with_rtc::WebrtcRs::new(false)),
-        "rtc-prompt" => Box::new(with_rtc::WebrtcRs::new(true)),
+        "rtc" | "rtc-key" => Box::new(with_rtc::WebrtcRs::new(false, false)),
+        "rtc-taken" => Box::new(with_rtc::WebrtcRs::new(false, true)),
+        "rtc-prompt" => Box::new(with_rtc::WebrtcRs::new(true, false)),
         "str0m" => Box::new(with_str0m::Str0m::new()),
         _ => panic!("which library?"),
     };
