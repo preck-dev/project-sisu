@@ -813,7 +813,9 @@ fn crashing_servo_test(change: fn(&mut servo::Preferences)) -> ServoTest {
 /// The page that replaces a crashed one has its kind, and so has what is loaded after it.
 #[test]
 fn test_crashed_page() {
-    let servo_test = crashing_servo_test(|_| ());
+    // A crash page is of no site, so while the network is kept apart by site it shares a cache
+    // with no page. Without that, its requests show which kind's cache it uses.
+    let servo_test = crashing_servo_test(|preferences| preferences.network_apart_enabled = false);
 
     for (from, to) in BOTH_WAYS {
         let (_server, url, seen) = counting_server();
