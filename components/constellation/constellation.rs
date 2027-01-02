@@ -613,7 +613,7 @@ pub struct Constellation<STF, SWF> {
     pub(crate) paint_proxy: PaintProxy,
 
     /// Bookkeeping data for all webviews in the constellation.
-    webviews: FxHashMap<WebViewId, ConstellationWebView>,
+    pub(crate) webviews: FxHashMap<WebViewId, ConstellationWebView>,
 
     /// Channels for the constellation to send messages to the public
     /// resource-related threads. There are two groups of resource threads: one
