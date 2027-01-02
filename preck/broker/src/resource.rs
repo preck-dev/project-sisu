@@ -1979,11 +1979,27 @@ fn datagrams(
     let descriptors = record
         .answers()
         .hold_descriptors(DESCRIPTORS_OF_A_CHANNEL + 2)?;
+    let answers = Arc::downgrade(record.answers());
     GenericCallback::new(move |event: Result<DatagramEvent, SendError>| {
         let _held = (&slot, &descriptors);
-        if let Ok(event) = event {
-            let _ = target.send(event);
+        let Ok(event) = event else {
+            return;
+        };
+        // A datagram may be lost. It is, where a quarter of what may wait for the process
+        // waits already, so that the process's other answers go on. The socket's beginning and
+        // end are not.
+        let may_be_lost = matches!(
+            event,
+            DatagramEvent::Received(..) | DatagramEvent::NotSent(..)
+        );
+        if may_be_lost &&
+            (answers.upgrade()).is_some_and(|answers| {
+                answers.unsent_bytes() >= answers.bounds().unsent_bytes / 4
+            })
+        {
+            return;
         }
+        let _ = target.send(event);
     })
     .map_err(|error| format!("its events could not be passed on ({error:?})"))
 }

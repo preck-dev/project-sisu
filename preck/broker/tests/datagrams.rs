@@ -44,12 +44,12 @@ struct Process {
 }
 
 fn process() -> Process {
+    process_with(AnswerBounds::with_channels(1024))
+}
+
+fn process_with(bounds: AnswerBounds) -> Process {
     with_processes();
-    let record = ProcessRecord::quiet_with_budget(
-        "calls",
-        AnswerBounds::with_channels(1024),
-        DescriptorBudget::unlimited(),
-    );
+    let record = ProcessRecord::quiet_with_budget("calls", bounds, DescriptorBudget::unlimited());
     let url = ServoUrl::parse("http://own.example/").unwrap();
     record.hold_url(&url);
     record.hold_pipeline(TEST_PIPELINE_ID, TEST_WEBVIEW_ID, &url);
@@ -133,6 +133,59 @@ fn check_76_a_process_has_so_many_sockets() {
     drop(held.pop());
     process.gate.send(open(TEST_PIPELINE_ID).0).unwrap();
     assert!(process.network.try_recv_timeout(WAIT).is_ok());
+}
+
+#[test]
+fn check_76_datagrams_are_lost_before_other_answers_are_cut() {
+    let process = process_with(AnswerBounds {
+        unsent_bytes: 1024 * 1024,
+        large_unsent_bytes: 0,
+        ..AnswerBounds::with_channels(1024)
+    });
+    // The page's process reads nothing for now.
+    let (events_of_page, heard) = GenericCallback::<DatagramEvent>::new_blocking().unwrap();
+    let (_actions, actions) = lazy_callback::<DatagramAction>();
+    process
+        .gate
+        .send(CoreResourceMsg::OpenDatagrams {
+            page: TEST_PIPELINE_ID,
+            ipv6: false,
+            events: events_of_page,
+            actions,
+            unreadable_report: Default::default(),
+        })
+        .unwrap();
+    let Ok(CoreResourceMsg::OpenDatagrams { events, .. }) = process.network.try_recv_timeout(WAIT)
+    else {
+        panic!("the socket was not passed on");
+    };
+    let from = "93.184.216.1:3478".parse().unwrap();
+    // 6 MiB, six times what may wait.
+    for _ in 0..4096 {
+        events
+            .send(DatagramEvent::Received(from, vec![0; 1500]))
+            .unwrap();
+    }
+    events
+        .send(DatagramEvent::Closed(DatagramRefusal::Asked))
+        .unwrap();
+
+    let mut datagrams = 0;
+    loop {
+        let event = heard
+            .try_recv_timeout(WAIT)
+            .unwrap_or_else(|_| panic!("the end of the socket did not come"));
+        match event {
+            DatagramEvent::Received(..) => datagrams += 1,
+            event => {
+                assert_eq!(event, DatagramEvent::Closed(DatagramRefusal::Asked));
+                break;
+            },
+        }
+    }
+    // Some came, and most of them were lost. Nothing was cut.
+    assert!((1..4096).contains(&datagrams), "{datagrams}");
+    assert_eq!(process.record.answers().dropped(), 0);
 }
 
 #[test]

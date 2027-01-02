@@ -117,6 +117,7 @@ fn rules() -> Arc<Datagrams> {
             IpAddr::V4(to) => Some(Ipv4Addr::new(10, to.octets()[1], 0, 1).into()),
             IpAddr::V6(_) => None,
         },
+        ..Surroundings::default()
     })
 }
 
@@ -372,6 +373,7 @@ fn test_datagrams_a_local_sender_is_dropped_when_the_system_does_not_say() {
     let rules = Datagrams::new(Surroundings {
         is_local: |address| matches!(address, IpAddr::V4(a) if a.octets()[0] == 10),
         own: |_| None,
+        ..Surroundings::default()
     });
     let now = Instant::now();
     let id = socket(&rules, pages::<1>()[0], now);
@@ -400,6 +402,7 @@ fn test_datagrams_public_addresses_that_are_near() {
             },
             IpAddr::V6(_) => "2001:db8:ff::10".parse().ok(),
         },
+        ..Surroundings::default()
     });
     let (now, [page]) = (Instant::now(), pages());
     let four = socket(&rules, page, now);
@@ -408,6 +411,9 @@ fn test_datagrams_public_addresses_that_are_near() {
         (six, "[2001:db8:1:2::10]:5353"),
         (six, "[2001:db8:1:2::1]:53"),
         (four, "93.184.216.9:1900"),
+        // Its own IPv4 address, written as an IPv6 one: NAT64 and 6to4.
+        (six, "[64:ff9b::93.184.216.9]:1900"),
+        (six, "[2002:5db8:d809::1]:1900"),
     ] {
         assert_eq!(
             rules.may_send(id, address(to), &check(1), now),
@@ -426,6 +432,207 @@ fn test_datagrams_public_addresses_that_are_near() {
     let neighbour = address("[2001:db8:1:2::1]:53");
     assert!(rules.received(six, neighbour, &check(2), now));
     assert_eq!(rules.may_send(six, neighbour, &check(3), now), Ok(()));
+}
+
+/// Rules under which only what a server says is this computer's public address.
+fn public_rules() -> Arc<Datagrams> {
+    Datagrams::new(Surroundings {
+        own: elsewhere,
+        ..Surroundings::default()
+    })
+}
+
+/// `MAPPED-ADDRESS` of `ip`.
+fn seen_at(ip: &str) -> Vec<u8> {
+    let (family, octets) = match ip.parse().unwrap() {
+        IpAddr::V4(ip) => (1, ip.octets().to_vec()),
+        IpAddr::V6(ip) => (2, ip.octets().to_vec()),
+    };
+    let mut data = vec![0, 1, 0, 4 + octets.len() as u8, 0, family, 0, 0];
+    data.extend(octets);
+    data
+}
+
+/// `server` answers a check of the socket `id` and says where it saw this computer.
+fn told(rules: &Datagrams, id: u64, server: SocketAddr, ip: &str, number: u16) {
+    let now = Instant::now();
+    assert_eq!(rules.may_send(id, server, &check(number), now), Ok(()));
+    assert!(rules.received(id, server, &stun(ANSWER, number, &seen_at(ip)), now));
+}
+
+#[test]
+fn test_datagrams_nothing_goes_to_a_public_address_of_this_computer() {
+    let (rules, now) = (public_rules(), Instant::now());
+    let [page, other] = pages();
+    let four = socket(&rules, page, now);
+    let (six, _) = rules.add(other, true, now).unwrap();
+    let own = address("203.0.113.7:53");
+
+    // Before it is known, it is an address like any other, and may even have answered.
+    told(&rules, four, own, "198.51.100.1", 1);
+    assert_eq!(rules.may_send(four, own, b"data", now), Ok(()));
+    told(&rules, four, server(1), "203.0.113.7", 2);
+    assert_eq!(
+        rules.may_send(four, own, b"data", now),
+        Err(LocalAddress),
+        "also one that has answered"
+    );
+    // A check from there does not open it.
+    assert!(rules.received(four, own, &check(3), now));
+    assert_eq!(rules.may_send(four, own, &check(4), now), Err(LocalAddress));
+    assert_eq!(
+        rules.may_send(four, address("203.0.113.8:3478"), &check(5), now),
+        Ok(())
+    );
+    // In each form, and for each page.
+    for to in [
+        "[64:ff9b::203.0.113.7]:53",
+        "[2002:cb00:7107::1]:53",
+        "[2001:0:5db8:d801::34ff:8ef8]:53",
+        "[2606:4700::5efe:203.0.113.7]:53",
+    ] {
+        assert_eq!(
+            rules.may_send(six, address(to), &check(6), now),
+            Err(LocalAddress),
+            "{to}"
+        );
+    }
+}
+
+#[test]
+fn test_datagrams_a_public_ipv6_address_of_this_computer_and_its_64() {
+    let (rules, now) = (public_rules(), Instant::now());
+    let (six, _) = rules.add(pages::<1>()[0], true, now).unwrap();
+    told(
+        &rules,
+        six,
+        address("[2606:4700::1]:3478"),
+        "2001:db8:7:7::1",
+        1,
+    );
+    assert_eq!(
+        rules.may_send(six, address("[2001:db8:7:7::2]:53"), &check(2), now),
+        Err(LocalAddress)
+    );
+    assert_eq!(
+        rules.may_send(six, address("[2001:db8:7:8::1]:53"), &check(3), now),
+        Ok(())
+    );
+}
+
+/// Over Teredo it is the IPv4 address that is this computer's: other clients of the same server
+/// are not.
+#[test]
+fn test_datagrams_a_public_address_seen_through_teredo() {
+    let (rules, now) = (public_rules(), Instant::now());
+    let [page] = pages();
+    let four = socket(&rules, page, now);
+    let (six, _) = rules.add(page, true, now).unwrap();
+    told(
+        &rules,
+        six,
+        address("[2606:4700::1]:3478"),
+        "2001:0:5db8:d801::34ff:8ef8",
+        1,
+    );
+    assert_eq!(
+        rules.may_send(four, address("203.0.113.7:53"), &check(2), now),
+        Err(LocalAddress)
+    );
+    assert_eq!(
+        rules.may_send(
+            six,
+            address("[2001:0:5db8:d801::a247:27dd]:53"),
+            &check(3),
+            now
+        ),
+        Ok(())
+    );
+}
+
+/// What one server says does not make the browser forget what another has said.
+#[test]
+fn test_datagrams_one_server_cannot_push_out_what_others_said() {
+    let (rules, now) = (public_rules(), Instant::now());
+    let id = socket(&rules, pages::<1>()[0], now);
+    let refused =
+        |to: &str| rules.may_send(id, address(to), &check(1000), now) == Err(LocalAddress);
+    told(&rules, id, server(1), "203.0.113.1", 1);
+    let loud = server(2);
+    for number in 0..=OWN_ADDRESSES_OF_A_SERVER as u16 {
+        told(
+            &rules,
+            id,
+            loud,
+            &format!("198.51.100.{number}"),
+            10 + number,
+        );
+    }
+    // It made room from its own.
+    assert!(!refused("198.51.100.0:9"));
+    assert!(refused("198.51.100.1:9"));
+    assert!(refused("203.0.113.1:9"));
+
+    // All is full: the one that has said most makes room.
+    let others = OWN_ADDRESSES - 1 - OWN_ADDRESSES_OF_A_SERVER;
+    for number in 0..=others as u8 {
+        told(
+            &rules,
+            id,
+            server(10 + number),
+            &format!("192.88.99.{number}"),
+            100 + u16::from(number),
+        );
+    }
+    assert!(!refused("198.51.100.1:10"));
+    assert!(refused("198.51.100.2:10"));
+    assert!(refused("203.0.113.1:10"));
+    assert!(refused("192.88.99.0:10"));
+}
+
+/// What is against a datagram without asking the system is found without asking it.
+#[test]
+fn test_datagrams_the_system_is_asked_last() {
+    static ASKED: AtomicU32 = AtomicU32::new(0);
+    let rules = Datagrams::new(Surroundings {
+        own: |to| {
+            ASKED.fetch_add(1, Ordering::Relaxed);
+            elsewhere(to)
+        },
+        ..Surroundings::default()
+    });
+    let now = Instant::now();
+    let id = socket(&rules, pages::<1>()[0], now);
+    for (to, data, why) in [
+        ("93.184.216.1:0", check(1), NoSuchAddress),
+        ("[2606:4700::1]:80", check(1), NoSuchAddress),
+        ("192.168.1.1:80", check(1), LocalAddress),
+        ("93.184.216.1:80", b"data".to_vec(), NotAnswered),
+        ("93.184.216.1:80", vec![0; LARGEST_DATAGRAM + 1], TooLarge),
+    ] {
+        assert_eq!(
+            rules.may_send(id, address(to), &data, now),
+            Err(why),
+            "{to}"
+        );
+    }
+    assert_eq!(ASKED.load(Ordering::Relaxed), 0);
+    assert_eq!(rules.may_send(id, server(1), &check(1), now), Ok(()));
+    assert_eq!(ASKED.load(Ordering::Relaxed), 1);
+}
+
+/// A socket that the system does not give.
+#[test]
+fn test_datagrams_a_socket_that_cannot_be_made() {
+    network();
+    let rules = Datagrams::new(Surroundings {
+        // An address for documentation: no computer has it.
+        here: |_| Ipv4Addr::new(192, 0, 2, 1).into(),
+        ..Surroundings::default()
+    });
+    let open = open_on(&rules, pages::<1>()[0], &Gate::default());
+    assert_eq!(open.next(), DatagramEvent::Closed(Failed));
+    assert_eq!(rules.sockets(), 0);
 }
 
 #[test]
@@ -487,6 +694,12 @@ fn test_datagrams_what_is_of_the_local_network() {
         "::ffff:192.168.1.1",
         "64:ff9b::10.0.0.1",
         "2002:c0a8:101::1",
+        // Teredo: a server of the local network, and a client of it (192.168.1.1, turned over).
+        "2001:0:a00:1::a247:27dd",
+        "2001:0:5db8:d801::3f57:fefe",
+        // ISATAP.
+        "2606:4700::5efe:10.0.0.1",
+        "2606:4700::200:5efe:192.168.1.1",
     ] {
         assert!(is_local_network(local.parse().unwrap()), "{local}");
     }
@@ -499,6 +712,8 @@ fn test_datagrams_what_is_of_the_local_network() {
         "::ffff:93.184.216.34",
         "64:ff9b::93.184.216.34",
         "2002:5db8:d822::1",
+        "2001:0:5db8:d801::a247:27dd",
+        "2606:4700::5efe:93.184.216.34",
     ] {
         assert!(!is_local_network(public.parse().unwrap()), "{public}");
     }
@@ -745,6 +960,7 @@ fn test_datagrams_go_and_come() {
     let rules = Datagrams::new(Surroundings {
         is_local: |_| false,
         own: elsewhere,
+        ..Surroundings::default()
     });
     let other = UdpSocket::bind("127.0.0.1:0").unwrap();
     other.set_read_timeout(Some(WAIT)).unwrap();
@@ -811,6 +1027,7 @@ fn open_and_ask(other: &UdpSocket) -> (Open, SocketAddr) {
     let rules = Datagrams::new(Surroundings {
         is_local: |_| false,
         own: elsewhere,
+        ..Surroundings::default()
     });
     other.set_read_timeout(Some(WAIT)).unwrap();
     let open = open_on(&rules, pages::<1>()[0], &Gate::default());

@@ -726,16 +726,12 @@ fn second_handle(stream: &TcpStream) -> std::io::Result<std::net::TcpStream> {
 pub(crate) struct DatagramSocket(tokio::net::UdpSocket);
 
 impl DatagramSocket {
-    pub(crate) async fn bind(ipv6: bool, gate: &Gate) -> std::io::Result<Self> {
+    /// A socket at `here`, which is [`any_address`] outside tests.
+    pub(crate) async fn bind(here: IpAddr, gate: &Gate) -> std::io::Result<Self> {
         if gate.is_closed() {
             return Err(std::io::Error::other(Refusal::Changed));
         }
-        let any: IpAddr = if ipv6 {
-            Ipv6Addr::UNSPECIFIED.into()
-        } else {
-            Ipv4Addr::UNSPECIFIED.into()
-        };
-        tokio::net::UdpSocket::bind((any, 0)).await.map(Self)
+        tokio::net::UdpSocket::bind((here, 0)).await.map(Self)
     }
 
     pub(crate) async fn send_to(&self, data: &[u8], to: SocketAddr) -> std::io::Result<usize> {
@@ -750,15 +746,19 @@ impl DatagramSocket {
     }
 }
 
-/// The address of this computer that a datagram to `to` leaves from. Asking for it sends
-/// nothing: connecting a UDP socket only chooses the way. It is never told to a page.
-pub(crate) fn own_address(to: SocketAddr) -> Option<IpAddr> {
-    let any: IpAddr = if to.is_ipv6() {
+/// The address that stands for all of this computer's, over IPv4 or IPv6.
+pub(crate) fn any_address(ipv6: bool) -> IpAddr {
+    if ipv6 {
         Ipv6Addr::UNSPECIFIED.into()
     } else {
         Ipv4Addr::UNSPECIFIED.into()
-    };
-    let socket = std::net::UdpSocket::bind((any, 0)).ok()?;
+    }
+}
+
+/// The address of this computer that a datagram to `to` leaves from. Asking for it sends
+/// nothing: connecting a UDP socket only chooses the way. It is never told to a page.
+pub(crate) fn own_address(to: SocketAddr) -> Option<IpAddr> {
+    let socket = std::net::UdpSocket::bind((any_address(to.is_ipv6()), 0)).ok()?;
     socket.connect(to).ok()?;
     Some(socket.local_addr().ok()?.ip())
 }

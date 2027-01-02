@@ -15,6 +15,7 @@
 //!   the socket sent to it;
 //! * nothing goes to an address of the local network (this computer and its IPv6 /64 among
 //!   them) unless a check has come from it;
+//! * nothing at all goes to a public address at which this computer has been seen;
 //! * sockets, addresses and bytes have limits, for one page and for all;
 //! * no address of the local network is told to a page as one that this computer was seen at;
 //! * nothing at all with a proxy, and everything ends with its page.
@@ -65,6 +66,9 @@ const CHECKS_HEARD: usize = 8;
 const WAITING: usize = 64;
 /// How many reads may fail in a row before a socket is given up.
 const FAILED_READS: usize = 100;
+/// The public addresses of this computer that are remembered: from all servers, and from one.
+pub const OWN_ADDRESSES: usize = 64;
+pub const OWN_ADDRESSES_OF_A_SERVER: usize = 4;
 
 /// What the rules have to know about addresses. A test gives its own.
 #[derive(Clone, Copy)]
@@ -73,6 +77,8 @@ pub struct Surroundings {
     pub is_local: fn(IpAddr) -> bool,
     /// The address of this computer that a datagram to this one leaves from.
     pub own: fn(SocketAddr) -> Option<IpAddr>,
+    /// The address that a socket is bound to, over IPv4 or IPv6: any.
+    pub here: fn(bool) -> IpAddr,
 }
 
 impl Default for Surroundings {
@@ -80,6 +86,7 @@ impl Default for Surroundings {
         Self {
             is_local: is_local_network,
             own: door::own_address,
+            here: door::any_address,
         }
     }
 }
@@ -108,20 +115,81 @@ fn is_local_v4(address: Ipv4Addr) -> bool {
 }
 
 fn is_local_v6(address: Ipv6Addr) -> bool {
-    let segments = address.segments();
-    let embedded = |high: u16, low: u16| {
-        let [a, b] = high.to_be_bytes();
-        let [c, d] = low.to_be_bytes();
-        is_local_v4(Ipv4Addr::new(a, b, c, d))
-    };
-    match segments {
+    if ipv4_within(address).into_iter().flatten().any(is_local_v4) {
+        return true;
+    }
+    match address.segments() {
         // An IPv4 address, written as an IPv6 one or translated to it.
-        [0, 0, 0, 0, 0, 0xffff, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
-            embedded(high, low)
-        },
-        [0x2002, high, low, ..] => embedded(high, low),
+        [0, 0, 0, 0, 0, 0xffff, ..] | [0x64, 0xff9b, 0, 0, 0, 0, ..] => false,
         // Only 2000::/3 is global unicast.
         [first, ..] => first & 0xe000 != 0x2000,
+    }
+}
+
+/// The IPv4 addresses that an IPv6 address is another way of writing, or leads through.
+fn ipv4_within(address: Ipv6Addr) -> [Option<Ipv4Addr>; 2] {
+    let joined = |high: u16, low: u16| {
+        let [a, b] = high.to_be_bytes();
+        let [c, d] = low.to_be_bytes();
+        Some(Ipv4Addr::new(a, b, c, d))
+    };
+    match address.segments() {
+        // Mapped, NAT64 (RFC 6052).
+        [0, 0, 0, 0, 0, 0xffff, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
+            [joined(high, low), None]
+        },
+        // 6to4 (RFC 3056).
+        [0x2002, high, low, ..] => [joined(high, low), None],
+        // Teredo (RFC 4380): its server, and the client with every bit turned over.
+        [0x2001, 0, server_high, server_low, _, _, high, low] => {
+            [joined(server_high, server_low), joined(!high, !low)]
+        },
+        // ISATAP (RFC 5214).
+        [_, _, _, _, 0 | 0x200, 0x5efe, high, low] => [joined(high, low), None],
+        _ => [None, None],
+    }
+}
+
+/// A public address at which this computer has been seen, as it is compared.
+#[derive(Clone, Copy, PartialEq)]
+enum Own {
+    V4(Ipv4Addr),
+    /// An IPv6 one stands for its /64, as in [`Datagrams::is_near`].
+    V6([u16; 4]),
+}
+
+impl Own {
+    fn of(address: IpAddr) -> Self {
+        match address.to_canonical() {
+            IpAddr::V4(address) => Self::V4(address),
+            // 6to4 and Teredo carry the IPv4 address of this side: that is what is its own.
+            IpAddr::V6(address) => match (address.segments(), ipv4_within(address)) {
+                ([0x2002, ..], [Some(v4), _]) | ([0x2001, 0, ..], [_, Some(v4)]) => Self::V4(v4),
+                ([a, b, c, d, ..], _) => Self::V6([a, b, c, d]),
+            },
+        }
+    }
+
+    /// Whether a datagram to `to` would go there, however `to` is written.
+    fn is_reached_by(self, to: IpAddr) -> bool {
+        match (self, to) {
+            (Self::V4(own), IpAddr::V4(to)) => own == to,
+            (Self::V4(own), IpAddr::V6(to)) => ipv4_within(to).contains(&Some(own)),
+            (Self::V6(own), IpAddr::V6(to)) => own == to.segments()[..4],
+            (Self::V6(_), IpAddr::V4(_)) => false,
+        }
+    }
+}
+
+/// Who said an address: a server's IPv4 address, or its IPv6 /48, in which one party has many
+/// addresses.
+fn server_of(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V4(_) => address,
+        IpAddr::V6(address) => {
+            let [a, b, c, ..] = address.segments();
+            Ipv6Addr::new(a, b, c, 0, 0, 0, 0, 0).into()
+        },
     }
 }
 
@@ -297,11 +365,56 @@ struct Ledger {
     pages: HashMap<PipelineId, Page>,
     /// The checks without an answer, the oldest first: when, to whom, of which socket.
     unanswered: VecDeque<(Instant, SocketAddr, u64)>,
+    /// The public addresses at which this computer has been seen, and who said so, the oldest
+    /// first.
+    own: VecDeque<(Own, IpAddr)>,
     traffic: Traffic,
     next: u64,
 }
 
+/// Why a datagram does not go now.
+enum Held {
+    Refused(DatagramRefusal),
+    /// Nothing is against it so far, but the system has to be asked about its address.
+    AskTheSystem,
+}
+
+impl From<DatagramRefusal> for Held {
+    fn from(why: DatagramRefusal) -> Self {
+        Self::Refused(why)
+    }
+}
+
 impl Ledger {
+    /// Remember that `server` saw this computer at `address`. A server makes room for what it
+    /// says from what it has said itself, and when all is full, the one that has said most
+    /// does: so what others have said stays.
+    fn seen_at(&mut self, address: IpAddr, server: IpAddr) {
+        let entry = (Own::of(address), server_of(server));
+        if self.own.contains(&entry) {
+            return;
+        }
+        let said = |by: IpAddr| self.own.iter().filter(|(_, server)| *server == by).count();
+        let full = if said(entry.1) >= OWN_ADDRESSES_OF_A_SERVER {
+            Some(entry.1)
+        } else if self.own.len() >= OWN_ADDRESSES {
+            // The last of equals wins, and from the back that is the oldest.
+            self.own
+                .iter()
+                .rev()
+                .map(|(_, server)| *server)
+                .max_by_key(|server| said(*server))
+        } else {
+            None
+        };
+        if let Some(full) = full &&
+            let Some(oldest) = self.own.iter().position(|(_, server)| *server == full)
+        {
+            self.own.remove(oldest);
+        }
+        self.own.push_back(entry);
+    }
+
     /// What has to be forgotten so that a socket of `page` may know one more address: nothing
     /// while there is room, else the address that was only heard longest ago. `Err` if there is
     /// none to forget.
@@ -364,6 +477,7 @@ impl Datagrams {
                 sockets: HashMap::new(),
                 pages: HashMap::new(),
                 unanswered: VecDeque::new(),
+                own: VecDeque::new(),
                 traffic: Traffic::new(BYTES, Instant::now()),
                 next: 0,
             }),
@@ -382,6 +496,15 @@ impl Datagrams {
     /// IPv6 one of the same /64, where a home network has public addresses. So is an address
     /// for which the system does not say.
     fn is_near(&self, to: SocketAddr) -> bool {
+        // This computer's own IPv4 address written as an IPv6 one. That the system has no way
+        // to an IPv4 address says nothing here: a network of IPv6 alone reaches it this way.
+        if let IpAddr::V6(ip) = to.ip() &&
+            ipv4_within(ip).into_iter().flatten().any(|v4| {
+                (self.around.own)(SocketAddr::new(v4.into(), to.port())) == Some(v4.into())
+            })
+        {
+            return true;
+        }
         match ((self.around.own)(to), to.ip()) {
             (Some(IpAddr::V6(own)), IpAddr::V6(to)) => own.segments()[..4] == to.segments()[..4],
             (Some(own), to) => own == to,
@@ -451,15 +574,31 @@ impl Datagrams {
         data: &[u8],
         now: Instant,
     ) -> Result<(), DatagramRefusal> {
+        // The system is asked only about what nothing else is against, and not while the
+        // ledger is held.
+        let mut near = None;
+        loop {
+            match self.send_if_known(id, to, data, now, near) {
+                Ok(()) => return Ok(()),
+                Err(Held::Refused(why)) => return Err(why),
+                Err(Held::AskTheSystem) => near = Some(self.is_near(to)),
+            }
+        }
+    }
+
+    /// [`Self::may_send`], where `near` is what the system has said of `to`, if it was asked.
+    fn send_if_known(
+        &self,
+        id: u64,
+        to: SocketAddr,
+        data: &[u8],
+        now: Instant,
+        near: Option<bool>,
+    ) -> Result<(), Held> {
         use DatagramRefusal::*;
         if data.len() > LARGEST_DATAGRAM {
-            return Err(TooLarge);
+            Err(TooLarge)?;
         }
-        let known =
-            (self.ledger.lock().sockets.get(&id)).is_some_and(|s| s.peers.contains_key(&to));
-        // Asked of the system, so not while the ledger is held. A known address was asked about
-        // when it was new, or has sent a check.
-        let near = (!known).then(|| self.is_near(to));
         let mut ledger = self.ledger.lock();
         let ledger = &mut *ledger;
         let socket = ledger.sockets.get(&id).ok_or(PageGone)?;
@@ -468,13 +607,17 @@ impl Datagrams {
             to.is_ipv6() != socket.ipv6 ||
             matches!(to.ip(), IpAddr::V6(ip) if ip.to_ipv4_mapped().is_some())
         {
-            return Err(NoSuchAddress);
+            Err(NoSuchAddress)?;
+        }
+        // Also an address that was known before it was learned to be this computer's.
+        if ledger.own.iter().any(|(own, _)| own.is_reached_by(to.ip())) {
+            Err(LocalAddress)?;
         }
         let peer = socket.peers.get(&to);
-        // One that was forgotten since it was looked up counts as near.
-        let local = (self.around.is_local)(to.ip()) || near.unwrap_or(peer.is_none());
+        // A known address was asked about when it was new, or has sent a check.
+        let local = (self.around.is_local)(to.ip()) || near == Some(true);
         if local && !peer.is_some_and(|peer| peer.heard) {
-            return Err(LocalAddress);
+            Err(LocalAddress)?;
         }
         let forgotten = match peer {
             Some(_) => None,
@@ -515,18 +658,21 @@ impl Datagrams {
                         to_computer >= UNANSWERED_TO_A_COMPUTER ||
                         ledger.unanswered.len() >= UNANSWERED
                     {
-                        return Err(TooManyChecks);
+                        Err(TooManyChecks)?;
                     }
                     check = Some(stun.transaction);
                 },
-                _ => return Err(NotAnswered),
+                _ => Err(NotAnswered)?,
             }
         }
 
         let of_page = &mut ledger.pages.get_mut(&page).ok_or(PageGone)?.traffic.sent;
         let bytes = data.len() + DATAGRAM_HEADERS;
         if !of_page.has(bytes, now) || !ledger.traffic.sent.has(bytes, now) {
-            return Err(TooManyBytes);
+            Err(TooManyBytes)?;
+        }
+        if peer.is_none() && near.is_none() {
+            return Err(Held::AskTheSystem);
         }
         of_page.take(bytes);
         ledger.traffic.sent.take(bytes);
@@ -602,6 +748,15 @@ impl Datagrams {
         }
         of_page.take(bytes);
         ledger.traffic.received.take(bytes);
+
+        // Where a server says that it saw this computer, whoever asked it.
+        if (answered || answer.is_some()) &&
+            let Some(stun) = stun.as_ref().filter(|s| s.class == Class::Response)
+        {
+            for address in stun.mapped() {
+                ledger.seen_at(address, from.ip());
+            }
+        }
 
         let Some(peer) = ledger.peer(id, from, forgotten) else {
             return false;
@@ -688,7 +843,7 @@ pub fn open(
     let datagrams = datagrams.clone();
     spawn_task(async move {
         let mut events = events;
-        let bound = DatagramSocket::bind(ipv6, &gate).await;
+        let bound = DatagramSocket::bind((datagrams.around.here)(ipv6), &gate).await;
         let why = match bound {
             Ok(socket) => {
                 serve(
