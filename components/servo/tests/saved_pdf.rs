@@ -18,7 +18,7 @@ use hayro_interpret::{
     BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
     InterpreterCache, InterpreterSettings, Paint, SoftMask, interpret_page,
 };
-use servo::{LoadStatus, PaperSize, PdfError, WebView, WebViewBuilder};
+use servo::{LoadStatus, PaperSize, PdfError, Preferences, WebView, WebViewBuilder};
 use url::Url;
 
 use crate::common::{ServoTest, WebViewDelegateImpl};
@@ -268,7 +268,14 @@ fn page_of_text() -> Url {
 
 #[test]
 fn test_the_text_read_back_from_the_pdf_is_the_pages() {
-    let servo_test = ServoTest::new();
+    // For the upright column: without the preference `writing-mode` is not read at all.
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        builder.preferences(Preferences {
+            layout_css_writing_mode_enabled: true,
+            network_proxy_mode: "none".into(),
+            ..Preferences::default()
+        })
+    });
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .delegate(Rc::new(WebViewDelegateImpl::default()))
         .url(page_of_text())
