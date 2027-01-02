@@ -210,9 +210,9 @@ The panic is the same one in both runs, `staging/sm/strict/strict-function-state
 
 Not all of the gain is this issue's: other changes of the fork lie between the two. The causes, with counts, are on the issue: [at the start](https://github.com/preck-dev/project-sisu/issues/2654#issuecomment-8284397143) and [what is left](https://github.com/preck-dev/project-sisu/issues/2654#issuecomment-8303317697). The largest that pages can meet and that are not mended are `using` directly in a script, module or function body (79 tests) and `Intl.NumberFormat` (`formatRange`, accounting sign, compact notation, units and rounding).
 
-**Regular expressions: not built.** j8 uses `regress` as Boa does, and hands simple ASCII patterns to the crate `regex`, whose time grows only with the length of the text. The issue's condition for building that into our fork was at least 1 % of the time at one position, or a pattern that hangs today and would end. Neither holds.
+**Regular expressions: not built yet.** j8 uses `regress` as Boa does, and hands simple ASCII patterns to the crate `regex`, whose time grows only with the length of the text. The issue's condition for building that into our fork is at least 1 % of the time at one position, or a pattern that hangs today and would end. The first is not met; the second is, by patterns written by hand (below). The faster search is therefore a further change in the fork.
 
-Measured on 2 January 2027 with a build of the browser (on `dev` of that day) whose Boa printed the time of each search, never merged, on two replays of each recorded visit. j8's rule for the patterns it takes was written anew as a script (after `crates/j8builtins/src/dfa.rs`). Times are those of the search alone, without compiling the pattern.
+Measured on 2 January 2027 with a build of the browser (on `dev` of that day) whose Boa printed the time of each search, never merged, on two replays of each recorded visit. j8's rule for the patterns it takes was written anew as a script (after `crates/j8builtins/src/dfa.rs`). Times are those of the search alone, without compiling the pattern. The printing of these lines is in the script thread's time (about 390,000 lines at position 100), so the shares are somewhat too low; none comes near 1 %.
 
 | Position | Different patterns | j8 could translate | Plain words | Translatable searches, share of the script thread | All searches, share |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -225,4 +225,4 @@ Measured on 2 January 2027 with a build of the browser (on `dev` of that day) wh
 
 Even a search that took no time at all would win at most 0.56 % (translatable patterns and plain words together, position 100). No single search took more than 28 ms, and no translatable one more than 1.4 ms.
 
-Of the patterns tried by hand, two take more than 2 s on 15 letters with `regress` 0.13.0: `(?:(a?)+)*b` and `(?:(a*)+)+b`. j8's rule refuses both (a repeated group with a capture), so its way would not end them. Node is exponential on them too.
+No search in the recordings hangs. Patterns written by hand do: simple nested repetitions are exponential in our Boa. Without a match, on 26 letters, `(?:a+)+b` takes 1.9 s, `^(?:a+)+$` 1.1 s, `^(?:\w+\s?)+$` 1.7 s and `^(?:[a-z0-9]+[-.]?)+@x$` 1.6 s, and each two letters more cost about four times as much. j8's rule takes all four. It refuses the two nested empty loops that were also tried, `(?:(a?)+)*b` and `(?:(a*)+)+b` (more than 2 s on 15 letters with `regress` 0.13.0): a repeated group with a capture.
