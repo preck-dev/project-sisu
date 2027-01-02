@@ -150,7 +150,7 @@ fn dither(rgba: &mut [u8], width: u32) {
 
 /// The size of the picture for a space: the same, or, over [`LARGEST`], smaller in the same
 /// shape.
-fn fitted(width: u32, height: u32) -> (u32, u32) {
+pub fn fitted(width: u32, height: u32) -> (u32, u32) {
     let longest = width.max(height);
     if longest <= LARGEST {
         return (width, height);

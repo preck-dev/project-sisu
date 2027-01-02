@@ -68,6 +68,13 @@ the order in which they asked, and one larger than that waits alone. The marker 
 message gives the room back when the window takes it or drops it. Only the window gives it back,
 and the window never waits for a gate.
 
+**Painting, all processes together.** At most 2 GiB wait for the `Gate:paint` threads together
+(`MOST_BYTES_WAITING_FOR_PAINTING_OF_ALL`). Each process may have 64 MiB of it whatever the others
+have (`LEAST_BYTES_WAITING_FOR_PAINTING_OF_A_PROCESS`), and one larger message when nothing of it
+waits, so a full total does not stop an honest process and one process cannot fill it alone. Over
+it a message is dealt with as over the process's own bound. With many processes the most is 2 GiB
+and for each process its 64 MiB or its one message.
+
 **Redirected page loads: over the bound, the load fails.** The gate of the network tells the
 constellation of each redirect of a navigation (#941) on a thread that all processes share, which
 cannot wait. At most 1,024 redirects of a process and 16 MiB of their addresses and headers
@@ -106,8 +113,7 @@ a gate with a thread of its own, not in a route on the router's thread.
 
 - a total for the window's messages under 2 MiB (up to 4 MiB for each process), and for what the
   gates hold in their hands;
-- a total over all processes for what waits for painting, and painting's channel of a service
-  worker manager (`admit_paint_relay`, F21);
+- painting's channel of a service worker manager (`admit_paint_relay`, F21);
 - the size of a single message;
 - two ways into the threads of client and cache storage that do not go through the second
   channel and end in queues without a bound: the events of client storage connections and the
@@ -116,7 +122,10 @@ a gate with a thread of its own, not in a route on the router's thread.
   carries shared memory is small. Their regions are the first process's only when it reads them;
 - what the first process has sent towards a child (request bodies, #1530).
 
-**Test:** `preck/broker/tests/rules.rs`, `check_8_redirects_that_wait_for_the_constellation_are_bounded`:
+**Test:** `preck/broker/tests/paint_waiting.rs`: of processes that share a total, the first fills
+it, the second still has its least, and what is taken or left behind by a process that has gone is
+free again.
+`preck/broker/tests/rules.rs`, `check_8_redirects_that_wait_for_the_constellation_are_bounded`:
 with a constellation that takes nothing, no more than the bound wait, in number and in bytes, the
 rest end in a network error, another process is not affected, and places are free again once taken.
 `preck/broker/tests/waiting_memory.rs`: a sender into a gate whose reader takes nothing

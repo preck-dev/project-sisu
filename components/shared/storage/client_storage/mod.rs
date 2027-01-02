@@ -87,7 +87,11 @@ impl ClientStorageThreadHandle {
             name,
             sender,
         };
-        self.sender.send(message).unwrap();
+        // Client storage has left when the browser closes. The message and the sender in it
+        // are dropped then, so the receiver gives no answer.
+        if let Err(error) = self.sender.send(message) {
+            log::warn!("Client storage is not asked: {error}");
+        }
         receiver
     }
 
@@ -105,7 +109,11 @@ impl ClientStorageThreadHandle {
             name,
             sender,
         };
-        self.sender.send(message).unwrap();
+        // Client storage has left when the browser closes. The message and the sender in it
+        // are dropped then, so the receiver gives no answer.
+        if let Err(error) = self.sender.send(message) {
+            log::warn!("Client storage is not asked: {error}");
+        }
         receiver
     }
 }

@@ -205,8 +205,7 @@ inventory! {
 inventory! {
     client_storage: storage_traits::client_storage::ClientStorageThreadMessage;
     Checked("2, 30") => [ObtainBottleMap],
-    Checked("3") => [CreateDatabase, DeleteDatabase],
-    Refused("6") => [EndPrivateSession, NewConnection, Exit, DatabaseOrigins, DeleteDatabasesOfSites],
+    Refused("6") => [EndPrivateSession, NewConnection, Exit, DatabaseOrigins, DeleteDatabasesOfSites, CreateDatabase, DeleteDatabase],
 }
 
 // On a connection to client storage.

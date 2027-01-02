@@ -439,7 +439,7 @@ mod tests {
                 backdrop: Some(crate::backdrop_view::BackdropPicture::new(
                     1,
                     1,
-                    &[0, 0, 0, 255],
+                    || vec![0, 0, 0, 255],
                     [0, 0, 0],
                 )),
                 edit: &edit,

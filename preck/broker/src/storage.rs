@@ -420,12 +420,9 @@ pub fn check_client_storage(
         ClientStorageThreadMessage::ObtainBottleMap { storage_key, .. } => {
             storage_of(record, "ObtainBottleMap", storage_key.origin())
         },
-        ClientStorageThreadMessage::CreateDatabase { bottle_id, .. } => {
-            bottle_of(record, "CreateDatabase", *bottle_id)
-        },
-        ClientStorageThreadMessage::DeleteDatabase { bottle_id, .. } => {
-            bottle_of(record, "DeleteDatabase", *bottle_id)
-        },
+        // The storage threads of the first process make and delete the databases.
+        ClientStorageThreadMessage::CreateDatabase { .. } => first_process_only("CreateDatabase"),
+        ClientStorageThreadMessage::DeleteDatabase { .. } => first_process_only("DeleteDatabase"),
         // Sent after an authority such as the constellation approves a key for a new connection;
         // a content process does not approve its own.
         ClientStorageThreadMessage::NewConnection { .. } => first_process_only("NewConnection"),
