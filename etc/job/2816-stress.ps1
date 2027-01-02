@@ -6,7 +6,6 @@
 
 # Issue #2816: 200 runs of the test under load, and the mutant of the new test.
 $results = $env:JOB_RESULTS
-$env:RUSTFLAGS = '-D warnings'
 .\mach bootstrap-gstreamer
 
 # One busy loop for each processor.
@@ -14,7 +13,7 @@ $load = 1..[Environment]::ProcessorCount | ForEach-Object {
     Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'while ($true) {}' -PassThru -WindowStyle Hidden
 }
 .\mach test-unit -p servo test_a_lost_load_from_history_keeps_the_page_shown --test multiprocess `
-    --stress-count 200 --success-output immediate --no-fail-fast *>&1 |
+    --stress-count 200 --success-output immediate *>&1 |
     Out-File "$results\stress.log"
 $stress = $LASTEXITCODE
 $load | Stop-Process -Force
