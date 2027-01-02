@@ -29,6 +29,19 @@ pub fn gather<T>(
     front
 }
 
+/// Notes that `page` was asked for something whose one answer serves all who asked since the last
+/// one.
+///
+/// The cursor under the pointer is asked for after every new picture, and each answer is a hit test
+/// of the page. A long page that was busy has dozens of requests waiting, and answering each as it
+/// came held back the next display list (issue #2831). They are pulled from the channel one at a
+/// time, so they are collected here and not looked for among the waiting messages.
+pub fn ask_once<T: PartialEq>(asked: &mut Vec<T>, page: T) {
+    if !asked.contains(&page) {
+        asked.push(page);
+    }
+}
+
 /// Puts a message of the first process that came after the gathering behind the older ones from
 /// there, ahead of everything else.
 pub fn put_behind_older<T>(
