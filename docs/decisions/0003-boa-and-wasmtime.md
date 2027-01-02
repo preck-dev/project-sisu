@@ -511,7 +511,7 @@ The three topics add three data files to the fork's `core/icu_provider/data/`: `
 
 Test262 with `ours-intl` at `d86b2294`: **44,585** passed (it was 44,434), none lost (`test262.md`, section 8). **Not done**, each a line for a later ticket:
 
-- `NumberFormat`: `currencyDisplay: 'name'` and `currencySign: 'accounting'`.
+- `NumberFormat`: `currencyDisplay: 'name'`. (`currencySign: 'accounting'`, `formatRange` and `formatRangeToParts` came with issue [#2915](https://github.com/preck-dev/project-sisu/issues/2915).)
 - **The place of the minus sign of a negative currency price.** Boa writes it in front of the symbol (`-€ 1.234,57`); `nl` has `€ -1.234,57`, `de-CH` `EUR-1'234.57` (a letter symbol), `es-CL` `EUR-1.234,57`, `he` and the `ar` locales put it after the mark. A first try with a table from CLDR was taken out again: it broke the positive `de-CH` price, the Arabic-digit locales and compact notation. Still so after issue #526 (below).
 - `formatRange` does not shorten the range as ICU does: Boa writes both ends in full (`1/10/2020 – 1/15/2020`, pinned by the fork's test `dtf_parts_and_range`), where Node drops what the two ends share (`Jan 15 – 20, 2020` for two days of one month).
 - Numbering systems whose digits the bundled data lacks (`fullwide`, `mathsans`, `segment`): `numberingSystem` and `-u-nu-` give the locale's own digits. The others are obeyed, also where the locale has no symbols for them, by numbers since issue [#2652](https://github.com/preck-dev/project-sisu/issues/2652) and by dates since issue [#2659](https://github.com/preck-dev/project-sisu/issues/2659); `en-US` with `arab` keeps its own separators in numbers.
