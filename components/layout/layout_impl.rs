@@ -1722,8 +1722,10 @@ impl LayoutThread {
         self.stylist.force_stylesheet_origins_dirty(origins);
         self.stylist.flush(&guards);
 
+        // The lock must be let go before the resolver is.
+        let pending_images = std::mem::take(&mut *image_resolver.pending_images.lock());
         ReflowResult {
-            pending_images: std::mem::take(&mut *image_resolver.pending_images.lock()),
+            pending_images,
             pdf: Some(pdf),
             ..Default::default()
         }
