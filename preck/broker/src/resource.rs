@@ -44,6 +44,7 @@ use crate::budget::{
 use crate::gate::{Owed, gate_answering_notify};
 use crate::orb::OpaqueResponseBlocking;
 use crate::record::{LiveRequest, ProcessRecord, navigation_key};
+use crate::redirects::Told;
 use crate::{Refused, files};
 
 /// The channel's name in the log.
@@ -1733,22 +1734,22 @@ fn is_to_another_site(from: &ServoUrl, to: &ServoUrl) -> bool {
 
 /// **A redirect to another site** (#941). The page of that site runs in another process, which
 /// follows the redirect: this process is not told of it, does not come to hold the site and may
-/// not follow. `true` if someone takes the page over. If the answer is no such redirect, or no one
-/// does, it goes on to the process, which may not follow it all the same.
+/// not follow. If the answer is no such redirect, or no one takes the page over, it goes on to the
+/// process, which may not follow it all the same.
 fn leaves_for_another_site(
     record: &ProcessRecord,
     navigation: &Navigation,
     response: &FetchResponseMsg,
-) -> bool {
+) -> Told {
     let FetchResponseMsg::ProcessResponse(_, Ok(metadata)) = response else {
-        return false;
+        return Told::NoOne;
     };
     let metadata = metadata.metadata();
     let Some(Ok(location)) = &metadata.location_url else {
-        return false;
+        return Told::NoOne;
     };
     if !is_to_another_site(&metadata.final_url, location) {
-        return false;
+        return Told::NoOne;
     }
     // The network reads the address to go to from the header, not from `location_url`.
     let mut headers = HeaderMap::new();
@@ -1782,8 +1783,10 @@ fn leaves_for_another_site(
 /// for a redirect that the process follows itself (`redirect_mode` is `Manual`), the one that it
 /// leads to (`location_url`). The process holds the site of each from the moment the answer is on
 /// its way, and may follow the redirect to the second. The network is where this is read, not the
-/// process: a process that says it was sent somewhere has not been.
-fn note_answer(record: &ProcessRecord, pipeline: PipelineId, response: &FetchResponseMsg) {
+/// process: a process that says it was sent somewhere has not been. `false` for a redirect that
+/// the constellation cannot be told of because too many of the process wait (#719): nothing is
+/// noted, and the process must not be given the answer.
+fn note_answer(record: &ProcessRecord, pipeline: PipelineId, response: &FetchResponseMsg) -> bool {
     if let FetchResponseMsg::ProcessResponse(_, Ok(metadata)) = response {
         let metadata = metadata.metadata();
         let location = match &metadata.location_url {
@@ -1792,14 +1795,15 @@ fn note_answer(record: &ProcessRecord, pipeline: PipelineId, response: &FetchRes
             },
             _ => None,
         };
-        record.hold_answer(pipeline, &metadata.final_url, location);
         // What the redirect does to the method and the body of the load is for the
         // constellation to keep, from the network's status.
         if location.is_some() &&
-            let Some(status) = metadata.status.try_code()
+            let Some(status) = metadata.status.try_code() &&
+            !record.redirected_within_the_site(pipeline, status.as_u16())
         {
-            record.redirected_within_the_site(pipeline, status.as_u16());
+            return false;
         }
+        record.hold_answer(pipeline, &metadata.final_url, location);
         if location.is_none() {
             record.page_answered(pipeline, &metadata.final_url);
         }
@@ -1811,6 +1815,7 @@ fn note_answer(record: &ProcessRecord, pipeline: PipelineId, response: &FetchRes
             record.hold_answer_for_pipeline(pipeline, location);
         }
     }
+    true
 }
 
 /// The answer to a watched request, as far as its process has been given it. If the network's
@@ -1895,13 +1900,30 @@ fn watching(
                 if navigation.taken_away {
                     return;
                 }
-                note_answer(&record, navigation.pipeline, &response);
-                if leaves_for_another_site(&record, navigation, &response) {
-                    navigation.taken_away = true;
-                    answer.let_go(accepted);
-                    return;
+                let told = if note_answer(&record, navigation.pipeline, &response) {
+                    leaves_for_another_site(&record, navigation, &response)
+                } else {
+                    Told::TooMany
+                };
+                match told {
+                    Told::NoOne => answer.send(response),
+                    Told::Taken => {
+                        navigation.taken_away = true;
+                        answer.let_go(accepted);
+                    },
+                    // This thread is shared by all processes and cannot wait.
+                    Told::TooMany => {
+                        navigation.taken_away = true;
+                        record.refuse_asked(
+                            CHANNEL,
+                            "(redirect)",
+                            "too many of its redirects wait for the constellation".to_owned(),
+                        );
+                        let (response, end) = broken_off(answer.id);
+                        answer.send(response);
+                        answer.send(end);
+                    },
                 }
-                answer.send(response);
             },
             Watching::Opaque(blocking) => {
                 for out in blocking.feed(response) {
