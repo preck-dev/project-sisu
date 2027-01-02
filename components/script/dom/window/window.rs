@@ -3151,10 +3151,10 @@ impl Window {
         let glide = self.last_glide.get().wrapping_add(1);
         self.last_glide.set(glide);
         self.gliding.borrow_mut().insert(scroll_id, glide);
-        // A list that was cut does not hold all that a gliding page passes: with the page
-        // marked as gliding, this builds a whole one before the glide starts.
-        if scroll_id.is_root() && self.layout().whole_list_due_in().is_some() {
-            let here = self.scroll_offset(cx);
+        // A list that was cut does not hold all that a gliding page or box passes: with the
+        // node marked as gliding, this builds a whole one before the glide starts.
+        if self.layout().whole_list_due_in().is_some() {
+            let here = self.scroll_offset_query_with_external_scroll_id(cx, scroll_id);
             self.reflow_for_scroll(cx, scroll_id, here);
         }
         glide
@@ -3416,10 +3416,9 @@ impl Window {
             origin: self.origin().immutable().clone(),
             reflow_goal,
             box_images_outstanding: self.is_waiting_for_box_images(),
-            viewport_gliding: self
-                .gliding
-                .borrow()
-                .contains_key(&self.pipeline_id().root_scroll_id()),
+            // A box can go while it glides, and then no end is heard of: layout looks only
+            // at those that are still there.
+            gliding: self.gliding.borrow().keys().copied().collect(),
             animation_timeline_value: document.current_animation_timeline_value(),
             animations: document.animation_manager().sets(),
             animating_images: document.animation_manager().animating_images(),

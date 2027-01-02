@@ -11,23 +11,22 @@ use log::error;
 use malloc_size_of_derive::MallocSizeOf;
 use rusqlite::Row;
 use servo_config::pref;
-use servo_url::ServoUrl;
 use tokio::sync::{Mutex as TokioMutex, RwLock as TokioRwLock};
 
 use crate::http_cache::{CacheEntry, CacheKey, CachedResource};
 
 #[derive(MallocSizeOf)]
 pub(crate) struct DiskCacheMetadata {
-    key: CacheKey,
+    /// The key as [`CacheKey::on_disk`] gives it.
+    key: String,
     /// The size of the serialization or the exact size from the cache metadata.
     size: usize,
 }
 
 impl From<&Row<'_>> for DiskCacheMetadata {
     fn from(row: &Row) -> Self {
-        let s: String = row.get_unwrap("key");
         Self {
-            key: CacheKey::from_url(ServoUrl::parse(&s).unwrap()),
+            key: row.get_unwrap("key"),
             size: row.get_unwrap("size"),
         }
     }
@@ -67,8 +66,13 @@ impl DiskCache {
         };
 
         let _ = database.execute("PRAGMA journal_mode = WAL;", ());
+        // The table of the versions before, whose keys do not say with whom an answer is shared.
+        // It has another name, because those versions stop at a key that is no address.
+        if let Err(error) = database.execute("DROP TABLE IF EXISTS disk_cache", ()) {
+            error!("Could not drop the old table of the disk cache: {error:?}");
+        }
         if let Err(e) = database.execute(
-            "CREATE TABLE IF NOT EXISTS disk_cache (
+            "CREATE TABLE IF NOT EXISTS disk_cache_by_site (
                  key TEXT NOT NULL PRIMARY KEY,
                  data BLOB NOT NULL,
                  size INTEGER NOT NULL,
@@ -81,9 +85,9 @@ impl DiskCache {
         }
 
         let (entries, size) = {
-            let Ok(mut st) = database
-                .prepare("SELECT key, size FROM disk_cache ORDER BY insertion_timestamp ASC")
-            else {
+            let Ok(mut st) = database.prepare(
+                "SELECT key, size FROM disk_cache_by_site ORDER BY insertion_timestamp ASC",
+            ) else {
                 error!("Could not get disk data");
                 return None;
             };
@@ -112,6 +116,7 @@ impl DiskCache {
     /// Deletes the entry from the disk cache
     #[servo_tracing::instrument(skip(self))]
     pub(crate) async fn get(&self, key: CacheKey) -> Option<Arc<TokioRwLock<Vec<CachedResource>>>> {
+        let key = key.on_disk()?;
         let bytes = {
             // we lock the metadata before we update the sqlite database so that
             // the database and metadata are consistent when this lock is released.
@@ -120,16 +125,16 @@ impl DiskCache {
                 let _span = profile_traits::trace_span!("query disk cache").entered();
                 let mut st = inner
                     .db
-                    .prepare_cached("SELECT data FROM disk_cache WHERE key = ?")
+                    .prepare_cached("SELECT data FROM disk_cache_by_site WHERE key = ?")
                     .ok()?;
                 let data: Vec<u8> = st
-                    .query_one([key.as_ref()], |row| Ok(row.get_unwrap("data")))
+                    .query_one([key.as_str()], |row| Ok(row.get_unwrap("data")))
                     .ok()?;
 
                 if inner
                     .db
-                    .prepare_cached("DELETE FROM disk_cache WHERE key = ?")
-                    .and_then(|mut st| st.execute([key.as_ref()]))
+                    .prepare_cached("DELETE FROM disk_cache_by_site WHERE key = ?")
+                    .and_then(|mut st| st.execute([key.as_str()]))
                     .is_err()
                 {
                     error!("Could not delete cached data from disk");
@@ -166,9 +171,12 @@ impl DiskCache {
         Some(deserialized_vec_cached_response)
     }
 
-    /// Stores a [`CacheEntry`]` to disk.
+    /// Stores a [`CacheEntry`]` to disk, unless its key is of this run alone.
     #[servo_tracing::instrument(skip(self))]
     pub(crate) async fn store(&self, key: CacheKey, entry: CacheEntry) {
+        let Some(key) = key.on_disk() else {
+            return;
+        };
         let entry = entry.read().await;
         let data_to_serialize: Vec<&CachedResource> = entry
             .iter()
@@ -190,14 +198,14 @@ impl DiskCache {
             let result = inner
                 .db
                 .prepare_cached(
-                    "INSERT INTO disk_cache (key, data, size, insertion_timestamp)
+                    "INSERT INTO disk_cache_by_site (key, data, size, insertion_timestamp)
                      VALUES (?, ?, ?, ?)
                      ON CONFLICT (key) DO UPDATE SET
                          data = excluded.data,
                          size = excluded.size,
                          insertion_timestamp = excluded.insertion_timestamp",
                 )
-                .and_then(|mut st| st.execute((key.as_ref(), data, data_size, timestamp)));
+                .and_then(|mut st| st.execute((key.as_str(), data, data_size, timestamp)));
             if let Err(e) = result {
                 error!("Could not insert cache data. Error {}", e);
             }
@@ -234,9 +242,10 @@ impl DiskCache {
         }
 
         let result = inner.db.transaction().and_then(|transaction| {
-            let mut st = transaction.prepare_cached("DELETE FROM disk_cache WHERE key = ?")?;
+            let mut st =
+                transaction.prepare_cached("DELETE FROM disk_cache_by_site WHERE key = ?")?;
             for key in &keys_to_delete {
-                st.execute([key.as_ref()])?;
+                st.execute([key.as_str()])?;
             }
             drop(st);
             transaction.commit()
@@ -249,7 +258,7 @@ impl DiskCache {
     /// Queries the current disk cache size from the sql database.
     #[servo_tracing::instrument(skip(self))]
     fn get_disk_cache_total_size(&self, conn: &rusqlite::Connection) -> Option<usize> {
-        let Ok(mut st) = conn.prepare_cached("SELECT SUM(size) FROM disk_cache") else {
+        let Ok(mut st) = conn.prepare_cached("SELECT SUM(size) FROM disk_cache_by_site") else {
             return None;
         };
 
@@ -268,25 +277,29 @@ impl DiskCache {
     #[servo_tracing::instrument(skip(self))]
     pub(crate) fn clear(&self) {
         let mut inner = self.inner.blocking_lock();
-        if inner.db.execute("DELETE FROM disk_cache", ()).is_err() {
+        if inner
+            .db
+            .execute("DELETE FROM disk_cache_by_site", ())
+            .is_err()
+        {
             error!("Could not clear disk cache");
         }
         inner.entries.clear();
         inner.size = 0;
     }
 
+    /// The keys in the database, as [`CacheKey::on_disk`] gives them.
     #[cfg(feature = "test-util")]
-    pub fn keys_in_database(&self) -> Vec<CacheKey> {
-        use url::Url;
-
+    pub fn keys_in_database(&self) -> Vec<String> {
         let inner = self.inner.blocking_lock();
-        let mut statement = inner.db.prepare("SELECT key FROM disk_cache").unwrap();
+        let mut statement = inner
+            .db
+            .prepare("SELECT key FROM disk_cache_by_site")
+            .unwrap();
         statement
             .query_map((), |row| Ok(row.get_unwrap("key")))
             .unwrap()
             .flatten()
-            .flat_map(|string: String| Url::parse(&string))
-            .map(|url| CacheKey::from_url(ServoUrl::from_url(url)))
             .collect()
     }
 }

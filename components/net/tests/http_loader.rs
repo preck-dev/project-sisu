@@ -64,7 +64,7 @@ use uuid::Uuid;
 
 use crate::{
     create_generic_embedder_proxy_and_receiver, fetch, fetch_with_context, make_body, make_server,
-    make_ssl_server, mock_origin, new_fetch_context, receive_credential_prompt_msgs,
+    make_ssl_server, mock_origin, new_fetch_context, noted_page, receive_credential_prompt_msgs,
     replace_host_table, spawn_blocking_task,
 };
 
@@ -2399,7 +2399,7 @@ fn test_stale_while_revalidate_serves_cached_and_revalidates_in_background() {
             .method(Method::GET)
             .destination(Destination::Document)
             .origin(url.clone().origin())
-            .pipeline_id(Some(TEST_PIPELINE_ID))
+            .pipeline_id(noted_page())
             .policy_container(Default::default())
             .build()
     };

@@ -8,6 +8,7 @@ use js::jsapi::{GCReason, JS_GC};
 use crate::dom::RootedPromise;
 use crate::dom::bindings::codegen::Bindings::TestUtilsBinding::TestUtilsMethods;
 use crate::dom::bindings::refcounted::TrustedPromise;
+use crate::dom::css::stylesheetcontentscache::StylesheetContentsCache;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::promise::Promise;
 #[cfg(not(feature = "spidermonkey"))]
@@ -61,6 +62,10 @@ impl TestUtilsMethods<crate::DomTypeHolder> for TestUtils {
     #[cfg(feature = "spidermonkey")]
     fn ReaderGroup(_cx: &mut JSContext, _global: &GlobalScope) -> u64 {
         0
+    }
+
+    fn KeptStyleTexts(_global: &GlobalScope) -> u64 {
+        StylesheetContentsCache::len() as u64
     }
 
     #[cfg(not(feature = "spidermonkey"))]

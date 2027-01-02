@@ -110,6 +110,12 @@ use crate::webview_delegate::{
 };
 use crate::{time_zone, unbuilt_gates};
 
+/// The backend that is written in Rust opens nothing, so a locked-down content process can run it.
+const MEDIA_RUNS_LOCKED_DOWN: bool = cfg!(all(
+    feature = "media-rust",
+    not(feature = "media-gstreamer")
+));
+
 #[cfg(all(
     feature = "media-gstreamer",
     not(any(target_os = "android", target_env = "ohos"))
@@ -261,6 +267,9 @@ mod media_platform {
 mod media_platform {
     use super::ServoMedia;
     pub fn init() {
+        #[cfg(feature = "media-rust")]
+        ServoMedia::init::<servo_media_rust::RustBackend>();
+        #[cfg(not(feature = "media-rust"))]
         ServoMedia::init::<servo_media_dummy::DummyBackend>();
     }
 
@@ -1293,7 +1302,9 @@ impl Servo {
         if opts.multiprocess && opts.sandbox {
             let mut off = opts.off_in_locked_down_content_processes();
             // With the preference, media plays in a process of its own (issue #460).
-            if !(cfg!(target_os = "linux") && pref!(media_process_enabled)) {
+            if !MEDIA_RUNS_LOCKED_DOWN &&
+                !(cfg!(target_os = "linux") && pref!(media_process_enabled))
+            {
                 off.push(
                     "media (no audio or video is decoded in a content process; a media \
                      element gets an error event at once)",
@@ -1931,7 +1942,7 @@ fn init_media_in_content_process(media: Option<MediaProcessInfo>) {
                 Timeouts::default(),
             ))
         });
-    } else if opts::get().sandbox {
+    } else if opts::get().sandbox && !MEDIA_RUNS_LOCKED_DOWN {
         ServoMedia::init::<servo_media_dummy::DummyBackend>();
     } else {
         media_platform::init();

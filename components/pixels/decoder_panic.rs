@@ -33,7 +33,7 @@ pub fn catch_decoder_panic<T>(decode: impl FnOnce() -> T) -> Option<T> {
     let result = catch_unwind(AssertUnwindSafe(decode));
     IS_CATCHING.set(was_catching);
     if result.is_err() {
-        warn!("The decoder of a picture panicked");
+        warn!("A decoder panicked");
     }
     result.ok()
 }

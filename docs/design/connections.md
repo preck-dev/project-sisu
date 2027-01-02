@@ -15,7 +15,7 @@ The code is `components/net/connections.rs`. Issues [#743](https://github.com/pr
 | Bound | Size | Why |
 | --- | --- | --- |
 | All connections | `total` | The descriptors and memory of the first process. |
-| One destination site | a quarter | One site leaves room for the others. |
+| One destination site, for each site in the address field | a quarter | One site leaves room for the others, and a page neither fills nor watches the share that the page of another site has there. |
 | One tab | a half | One page leaves room for the other tabs, however many sites it asks. |
 | Kept for the pages of tabs | an eighth of `total` | What the person asks for does not wait for what pages do. |
 
@@ -44,4 +44,5 @@ A shared bound that a page can fill lets it see when another one opens a connect
 - **Chromium** had one limit of 256 for a profile. The XS-Leaks wiki says that from version 145 it [randomizes the capacity](https://xsleaks.dev/docs/defenses/secure-defaults/randomized-capacity/) above that, so that a page cannot tell when the pool is full.
 - **Firefox**: we found no defence; Mozilla was asked for its position ([mozilla/standards-positions 1299](https://github.com/mozilla/standards-positions/issues/1299)).
 - **Here, done:** when others wait, one tab is brought back to half of the places (but for the pages of tabs themselves and for connections that the request of a tab within its share is on), so it cannot keep all of them but one by itself. It can still be over its half while nobody waits, and then sees that another one starts to wait by losing a connection.
-- **Left:** a tab can fill the share of one destination site within its own half. Other tabs then wait for that site for as long as it holds those connections: a wait, not only something that it can learn. Also, two tabs of one site together (a page and a window that it opened) can, because their shares add up to more than the others have. And the bound of one destination site is shared by all tabs: a page can fill the share of a site that it names, all but one, and see when another tab connects to it. Closing this needs connections that are kept apart by the site of the tab, which the pool of `hyper-util` does not do, or a capacity that varies as in Chromium.
+- **Here, done:** the share of a destination is counted for each site in the address field, and idle connections and TLS sessions are found only by pages of the same one ([kept-apart.md](kept-apart.md), #2738). There is one HTTP client for each site in the address field and another for what is embedded below it, at most 64; the one that was used longest ago goes first.
+- **Left:** two tabs of one site share what they may have at a destination, so one can make the other wait there, and see that it connects. And two tabs of one site together (a page and a window that it opened) can keep the others out, because their shares add up to more than the others have. Closing this needs a capacity that varies as in Chromium.
