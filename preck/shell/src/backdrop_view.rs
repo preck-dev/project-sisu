@@ -132,8 +132,49 @@ mod tests {
     /// A picture in which each point says where it is.
     fn places(width: u32, height: u32) -> Vec<u8> {
         (0..height)
-            .flat_map(|y| (0..width).flat_map(move |x| [x as u8, y as u8, (x / 256) as u8, 255]))
+            .flat_map(|y| {
+                (0..width).flat_map(move |x| {
+                    // The third byte tells the tiles apart, across and down.
+                    [x as u8, y as u8, (x / 256 + y / 256 * 16) as u8, 255]
+                })
+            })
             .collect()
+    }
+
+    /// Draws the picture over a space of this size and gives the points of the screen.
+    fn shot(picture: BackdropPicture, size: Size, screen: Size<u32>, scale: f32) -> Vec<u8> {
+        let mut renderer = crate::drawing::processor_renderer(Font::DEFAULT, Pixels(16.0));
+        renderer.reset(Rectangle::with_size(size));
+        let element: Element<'_, ()> = picture.view();
+        element.as_widget().draw(
+            &Tree::empty(),
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&layout::Node::new(size).move_to(Point::ORIGIN)),
+            mouse::Cursor::Unavailable,
+            &Rectangle::with_size(size),
+        );
+        renderer.screenshot(screen, scale, Color::BLACK)
+    }
+
+    /// While the window is dragged the picture is stretched, and the edges of the tiles fall
+    /// between the points of the screen.
+    #[test]
+    fn a_stretched_picture_shows_no_line_between_its_tiles() {
+        for (wide, high) in [(731_u32, 577_u32), (977, 613), (1103, 811), (641, 523)] {
+            let picture = BackdropPicture::new(700, 550, &vec![255; 700 * 550 * 4]);
+            let size = Size::new(wide as f32, high as f32);
+            let points = shot(picture, size, Size::new(wide, high), 1.0);
+            for y in 1..high - 1 {
+                for x in 1..wide - 1 {
+                    let seen = points[((y * wide + x) * 4) as usize];
+                    assert!(seen >= 254, "{seen} at {x},{y} of {wide}x{high}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -161,21 +202,7 @@ mod tests {
             let (width, height) = (700_u32, 550_u32);
             let picture = BackdropPicture::new(width, height, &places(width, height));
             let size = Size::new(width as f32 / scale, height as f32 / scale);
-            let mut renderer = crate::drawing::processor_renderer(Font::DEFAULT, Pixels(16.0));
-            renderer.reset(Rectangle::with_size(size));
-            let element: Element<'_, ()> = picture.view();
-            element.as_widget().draw(
-                &Tree::empty(),
-                &mut renderer,
-                &Theme::Dark,
-                &renderer::Style {
-                    text_color: Color::WHITE,
-                },
-                Layout::new(&layout::Node::new(size).move_to(Point::ORIGIN)),
-                mouse::Cursor::Unavailable,
-                &Rectangle::with_size(size),
-            );
-            let shot = renderer.screenshot(Size::new(width, height), scale, Color::BLACK);
+            let shot = shot(picture, size, Size::new(width, height), scale);
             // The last row and column may be short of one point at a scale that is not whole.
             for y in 0..height - 1 {
                 for x in 0..width - 1 {
