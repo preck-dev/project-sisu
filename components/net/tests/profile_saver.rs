@@ -1,6 +1,8 @@
-/* This Source Code Form is subject to the terms of the Mozilla Public
- * License, v. 2.0. If a copy of the MPL was not distributed with this
- * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+// Copyright (c) Preck.Dev
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The files of the ordinary pages are written while the browser runs. No test here ends the
 //! threads: what the disk holds is what an end that was not in order would leave.
@@ -24,6 +26,8 @@ use net_traits::{CookieSource, CoreResourceThread, ResourceThreads};
 use profile_traits::mem::ProfilerChan as MemProfilerChan;
 use profile_traits::time::ProfilerChan;
 use servo_base::generic_channel;
+#[cfg(unix)]
+use servo_base::write_json_to_file;
 use servo_url::ServoUrl;
 use tempfile::TempDir;
 
@@ -86,7 +90,8 @@ fn wait_for(directory: &TempDir, file: &str, wanted: impl Fn(&str) -> bool) -> S
             return content;
         }
         assert!(
-            start.elapsed() < Duration::from_secs(30),
+            // Less than the 20 s after which nextest ends a test, so that this is read.
+            start.elapsed() < Duration::from_secs(12),
             "{file} stayed: {content:?}"
         );
         thread::sleep(Duration::from_millis(100));
@@ -196,4 +201,20 @@ fn test_the_hsts_list_waits_for_the_end_after_all_cookies_are_cleared() {
     // Waits for a write that is under way, and clears again.
     threads.clear_session_cookies();
     assert!(!directory.path().join(HSTS).exists());
+}
+
+/// A folder that may not be read cannot be synced, but a file in it is still written and renamed.
+/// For root nothing is forbidden, and the test shows nothing then.
+#[cfg(unix)]
+#[test]
+fn test_a_file_counts_as_written_when_its_folder_cannot_be_synced() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = TempDir::new().unwrap();
+    let mode = |mode| fs::set_permissions(directory.path(), fs::Permissions::from_mode(mode));
+    mode(0o300).unwrap();
+    let written = write_json_to_file(&"kept", directory.path(), "file.json");
+    mode(0o700).unwrap();
+    assert!(written);
+    assert_eq!(read(&directory, "file.json"), "\"kept\"");
 }

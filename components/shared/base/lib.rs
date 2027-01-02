@@ -74,14 +74,20 @@ where
         serde_json::to_writer_pretty(&mut writer, data)?;
         writer.into_inner()?.sync_all()?;
         std::fs::rename(&temporary, &path)?;
-        // The change of name is on the disk once the folder is. Windows has no call for it.
-        #[cfg(unix)]
-        File::open(config_dir)?.sync_all()?;
         Ok::<_, std::io::Error>(())
     });
     match &written {
         Ok(()) => trace!("successfully wrote to {display}"),
         Err(why) => warn!("couldn't write {display}: {why}"),
+    }
+    // The change of name is on the disk once the folder is. Windows has no call for it. Some
+    // file systems cannot sync a folder: the file is in place all the same, so it counts as
+    // written.
+    #[cfg(unix)]
+    if written.is_ok() &&
+        let Err(why) = File::open(config_dir).and_then(|folder| folder.sync_all())
+    {
+        warn!("couldn't sync the folder of {display}: {why}");
     }
     written.is_ok()
 }
