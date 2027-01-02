@@ -161,7 +161,8 @@ fn test_a_page_reads_the_same_after_it_was_laid_out_for_paper() {
                     .headers_mut()
                     .insert(CONTENT_TYPE, HeaderValue::from_static("text/html"));
                 *response.body_mut() = make_body(PAGE.replace("NEVER", &never).into_bytes());
-            } else {
+            } else if path.ends_with(".png") {
+                // Not the icon, which every page is asked for.
                 kept.lock().expect("the list").push(path.to_owned());
             }
         },
