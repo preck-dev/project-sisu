@@ -98,6 +98,7 @@ The tools of [`docs/design/boa-speed.md`](../../design/boa-speed.md) (issue #561
 | `cheap-builtins.md`, `cheap-builtins-turns.tsv`, `cheap-builtins-replays.tsv` | What it gave before and after a change for that issue that is not in the browser (30 December 2026), and the replays at positions 14, 26, 28, 89 and 100 ([cheap-builtins.md](cheap-builtins.md)) |
 | `for-in-short.md` | What a `for`-`in` loop cost, and the short way for ordinary objects (issue 2435): instructions per loop before and after, and replays at positions 14, 77 and 100 |
 | `promise-jobs.md` | What a promise job costs on Boa in four small loops and where the time goes, and how many jobs five recorded pages run (issue 2487): under 1 % of the time until usable, so nothing was changed |
+| `method-new-global.md` | Short ways for a method read on a string, for `new` and for a cached global name (issue 2779): instructions of small loops, replays at positions 57, 89 and 100, and the count of megamorphic caches. Measured, not taken |
 | `smaller-cache-entries.md`, `smaller-cache-entries.tsv` | What smaller entries of the inline caches would save and cost (issue 2681): counted bytes, and whole visits at position 89; not taken ([smaller-cache-entries.md](smaller-cache-entries.md)) |
 
 A site is named by its position in [`compatibility-target-sites.csv`](../compatibility-target-sites.csv).
