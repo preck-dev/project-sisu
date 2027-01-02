@@ -49,10 +49,18 @@ impl PinchZoom {
             self.unscaled_viewport_size.to_vector().to_size(),
         )
         .cast_unit();
-        self.transform
+        let mut rect = self
+            .transform
             .inverse()
             .expect("Should always be able to invert provided transform")
-            .outer_transformed_rect(&rect)
+            .outer_transformed_rect(&rect);
+        // The size follows from the zoom alone. Taken from the corners, its last digits would
+        // change with the offset, and script would get a `resize` for a pan.
+        rect.size = (self.unscaled_viewport_size / self.zoom_factor)
+            .to_vector()
+            .to_size()
+            .cast_unit();
+        rect
     }
 
     fn set_transform(&mut self, transform: Transform2D<f32, DevicePixel, DevicePixel>) {
