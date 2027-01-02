@@ -6,6 +6,7 @@
 #![expect(dead_code)]
 
 mod blob;
+mod body_ends;
 mod broken_off;
 mod broken_uploads;
 mod cache_apart;

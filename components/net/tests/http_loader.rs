@@ -937,6 +937,7 @@ fn repeatable_body(content: &'static [u8], source: BodySource) -> RequestBody {
                     sent = true;
                     let _ = chunks.as_ref().unwrap().send(chunk);
                 },
+                BodyChunkRequest::End => chunks = None,
             }
         }
     });

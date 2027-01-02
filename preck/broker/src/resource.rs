@@ -2231,7 +2231,7 @@ fn replace_body_stream(
 
 /// How a request's body stream is counted and followed (see [`StreamOf`]). One
 /// `BodyChunkRequest` holds in memory, besides its descriptor, at most 64 bytes (`Connect` and
-/// `Extract` hold one descriptor, `Chunk` nothing). The stream is not measured by serializing the
+/// `Extract` hold one descriptor, `Chunk` and `End` nothing). The stream is not measured by serializing the
 /// request: `Extract` carries a plain `IpcReceiver`, whose descriptor serializing takes out, so a
 /// redirected POST would lose its body in a process that is split off.
 const BODY_STREAM: StreamOf<BodyChunkRequest> = StreamOf {
@@ -2240,7 +2240,7 @@ const BODY_STREAM: StreamOf<BodyChunkRequest> = StreamOf {
     // gets the receiver of its new stream.
     descriptors: |request| match request {
         BodyChunkRequest::Connect(_) | BodyChunkRequest::Extract(_) => 1,
-        BodyChunkRequest::Chunk => 0,
+        BodyChunkRequest::Chunk | BodyChunkRequest::End => 0,
     },
     follow: follow_body_stream,
 };

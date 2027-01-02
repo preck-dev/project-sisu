@@ -486,6 +486,9 @@ pub enum BodyChunkRequest {
     Extract(IpcReceiver<BodyChunkRequest>),
     /// Ask for another chunk.
     Chunk,
+    /// The request has ended: nothing more is asked for, and the sender that
+    /// [`BodyChunkRequest::Connect`] brought is to be let go of.
+    End,
 }
 
 /// A process local view into <https://fetch.spec.whatwg.org/#bodies>.
@@ -1809,6 +1812,7 @@ pub fn request_body_on_demand_with_content(content: String) -> RequestBody {
                     }
                 },
                 BodyChunkRequest::Extract(_) => {},
+                BodyChunkRequest::End => reader = None,
             }),
         );
         Ok(chunk_request_sender)
