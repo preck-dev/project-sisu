@@ -479,6 +479,67 @@ impl AnimationManager {
         }
     }
 
+    /// `finish()` of a CSS transition: it ends now. The events of the phases that it goes
+    /// through are sent with the next rendering update, as at a natural end.
+    /// <https://drafts.csswg.org/css-transitions-2/#event-dispatch>
+    pub(crate) fn finish_transition(
+        &self,
+        key: &AnimationSetKey,
+        transition: &mut Transition,
+        now: f64,
+        pipeline_id: PipelineId,
+    ) {
+        if !matches!(
+            transition.state,
+            AnimationState::Pending | AnimationState::Running
+        ) {
+            return;
+        }
+        // The composite order is that of the time at which the transition was made, which the
+        // new start time no longer tells.
+        let order = CompositeOrder::of_transition(transition);
+        let had_not_started = transition.state == AnimationState::Pending;
+        // No event of `finish()` is due before the transition was made, or its
+        // `transitionstart` would pass a `transitionrun` that still waits to be sent.
+        let made = (transition.start_time - transition.delay).min(now);
+        transition.start_time = now - transition.property_animation.duration;
+        transition.state = AnimationState::Finished;
+
+        let queued = self.pending_events.borrow().len();
+        if had_not_started {
+            self.add_transition_event(
+                key,
+                transition,
+                TransitionOrAnimationEventType::TransitionStart,
+                now,
+                pipeline_id,
+            );
+        }
+        self.add_transition_event(
+            key,
+            transition,
+            TransitionOrAnimationEventType::TransitionEnd,
+            now,
+            pipeline_id,
+        );
+        for event in &mut self.pending_events.borrow_mut()[queued..] {
+            event.scheduled_time = event.scheduled_time.max(made);
+            event.order = order.clone();
+            event.queued_by_finish = true;
+        }
+    }
+
+    /// A transition that is canceled before the events of its `finish()` were sent was never
+    /// seen to end: only `transitioncancel` is left to send.
+    pub(crate) fn forget_unsent_finish(&self, key: &AnimationSetKey, property: &Atom) {
+        self.pending_events.borrow_mut().retain(|event| {
+            !event.queued_by_finish ||
+                event.node != key.node ||
+                event.pseudo_element != key.pseudo_element ||
+                event.property_or_animation_name != *property
+        });
+    }
+
     fn tell_script_of_canceled(
         &self,
         window: &Window,
@@ -665,6 +726,7 @@ impl AnimationManager {
                     .name()
                     .into(),
                 elapsed_time,
+                queued_by_finish: false,
             });
     }
 
@@ -733,6 +795,7 @@ impl AnimationManager {
                 pseudo_element: key.pseudo_element,
                 property_or_animation_name: animation.name.clone(),
                 elapsed_time,
+                queued_by_finish: false,
             });
     }
 
@@ -888,6 +951,8 @@ pub(crate) struct TransitionOrAnimationEvent {
     pub(crate) property_or_animation_name: Atom,
     /// The elapsed time property to send with this transition event.
     pub(crate) elapsed_time: f64,
+    /// Whether `finish()` queued it, so that `cancel()` may still take it back.
+    pub(crate) queued_by_finish: bool,
 }
 
 /// Inserts [opaque_node] into [rooted_nodes], if it isn't already present. This should be

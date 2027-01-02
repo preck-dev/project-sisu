@@ -703,7 +703,8 @@ impl Animation {
         let document = self.document();
         let now = document.current_animation_timeline_value();
         let key = AnimationSetKey::new(source.node.to_opaque(), source.pseudo_element);
-        let sets = document.animation_manager().sets();
+        let manager = document.animation_manager();
+        let sets = manager.sets();
         {
             let mut sets = sets.sets.write();
             let Some(set) = sets.get_mut(&key) else {
@@ -715,11 +716,16 @@ impl Animation {
                         continue;
                     }
                     match change {
-                        CssChange::Finish => {
-                            transition.start_time = now - transition.property_animation.duration;
-                            transition.state = AnimationState::Finished;
+                        CssChange::Finish => manager.finish_transition(
+                            &key,
+                            transition,
+                            now,
+                            document.window().pipeline_id(),
+                        ),
+                        CssChange::Cancel => {
+                            manager.forget_unsent_finish(&key, &source.name);
+                            transition.state = AnimationState::Canceled;
                         },
-                        CssChange::Cancel => transition.state = AnimationState::Canceled,
                         // The style system cannot hold a transition.
                         CssChange::Pause | CssChange::Play => {},
                     }
