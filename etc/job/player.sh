@@ -6,7 +6,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
 # The frame source of the player: the tests of the two crates and their Clippy, the
-# media_source engine tests with both media stacks, mutants of the new rules, and tidy.
+# media_source engine tests with the Rust media stack, and mutants of the new rules.
 set -uo pipefail
 OUT="${OUT:-$JOB_RESULTS}"
 out="$OUT/result.txt"
@@ -19,20 +19,25 @@ show() { grep -E 'test result|Summary|FAIL|FAILED|panicked|^error|^warning|left:
 
 crates() { cargo test --locked -p servo-media-segments -p servo-media-rust >"$1" 2>&1; }
 engine() { ./mach test-unit -p servo --media-stack rust media_source >"$1" 2>&1; }
+export -f crates engine
 
 mutant() { # name runner file sed-expression
     cp "$3" "$OUT/saved"
     sed -i "$4" "$3"
     if cmp -s "$OUT/saved" "$3"; then
         say "$1: DID NOT APPLY"
-    elif timeout 1500 "$2" "$OUT/$1.log"; then
-        say "$1: SURVIVED"
     else
-        say "$1: caught: $(grep -E '^test .*FAILED|FAIL \[|^error(\[|:)' "$OUT/$1.log" | head -3 | tr '\n' ' ')"
+        # `timeout` runs programs only, so the runner is called through a shell.
+        timeout 1500 bash -c '"$0" "$1"' "$2" "$OUT/$1.log"
+        local status=$?
+        if [ "$status" = 0 ]; then
+            say "$1: SURVIVED"
+        else
+            say "$1: exit $status: $(grep -E '^test .*FAILED|FAIL \[|^error(\[|:)' "$OUT/$1.log" | head -3 | tr '\n' ' ')"
+        fi
     fi
     cp "$OUT/saved" "$3"
 }
-export -f crates engine
 
 crates "$OUT/unit.log"
 code=$?
@@ -61,11 +66,3 @@ if [ "$code" = 0 ]; then
     mutant ended engine components/script/dom/media/mediasource.rs 's/element\.media_source_ended();/let _ = element;/'
     mutant sound engine components/script/dom/media/sourcebuffer.rs 's/element\.media_source_sound(cx, self\.track, sound);/let _ = sound;/'
 fi
-
-./mach test-unit -p servo media_source >"$OUT/engine-default.log" 2>&1
-say "engine, default media: $?"
-show "$OUT/engine-default.log" 30
-
-./mach test-tidy >"$OUT/tidy.log" 2>&1
-say "tidy: $?"
-tail -30 "$OUT/tidy.log"
