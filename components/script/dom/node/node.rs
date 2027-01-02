@@ -1161,6 +1161,15 @@ impl Node {
         document.inclusive_descendants_version.set(version);
     }
 
+    /// The layout data, for [`Window::print_layout`] to put back later.
+    pub(crate) fn take_layout_data(&self) -> Option<Box<GenericLayoutData>> {
+        self.layout_data.borrow_mut().take()
+    }
+
+    pub(crate) fn set_layout_data(&self, data: Option<Box<GenericLayoutData>>) {
+        *self.layout_data.borrow_mut() = data;
+    }
+
     pub(crate) fn clear_layout_data(&self) {
         self.layout_data.take();
     }

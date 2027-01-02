@@ -26,8 +26,8 @@ use cssparser::SourceLocation;
 use dom_struct::dom_struct;
 use embedder_traits::user_contents::UserScript;
 use embedder_traits::{
-    AlertResponse, ConfirmResponse, EmbedderMsg, PromptResponse, ScriptToEmbedderChan,
-    SimpleDialogRequest, Theme, UntrustedNodeAddress, ViewportDetails,
+    AlertResponse, ConfirmResponse, EmbedderMsg, PaperSize, PdfError, PromptResponse,
+    ScriptToEmbedderChan, SimpleDialogRequest, Theme, UntrustedNodeAddress, ViewportDetails,
 };
 use euclid::{Point2D, Rect, Scale, Size2D, Vector2D};
 use fonts::{CspViolationHandler, FontContext, NetworkTimingHandler, WebFontSetDifference};
@@ -109,6 +109,7 @@ use style::error_reporting::{ContextualParseError, ParseErrorReporter};
 use style::properties::PropertyId;
 use style::properties::style_structs::Font;
 use style::selector_parser::{PseudoElement, SelectorParser};
+use style::servo::animation::{DocumentAnimationSet, ElementAnimationSet};
 use style::str::HTML_SPACE_CHARACTERS;
 use style::stylesheets::{Origin as StyleOrigin, UrlExtraData};
 use style::values::computed::ScrollBehavior as ComputedScrollBehavior;
@@ -189,7 +190,9 @@ use crate::dom::mediaquerylistevent::MediaQueryListEvent;
 use crate::dom::messageevent::MessageEvent;
 use crate::dom::navigator::Navigator;
 use crate::dom::node::focus::FocusTrigger;
-use crate::dom::node::{Node, NodeDamage, NodeTraits, from_untrusted_node_address};
+use crate::dom::node::{
+    Node, NodeDamage, NodeTraits, ShadowIncluding, from_untrusted_node_address,
+};
 use crate::dom::performance::performance::Performance;
 use crate::dom::performanceresourcetiming::InitiatorType;
 use crate::dom::promise::RootedPromise;
@@ -251,6 +254,11 @@ pub struct PendingImageCallback(
     #[expect(clippy::type_complexity)]
     Box<dyn Fn(PendingImageResponse, &mut JSContext) + 'static>,
 );
+
+/// The margin on each side of a sheet of paper, 10 mm, in points.
+const PAPER_MARGIN: f32 = 28.35;
+
+const CSS_PIXELS_FOR_A_POINT: f32 = 4. / 3.;
 
 /// Current state of the window object
 #[derive(Clone, Copy, Debug, JSTraceable, MallocSizeOf, PartialEq)]
@@ -3299,7 +3307,9 @@ impl Window {
             ReflowGoal::LayoutQuery(_) | ReflowGoal::UpdateScrollNode(..) => {
                 self.flush_ancestor_layouts_if_necessary(cx);
             },
-            ReflowGoal::UpdateTheRendering => { /* Parents will have already been processed */ },
+            ReflowGoal::UpdateTheRendering | ReflowGoal::Print { .. } => {
+                /* Parents will have already been processed */
+            },
         }
 
         // If layouts are blocked, we block all layouts that are for display only. Other
@@ -3647,6 +3657,128 @@ impl Window {
     }
 
     /// Trigger a reflow that is required by certain queries.
+    /// Lays the page out with its print styles for `paper` and writes the PDF
+    /// (`docs/design/printing.md`, section 3). The page notices nothing: no script runs in
+    /// between, and the screen's style and layout are set aside and put back as they were.
+    ///
+    /// Also gives the pictures that only this layout asked for and that are still to come; they
+    /// are being loaded now.
+    pub(crate) fn print_layout(
+        &self,
+        cx: &mut JSContext,
+        paper: PaperSize,
+        title: String,
+        language: String,
+    ) -> (Result<Vec<u8>, PdfError>, Vec<PendingImageId>) {
+        // Nothing of the screen is to be left to do, so that nothing is lost with the marks
+        // that the print layout's traversal clears.
+        self.layout_reflow(cx, QueryMsg::StyleQuery);
+        let document = self.Document();
+        if !document.is_fully_active() {
+            return (Err(PdfError::NotReady), Vec::new());
+        }
+
+        let margins = 2. * PAPER_MARGIN;
+        let size = Size2D::new(
+            ((paper.width - margins) * CSS_PIXELS_FOR_A_POINT).max(1.),
+            ((paper.height - margins) * CSS_PIXELS_FOR_A_POINT).max(1.),
+        );
+        let viewport_details = ViewportDetails {
+            size,
+            ..self.viewport_details.get()
+        };
+
+        // A copy, so that no animation of the screen is cancelled or begun.
+        let animations = DocumentAnimationSet::default();
+        for (key, set) in document.animation_manager().sets().sets.read().iter() {
+            animations.sets.write().insert(
+                key.clone(),
+                ElementAnimationSet {
+                    animations: set.animations.clone(),
+                    transitions: set.transitions.clone(),
+                    ..Default::default()
+                },
+            );
+        }
+
+        let screen: Vec<_> = document
+            .upcast::<Node>()
+            .traverse_preorder(ShadowIncluding::Yes)
+            .map(|node| {
+                // Their style sheets are matched again, against the print device.
+                if let Some(shadow_root) = node.downcast::<ShadowRoot>() {
+                    shadow_root.invalidate_stylesheets(cx.no_gc());
+                }
+                let style = node
+                    .downcast::<Element>()
+                    .and_then(Element::take_style_data);
+                let layout = node.take_layout_data();
+                (node, style, layout)
+            })
+            .collect();
+
+        let reflow = ReflowRequest {
+            document: document.upcast::<Node>().to_trusted_node_address(),
+            epoch: document.current_rendering_epoch(),
+            restyle: Some(ReflowRequestRestyle {
+                reason: RestyleReason::ViewportChanged,
+                dirty_root: document
+                    .GetDocumentElement()
+                    .map(|root| root.upcast::<Node>().to_trusted_node_address()),
+                stylesheets_changed: false,
+                pending_restyles: Vec::new(),
+            }),
+            viewport_details,
+            reflow_goal: ReflowGoal::Print {
+                paper,
+                title,
+                language,
+            },
+            gliding: Vec::new(),
+            box_images_outstanding: false,
+            origin: self.origin().immutable().clone(),
+            animation_timeline_value: document.current_animation_timeline_value(),
+            animations,
+            animating_images: Default::default(),
+            highlighted_dom_node: None,
+            frame_focused: false,
+            halt_lcp: true,
+            paint_timing_eligible: false,
+            paint_timing_info: document.paint_timing_info(),
+            document_context: self.as_global_scope().web_font_context(cx.no_gc()),
+            accessibility: None,
+            new_top_layer: document.overlay_handler().top_layer_opaque_nodes(),
+        };
+        let result = self.layout.borrow_mut().reflow(reflow).unwrap_or_default();
+
+        for (node, style, layout) in screen {
+            if let Some(element) = node.downcast::<Element>() {
+                element.set_style_data(style);
+            }
+            node.set_layout_data(layout);
+            // The next reflow matches their style sheets against the screen's device again.
+            if let Some(shadow_root) = node.downcast::<ShadowRoot>() {
+                shadow_root.invalidate_stylesheets(cx.no_gc());
+            }
+        }
+
+        let waiting = result.pending_images.iter().map(|image| image.id).collect();
+        self.handle_pending_images_post_reflow(
+            cx,
+            result.pending_images,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        (result.pdf.unwrap_or(Err(PdfError::Failed)), waiting)
+    }
+
+    /// Whether one of these pictures, which layout asked for, is still to come.
+    pub(crate) fn is_waiting_for_any_image(&self, images: &[PendingImageId]) -> bool {
+        let pending = self.pending_layout_images.borrow();
+        images.iter().any(|id| pending.contains_key(id))
+    }
+
     pub(crate) fn layout_reflow(&self, cx: &mut JSContext, query_msg: QueryMsg) {
         self.new_svg_html.set(false);
         self.reflow(cx, ReflowGoal::LayoutQuery(query_msg.clone()));

@@ -90,6 +90,8 @@ The test for all of it is one page that records every event, size, scroll positi
 
 **Cost.** Two whole layouts and the painting hold up the scripts of that page. Measured in step 5, on the longest of the target sites.
 
+**As built (step 5, first part).** The screen's layout is not made twice: the script thread takes the style and layout data off the nodes, layout sets aside its trees and its device, the page is styled and laid out for paper from nothing (so no style is compared with another, and no transition can start), the PDF is written, and all of it is put back. A `@font-face` rule that stands inside `@media print` is not loaded yet. Fitting a wider page comes with the cutting.
+
 ## 4. The PDF
 
 | | [krilla](https://github.com/LaurenzV/krilla) 0.8.2 | [pdf-writer](https://github.com/typst/pdf-writer) 0.16.0 | [printpdf](https://github.com/fschutt/printpdf) 0.14.0 |

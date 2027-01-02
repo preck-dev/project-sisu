@@ -186,6 +186,9 @@ pub struct LayoutThread {
     /// If it has, a restyle is pending.
     device_has_changed: bool,
 
+    /// For the devices that are made for this document.
+    document_random_hasher_key: (u64, u64),
+
     /// Is this the first reflow in this LayoutThread?
     have_ever_generated_display_list: Cell<bool>,
 
@@ -352,15 +355,6 @@ fn preferred_motion() -> PrefersReducedMotion {
 impl Layout for LayoutThread {
     fn device(&self) -> &Device {
         self.stylist.device()
-    }
-
-    fn write_pdf(
-        &self,
-        paper: PaperSize,
-        title: &str,
-        language: &str,
-    ) -> Result<Vec<u8>, PdfError> {
-        crate::pdf::write(paper, title, language)
     }
 
     fn set_theme(&mut self, theme: Theme) -> bool {
@@ -1097,20 +1091,10 @@ impl LayoutThread {
             .paint_api
             .send_initial_transaction(config.webview_id, config.id.into());
 
-        let mut font = Font::initial_values();
-        let default_font_size = pref!(fonts_default_size);
-        font.font_size = FontSize {
-            computed_size: NonNegativeLength::new(default_font_size as f32),
-            used_size: NonNegativeLength::new(default_font_size as f32),
-            keyword_info: KeywordInfo::medium(),
-        };
-
         // The device pixel ratio is incorrect (it does not have the hidpi value),
         // but it will be set correctly when the initial reflow takes place.
-        let device = Device::new(
-            ComputedValues::initial_values_with_font_override(font),
-            Box::new(LayoutFontMetricsProvider(config.font_context.clone())),
-            Box::from(HTML_INPUT_TYPE_SUBMIT_DEFAULT_VALUE),
+        let device = new_device(
+            &config.font_context,
             config.document_random_hasher_key,
             MediaData {
                 media_type: MediaType::screen(),
@@ -1152,6 +1136,7 @@ impl LayoutThread {
             last_list: Default::default(),
             last_display_list_was_empty: Cell::new(true),
             device_has_changed: false,
+            document_random_hasher_key: config.document_random_hasher_key,
             need_containing_block_calculation: Cell::new(false),
             need_new_display_list: Cell::new(false),
             blocks_of_window_and_document: Default::default(),
@@ -1411,6 +1396,11 @@ impl LayoutThread {
     fn handle_reflow(&mut self, mut reflow_request: ReflowRequest) -> Option<ReflowResult> {
         self.maybe_print_reflow_event(&reflow_request);
 
+        // Before anything here looks at the screen's layout or changes it.
+        if matches!(reflow_request.reflow_goal, ReflowGoal::Print { .. }) {
+            return Some(self.handle_print(reflow_request));
+        }
+
         if self.animated.settle(&reflow_request.animations) {
             self.need_new_stacking_context_tree.set(true);
             self.need_new_display_list.set(true);
@@ -1445,17 +1435,7 @@ impl LayoutThread {
         );
 
         let mut reflow_result = if let Some(root_element) = document.root_element() {
-            let image_resolver = Arc::new(ImageResolver {
-                origin: reflow_request.origin.clone(),
-                image_cache: self.image_cache.clone(),
-                resolved_images_cache: self.resolved_images_cache.clone(),
-                pending_images: Mutex::default(),
-                pending_rasterization_images: Mutex::default(),
-                pending_svg_elements_for_serialization: Mutex::default(),
-                svg_sizes: Mutex::default(),
-                animating_images: reflow_request.animating_images.clone(),
-                animation_timeline_value: reflow_request.animation_timeline_value,
-            });
+            let image_resolver = self.image_resolver(&reflow_request);
 
             if !self.container_queries_pending.get() {
                 self.reflow_number
@@ -1472,48 +1452,16 @@ impl LayoutThread {
                 );
             let mut iframe_sizes = iframe_sizes;
 
-            // Query containers: style them with the sizes that layout found, and lay out
-            // again, until no size differs from the one that was used or the limit of
-            // passes is reached. What is then left is done by the next reflow.
-            let was_pending = self.container_queries_pending.replace(false);
-            if self.has_size_containers.get() &&
-                reflow_request.restyle.is_some() &&
-                (was_pending || reflow_phases_run.contains(ReflowPhasesRun::RanLayout))
-            {
-                let mut updated = FxHashMap::default();
-                for pass in 0.. {
-                    // Stop before the walk marks anything that no traversal would see.
-                    if pass == container_queries::MAX_PASSES {
-                        self.container_queries_pending.set(true);
-                        break;
-                    }
-                    if !container_queries::update_container_sizes(
-                        root_element.as_node(),
-                        self.reflow_number.get(),
-                        &reflow_request.animations,
-                        &mut updated,
-                    ) {
-                        break;
-                    }
-                    reflow_request.restyle =
-                        reflow_request.restyle.map(|restyle| ReflowRequestRestyle {
-                            dirty_root: None,
-                            stylesheets_changed: false,
-                            pending_restyles: Vec::new(),
-                            ..restyle
-                        });
-                    let (phases, sizes, _) = self.restyle_and_build_trees(
-                        &mut reflow_request,
-                        document,
-                        root_element,
-                        &image_resolver,
-                        accessibility_damage.as_mut(),
-                        &mut reflow_statistics,
-                    );
-                    reflow_phases_run.insert(phases);
-                    iframe_sizes.extend(sizes);
-                }
-            }
+            self.lay_out_query_containers(
+                &mut reflow_request,
+                document,
+                root_element,
+                &image_resolver,
+                accessibility_damage.as_mut(),
+                &mut reflow_statistics,
+                &mut reflow_phases_run,
+                &mut iframe_sizes,
+            );
 
             if self.build_stacking_context_tree_for_reflow(&reflow_request) {
                 reflow_phases_run.insert(ReflowPhasesRun::BuiltStackingContextTree);
@@ -1593,6 +1541,202 @@ impl LayoutThread {
         }
 
         reflow_result
+    }
+
+    fn image_resolver(&self, reflow_request: &ReflowRequest) -> Arc<ImageResolver> {
+        Arc::new(ImageResolver {
+            origin: reflow_request.origin.clone(),
+            image_cache: self.image_cache.clone(),
+            resolved_images_cache: self.resolved_images_cache.clone(),
+            pending_images: Mutex::default(),
+            pending_rasterization_images: Mutex::default(),
+            pending_svg_elements_for_serialization: Mutex::default(),
+            svg_sizes: Mutex::default(),
+            animating_images: reflow_request.animating_images.clone(),
+            animation_timeline_value: reflow_request.animation_timeline_value,
+        })
+    }
+
+    /// Query containers: style them with the sizes that layout found, and lay out again, until
+    /// no size differs from the one that was used or the limit of passes is reached. What is
+    /// then left is done by the next reflow.
+    #[allow(clippy::too_many_arguments)]
+    fn lay_out_query_containers<'dom>(
+        &mut self,
+        reflow_request: &mut ReflowRequest,
+        document: ServoDangerousStyleDocument<'_>,
+        root_element: ServoLayoutElement<'dom>,
+        image_resolver: &Arc<ImageResolver>,
+        mut accessibility_damage: Option<&mut AccessibilityDamageMap<'dom>>,
+        reflow_statistics: &mut ReflowStatistics,
+        reflow_phases_run: &mut ReflowPhasesRun,
+        iframe_sizes: &mut IFrameSizes,
+    ) {
+        let was_pending = self.container_queries_pending.replace(false);
+        if !self.has_size_containers.get() ||
+            reflow_request.restyle.is_none() ||
+            !(was_pending || reflow_phases_run.contains(ReflowPhasesRun::RanLayout))
+        {
+            return;
+        }
+        let mut updated = FxHashMap::default();
+        for pass in 0.. {
+            // Stop before the walk marks anything that no traversal would see.
+            if pass == container_queries::MAX_PASSES {
+                self.container_queries_pending.set(true);
+                break;
+            }
+            if !container_queries::update_container_sizes(
+                root_element.as_node(),
+                self.reflow_number.get(),
+                &reflow_request.animations,
+                &mut updated,
+            ) {
+                break;
+            }
+            reflow_request.restyle =
+                reflow_request
+                    .restyle
+                    .take()
+                    .map(|restyle| ReflowRequestRestyle {
+                        dirty_root: None,
+                        stylesheets_changed: false,
+                        pending_restyles: Vec::new(),
+                        ..restyle
+                    });
+            let (phases, sizes, _) = self.restyle_and_build_trees(
+                reflow_request,
+                document,
+                root_element,
+                image_resolver,
+                accessibility_damage.as_deref_mut(),
+                reflow_statistics,
+            );
+            reflow_phases_run.insert(phases);
+            iframe_sizes.extend(sizes);
+        }
+    }
+
+    /// [`ReflowGoal::Print`]: lays the page out for paper and writes the PDF from that layout.
+    ///
+    /// The script thread has set aside the style and layout data of the nodes. This sets aside
+    /// what this thread keeps of the screen's layout and puts all of it back, so that no style
+    /// is compared with a print style (no transition starts) and nothing is sent to `Paint`.
+    #[servo_tracing::instrument(skip_all)]
+    fn handle_print(&mut self, mut reflow_request: ReflowRequest) -> ReflowResult {
+        let ReflowGoal::Print {
+            paper,
+            ref title,
+            ref language,
+        } = reflow_request.reflow_goal
+        else {
+            unreachable!("Only called for ReflowGoal::Print");
+        };
+        let (title, language) = (title.clone(), language.clone());
+        let document = unsafe { ServoLayoutNode::new(&reflow_request.document) };
+        let document = unsafe { document.dangerous_style_node() }
+            .as_document()
+            .unwrap();
+        let Some(root_element) = document.root_element() else {
+            return ReflowResult {
+                pdf: Some(self.write_pdf(paper, &title, &language)),
+                ..Default::default()
+            };
+        };
+
+        let mut media_data = self.stylist.device().media_data().clone();
+        media_data.media_type = MediaType::print();
+        media_data.viewport_size = reflow_request.viewport_details.size;
+        // The screen's device keeps what was learnt of the root element's font.
+        let mut device = new_device(
+            &self.font_context,
+            self.document_random_hasher_key,
+            media_data,
+        );
+        std::mem::swap(self.stylist.device_mut(), &mut device);
+
+        let box_tree = self.box_tree.take();
+        let fragment_tree = self.fragment_tree.take();
+        let stacking_context_tree = self.stacking_context_tree.take();
+        let animated = std::mem::take(&mut self.animated);
+        let top_layer = self.top_layer.take();
+        let device_has_changed = std::mem::replace(&mut self.device_has_changed, true);
+        let need_new_display_list = self.need_new_display_list.get();
+        let need_new_stacking_context_tree = self.need_new_stacking_context_tree.get();
+        let need_containing_block_calculation = self.need_containing_block_calculation.get();
+        let has_size_containers = self.has_size_containers.replace(false);
+        let container_queries_pending = self.container_queries_pending.replace(false);
+        self.reflow_number
+            .set(self.reflow_number.get().wrapping_add(1));
+
+        let image_resolver = self.image_resolver(&reflow_request);
+        let mut reflow_statistics = Default::default();
+        let (mut phases, mut iframe_sizes, _) = self.restyle_and_build_trees(
+            &mut reflow_request,
+            document,
+            root_element,
+            &image_resolver,
+            None,
+            &mut reflow_statistics,
+        );
+        self.lay_out_query_containers(
+            &mut reflow_request,
+            document,
+            root_element,
+            &image_resolver,
+            None,
+            &mut reflow_statistics,
+            &mut phases,
+            &mut iframe_sizes,
+        );
+        self.build_stacking_context_tree(reflow_request.viewport_details);
+        let pdf = self.write_pdf(paper, &title, &language);
+
+        *self.box_tree.borrow_mut() = box_tree;
+        *self.fragment_tree.borrow_mut() = fragment_tree;
+        *self.stacking_context_tree.borrow_mut() = stacking_context_tree;
+        self.animated = animated;
+        *self.top_layer.borrow_mut() = top_layer;
+        self.device_has_changed = device_has_changed;
+        self.need_new_display_list.set(need_new_display_list);
+        self.need_new_stacking_context_tree
+            .set(need_new_stacking_context_tree);
+        self.need_containing_block_calculation
+            .set(need_containing_block_calculation);
+        self.has_size_containers.set(has_size_containers);
+        self.container_queries_pending
+            .set(container_queries_pending);
+        // What they say was found out from the print layout.
+        self.last_hit_test.take();
+        self.kept_blocks.take();
+
+        std::mem::swap(self.stylist.device_mut(), &mut device);
+        let shared_locks = document.shared_style_locks();
+        let guards = StylesheetGuards {
+            author: &shared_locks.author.read(),
+            ua_or_user: &shared_locks.ua_or_user.read(),
+        };
+        let origins = self
+            .stylist
+            .media_features_change_changed_style(&guards, self.stylist.device());
+        self.stylist.force_stylesheet_origins_dirty(origins);
+        self.stylist.flush(&guards);
+
+        ReflowResult {
+            pending_images: std::mem::take(&mut *image_resolver.pending_images.lock()),
+            pdf: Some(pdf),
+            ..Default::default()
+        }
+    }
+
+    /// The PDF of the layout that is here now.
+    fn write_pdf(
+        &self,
+        paper: PaperSize,
+        title: &str,
+        language: &str,
+    ) -> Result<Vec<u8>, PdfError> {
+        crate::pdf::write(paper, title, language)
     }
 
     /// The nodes that have a scroll box in the current stacking context tree.
@@ -2392,6 +2536,28 @@ impl LayoutThread {
     }
 }
 
+/// A [`Device`] that knows nothing of any element yet.
+fn new_device(
+    font_context: &Arc<FontContext>,
+    document_random_hasher_key: (u64, u64),
+    media_data: MediaData,
+) -> Device {
+    let mut font = Font::initial_values();
+    let default_font_size = pref!(fonts_default_size);
+    font.font_size = FontSize {
+        computed_size: NonNegativeLength::new(default_font_size as f32),
+        used_size: NonNegativeLength::new(default_font_size as f32),
+        keyword_info: KeywordInfo::medium(),
+    };
+    Device::new(
+        ComputedValues::initial_values_with_font_override(font),
+        Box::new(LayoutFontMetricsProvider(font_context.clone())),
+        Box::from(HTML_INPUT_TYPE_SUBMIT_DEFAULT_VALUE),
+        document_random_hasher_key,
+        media_data,
+    )
+}
+
 fn to_accessibility_damage_map<'dom>(
     damage_from_dom: Option<Vec<(TrustedNodeAddress, AccessibilityDamage)>>,
 ) -> Option<AccessibilityDamageMap<'dom>> {
@@ -2743,6 +2909,8 @@ impl ReflowPhases {
             ReflowGoal::UpdateScrollNode(..) | ReflowGoal::UpdateTheRendering => {
                 Self::StackingContextTreeConstruction | Self::DisplayListConstruction
             },
+            // `LayoutThread::handle_print` builds what it needs itself.
+            ReflowGoal::Print { .. } => Self::empty(),
         }
     }
 }
