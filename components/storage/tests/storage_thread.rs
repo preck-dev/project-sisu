@@ -707,7 +707,7 @@ fn test_storage_threads_go_on_when_client_storage_has_left() {
         IndexedDBThreadMsg::Sync(SyncOperation::Exit(sender)),
     )
     .unwrap();
-    receiver.try_recv_timeout(ANSWER).expect("IndexedDB left");
+    assert!(receiver.try_recv_timeout(ANSWER).is_ok(), "IndexedDB left");
     let (sender, receiver) = generic_channel::channel().unwrap();
     GenericSend::send(&threads, WebStorageThreadMsg::Exit(sender)).unwrap();
     receiver.recv().unwrap();
