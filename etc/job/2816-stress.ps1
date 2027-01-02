@@ -14,7 +14,7 @@ $load = 1..[Environment]::ProcessorCount | ForEach-Object {
 }
 # `no-wgl` (ANGLE): the whole unit run has it from servoshell; `-p servo` alone does not, and the runner
 # has no card for WGL.
-.\mach test-unit -p servo --features no-wgl test_a_lost_load_from_history_keeps_the_page_shown --test multiprocess `
+.\mach test-unit -p servo --features=no-wgl test_a_lost_load_from_history_keeps_the_page_shown --test multiprocess `
     --stress-count 200 --success-output immediate *>&1 |
     Out-File "$results\stress.log"
 $stress = $LASTEXITCODE
