@@ -8,7 +8,7 @@
 
 use servo_media_segments::{
     Appended, Container, Error, Frame, MAX_FRAMES, MAX_INIT_SEGMENT, MAX_MEDIA_SEGMENT,
-    MAX_SOUND_BYTES, MediaType, Segment, SegmentBuffer, SegmentReader, intersect, parse_type,
+    MAX_SOUND_BYTES, MediaType, Segment, SegmentBuffer, SegmentReader, buffered_by_all, parse_type,
 };
 
 fn cat(parts: &[&[u8]]) -> Vec<u8> {
@@ -503,8 +503,71 @@ fn a_full_buffer_drops_what_was_played_and_then_says_no() {
 
 #[test]
 fn ranges_of_two_buffers_are_cut_to_what_both_have() {
+    let both = |a: &[(f64, f64)], b: &[(f64, f64)], ended| {
+        buffered_by_all(vec![a.to_vec(), b.to_vec()], ended)
+    };
     assert_eq!(
-        intersect(&[(0., 4.), (6., 9.)], &[(1., 7.), (8., 10.)]),
+        both(&[(0., 4.), (6., 9.)], &[(1., 7.), (8., 10.)], false),
         [(1., 4.), (6., 7.), (8., 9.)]
+    );
+    // Once the stream has ended, the shorter buffer goes on as far as the longer one.
+    let (sound, pictures) = ([(0., 2.023)], [(0., 1.), (1.5, 2.001)]);
+    assert_eq!(both(&sound, &pictures, false), [(0., 1.), (1.5, 2.001)]);
+    assert_eq!(both(&sound, &pictures, true), [(0., 1.), (1.5, 2.023)]);
+    assert_eq!(both(&sound, &[], true), []);
+    assert_eq!(buffered_by_all(Vec::new(), true), []);
+}
+
+#[test]
+fn a_media_segment_lasts_until_its_data_has_come() {
+    let mut sound = buffer("audio/mp4; codecs=opus");
+    let init = moov(&["Opus"]);
+    append(&mut sound, &init).unwrap();
+    // A further initialization segment is none.
+    append(&mut sound, &init[..12]).unwrap();
+    assert!(!sound.in_media_segment());
+    append(&mut sound, &init[12..]).unwrap();
+    let whole = fragment(0x02_0000, 0, &[3], 7);
+    append(&mut sound, &whole[..whole.len() - 1]).unwrap();
+    assert!(sound.in_media_segment());
+    append(&mut sound, &whole[whole.len() - 1..]).unwrap();
+    assert!(!sound.in_media_segment());
+
+    let in_segment = |media: &[u8]| {
+        let mut reader = SegmentReader::new(Container::WebM);
+        let bytes = cat(&[&start(&[]), media]);
+        reader.append(&bytes, &mut Vec::new()).unwrap();
+        reader.in_media_segment()
+    };
+    let whole = cluster(&block(0, 0x80, b"a"));
+    assert!(!in_segment(&[]));
+    assert!(in_segment(&whole[..whole.len() - 1]));
+    assert!(!in_segment(&whole));
+    assert!(in_segment(&cat(&[
+        &open(0x1F43_B675),
+        &block(0, 0x80, b"a")
+    ])));
+}
+
+#[test]
+fn two_tracks_of_one_kind_keep_their_ids() {
+    let tracks = |ids: [u32; 2]| {
+        let mut body = Vec::new();
+        let mut mvex = Vec::new();
+        for (id, format) in ids.into_iter().zip(["Opus", "Opus"]) {
+            body.extend(trak(id, format));
+            mvex.extend(boxed("trex", &words(&[0, id, 1, 20, 0, 0])));
+        }
+        body.extend(boxed("mvex", &mvex));
+        boxed("moov", &body)
+    };
+    let mut sound = buffer("audio/mp4; codecs=opus");
+    append(&mut sound, &tracks([1, 2])).unwrap();
+    append(&mut sound, &tracks([2, 1])).unwrap();
+    assert_eq!(
+        append(&mut sound, &tracks([1, 3])),
+        Err(Error::Broken(
+            "the tracks differ from the first initialization segment"
+        ))
     );
 }

@@ -109,6 +109,10 @@ impl SegmentBuffer {
         }
     }
 
+    pub fn in_media_segment(&self) -> bool {
+        self.reader.in_media_segment()
+    }
+
     pub fn frames(&self) -> &FrameList {
         &self.list
     }
@@ -201,8 +205,8 @@ impl SegmentBuffer {
             appended.first_init = Some(init.duration);
             return Ok(());
         }
-        // The same tracks again, in any order, perhaps with other IDs: those of one kind are
-        // told apart by their IDs.
+        // The same tracks again, in any order. A track that is alone of its kind may have
+        // another ID; two of one kind are told apart by their IDs.
         let changed = Error::Broken("the tracks differ from the first initialization segment");
         if new.len() != self.tracks.len() {
             return Err(changed);
@@ -213,7 +217,11 @@ impl SegmentBuffer {
             let index = new
                 .iter()
                 .position(|track| fits(track) && track.id == old.id)
-                .or_else(|| new.iter().position(fits))
+                .or_else(|| {
+                    let of_its_kind = self.tracks.iter().filter(|track| track.kind == old.kind);
+                    let alone = of_its_kind.count() == 1;
+                    new.iter().position(fits).filter(|_| alone)
+                })
                 .ok_or(changed)?;
             matched.push(new.remove(index));
         }
@@ -230,8 +238,32 @@ fn ids(tracks: &[Track]) -> Vec<(u64, u32)> {
         .collect()
 }
 
+/// The element's `buffered`, from the ranges of each active buffer: where all of them have
+/// something. Once the stream has `ended`, each one's last range goes on to the highest end of
+/// all.
+///
+/// <https://w3c.github.io/media-source/#htmlmediaelement-extensions-buffered>
+pub fn buffered_by_all(mut lists: Vec<Vec<(f64, f64)>>, ended: bool) -> Vec<(f64, f64)> {
+    let highest = lists
+        .iter()
+        .filter_map(|list| list.last())
+        .map(|range| range.1)
+        .fold(0., f64::max);
+    if highest <= 0. {
+        return Vec::new();
+    }
+    let mut all = vec![(0., highest)];
+    for list in &mut lists {
+        if ended && let Some(last) = list.last_mut() {
+            last.1 = highest;
+        }
+        all = intersect(&all, list);
+    }
+    all
+}
+
 /// Where both lists of ranges have something. Each is in order and does not overlap itself.
-pub fn intersect(a: &[(f64, f64)], b: &[(f64, f64)]) -> Vec<(f64, f64)> {
+fn intersect(a: &[(f64, f64)], b: &[(f64, f64)]) -> Vec<(f64, f64)> {
     let (mut i, mut j) = (0, 0);
     let mut both = Vec::new();
     while i < a.len() && j < b.len() {

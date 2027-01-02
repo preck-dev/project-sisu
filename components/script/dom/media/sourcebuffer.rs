@@ -85,6 +85,10 @@ impl SourceBuffer {
         self.buffer.borrow().frames().buffered(ended)
     }
 
+    fn is_in_media_segment(&self) -> bool {
+        self.buffer.borrow().in_media_segment()
+    }
+
     pub(crate) fn highest_end(&self) -> f64 {
         self.buffer.borrow().frames().highest_end()
     }
@@ -195,6 +199,12 @@ impl SourceBufferMethods<crate::DomTypeHolder> for SourceBuffer {
     /// <https://w3c.github.io/media-source/#dom-sourcebuffer-timestampoffset>
     fn SetTimestampOffset(&self, value: Finite<f64>) -> ErrorResult {
         self.idle_source()?.reopen();
+        // The rest of a segment would get another offset than its start.
+        if self.is_in_media_segment() {
+            return Err(Error::InvalidState(Some(
+                "A media segment has not ended".into(),
+            )));
+        }
         self.buffer.borrow_mut().set_timestamp_offset(*value);
         Ok(())
     }

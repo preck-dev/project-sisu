@@ -386,3 +386,19 @@ fn test_a_source_buffer_and_its_source_are_limited() {
         "QuotaExceededError false QuotaExceededError 0 InvalidStateError"
     );
 }
+
+#[test]
+fn test_the_timestamp_offset_stays_while_a_segment_has_not_ended() {
+    // The first 4000 bytes end inside the only cluster of the file.
+    let log = log_with_bytes(
+        "const buffer = source.addSourceBuffer(type);\
+         const end = done(buffer);\
+         buffer.appendBuffer(bytes.subarray(0, 4000));\
+         await end;\
+         log.push(thrown(() => { buffer.timestampOffset = 1; }), buffer.timestampOffset);\
+         buffer.abort();\
+         buffer.timestampOffset = 1;\
+         log.push(buffer.timestampOffset)",
+    );
+    assert_eq!(log, "InvalidStateError 0 1");
+}

@@ -22,7 +22,8 @@ mod mp4;
 mod webm;
 
 pub use buffer::{
-    Appended, MAX_PICTURE_BYTES, MAX_SOUND_BYTES, MediaType, SegmentBuffer, intersect, parse_type,
+    Appended, MAX_PICTURE_BYTES, MAX_SOUND_BYTES, MediaType, SegmentBuffer, buffered_by_all,
+    parse_type,
 };
 pub use frames::{Change, FrameList};
 
@@ -203,6 +204,16 @@ impl SegmentReader {
         self.skip = 0;
         self.error = None;
         self.webm.reset();
+    }
+
+    /// A media segment has begun and not ended: an MP4 `moof` that waits for its media data,
+    /// or a WebM cluster. One of unknown length ends only with what follows it.
+    pub fn in_media_segment(&self) -> bool {
+        match self.container {
+            // A `moof` box is held until its `mdat` box has arrived.
+            Container::Mp4 => self.held.get(4..8) == Some(b"moof"),
+            Container::WebM => self.webm.in_cluster(),
+        }
     }
 
     /// The bytes held for what has not arrived whole.

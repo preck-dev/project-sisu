@@ -11,7 +11,7 @@ use js::context::JSContext;
 use js::rust::HandleObject;
 use script_bindings::reflector::reflect_dom_object_with_proto;
 use servo_config::pref;
-use servo_media_segments::{MediaType, intersect, parse_type};
+use servo_media_segments::{MediaType, buffered_by_all, parse_type};
 use stylo_atoms::Atom;
 
 use crate::dom::bindings::codegen::Bindings::MediaSourceBinding::{
@@ -142,6 +142,8 @@ impl MediaSource {
         if self.duration.get().is_nan() {
             self.change_duration(duration.unwrap_or(f64::INFINITY));
         }
+        // Every buffer, until there are track lists: by the standard one whose tracks are
+        // not enabled, such as a second one with only sound, is not active.
         let all = self.source_buffers.all();
         let later = all
             .iter()
@@ -162,16 +164,14 @@ impl MediaSource {
     /// Where every active buffer has frames.
     pub(crate) fn buffered(&self) -> TimeRangesContainer {
         let ended = self.is_ended();
-        let mut all: Option<Vec<(f64, f64)>> = None;
-        for buffer in self.active_source_buffers.all() {
-            let ranges = buffer.ranges(ended);
-            all = Some(match all {
-                None => ranges,
-                Some(before) => intersect(&before, &ranges),
-            });
-        }
+        let lists = self
+            .active_source_buffers
+            .all()
+            .iter()
+            .map(|buffer| buffer.ranges(ended))
+            .collect();
         let mut buffered = TimeRangesContainer::default();
-        for (start, end) in all.unwrap_or_default() {
+        for (start, end) in buffered_by_all(lists, ended) {
             let _ = buffered.add(start, end);
         }
         buffered
