@@ -727,11 +727,11 @@ pub enum IndexedDBThreadMsg {
     /// Drop every database of private pages; their session has ended. Only the constellation
     /// sends this, and only to the thread of private pages.
     EndPrivateSession,
-    /// The person clears the data of these sites: close what is open of them, as the standard
-    /// says for a forced close, and delete their databases. Only the first process sends this.
     /// The origins of the documents that are in a tab. Their sites are not deleted to make
     /// room. Only the constellation sends this.
     SitesInTabs(Vec<String>),
+    /// The person clears the data of these sites: close what is open of them, as the standard
+    /// says for a forced close, and delete their databases. Only the first process sends this.
     ClearDataForSites {
         sites: Vec<String>,
         client_storage: ClientStorageThreadHandle,

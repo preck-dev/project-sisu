@@ -117,7 +117,6 @@ impl StorageThreads {
         receiver.recv().unwrap_or_default()
     }
 
-    /// Closes and deletes the IndexedDB databases of the `sites`, and waits until it is done.
     /// Tells IndexedDB which origins have a document in a tab.
     pub fn tell_of_origins_in_tabs(&self, origins: Vec<String>) {
         let _ = self
@@ -125,6 +124,7 @@ impl StorageThreads {
             .send(IndexedDBThreadMsg::SitesInTabs(origins));
     }
 
+    /// Closes and deletes the IndexedDB databases of the `sites`, and waits until it is done.
     pub fn clear_indexeddb_for_sites(&self, sites: &[&str]) {
         let sites = sites.iter().map(|site| site.to_string()).collect();
         let Some((sender, receiver)) = generic_channel::channel() else {

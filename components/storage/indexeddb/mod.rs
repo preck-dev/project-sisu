@@ -2872,7 +2872,7 @@ impl IndexedDBManager {
         }
 
         // Also the databases that nothing has opened since the browser started.
-        delete_databases_of_sites(&client_storage, sites);
+        delete_databases_of_sites(&client_storage, sites, false);
     }
 
     fn collect_memory_reports(&self) -> Vec<Report> {
