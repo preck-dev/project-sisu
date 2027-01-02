@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "components/media/examples",
+    "components/media/segments",
     "components/svg",
     "components/vedro/backends/sqlite",
     "components/vedro/sql",
