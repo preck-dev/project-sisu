@@ -253,6 +253,7 @@ fn page_of_text() -> Url {
         <p style='transform: translate(100px, 0)'>Moved</p>
         <p style='visibility: hidden'>Unseen</p>
         <input type=password value=sekret>
+        <div style='height: 0; overflow: hidden'><p>Nowhere</p></div>
         <p style='writing-mode: vertical-rl; text-orientation: upright; position: absolute;
                   left: 200px; top: 480px; width: 40px; height: auto'>HI</p>
         <div style='height: 2000px'></div>
@@ -340,6 +341,9 @@ fn test_the_text_read_back_from_the_pdf_is_the_pages() {
 
     // The password stays hidden.
     assert_eq!(sheet.text_of_line(9), "●●●●●●", "{all}");
+
+    // What a box without an inside cuts away is not in the file, where it could be searched.
+    assert_eq!(sheet.text_of_line(10), "", "{all}");
 
     // Upright vertical text: a column of 40 pixels from 200 to 240 and from 480 down, so in
     // points its middle is at 165 and its top at 360. Each letter stands in the middle, the

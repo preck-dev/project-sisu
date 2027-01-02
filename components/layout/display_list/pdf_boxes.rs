@@ -256,7 +256,7 @@ fn draw_side(
         Side::Top | Side::Left => (dark, light),
         Side::Right | Side::Bottom => (light, dark),
     };
-    let mut band = |surface: &mut Surface, from, to, color| {
+    let band = |surface: &mut Surface, from, to, color| {
         fill(
             surface,
             ring(rect, radii, widths, from, to),

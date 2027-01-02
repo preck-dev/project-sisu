@@ -1898,7 +1898,6 @@ impl Fragment {
     }
 }
 
-/// A line of a text decoration, ready to be painted.
 /// The style whose background is that of the canvas, and whether the `<body>` box still has
 /// its own to paint.
 fn root_background_style(
@@ -1922,6 +1921,7 @@ fn root_background_style(
     (style, paint_body_background)
 }
 
+/// A line of a text decoration, ready to be painted.
 struct DecorationLine {
     color: AbsoluteColor,
     style: ComputedTextDecorationStyle,

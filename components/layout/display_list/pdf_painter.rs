@@ -206,7 +206,8 @@ impl PdfPainter<'_, '_> {
         let mut next = clip_id;
         while next != ClipId::INVALID {
             let clip = self.clip_store.get(next);
-            // The library gets no clip from a shape without an inside.
+            // Nothing is painted in a clip without an inside: the text would still be in the file,
+            // and a viewer may paint a line along such a clip.
             let path = self
                 .pdf_transform_of(clip.parent_scroll_node_id)
                 .filter(|_| !clip.rect.is_empty())
