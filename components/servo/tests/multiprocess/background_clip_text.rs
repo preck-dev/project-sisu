@@ -17,7 +17,7 @@ use euclid::Scale;
 use http::header::{CONTENT_TYPE, HeaderValue};
 use http_body_util::combinators::BoxBody;
 use hyper::body::{Bytes, Incoming};
-use hyper::{Request as HyperRequest, Response as HyperResponse};
+use hyper::{Request as HyperRequest, Response as HyperResponse, StatusCode};
 use image::RgbaImage;
 use net::test_util::{make_body, make_server};
 use servo::{WebViewBuilder, opts};
@@ -75,6 +75,7 @@ const PAGE: &str = "<!DOCTYPE html><title>loading</title><style>\
     <div style='left: 250px; top: 390px; overflow: hidden; background: none'>\
     <div style='top: 0'></div></div>\
     <div style='left: 250px; top: 450px; height: 30px; text-indent: -9999px'>X</div>\
+    <div style='left: 450px; top: 0; width: 50px; background-image: url(/missing.png)'>X</div>\
     <script>let box = document.getElementById('deep'); \
     for (let i = 0; i < 100; i++) box = box.appendChild(document.createElement('p')); \
     box.style.backgroundImage = 'linear-gradient(blue, blue)'; \
@@ -142,6 +143,7 @@ const POINTS: &[(u32, u32, [u8; 3], &str)] = &[
         "a box without text that fills a box that clips",
     ),
     (275, 465, YELLOW, "a box whose text is indented out of it"),
+    (475, 25, YELLOW, "text whose background image is not there"),
 ];
 
 /// The points whose colour is not the one that they are to have.
@@ -187,6 +189,10 @@ fn a_background_is_cut_to_the_text(multiprocess: bool) {
               response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
             let (kind, body) = match request.uri().path() {
                 "/ahem.ttf" => ("font/ttf", font.clone()),
+                "/missing.png" => {
+                    *response.status_mut() = StatusCode::NOT_FOUND;
+                    ("text/plain", Vec::new())
+                },
                 _ => ("text/html", PAGE.as_bytes().to_vec()),
             };
             response
