@@ -7,8 +7,8 @@
 # The media process on Windows (issue #2764)
 
 Video is decoded in a process of its own ([the media page](454-media-process.md)). This page is about Windows: what the
-launcher starts today, what Windows' own decoders do under each piece of the lockdown, a lockdown for them that is
-**proposed and not built**, and what is missing before the media process can be on by default.
+launcher starts today, what Windows' own decoders do under each piece of the lockdown, the lockdowns that are
+**proposed for them and not built**, and what is missing before the media process can be on by default.
 
 ## What the launcher starts
 
@@ -117,42 +117,59 @@ with a registered profile, and the program readable by every AppContainer:
 - **The plain AppContainer** decodes H.264 on the processor in all three orders, with every other piece, `no-win32k`
   too. With a card, and for AV1 and VP9, it decodes only without `no-win32k`. `untrusted` is not among them: Windows
   sets an AppContainer's integrity level.
-- **The less privileged one** (`lpac`) does not get as far as COM (access denied, 0x80070005).
+- **The less privileged one** (`lpac`) does not get as far as COM (access denied, 0x80070005). That row had **no
+  capability** (the lockdown passes none), so the refusal says nothing about an LPAC that has the COM capability.
 
-## A lockdown for Windows' decoders (proposed, not built)
+## Lockdowns for Windows' decoders (proposed, not built)
 
-To be read before it is built ([#2764](https://github.com/preck-dev/project-sisu/issues/2764)).
+To be read before they are built ([#2764](https://github.com/preck-dev/project-sisu/issues/2764)). An AppContainer
+without `no-win32k` is the only row that decoded all three codecs, on the processor and on the card, and it leaves much of
+the kernel within reach. So it is not the default: each codec gets the strictest process that decodes it, and each row
+below is a **kind of process of its own**.
 
-For a second kind of media process, which runs Windows' decoders; the one above stays as it is for decoders linked into
-the program. The one AppContainer row that decoded all three codecs, on the processor and on the card:
+| What is decoded | Process | Default |
+|---|---|---|
+| AV1 | our Rust decoder ([#2698](https://github.com/preck-dev/project-sisu/issues/2698)) in the media process that the launcher starts today: token `lockdown`, every piece of the content lockdown, `no-new-code` | yes |
+| H.264, on the processor | Windows' decoder; the row "all, `appcontainer`": token `appcontainer` with `profile`, no capability, one container for each process; `job`, `job-ui`, `policies`, `no-new-code`, `no-win32k`, `system-fonts`, `no-child`, `strict-handles`, `desktop` | yes |
+| the card; VP9 and AV1 by Windows' decoders | the row "all but `no-win32k`, `appcontainer`": the same without `no-win32k` | **no: off**, never started in a published build ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)) |
 
-| Piece | Proposed |
-|---|---|
-| token | `appcontainer` with `profile`, no capability, one container for each process |
-| job | `job`, `job-ui` |
-| policies | `policies`, `no-new-code`, `system-fonts`, `strict-handles` |
-| processes and desktop | `no-child`, `desktop` |
-| `no-win32k` | only in a process that decodes H.264 on the processor and nothing else |
+One container for each process, because two processes in one AppContainer have the same identity.
 
-What it costs, against a content process's lockdown:
+### What it costs
 
-- **The calls into the window system stay open** wherever the card, AV1 or VP9 is wanted. That is a large part of
-  Windows' kernel that a content process cannot reach.
-- **It is looser.** In the measurement of [5.1](../process-lockdown-windows.md#51-the-tokens) an AppContainer read a
-  file of Windows and the user's registry, loaded libraries, and could listen on a port. The registry is the one to
-  weigh: a fault in a decoder could read what the user's programs keep there. Its connection to a port of the same
-  computer got no answer. That it reaches no other computer is what Microsoft says of a container without the network
-  capabilities; it was not tried.
+Both AppContainer kinds, against a content process's lockdown:
+
+- **They are looser.** In the measurement of [5.1](../process-lockdown-windows.md#51-the-tokens) an AppContainer read a
+  file of Windows and the user's registry, loaded libraries, and could listen on a port. It reads what every AppContainer
+  may read. The registry is the one to weigh: a fault in a decoder could read what the user's programs keep there.
+- Its connection to a port of the same computer got no answer. That it reaches no other computer is what Microsoft says
+  of a container without the network capabilities; it was not tried.
 - **The program must be readable by every AppContainer.** A folder under `Program Files` is; one that the user unpacked
   somewhere may not be, and then the process does not start. It must not be started with a looser token instead.
 - **A profile** is an entry in the user's registry and a folder, made for each process and deleted with it. One is left
   behind where the first process ends without letting go of the child.
 
-Before it is built: a refusal test for each thing that it must not do (the user's files, a connection to this computer
-and to another one, a program started), and the same rows as above with `microsoft-only`, which was not tried with an
-AppContainer, nor with the card's driver except on the token `low`. A restricted token and an AppContainer in one, which is what Chromium does
-([6.7](../process-lockdown-windows.md#67-an-appcontainer-later-and-on-top)), would close the registry; the lockdown
-cannot make that today, and the probe did not try it.
+The kind that is off reaches more, because it has no `no-win32k`:
+
+- **every call into the window system's part of the kernel**;
+- with the card, **the card's driver**: its user-mode part is loaded into the process, and the process can call the
+  graphics kernel and the vendor's kernel driver;
+- **the user's registry**, and what every AppContainer may read, as above.
+
+That is about what a browser's graphics process has, not what a page's process has.
+
+### Before it is built
+
+- A refusal test for each thing that the process must not do: the user's files, a connection to this computer and to
+  another one, a program started.
+- A limit on the memory of the process, as the compiler's job has one.
+- **These rows in the probe.** None was tried; the lockdown cannot make the first two today.
+
+| Row to add | Why | Result |
+|---|---|---|
+| an AppContainer on top of the restricted token | what Chromium does ([6.7](../process-lockdown-windows.md#67-an-appcontainer-later-and-on-top)); it would close the registry | not tried |
+| `lpac` with the COM capability | the `lpac` row above had no capability | not tried |
+| `microsoft-only` with the card, in the AppContainer | the card's user-mode driver is the vendor's; so far tried only on the token `low` | not tried |
 
 ## What is missing before it can be on by default
 
@@ -185,10 +202,11 @@ cannot make that today, and the probe did not try it.
    `MediaLockdown`), are Linux only.
 8. No limit on the memory of the process and no count of its threads: on Linux it has both.
 9. A test of the whole path, and the smoke test under the lockdown with a clip.
-10. For Windows' own decoders (H.264, AV1, VP9, with or without a card): the lockdown above.
+10. For H.264 by Windows' decoder: the AppContainer kind above. The card, VP9 and AV1 by Windows are not needed for
+    it ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)).
 
 ## The audit
 
 The media process is a line of its own in the audit ([#1595](https://github.com/preck-dev/project-sisu/issues/1595)), on
 each system: its lockdown, what it is sent and what it sends, gone through by somebody who did not write them. A lockdown
-for Windows' decoders is a further one: it allows more than a content process's.
+for Windows' decoders is a further one for each kind: it allows more than a content process's.
