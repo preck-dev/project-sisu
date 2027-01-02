@@ -163,8 +163,10 @@ That is about what a browser's graphics process has, not what a page's process h
 - A refusal test for each thing that the process must not do: the user's files, a connection to this computer and to
   another one, a program started.
 - A limit on the memory of the process, as the compiler's job has one.
-- **The rows that this page had not tried** (an AppContainer on the restricted token, `lpac` with capabilities,
-  `microsoft-only` with the card) are measured: [the graphics card for video](2850-graphics-card-video.md).
+- **The rows that this page had not tried** are in part measured in [the graphics card for video](2850-graphics-card-video.md):
+  `lpac` with capabilities decodes H.264, and the AppContainer on the restricted token did not start. `microsoft-only`
+  with the card was tried only in the plain AppContainer. What is still open before the kind for the card is switched on
+  is [listed there](2850-graphics-card-video.md#before-it-is-switched-on).
 
 ## What is missing before it can be on by default
 

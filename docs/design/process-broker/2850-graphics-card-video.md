@@ -33,8 +33,27 @@ Reasons:
 - **The less privileged container was refused what was tried of the network**: one TCP connection to this computer,
   one to another and one TCP listen. The plain one could still listen. UDP was not tried, and neither was what `lpacCom`
   opens (COM servers outside the process). Both read a file of Windows and a key of the user's registry.
-- It still reaches the window system's part of the kernel and the card's driver. Before it is on, it needs the refusal
-  tests, the limit on memory and the audit that [the media page lists](2764-media-process-windows.md#before-it-is-built).
+- It still reaches the window system's part of the kernel and the card's driver.
+
+### Before it is switched on
+
+The table above names the candidate. It is not ready to be switched on: each of these is a condition.
+
+- **The path that keeps the picture on the card** and shows it from there.
+- **A test of the crate that sees the capabilities reach `CreateProcessW`.** None does today.
+- **`check()` asks Windows for the less privileged container and for its capabilities**, and refuses a child that has
+  another one, one capability more or one fewer. Today it asks only whether the child is in an AppContainer, so it would
+  take the plain one for an `lpac` kind.
+- **The table of [what each stops](#what-each-stops) is run on Windows 11 and on the oldest Windows 10 that the browser
+  supports.** It is from Windows Server 2022 only.
+- **What `lpacCom` opens is listed**, that is which COM servers outside the process the container can start or reach,
+  with a test that each dangerous one is refused. These servers run with rights of their own, so the container reaches
+  as far as they let it. This is the most important condition.
+- **UDP is tried**: a datagram sent to another computer, and a port bound.
+- **The pace is measured in the LPAC**, not only in the plain AppContainer.
+- **`microsoft-only` is either tried in the LPAC** with the card and added, or stays left out by decision.
+- The refusal tests, the limit on memory and the audit that
+  [the media page lists](2764-media-process-windows.md#before-it-is-built).
 
 ## The two tokens that were not measured
 
