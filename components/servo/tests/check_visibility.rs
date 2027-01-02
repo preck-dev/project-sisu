@@ -68,6 +68,8 @@ const CHECK: &str = r#"(() => {
 
 #[test]
 fn test_check_visibility() {
+    // The engine comes first: it starts the network's runtime itself.
+    let servo_test = ServoTest::new();
     let (_server, url) = make_server(
         |_: HyperRequest<Incoming>, response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
             response
@@ -76,7 +78,6 @@ fn test_check_visibility() {
             *response.body_mut() = make_body(PAGE.as_bytes().to_vec());
         },
     );
-    let servo_test = ServoTest::new();
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .delegate(Rc::new(WebViewDelegateImpl::default()))
         .url(url.url().into_url())
