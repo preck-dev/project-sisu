@@ -258,12 +258,13 @@ impl Transferable for MessagePort {
         // Step 5.2. If transferable has a [[Detached]] internal slot and
         // transferable.[[Detached]] is true, then throw a "DataCloneError"
         // DOMException.
-        if self.detached.get() {
+        // Sending on a port of a page that is gone gives an error too (#2836).
+        let id = self.message_port_id();
+        if self.detached.get() || !self.global().is_managing_port(id) {
             return Err(Error::DataClone(None));
         }
 
         self.detached.set(true);
-        let id = self.message_port_id();
 
         // 1. Run local transfer logic, and return the object to be transferred.
         let transferred_port = self.global().mark_port_as_transferred(id);
