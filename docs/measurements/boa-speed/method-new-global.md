@@ -34,9 +34,14 @@ Change against `59601a33`. A dash: no change to speak of.
 Seven browsers, each built with its own recorded profile: `base`, the three changes alone, `combined` (all three), and
 `base2` and `combined2`, which are `base` and `combined` with one more function that nothing calls, so that the code
 lies elsewhere. Replayed visits of positions 57, 89 and 100 of
-[the list](../compatibility-target-sites.csv), whole visits, the seven in turns: four rounds at 57 and 89, three at 100.
-User CPU cycles and instructions of the script threads. The computer was shared and loaded (load 4 to 10), which is
-more than a figure for cycles should be taken at.
+[the list](../compatibility-target-sites.csv), the seven in turns: four rounds at 57 and 89, three at 100. These are
+whole visits at 57 and 89. **At 100 every visit was cut off at 120 s, so that column compares no fixed piece of work and
+decides nothing.** The recordings were replayed with [`counted_visit.py`](replay/counted_visit.py), the preferences
+`dom_intersection_observer_enabled`, `dom_web_animations_enabled` and `dom_fontface_enabled`, and
+`REPLAY_NAME='/(?:rch|rcv)/([^/]+)/'`. The recording of position 57 is one of 27 December 2026, not the newer one of
+29 December, and the clock was not set back, so by the [replay's notes](replay/README.md) its human check most likely
+stops early. User CPU cycles and instructions of the script threads. The computer was shared and loaded (load 4 to 10),
+which is more than a figure for cycles should be taken at.
 
 Change against the base in the same turn, mean of the rounds, with the standard error:
 
@@ -59,10 +64,11 @@ built twice:
 
 So these cycles decide nothing:
 
-- `global` at 89 is lower in every round, but so is `base2`: against `base2` little of the gain is left, and `global`
-  runs more instructions there, not fewer.
-- The rise at 100 is no larger than the one between the two bases. A visit there can also run into the limit of 120 s,
-  and one visit does not do the same work as the next (248 to 313 requests answered).
+- `global` at 89 is lower in every round, but so is `base2`. Against `base2`, `global` is still -3.9, -6.0, -3.4 and
+  -1.7 % (mean -3.8 %), lower in every round. That still decides nothing: there is one single build of `global`, the two
+  bases differ by 2.9 to 8.5 %, and `global` runs more instructions there, not fewer (0.7 % more than `base`).
+- The cycles and instructions at 100 say nothing either way. All 21 visits were stopped by the limit of 120 s
+  (120.0 to 120.5 s), and they had done different amounts of work by then (248 to 313 requests answered).
 - The only fall of instructions that shows in every round and in both pairs is 1.0 % of `combined` at 89. A gain of that
   size is too small to show in cycles, and the rule for a change of speed is a fall in cycles beyond the spread.
 - At 89, `string` alone runs 1.5 % more instructions and `global` alone 0.7 % more, in every round. The loops do not
