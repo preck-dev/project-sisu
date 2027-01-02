@@ -56,7 +56,7 @@ fn new_storage_thread_group(
     let label = storage_thread_type.label();
     // The limits of IndexedDB, counted for both threads below.
     let quota = Arc::new(Quota::new(match storage_thread_type {
-        StorageThreadType::Public(directory) => Limits::of_disk(disk_size(directory.path())),
+        StorageThreadType::Public(directory) => Limits::of_disk(disk_size(&directory.path())),
         StorageThreadType::Private => Limits::private(),
     }));
     // IndexedDB keeps its databases where client storage says.

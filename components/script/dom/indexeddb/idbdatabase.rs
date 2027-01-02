@@ -233,7 +233,7 @@ impl IDBDatabase {
         // Step 2.
         for transaction in transactions {
             transaction.set_active_flag(false);
-            transaction.initiate_abort(cx, Error::Abort(None));
+            transaction.initiate_abort(cx, Error::Abort(Some("The connection was closed".into())));
             transaction.request_backend_abort();
         }
         self.fire_close_if_forced(cx);

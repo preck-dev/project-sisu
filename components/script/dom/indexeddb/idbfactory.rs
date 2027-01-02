@@ -411,7 +411,12 @@ impl IDBFactory {
             return;
         };
         let Some(connection) = request.pending_connection() else {
-            return self.dispatch_error(cx, name, request_id, Error::Abort(None));
+            return self.dispatch_error(
+                cx,
+                name,
+                request_id,
+                Error::Abort(Some("The database's data was cleared".into())),
+            );
         };
         let transactions: Vec<DomRoot<IDBTransaction>> = self
             .indexeddb_transactions
@@ -429,7 +434,12 @@ impl IDBFactory {
         let unanswered = !connection.is_opened() && !connection.is_upgrading();
         connection.force_close(cx, transactions);
         if unanswered {
-            self.dispatch_error(cx, name, request_id, Error::Abort(None));
+            self.dispatch_error(
+                cx,
+                name,
+                request_id,
+                Error::Abort(Some("The database's data was cleared".into())),
+            );
         }
     }
 
@@ -437,7 +447,12 @@ impl IDBFactory {
     /// once the upgrade transaction has ended.
     pub(crate) fn fail_open_request(&self, cx: &mut JSContext, connection: &IDBDatabase) {
         let name = String::from(connection.get_name());
-        self.dispatch_error(cx, name, connection.id(), Error::Abort(None));
+        self.dispatch_error(
+            cx,
+            name,
+            connection.id(),
+            Error::Abort(Some("The upgrade was aborted".into())),
+        );
     }
 
     /// <https://w3c.github.io/IndexedDB/#dom-idbfactory-open>

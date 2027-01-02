@@ -65,7 +65,7 @@ impl ClientStorageThreadFactory for ClientStorageThreadHandle {
         storage_directory: &DataDirectory,
         channel: ClientStorageChannel,
     ) -> ClientStorageThreadHandle {
-        let quota = Quota::new(Limits::of_disk(disk_size(storage_directory.path())));
+        let quota = Quota::new(Limits::of_disk(disk_size(&storage_directory.path())));
         new_client_storage(storage_directory, channel, Arc::new(quota))
     }
 
