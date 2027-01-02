@@ -19,6 +19,7 @@ use servo_config::pref;
 use servo_url::ServoUrl;
 use tokio::sync::{Mutex as TokioMutex, RwLock as TokioRwLock};
 
+use crate::clearings::{Clearings, Kept};
 use crate::http_cache::{CacheEntry, CacheKey, CachedResource};
 
 #[derive(MallocSizeOf)]
@@ -55,6 +56,9 @@ pub struct DiskCache {
     max_size: usize,
     // the non constant data.
     inner: TokioMutex<DiskCacheInner>,
+    /// Those of the [`HttpCache`](crate::http_cache::HttpCache) whose answers come here.
+    #[ignore_malloc_size_of = "Shared with the HttpCache"]
+    clearings: Arc<Clearings>,
 }
 
 /// Identifications for sea_query of the cache table.
@@ -82,7 +86,10 @@ impl Iden for DiskCacheTable {
 impl DiskCache {
     /// Try to create a new [`DiskCache`], returning `None` if this fails. This creates the SQLite
     /// table in the cache file if it does not exist and starts a database connection.
-    pub(crate) fn new(cache_directory: PathBuf) -> Option<Arc<DiskCache>> {
+    pub(crate) fn new(
+        cache_directory: PathBuf,
+        clearings: Arc<Clearings>,
+    ) -> Option<Arc<DiskCache>> {
         let disk_cache_path = cache_directory.join("cache.sqlite3");
         let Ok(max_disk_cache_size) = pref!(network_http_disk_cache_size).try_into() else {
             return None;
@@ -150,6 +157,7 @@ impl DiskCache {
             inner: TokioMutex::new(inner),
             path: disk_cache_path,
             max_size: max_disk_cache_size,
+            clearings,
         }))
     }
 
@@ -158,7 +166,7 @@ impl DiskCache {
     #[servo_tracing::instrument(skip(self))]
     pub(crate) async fn get(&self, key: CacheKey) -> Option<Arc<TokioRwLock<Vec<CachedResource>>>> {
         let key = key.on_disk()?;
-        let bytes = {
+        let (bytes, now) = {
             // we lock the metadata before we update the sqlite database so that
             // the database and metadata are consistent when this lock is released.
             let mut inner = self.inner.lock().await;
@@ -206,25 +214,38 @@ impl DiskCache {
                     error!("Could not get disk cache size");
                 }
             }
-            bytes
+            // Noted under the lock, which a clearing takes after it is noted: what is found here
+            // was not cleared before this moment.
+            (bytes, self.clearings.now())
         };
         let _span = profile_traits::trace_span!("deserialize cache request").entered();
-        let Ok(value) = postcard::from_bytes(&bytes) else {
+        let Ok(mut value) = postcard::from_bytes::<Vec<CachedResource>>(&bytes) else {
             error!("Could not deserialize cached resource");
             return None;
         };
+        for resource in &mut value {
+            resource.began = now;
+        }
         let deserialized_vec_cached_response = Arc::new(TokioRwLock::new(value));
 
         Some(deserialized_vec_cached_response)
     }
 
-    /// Stores a [`CacheEntry`]` to disk, unless its key is of this run alone.
+    /// Stores a [`CacheEntry`]` to disk, unless its key is of this run alone, or was cleared since
+    /// the answers were asked for: they may have left the memory before the clearing.
     #[servo_tracing::instrument(skip(self))]
     pub(crate) async fn store(&self, key: CacheKey, entry: CacheEntry) {
-        let Some(key) = key.on_disk() else {
+        let Some(key_on_disk) = key.on_disk() else {
             return;
         };
         let entry = entry.read().await;
+        // An entry without answers does not say when it began. After any clearing of its site it
+        // is not written: its key alone says what was visited.
+        let began = entry
+            .iter()
+            .map(|resource| resource.began)
+            .min()
+            .unwrap_or_default();
         let data_to_serialize: Vec<&CachedResource> = entry
             .iter()
             .filter(|cached_resource| cached_resource.is_complete())
@@ -236,6 +257,13 @@ impl DiskCache {
 
         {
             let mut inner = self.inner.lock().await;
+            // Under the lock: a clearing that is noted later waits for it, and deletes this.
+            if self
+                .clearings
+                .is_cleared(began, Kept::Answers, |names| key.is_of_sites(names))
+            {
+                return;
+            }
             let data_size = data.len();
 
             let timestamp = SystemTime::now()
@@ -261,7 +289,7 @@ impl DiskCache {
                         .to_owned(),
                 )
                 .values_panic([
-                    key.as_str().into(),
+                    key_on_disk.as_str().into(),
                     data.into(),
                     (data_size as u32).into(),
                     timestamp.into(),
@@ -272,7 +300,7 @@ impl DiskCache {
                 error!("Could not insert cache data. Error {}", e);
             }
             inner.entries.push_back(DiskCacheMetadata {
-                key,
+                key: key_on_disk,
                 size: data_size,
             });
             if let Some(new_cache_size) = self.get_disk_cache_total_size(&inner.db) {

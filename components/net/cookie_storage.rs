@@ -172,7 +172,7 @@ impl CookieStorage {
         }
     }
 
-    pub fn delete_cookies_for_sites(&mut self, sites: &Vec<String>) {
+    pub fn delete_cookies_for_sites(&mut self, sites: &[String]) {
         // Note: We assume the number of sites is smaller than the number of
         // entries in the cookies map. If this assumption stops holding in
         // practice, this implementation can be revised to use `retain`

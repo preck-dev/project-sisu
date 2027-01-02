@@ -16,7 +16,7 @@ use http_body_util::combinators::BoxBody;
 use hyper::body::Incoming;
 use hyper::{Request as HyperRequest, Response as HyperResponse};
 use net::async_runtime::{self, spawn_blocking_task, spawn_task};
-use net::http_cache::CacheKey;
+use net::http_cache::{CacheKey, CachedResourcesOrGuard, HttpCache};
 use net::test_util::{make_body, make_server};
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{CacheMode, Referrer, RequestBuilder};
@@ -568,4 +568,115 @@ fn a_body_from_the_disk_cache_is_counted() {
         assert!(!later.http_cache.holds(&request("b")).await);
         assert!(later.http_cache.holds(&request("c")).await);
     });
+}
+
+/// Answers that have left the memory when the person clears them, and are not on disk yet, do not
+/// get there, and neither does the address alone of one that broke off.
+#[test]
+fn what_is_on_its_way_to_disk_during_a_clearing_is_not_written() {
+    const A: &str = "https://a.test/file";
+    const B: &str = "https://b.test/file";
+
+    let _runtime = async_runtime::init_async_runtime();
+    servo_config::prefs::set(Preferences {
+        network_http_disk_cache_enabled: true,
+        ..Default::default()
+    });
+    let request = |address| {
+        let url = ServoUrl::parse(address).unwrap();
+        RequestBuilder::new(
+            None,
+            UrlWithBlobClaim::new(url.clone(), None),
+            Referrer::NoReferrer,
+        )
+        .pipeline_id(noted_page())
+        .origin(url.origin())
+        .build()
+    };
+    let (of_a, of_b) = (
+        "https://a.test  https://a.test/file",
+        "https://b.test  https://b.test/file",
+    );
+    let clearings: [(&str, fn(&HttpCache), &[&str]); 3] = [
+        ("everything", HttpCache::clear, &[]),
+        (
+            "a",
+            |cache| cache.clear_sites(&["a.test".to_owned()]),
+            &[of_b],
+        ),
+        (
+            "another site",
+            |cache| cache.clear_sites(&["e.test".to_owned()]),
+            &[of_a, of_b],
+        ),
+    ];
+    for (name, clear, expected) in clearings {
+        for broken_off in [false, true] {
+            let what = format!("{name}, broken off: {broken_off}");
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().to_owned();
+            let state = new_fetch_context_with_cache(None, None, None, Some(path)).state;
+            let disk_cache = state.http_cache.disk_cache().expect("a disk cache");
+            let keys = || {
+                let mut keys = disk_cache.keys_in_database();
+                keys.sort();
+                keys
+            };
+            let store = |address| {
+                let (state, request) = (state.clone(), request(address));
+                spawn_blocking_task(async move {
+                    let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
+                    let mut response = Response::new(request.current_url(), timing);
+                    response
+                        .headers
+                        .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
+                    *response.body.lock() = ResponseBody::Done(vec![0; 100]);
+                    state.http_cache.store(&request, &response).await;
+                })
+            };
+            // Somebody is at work on the entry, so whoever writes it waits.
+            let hold = |address| {
+                let (state, key) = (state.clone(), CacheKey::of_request(&request(address)));
+                spawn_blocking_task(async move {
+                    match state.http_cache.get_or_guard(key).await {
+                        CachedResourcesOrGuard::Value(entry) => entry,
+                        CachedResourcesOrGuard::Guard(_) => panic!("nothing is stored"),
+                    }
+                })
+            };
+            store(A);
+            store(B);
+            let mut held = [hold(A), hold(B)];
+            if broken_off {
+                held.iter_mut().for_each(|entry| entry.clear());
+            }
+            let (written, all_written) = std::sync::mpsc::channel();
+            let writer = state.clone();
+            spawn_task(async move {
+                writer.http_cache.drain_to_disk().await;
+                let _ = written.send(());
+            });
+            let start = Instant::now();
+            while state.http_cache.len() > 0 {
+                assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            clear(&state.http_cache);
+            drop(held);
+            all_written
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the cache was not written");
+            assert_eq!(keys(), expected, "{what}");
+
+            // What is asked for after the clearing is written, also when it has been on disk before.
+            store(A);
+            for _ in 0..2 {
+                let writer = state.clone();
+                spawn_blocking_task(async move { writer.http_cache.drain_to_disk().await });
+                assert!(keys().contains(&of_a.to_owned()), "later, {what}");
+                drop(hold(A));
+                assert!(!keys().contains(&of_a.to_owned()), "taken back, {what}");
+            }
+        }
+    }
 }

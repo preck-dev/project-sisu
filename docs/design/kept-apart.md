@@ -229,8 +229,21 @@ The window keeps three things of sites between runs ([data-folder.md](ux/data-fo
 
 - **Why HSTS goes for the site:** its pages can ask their own subdomains by `http:` and see which of them are remembered, and so read a mark that outlives the cookies. And nothing else would end it: the list is written to `hsts_list.json` at close. After everything is cleared, the window deletes that file, which is why the list may stay in memory until then.
 - **Why not all of it:** it protects the person. Without its entry, the next visit by an `http:` address can be read and changed on the way until the site has asked again. That price is paid for the site that the person cleared, and for no other.
-- **An open page goes on,** with new connections, and can keep things again. So can an answer that was asked for before and comes after. To reload such pages is for the window ([SD5](ux/site-button.md#57-the-sites-data)).
+- **An open page goes on,** with new connections, and can keep things again by what it asks for after the clearing. To reload such pages is for the window ([SD5](ux/site-button.md#57-the-sites-data)).
 - The window has no button for one site yet (#2876). It is to call `clear_site_data`.
+
+**What was under way** (built, #2888: `clearings.rs`). Nothing that began before a clearing is stored after it, whether everything was cleared or one site. One number for each kind of window (`Clearings`) goes up with each clearing, which is noted with what it cleared and for which sites. A fetch notes the number on the thread that also clears, before it begins (`FetchContext::began`). Its preflights, the redirects that the network follows for it and a refresh in the background go by the same number.
+
+| Store | What is asked before it stores |
+| --- | --- |
+| Cookies and HSTS, of WebSockets too | the site of the address that answered |
+| HTTP cache in memory, preflights | the two sites of the partition, and that of the address: the rule by which they are cleared |
+| HTTP cache on disk | the same, for the moment that the answer in memory was asked for. So one that had left the memory and was not on disk yet is not written either. What comes back from the disk counts from then |
+| Connections and TLS sessions | the same. A request from before that connects after the clearing gets a client of its own, which goes with it: it can carry a cookie that was cleared |
+
+- **The page still gets the whole answer.** Only what would be kept is left out, and only in the stores that were cleared: after "Cached files" the cookie is stored, after "Cookies and site data" the file is.
+- **A 304 from before** does not renew an answer that was stored after the clearing. The server is asked for the whole.
+- **Not held back:** cookies that a script sets, since an open page goes on. And clearing only the cookies without an expiry, or those of one address by WebDriver, is not noted.
 
 ## The steps
 
