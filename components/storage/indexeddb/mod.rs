@@ -2618,6 +2618,7 @@ mod tests {
                 value: vec![1],
                 should_overwrite: false,
                 key_generator_current_number: Some(2),
+                index_keys: vec![],
             }),
         );
         let (sender, receiver) = generic_channel::channel().unwrap();
@@ -2708,6 +2709,7 @@ mod tests {
                 value: vec![1; 32 << 20],
                 should_overwrite: false,
                 key_generator_current_number: None,
+                index_keys: vec![],
             }),
         );
         let (sender, receiver) = generic_channel::channel().unwrap();
