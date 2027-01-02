@@ -349,7 +349,9 @@ fn test_indexeddb_left_by_a_link() {
     let Some(engines) = engines("test_indexeddb_left_by_a_link") else {
         return;
     };
+    // The steps before the link: each starts from what the one before it left.
     engines.run("store");
+    engines.run("aborted");
     engines.run("meanwhile");
     engines.run("pageGoesAway");
     engines.run("leaveForOtherStore");
