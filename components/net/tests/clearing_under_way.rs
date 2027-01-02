@@ -9,6 +9,8 @@
 //! clearing. Connections are in `connections_apart.rs`, the disk in `disk_cache.rs`, and
 //! WebSockets in `websocket_ends.rs`.
 
+use std::collections::HashMap;
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -21,7 +23,7 @@ use http::{Method, StatusCode};
 use http_body_util::combinators::BoxBody;
 use hyper::body::Incoming;
 use hyper::{Request as HyperRequest, Response as HyperResponse};
-use net::test_util::{Server, make_body, make_server, make_ssl_server};
+use net::test_util::{Server, make_body, make_server, make_ssl_server, replace_host_table};
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{CredentialsMode, Referrer, RequestBuilder, RequestMode};
 use net_traits::third_party::{self, Above};
@@ -92,6 +94,15 @@ impl Hold {
     }
 }
 
+/// The servers listen on IPv4 alone. Windows tries `localhost` on IPv6 before that, which takes two
+/// seconds for each connection, and these tests open dozens.
+fn find_localhost_at_once() {
+    replace_host_table(HashMap::from([(
+        "localhost".to_owned(),
+        Ipv4Addr::LOCALHOST.into(),
+    )]));
+}
+
 /// The method of each request, and whether it asked if an answer that is kept still holds.
 type Asked = Arc<Mutex<Vec<(Method, bool)>>>;
 
@@ -155,6 +166,7 @@ fn request(page: PipelineId, document: ImmutableOrigin, url: &ServoUrl) -> Reque
 /// keeps out what it clears, and nothing else.
 #[test]
 fn test_what_was_under_way_during_a_clearing_is_not_stored() {
+    find_localhost_at_once();
     for (name, clear) in CLEARINGS.into_iter().chain(OF_SITES) {
         // Whether the cookie, the answer and the preflight are there afterwards.
         let stays = match name {
@@ -212,6 +224,7 @@ fn test_what_was_under_way_during_a_clearing_is_not_stored() {
 /// one that is stored by then is not taken for it, and the server is asked for the whole.
 #[test]
 fn test_an_answer_stored_after_a_clearing_is_not_renewed_by_a_request_from_before() {
+    find_localhost_at_once();
     let (public, _private) = network_threads_that_trust_anyone();
     let threads = ResourceThreads::new(public.clone());
     let hold = Hold::new();
@@ -246,6 +259,7 @@ fn test_an_answer_stored_after_a_clearing_is_not_renewed_by_a_request_from_befor
 /// What a host asks for by HSTS. Only clearing its site clears that.
 #[test]
 fn test_hsts_under_way_during_a_clearing_is_not_stored() {
+    find_localhost_at_once();
     for (name, clear) in CLEARINGS.into_iter().chain(OF_SITES) {
         let (public, private) = network_threads_that_trust_anyone();
         for (thread, is_private) in [(&public, false), (&private, true)] {
