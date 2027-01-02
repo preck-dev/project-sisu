@@ -147,7 +147,7 @@ So at 10 % lost and 10 % late about one call in 24 began without a picture. That
 
 **Two things have to come together:**
 
-1. **The first key picture is lost.** `rtc` sends as soon as its own side of the handshake is done. If the last message of the handshake is late or lost, Chrome throws away what comes before it ("Received non-DTLS packet before DTLS complete"). Chrome only asks again for packets that are missing after the first one it took, so the key picture does not come again.
+1. **The first key picture is lost.** This happened in two ways. In 37 of the 46 failed calls of the first two rows (35 and 2) the handshake was the reason: `rtc` sends as soon as its own side is done, and if the last message of the handshake is late or lost, Chrome throws away what comes before it ("Received non-DTLS packet before DTLS complete"). In the other 9, all with other dice, the line simply lost our first video packet. Either way Chrome only asks again for packets that are missing after the first one it took, so the key picture does not come again.
 2. **The library drops the request for a new one.** Chrome sends the request in one datagram behind its receiver report. `handle_rtcp_message` passes on all or nothing, by the first stream that the first report names, and it does not know our stream of packets sent again. As soon as Chrome has received one packet of that stream, its report names both streams, and every request behind it is lost. A request behind a report that names no stream yet is dropped too.
 
 So the requests were sent and arrived, and were not handed on: in the 46 failed calls of the first two rows Chrome asked 1,842 times, 1,625 requests reached the library, and none our program. Where the datagrams were kept (those 46 and 6 good calls), their sizes tell on how many streams the report in front of a request is: behind a report on one stream every request reached our program, behind a report on two or on none not one did. That Chrome names the stream of packets sent again first is read in its source, not seen, since the reports are encrypted.
@@ -156,7 +156,7 @@ The start of a call is only where it shows most. By the same rule every later re
 
 **A key picture of our own mends the start, not the cause.** It is sent when the first sound, picture or report of the other side arrives, for then its handshake is surely done. No call of 350 failed with it. But in 36 of them a later request still did not reach our program, and by the same rule the picture would stand still again when a later one is needed (not tried).
 
-**What we do:** our own interceptor reads the requests, before the library sorts the reports (`rtc-taken` in `with_rtc.rs`). In 520 calls every request that reached the library then reached our program, and no call was without a picture. The library mended its side on 25 December 2026 (pull request 484 of `webrtc-rs/rtc`), after the version tried here, and no release has it yet. We keep our interceptor then too: it does not depend on how the library sorts.
+**What we do:** our own interceptor reads the requests, before the library sorts the reports (`rtc-taken` in `with_rtc.rs`). In 520 calls with it, none was without a picture. Chrome counted 594 requests and 548 reached our program; the line loses one in ten. Without it, in the first two rows, Chrome counted 2,322 and 312 reached our program. The library mended its side on 25 December 2026 (pull request 484 of `webrtc-rs/rtc`), after the version tried here, and no release has it yet. We keep our interceptor then too: it does not depend on how the library sorts.
 
 ### What we have to add to `rtc`
 
@@ -180,7 +180,7 @@ Against it: `rtc` moves very fast, depends on one person, and 0.22 breaks its in
 
 - Our trait stands between the engine and the library, so that the library can be replaced.
 - The version is pinned, and raised only when our tests against Chromium and Firefox pass.
-- **Requests for a key picture are read by our own interceptor** from step 6 on, because of [the call without a picture](#the-call-without-a-picture) (b). The test for it: on a bad line, as many requests reach our encoder as reach the library.
+- **Requests for a key picture are read by our own interceptor** from step 6 on, because of [the call without a picture](#the-call-without-a-picture) (b). The test for it: on a bad line, as many requests reach our encoder as the browser counts, less those that the line lost. What our interceptor counts is no measure for it, since it cannot count what it does not see.
 - **Change to `str0m`** if `rtc` fails against the two browsers once it is built in, or if its upkeep stops.
 
 ## 2. Encoders
