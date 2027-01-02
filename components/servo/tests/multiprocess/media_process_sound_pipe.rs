@@ -22,7 +22,9 @@ use super::media_process::{
     MediaPage, descriptors, goes_away, media_page, media_page_with, samples_of,
 };
 use crate::common::{ServoTest, evaluate_javascript};
-use crate::{comes_true, content_processes, kill, spin_for_at_most, wait_for_title};
+use crate::{
+    comes_true, content_processes, content_processes_since, kill, spin_for_at_most, wait_for_title,
+};
 
 tests![
     test_media_process_sound_ends_while_the_pipe_is_held,
@@ -49,9 +51,8 @@ fn test_media_process_sound_ends_while_the_pipe_is_held() {
     let before = content_processes(&list);
     let _ = evaluate_javascript(&servo_test, webview.clone(), "play()");
     assert!(comes_true(&servo_test, &webview, "video.currentTime > 0"));
-    let media = *content_processes(&list)
-        .iter()
-        .find(|process| !before.contains(process))
+    let media = *content_processes_since(&list, &before)
+        .first()
         .expect("A media process should have been started");
     let (number, pipe, _) = descriptors(media)
         .into_iter()
@@ -168,10 +169,7 @@ fn test_media_process_sound_of_one_page_is_muted_alone() {
     let _ = evaluate_javascript(&servo_test, opener.clone(), "play()");
     ends(&servo_test, &opener, "window.seconds");
     assert!(loud(&file, muted) > 0, "The other page should be heard");
-    let media = content_processes(&list)
-        .into_iter()
-        .filter(|process| !before.contains(process))
-        .count();
+    let media = content_processes_since(&list, &before).len();
     assert_eq!(media, 2, "Each page should have a media process of its own");
 
     // Unmuted while its media process runs.
@@ -224,9 +222,8 @@ fn test_media_process_of_a_page_that_closes_itself() {
         &opener,
         "popup.video.currentTime > 0"
     ));
-    let media = *content_processes(&list)
-        .iter()
-        .find(|process| !before.contains(process))
+    let media = *content_processes_since(&list, &before)
+        .first()
         .expect("A media process should have been started");
 
     let _ = evaluate_javascript(&servo_test, opener.clone(), "popup.close()");
@@ -282,9 +279,8 @@ fn test_media_process_of_a_page_that_goes_to_another_site() {
         &opener,
         "popup.video.currentTime > 0"
     ));
-    let media = *content_processes(&list)
-        .iter()
-        .find(|process| !before.contains(process))
+    let media = *content_processes_since(&list, &before)
+        .first()
         .expect("A media process should have been started");
 
     let mut other = url;
@@ -428,9 +424,8 @@ fn test_media_process_of_a_page_that_plays_as_it_is_closed() {
     drop(delegate.opened.borrow_mut().take());
 
     spin_for_at_most(&servo_test, Duration::from_secs(5), || true);
-    let left = content_processes(&list)
+    let left = content_processes_since(&list, &before)
         .into_iter()
-        .filter(|process| !before.contains(process))
         .filter(|process| Path::new(&format!("/proc/{process}")).exists())
         .count();
     assert_eq!(left, 0, "A media process of the closed page runs");
@@ -497,10 +492,7 @@ fn test_media_process_sound_of_a_video_moved_to_a_muted_page() {
     );
     assert!(comes_true(&servo_test, &opener, "window.ended === true"));
     assert_eq!(loud(&file, 0), 0, "The muted page was heard");
-    let media = content_processes(&list)
-        .into_iter()
-        .filter(|process| !before.contains(process))
-        .count();
+    let media = content_processes_since(&list, &before).len();
     assert_eq!(media, 2, "The muted page should have a media process");
     server.close();
 }

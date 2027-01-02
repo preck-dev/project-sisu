@@ -31,8 +31,8 @@ use url::Url;
 
 use crate::common::{ServoTest, evaluate_javascript};
 use crate::{
-    CONTENT_PROCESS_LIST_VARIABLE, FIRST_PAGE_LIMIT, content_processes, first_page_seen, kill,
-    page_limit, spin_for_at_most,
+    CONTENT_PROCESS_LIST_VARIABLE, FIRST_PAGE_LIMIT, content_processes, content_processes_since,
+    first_page_seen, kill, page_limit, spin_for_at_most,
 };
 
 tests![
@@ -239,10 +239,7 @@ impl Test {
         );
         let before = content_processes(&list);
         let popup = self.popup("127.0.0.1", path);
-        let started: Vec<u32> = content_processes(&list)
-            .into_iter()
-            .filter(|process| !before.contains(process))
-            .collect();
+        let started = content_processes_since(&list, &before);
         let [process] = started[..] else {
             panic!("one process should have been started: {started:?}");
         };

@@ -21,7 +21,10 @@ use url::Url;
 
 use crate::common::{ServoTest, WebViewDelegateImpl};
 use crate::multiprocess::process_end::is_running;
-use crate::{CONTENT_PROCESS_LIST_VARIABLE, content_processes, spin_for_at_most, wait_for_title};
+use crate::{
+    CONTENT_PROCESS_LIST_VARIABLE, content_processes, content_processes_since, spin_for_at_most,
+    wait_for_title,
+};
 
 tests![
     test_a_process_ends_by_itself_after_frames_made_while_its_page_is_closed,
@@ -140,10 +143,7 @@ fn test_a_shared_workers_process_ends_when_its_last_page_is_closed() {
 
     // A new page gets a new manager, and a new worker.
     let again = connect("connection 1");
-    let new: Vec<u32> = content_processes(&list)
-        .into_iter()
-        .filter(|process| !processes.contains(process))
-        .collect();
+    let new = content_processes_since(&list, &processes);
     drop(again);
     assert_all_end(&servo_test, &new);
 }
