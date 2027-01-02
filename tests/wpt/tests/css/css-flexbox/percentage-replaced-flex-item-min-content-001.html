@@ -40,10 +40,8 @@
 </div>
 
 <!-- In a container of a definite width the automatic minimum is still there -->
-<!-- An SVG element has no offsetWidth: the box after it shows how wide it is -->
-<div class="flex" style="position: relative; width: 100px">
-  <svg style="width: 100%"></svg>
-  <div class="test" data-offset-x="100" style="flex: none; width: 50px"></div>
+<div class="flex" style="width: 100px">
+  <canvas class="test" data-expected-width="100" width="300" height="150" style="width: 100%"></canvas>
 </div>
 
 <!-- A box that is not replaced keeps its content -->
@@ -51,4 +49,44 @@
   <div class="flex">
     <div style="width: 100%; flex: 0 1 0px"><div style="width: 80px; height: 10px"></div></div>
   </div>
+</div>
+
+<!-- An item that cannot shrink from a flex basis of a length keeps its content -->
+<div class="min-content test" data-expected-width="300">
+  <div class="flex"><canvas width="300" height="150" style="flex: 0 0 50px; max-width: 100%"></canvas></div>
+</div>
+<div class="max-content test" data-expected-width="300">
+  <div class="flex"><canvas width="300" height="150" style="flex: 0 0 50px; max-width: 100%"></canvas></div>
+</div>
+
+<!-- One that can shrink does not, and the max-content width stays -->
+<div class="min-content test" data-expected-width="0">
+  <div class="flex"><canvas width="300" height="150" style="flex: 0 1 50px; max-width: 100%"></canvas></div>
+</div>
+<div class="max-content test" data-expected-width="300">
+  <div class="flex"><canvas width="300" height="150" style="flex: 0 1 50px; max-width: 100%"></canvas></div>
+</div>
+
+<!-- An item that cannot shrink, with a flex basis from a percentage width -->
+<div class="min-content test" data-expected-width="0">
+  <div class="flex"><canvas width="300" height="150" style="flex: none; width: 100%"></canvas></div>
+</div>
+<div class="max-content test" data-expected-width="300">
+  <div class="flex"><canvas width="300" height="150" style="flex: none; width: 100%"></canvas></div>
+</div>
+
+<!-- A flex basis of a length that comes from the width is a floor too -->
+<div class="min-content test" data-expected-width="50">
+  <div class="flex"><canvas width="300" height="150" style="flex: none; width: 50px; max-width: 100%"></canvas></div>
+</div>
+<div class="max-content test" data-expected-width="50">
+  <div class="flex"><canvas width="300" height="150" style="flex: none; width: 50px; max-width: 100%"></canvas></div>
+</div>
+
+<!-- A flex basis that comes from the height is none -->
+<div class="min-content test" data-expected-width="0">
+  <div class="flex"><canvas width="300" height="150" style="flex: none; height: 24px; max-width: 100%"></canvas></div>
+</div>
+<div class="max-content test" data-expected-width="48">
+  <div class="flex"><canvas width="300" height="150" style="flex: none; height: 24px; max-width: 100%"></canvas></div>
 </div>
