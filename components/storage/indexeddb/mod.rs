@@ -23,7 +23,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use servo_base::generic_channel::{GenericReceiver, GenericSender, ReceiveError};
 use servo_base::threadpool::ThreadPool;
 use servo_url::origin::ImmutableOrigin;
-use storage_traits::client_storage::StorageProxyMap;
+use storage_traits::client_storage::{
+    ClientStorageThreadHandle, ClientStorageThreadMessage, StorageProxyMap,
+};
 use storage_traits::indexeddb::{
     AsyncOperation, BackendError, BackendResult, ConnectionMsg, CreateObjectResult, DatabaseInfo,
     DbResult, IndexedDBIndex, IndexedDBObjectStore, IndexedDBThreadMsg, IndexedDBTxnMode, KeyPath,
@@ -32,6 +34,7 @@ use storage_traits::indexeddb::{
 use uuid::Uuid;
 
 use crate::indexeddb::engines::{KvsEngine, KvsOperation, KvsTransaction, SqliteEngine};
+use crate::quota::{Quota, site_of};
 use crate::shared::is_sqlite_disk_full_error;
 
 pub trait IndexedDBThreadFactory {
@@ -42,6 +45,8 @@ pub trait IndexedDBThreadFactory {
             GenericSender<IndexedDBThreadMsg>,
             GenericReceiver<IndexedDBThreadMsg>,
         ),
+        quota: Arc<Quota>,
+        client_storage: ClientStorageThreadHandle,
     ) -> Self;
 }
 
@@ -53,6 +58,8 @@ impl IndexedDBThreadFactory for GenericSender<IndexedDBThreadMsg> {
             GenericSender<IndexedDBThreadMsg>,
             GenericReceiver<IndexedDBThreadMsg>,
         ),
+        quota: Arc<Quota>,
+        client_storage: ClientStorageThreadHandle,
     ) -> GenericSender<IndexedDBThreadMsg> {
         let chan2 = chan.clone();
 
@@ -62,7 +69,7 @@ impl IndexedDBThreadFactory for GenericSender<IndexedDBThreadMsg> {
             .name("IndexedDBManager".to_owned())
             .spawn(move || {
                 mem_profiler_chan.run_with_memory_reporting(
-                    || IndexedDBManager::new(port, manager_sender).start(),
+                    || IndexedDBManager::new(port, manager_sender, quota, client_storage).start(),
                     reporter_name,
                     chan2,
                     IndexedDBThreadMsg::CollectMemoryReport,
@@ -524,6 +531,27 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
         candidates.into_iter().map(|(txn, _)| txn).collect()
     }
 
+    /// Answers all that waits for this database and closes it, before its files are deleted.
+    fn close_for_clearing(mut self, key: &IndexedDBDescription) {
+        self.engine.wait_until_idle();
+        let transactions: Vec<u64> = self.transactions.keys().copied().collect();
+        for transaction in transactions {
+            self.drop_transaction_requests(transaction);
+        }
+        let commits = std::mem::take(&mut self.pending_commit_callbacks);
+        let aborts = std::mem::take(&mut self.pending_abort_callbacks);
+        for (txn, callbacks) in commits.into_iter().chain(aborts) {
+            for callback in callbacks {
+                let _ = callback.send(TxnCompleteMsg {
+                    origin: key.origin.clone(),
+                    db_name: key.name.clone(),
+                    txn,
+                    result: Err(BackendError::Abort),
+                });
+            }
+        }
+    }
+
     /// Forget the requests of a transaction that has ended, and answer each one that has not
     /// run: a request that no engine will see still has a page waiting for it.
     fn drop_transaction_requests(&mut self, txn: u64) {
@@ -927,6 +955,19 @@ fn delete_stored_database(
     Ok(version)
 }
 
+/// Has client storage delete every database of the `sites`, and waits for it.
+fn delete_databases_of_sites(client_storage: &ClientStorageThreadHandle, sites: Vec<String>) {
+    let Some((sender, receiver)) = servo_base::generic_channel::channel() else {
+        return warn!("Databases are not deleted: no channel could be made");
+    };
+    if client_storage
+        .send(ClientStorageThreadMessage::DeleteDatabasesOfSites { sites, sender })
+        .is_ok()
+    {
+        let _ = receiver.recv();
+    }
+}
+
 /// <https://w3c.github.io/IndexedDB/#request-open-request>
 /// Used here to implement the
 /// <https://w3c.github.io/IndexedDB/#connection-queue>
@@ -1131,6 +1172,13 @@ struct IndexedDBManager {
     databases: HashMap<IndexedDBDescription, IndexedDBEnvironment<SqliteEngine>>,
     thread_pool: Arc<ThreadPool>,
 
+    /// What each site may keep.
+    quota: Arc<Quota>,
+
+    /// The client storage thread of the same group, as the first process reaches it: a handle
+    /// that came with a page's request speaks for the page.
+    client_storage: ClientStorageThreadHandle,
+
     /// A global counter to produce unique transaction ids.
     /// TODO: remove once db connections lifecyle is managed.
     /// A global counter is only necessary because of how deleting a db currently
@@ -1148,6 +1196,8 @@ impl IndexedDBManager {
     fn new(
         port: GenericReceiver<IndexedDBThreadMsg>,
         manager_sender: GenericSender<IndexedDBThreadMsg>,
+        quota: Arc<Quota>,
+        client_storage: ClientStorageThreadHandle,
     ) -> IndexedDBManager {
         debug!("New indexedDBManager");
 
@@ -1156,6 +1206,8 @@ impl IndexedDBManager {
             manager_sender,
             databases: HashMap::new(),
             thread_pool: ThreadPool::global(),
+            quota,
+            client_storage,
             serial_number_counter: 0,
             connection_queues: Default::default(),
             connections: Default::default(),
@@ -1184,6 +1236,14 @@ impl IndexedDBManager {
                     self.connection_queues.clear();
                     self.connections.clear();
                     self.databases.clear();
+                },
+                IndexedDBThreadMsg::ClearDataForSites {
+                    sites,
+                    client_storage,
+                    sender,
+                } => {
+                    self.clear_data_for_sites(sites, client_storage);
+                    let _ = sender.send(());
                 },
                 IndexedDBThreadMsg::Sync(SyncOperation::Exit(sender)) => {
                     let _ = sender.send(());
@@ -1214,6 +1274,9 @@ impl IndexedDBManager {
                     db_name,
                     txn,
                 } => {
+                    // Before the transaction can commit, so that a page that hears of that
+                    // finds the limit of all sites kept.
+                    self.evict_past_the_total(&origin, &db_name, txn);
                     let should_notify = self
                         .get_database_mut(origin.clone(), db_name.clone())
                         .is_some_and(|db| {
@@ -1352,11 +1415,12 @@ impl IndexedDBManager {
         };
 
         if committed {
+            // Nothing is here if the data was cleared meanwhile.
             let Some(queue) = self.connection_queues.get_mut(&key) else {
-                return debug_assert!(false, "A connection queue should exist.");
+                return;
             };
             let Some(front) = queue.front() else {
-                return debug_assert!(false, "A pending open request should exist.");
+                return;
             };
             let OpenRequest::Open {
                 pending_upgrade: Some(pending_upgrade),
@@ -1411,10 +1475,10 @@ impl IndexedDBManager {
 
         let (request_id, proxy_map) = {
             let Some(queue) = self.connection_queues.get_mut(&key) else {
-                return debug_assert!(false, "A connection queue should exist.");
+                return;
             };
             let Some(front) = queue.front() else {
-                return debug_assert!(false, "A pending open request should exist.");
+                return;
             };
             let OpenRequest::Open {
                 pending_upgrade: Some(pending_upgrade),
@@ -1830,11 +1894,12 @@ impl IndexedDBManager {
             origin,
         };
         let (can_upgrade, version) = {
+            // Nothing is here if the data was cleared meanwhile.
             let Some(queue) = self.connection_queues.get_mut(&key) else {
-                return debug_assert!(false, "A connection queue should exist.");
+                return;
             };
             let Some(open_request) = queue.front_mut() else {
-                return debug_assert!(false, "An open request should be in the queue.");
+                return;
             };
             let OpenRequest::Open {
                 sender,
@@ -1853,12 +1918,10 @@ impl IndexedDBManager {
                     "An request to open a connection should be in the queue."
                 );
             };
-            debug_assert!(
-                pending_versionchange.contains(&from_id),
-                "The open request should be pending on the versionchange event for the connection sending the message."
-            );
-
-            pending_versionchange.remove(&from_id);
+            // The event may have been that of a connection to data that was cleared.
+            if !pending_versionchange.remove(&from_id) {
+                return;
+            }
 
             // Step 10.3: Wait for all of the events to be fired.
             if !pending_versionchange.is_empty() {
@@ -1973,22 +2036,44 @@ impl IndexedDBManager {
                         return;
                     },
                 };
-                let engine = match SqliteEngine::new(path, created, &key, self.thread_pool.clone())
-                {
-                    Ok(engine) => engine,
-                    Err(err) => {
-                        let error = backend_error_from_sqlite_error(err);
-                        if let Err(e) = sender.send(ConnectionMsg::DatabaseError {
-                            id: *id,
-                            name: db_name.clone(),
-                            error,
-                        }) {
-                            debug!("Script exit during indexeddb database open {:?}", e);
-                        }
-                        *processed = true;
-                        return;
-                    },
-                };
+                let directory = path.clone();
+                let mut engine =
+                    match SqliteEngine::new(path, created, &key, self.thread_pool.clone()) {
+                        Ok(engine) => engine,
+                        Err(err) => {
+                            let error = backend_error_from_sqlite_error(err);
+                            if let Err(e) = sender.send(ConnectionMsg::DatabaseError {
+                                id: *id,
+                                name: db_name.clone(),
+                                error,
+                            }) {
+                                debug!("Script exit during indexeddb database open {:?}", e);
+                            }
+                            *processed = true;
+                            return;
+                        },
+                    };
+                let size = engine.size().unwrap_or(0);
+                if !created {
+                    self.quota.record(&directory, size);
+                } else if !self.quota.admit(&directory, size) {
+                    // Closed before its directory is deleted.
+                    drop(engine);
+                    let _ = proxy_map
+                        .handle
+                        .delete_database(proxy_map.bottle_id, db_name.clone())
+                        .recv();
+                    if let Err(e) = sender.send(ConnectionMsg::DatabaseError {
+                        id: *id,
+                        name: db_name.clone(),
+                        error: BackendError::QuotaExceeded,
+                    }) {
+                        debug!("Script exit during indexeddb database open {:?}", e);
+                    }
+                    *processed = true;
+                    return;
+                }
+                engine.set_quota(self.quota.clone(), directory);
                 let created_db_path = engine.created_db_path();
                 let db = IndexedDBEnvironment::new(engine, self.manager_sender.clone());
                 let db_version = match db.version() {
@@ -2038,6 +2123,9 @@ impl IndexedDBManager {
                 db_version
             },
         };
+        if let Some(database) = self.databases.get(&key) {
+            database.engine.opened();
+        }
 
         let Some(version) = *version else {
             return debug_assert!(
@@ -2638,6 +2726,124 @@ impl IndexedDBManager {
         }
 
         database.abort(&origin, &database_name, transaction);
+    }
+
+    /// After a batch of `txn` that wrote: if all sites together keep too much, deletes the
+    /// least recently used ones. The writer stays, as does a site with a connection, a waiting
+    /// request or a transaction, and a persistent one.
+    fn evict_past_the_total(&mut self, origin: &ImmutableOrigin, db_name: &str, txn: u64) {
+        let writer = IndexedDBDescription {
+            origin: origin.clone(),
+            name: db_name.to_owned(),
+        };
+        let wrote = self
+            .databases
+            .get(&writer)
+            .and_then(|database| database.transactions.get(&txn))
+            .is_some_and(|transaction| transaction.mode != IndexedDBTxnMode::Readonly);
+        if !wrote || !self.quota.is_over_total() {
+            return;
+        }
+        let waiting = self
+            .connection_queues
+            .iter()
+            .filter(|(_, queue)| !queue.is_empty())
+            .map(|(key, _)| key);
+        let busy = self
+            .databases
+            .iter()
+            .filter(|(_, database)| !database.transactions.is_empty())
+            .map(|(key, _)| key);
+        let keep = self
+            .connections
+            .keys()
+            .chain(waiting)
+            .chain(busy)
+            .chain(std::iter::once(&writer))
+            .map(|key| site_of(&key.origin.ascii_serialization()))
+            .collect();
+        let Some((sender, receiver)) = servo_base::generic_channel::channel() else {
+            return warn!("Nothing is evicted: no channel could be made");
+        };
+        if self
+            .client_storage
+            .send(ClientStorageThreadMessage::SitesToEvict { keep, sender })
+            .is_err()
+        {
+            return;
+        }
+        let Ok(sites) = receiver.recv() else {
+            return;
+        };
+        if sites.is_empty() {
+            return;
+        }
+        // Closed before their files are deleted. Nothing waits for any of them.
+        self.databases.retain(|key, database| {
+            let evicted = sites.contains(&site_of(&key.origin.ascii_serialization()));
+            if evicted {
+                database.engine.wait_until_idle();
+            }
+            !evicted
+        });
+        delete_databases_of_sites(&self.client_storage, sites);
+    }
+
+    /// The person clears the data of the `sites`. Every connection to it is closed as the
+    /// standard says for a forced close
+    /// (<https://w3c.github.io/IndexedDB/#close-a-database-connection>): its transactions are
+    /// aborted and it gets a `close` event. Requests to open or delete that still wait fail.
+    fn clear_data_for_sites(
+        &mut self,
+        sites: Vec<String>,
+        client_storage: ClientStorageThreadHandle,
+    ) {
+        let keys: HashSet<IndexedDBDescription> = self
+            .databases
+            .keys()
+            .chain(self.connections.keys())
+            .chain(self.connection_queues.keys())
+            .filter(|key| sites.contains(&site_of(&key.origin.ascii_serialization())))
+            .cloned()
+            .collect();
+        for key in keys {
+            let connections = self.connections.remove(&key).unwrap_or_default();
+            for (id, connection) in &connections {
+                if connection
+                    .sender
+                    .send(ConnectionMsg::ForceClose {
+                        name: key.name.clone(),
+                        id: *id,
+                    })
+                    .is_err()
+                {
+                    debug!("Script exit before its connection was closed");
+                }
+            }
+            for request in self.connection_queues.remove(&key).into_iter().flatten() {
+                match request {
+                    // One that has a connection hears of it through that.
+                    OpenRequest::Open {
+                        sender,
+                        db_name,
+                        id,
+                        ..
+                    } if !connections.contains_key(&id) => {
+                        let _ = sender.send(ConnectionMsg::AbortError { name: db_name, id });
+                    },
+                    OpenRequest::Open { .. } => {},
+                    OpenRequest::Delete { sender, .. } => {
+                        let _ = sender.send(Err(BackendError::Abort));
+                    },
+                }
+            }
+            if let Some(database) = self.databases.remove(&key) {
+                database.close_for_clearing(&key);
+            }
+        }
+
+        // Also the databases that nothing has opened since the browser started.
+        delete_databases_of_sites(&client_storage, sites);
     }
 
     fn collect_memory_reports(&self) -> Vec<Report> {

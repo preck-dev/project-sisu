@@ -25,6 +25,7 @@
 
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::thread;
 
 use crossbeam_channel::{Receiver, Select};
@@ -47,6 +48,7 @@ use self::origin::OriginState;
 use self::storage_manager::handle_storage_manager_request;
 use crate::DataDirectory;
 use crate::connection::{Acceptor, ConnectionId, DestroyReason};
+use crate::quota::{Limits, Quota, disk_size, site_of};
 
 mod connection;
 mod origin;
@@ -63,22 +65,39 @@ impl ClientStorageThreadFactory for ClientStorageThreadHandle {
         storage_directory: &DataDirectory,
         channel: ClientStorageChannel,
     ) -> ClientStorageThreadHandle {
-        let storage_directory = storage_directory.subdirectory("client-storage-v1");
-        std::fs::create_dir_all(&storage_directory)
-            .expect("Failed to create ClientStorage storage directory");
-        spawn_client_storage_thread(channel, move || {
-            SqliteEngine::new(storage_directory.clone()).unwrap_or_else(|error| {
-                warn!("Failed to initialize ClientStorage engine into storage dir: {error:?}");
-                SqliteEngine::memory(storage_directory).unwrap()
-            })
-        })
+        let quota = Quota::new(Limits::of_disk(disk_size(&storage_directory.path())));
+        new_client_storage(storage_directory, channel, Arc::new(quota))
     }
 
     fn in_memory(channel: ClientStorageChannel) -> ClientStorageThreadHandle {
-        spawn_client_storage_thread(channel, || {
-            SqliteEngine::without_files().expect("Failed to initialize ClientStorage in memory")
-        })
+        new_client_storage_in_memory(channel, Arc::new(Quota::new(Limits::private())))
     }
+}
+
+/// A thread with its databases in `storage_directory`, which counts them in `quota`.
+pub(crate) fn new_client_storage(
+    storage_directory: &DataDirectory,
+    channel: ClientStorageChannel,
+    quota: Arc<Quota>,
+) -> ClientStorageThreadHandle {
+    let storage_directory = storage_directory.subdirectory("client-storage-v1");
+    std::fs::create_dir_all(&storage_directory)
+        .expect("Failed to create ClientStorage storage directory");
+    spawn_client_storage_thread(channel, quota, move || {
+        SqliteEngine::new(storage_directory.clone()).unwrap_or_else(|error| {
+            warn!("Failed to initialize ClientStorage engine into storage dir: {error:?}");
+            SqliteEngine::memory(storage_directory).unwrap()
+        })
+    })
+}
+
+pub(crate) fn new_client_storage_in_memory(
+    channel: ClientStorageChannel,
+    quota: Arc<Quota>,
+) -> ClientStorageThreadHandle {
+    spawn_client_storage_thread(channel, quota, || {
+        SqliteEngine::without_files().expect("Failed to initialize ClientStorage in memory")
+    })
 }
 
 /// The channel to a client storage thread, made before the thread is started.
@@ -89,13 +108,14 @@ type ClientStorageChannel = (
 
 fn spawn_client_storage_thread(
     (generic_sender, generic_receiver): ClientStorageChannel,
+    quota: Arc<Quota>,
     engine: impl FnOnce() -> SqliteEngine + Send + 'static,
 ) -> ClientStorageThreadHandle {
     let sender_clone = generic_sender.clone();
     thread::Builder::new()
         .name("ClientStorageThread".to_owned())
         .spawn(move || {
-            ClientStorageThread::new(sender_clone, generic_receiver, engine()).start();
+            ClientStorageThread::new(sender_clone, generic_receiver, engine(), quota).start();
         })
         .expect("Thread spawning failed");
 
@@ -106,6 +126,8 @@ struct ClientStorageThread<E: RegistryEngine> {
     receiver: RoutedReceiver<ClientStorageThreadMessage>,
     sender: GenericSender<ClientStorageThreadMessage>,
     engine: E,
+    /// Told which databases there are.
+    quota: Arc<Quota>,
     acceptor: Acceptor<ClientStorageProtocol>,
     client_storage_connections: HashMap<ConnectionId, ClientStorageConnection>,
     /// The state of each storage key that has at least one connection.
@@ -170,12 +192,14 @@ where
         sender: GenericSender<ClientStorageThreadMessage>,
         receiver: GenericReceiver<ClientStorageThreadMessage>,
         engine: E,
+        quota: Arc<Quota>,
     ) -> ClientStorageThread<E> {
         let (event_sender, events) = crossbeam_channel::unbounded();
         ClientStorageThread {
             sender,
             receiver: receiver.route_preserving_errors(),
             engine,
+            quota,
             acceptor: Acceptor::new(event_sender),
             client_storage_connections: HashMap::new(),
             origins: HashMap::new(),
@@ -204,7 +228,66 @@ where
         }
     }
 
+    /// Tells the quota which databases there are.
+    fn sync_quota(&mut self) {
+        match self.engine.databases() {
+            Ok(databases) => self.quota.sync(&databases),
+            Err(error) => warn!("The stored databases cannot be listed: {error}"),
+        }
+    }
+
+    /// The sites whose databases have to go, as all sites together keep too much. None of
+    /// `keep` is among them, and no persistent one.
+    fn sites_to_evict(&mut self, mut keep: Vec<String>) -> Vec<String> {
+        match self.engine.persistent_origins() {
+            Ok(origins) => keep.extend(origins.iter().map(|origin| site_of(origin))),
+            Err(error) => {
+                warn!("Nothing is evicted, as the persistent sites cannot be listed: {error}");
+                return Vec::new();
+            },
+        }
+        self.quota
+            .sites_to_evict(|site| keep.iter().any(|kept| kept == site))
+    }
+
+    /// Deletes the databases of every origin of the `sites`.
+    fn delete_databases_of_sites(&mut self, sites: &[String]) {
+        let databases = match self.engine.databases() {
+            Ok(databases) => databases,
+            Err(error) => return warn!("The stored databases cannot be listed: {error}"),
+        };
+        for database in databases {
+            if !sites.contains(&site_of(&database.origin)) {
+                continue;
+            }
+            if let Err(error) = self
+                .engine
+                .delete_database(database.bottle_id, database.name)
+            {
+                warn!(
+                    "A database of {} was not deleted: {error:?}",
+                    database.origin
+                );
+            }
+        }
+        if let Err(error) = self
+            .engine
+            .forget_persistence(&|origin| sites.contains(&site_of(origin)))
+        {
+            warn!("Persistence of cleared sites was not taken back: {error}");
+        }
+        self.sync_quota();
+    }
+
     pub fn start(&mut self) {
+        // No bottle has been handed out yet. A site that was cleared leaves nothing behind.
+        if let Err(error) = self.engine.drop_unused_shelves() {
+            warn!("Unused shelves were not dropped: {error}");
+        }
+        if let Err(error) = self.engine.remove_deleted_directories() {
+            warn!("Deleted databases were not all removed: {error}");
+        }
+        self.sync_quota();
         loop {
             let message = match self.next_event() {
                 Event::Control(Some(message)) => message,
@@ -259,6 +342,9 @@ where
                     sender,
                 } => {
                     let result = self.engine.create_database(bottle_id, name);
+                    if matches!(result, Ok((_, true))) {
+                        self.sync_quota();
+                    }
                     let _ = sender.send(result.map_err(|e| format!("{:?}", e)));
                 },
                 ClientStorageThreadMessage::DeleteDatabase {
@@ -267,6 +353,7 @@ where
                     sender,
                 } => {
                     let result = self.engine.delete_database(bottle_id, name);
+                    self.sync_quota();
                     let _ = sender.send(result.map_err(|e| format!("{:?}", e)));
                 },
                 ClientStorageThreadMessage::Persisted { origin, sender } => {
@@ -284,15 +371,30 @@ where
                     let _ = sender.send(result);
                 },
                 ClientStorageThreadMessage::Estimate { origin, sender } => {
-                    let result = local_storage_origin(&origin)
-                        .and_then(|origin| self.engine.estimate(&origin));
+                    let result =
+                        local_storage_origin(&origin).map(|origin| self.quota.estimate(&origin));
                     let _ = sender.send(result);
                 },
                 ClientStorageThreadMessage::NewConnection {
                     storage_key,
                     client,
                 } => self.add_client_storage_connection(storage_key, client),
-                ClientStorageThreadMessage::EndPrivateSession => self.engine.forget(),
+                ClientStorageThreadMessage::DatabaseOrigins { sender } => {
+                    let databases = self.engine.databases().unwrap_or_default();
+                    let origins = databases.into_iter().map(|database| database.origin);
+                    let _ = sender.send(origins.collect());
+                },
+                ClientStorageThreadMessage::SitesToEvict { keep, sender } => {
+                    let _ = sender.send(self.sites_to_evict(keep));
+                },
+                ClientStorageThreadMessage::DeleteDatabasesOfSites { sites, sender } => {
+                    self.delete_databases_of_sites(&sites);
+                    let _ = sender.send(());
+                },
+                ClientStorageThreadMessage::EndPrivateSession => {
+                    self.engine.forget();
+                    self.sync_quota();
+                },
                 ClientStorageThreadMessage::Exit(sender) => {
                     let _ = sender.send(());
                     break;
@@ -355,9 +457,14 @@ where
             return;
         };
         let response = match request {
-            Request::StorageManager(request) => Response::StorageManager(
-                handle_storage_manager_request(&mut self.engine, &connection.origin, request),
-            ),
+            Request::StorageManager(request) => {
+                Response::StorageManager(handle_storage_manager_request(
+                    &mut self.engine,
+                    &self.quota,
+                    &connection.origin,
+                    request,
+                ))
+            },
         };
         let _ = connection.client.send(ToClient::Response { id, response });
     }
@@ -367,16 +474,17 @@ where
 mod tests {
     use std::fs;
     use std::rc::Rc;
+    use std::sync::Arc;
 
     use servo_base::generic_channel;
     use servo_url::ServoUrl;
-    use storage_traits::client_storage::StorageKey;
     use storage_traits::client_storage::connection::ClientStorageConnection;
-    use vedro::SqliteEngine;
+    use storage_traits::client_storage::{StorageIdentifier, StorageKey};
+    use vedro::{RegistryEngine, SqliteEngine};
 
     use super::{
         ClientStorageThread, ClientStorageThreadFactory, ClientStorageThreadHandle,
-        ClientStorageThreadMessage, ConnectionEvent, DestroyReason, Event,
+        ClientStorageThreadMessage, ConnectionEvent, DestroyReason, Event, Limits, Quota, Shed,
     };
     use crate::DataDirectory;
 
@@ -391,7 +499,8 @@ mod tests {
         let storage_directory = DataDirectory::temporary_with_fallback(None);
         let (sender, receiver) = generic_channel::channel().unwrap();
         let engine = SqliteEngine::memory(storage_directory.path().to_owned()).unwrap();
-        let mut thread = ClientStorageThread::new(sender, receiver, engine);
+        let quota = Arc::new(Quota::new(Limits::private()));
+        let mut thread = ClientStorageThread::new(sender, receiver, engine, quota);
 
         let mut connect = |url: &str| {
             let (connection, client) = ClientStorageConnection::new().unwrap();
@@ -443,7 +552,8 @@ mod tests {
         let storage_directory = DataDirectory::temporary_with_fallback(None);
         let (sender, receiver) = generic_channel::channel().unwrap();
         let engine = SqliteEngine::memory(storage_directory.path().to_owned()).unwrap();
-        let mut thread = ClientStorageThread::new(sender, receiver, engine);
+        let quota = Arc::new(Quota::new(Limits::private()));
+        let mut thread = ClientStorageThread::new(sender, receiver, engine, quota);
 
         let (connection, client) = ClientStorageConnection::new().unwrap();
         thread.add_client_storage_connection(storage_key("https://example.com"), client);
@@ -462,6 +572,74 @@ mod tests {
         // second time.
         drop(connection);
         assert!(thread.events.try_recv().is_err());
+    }
+
+    /// A private window keeps its databases in memory, and evicts them the same way.
+    #[test]
+    fn test_a_private_site_is_evicted() {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let engine = SqliteEngine::without_files().unwrap();
+        let quota = Arc::new(Quota::new(Limits {
+            site: 100,
+            total: 100,
+        }));
+        let mut thread = ClientStorageThread::new(sender, receiver, engine, quota);
+
+        let paths = ["https://a.test", "https://b.test"].map(|origin| {
+            let bottle = thread
+                .engine
+                .obtain_a_storage_bottle_map(Shed::Local, StorageIdentifier::IndexedDB, origin)
+                .unwrap();
+            thread
+                .engine
+                .create_database(bottle, "db".to_owned())
+                .unwrap()
+                .0
+        });
+        thread.sync_quota();
+        thread.quota.record(&paths[0], 80);
+        thread.quota.record(&paths[1], 80);
+        thread.quota.opened(&paths[0]);
+
+        let sites = thread.sites_to_evict(Vec::new());
+        assert_eq!(sites, ["b.test"]);
+        thread.delete_databases_of_sites(&sites);
+        let left = thread.engine.databases().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].origin, "https://a.test");
+        assert!(!thread.quota.is_over_total());
+    }
+
+    #[test]
+    fn test_a_persistent_site_is_not_evicted() {
+        let storage_directory = DataDirectory::temporary_with_fallback(None);
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let engine = SqliteEngine::memory(storage_directory.path().to_owned()).unwrap();
+        let quota = Arc::new(Quota::new(Limits {
+            site: 100,
+            total: 100,
+        }));
+        let mut thread = ClientStorageThread::new(sender, receiver, engine, quota);
+
+        let paths = ["https://a.test", "https://b.test"].map(|origin| {
+            let bottle = thread
+                .engine
+                .obtain_a_storage_bottle_map(Shed::Local, StorageIdentifier::IndexedDB, origin)
+                .unwrap();
+            thread
+                .engine
+                .create_database(bottle, "db".to_owned())
+                .unwrap()
+                .0
+        });
+        thread.sync_quota();
+        for path in &paths {
+            thread.quota.record(path, 80);
+        }
+        assert!(thread.engine.persist("https://a.test", true).unwrap());
+
+        assert_eq!(thread.sites_to_evict(Vec::new()), ["b.test"]);
+        assert!(thread.sites_to_evict(vec!["b.test".to_owned()]).is_empty());
     }
 
     /// <https://github.com/servo/servo/issues/49656>

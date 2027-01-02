@@ -11419,6 +11419,7 @@ dependencies = [
  "uuid",
  "vedro",
  "vedro-sql",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

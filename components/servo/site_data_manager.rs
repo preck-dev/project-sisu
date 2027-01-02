@@ -48,8 +48,7 @@ bitflags! {
     /// This type is used by `SiteDataManager` to query, describe, and manage
     /// different kinds of data stored by the user agent for a given site.
     ///
-    /// Additional storage categories (e.g. IndexedDB) may be added in the
-    /// future.
+    /// Additional storage categories may be added in the future.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct StorageType: u8 {
         /// Corresponds to the HTTP cookies:
@@ -63,6 +62,10 @@ bitflags! {
         /// Corresponds to the `sessionStorage` Web API:
         /// <https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage>
         const Session = 1 << 2;
+
+        /// Corresponds to the IndexedDB API:
+        /// <https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API>
+        const IndexedDB = 1 << 3;
     }
 }
 
@@ -227,6 +230,23 @@ impl SiteDataManager {
             }
         }
 
+        if storage_types.contains(StorageType::IndexedDB) {
+            for threads in self.storage_threads(kind) {
+                for origin in threads.indexeddb_origins() {
+                    let domain = ServoUrl::parse(&origin)
+                        .ok()
+                        .and_then(|url| registered_domain_name(&url));
+                    let Some(domain) = domain else {
+                        warn!("Failed to get a registered domain name for: {origin}.");
+                        continue;
+                    };
+                    *all_sites
+                        .entry(domain.to_string())
+                        .or_insert(StorageType::empty()) |= StorageType::IndexedDB;
+                }
+            }
+        }
+
         let mut result: Vec<SiteData> = all_sites
             .into_iter()
             .map(|(name, storage_types)| SiteData::new(name, storage_types))
@@ -256,6 +276,13 @@ impl SiteDataManager {
                 for threads in self.storage_threads(kind) {
                     threads.clear_webstorage_for_sites(web_storage_type, sites);
                 }
+            }
+        }
+
+        // Open connections are closed, with a `close` event in their pages.
+        if storage_types.contains(StorageType::IndexedDB) {
+            for threads in self.storage_threads(kind) {
+                threads.clear_indexeddb_for_sites(sites);
             }
         }
     }
