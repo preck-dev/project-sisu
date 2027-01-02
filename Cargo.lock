@@ -11818,6 +11818,7 @@ dependencies = [
  "ohos-vsync",
  "ohos-window-manager-sys",
  "ohos-window-sys",
+ "preck-process",
  "psm",
  "raw-window-handle",
  "rfd",
