@@ -151,6 +151,10 @@ pub struct Pipeline {
     /// made with. A window or nested frame that it makes gets no fewer (`sandbox_limits.rs`).
     pub sandboxing_flags: SandboxingFlagSet,
 
+    /// Whether the page is being closed. It is in no tab from then on, also while its script
+    /// thread has not said that it has exited.
+    pub left_its_tab: bool,
+
     /// Has this pipeline received a notification that it is completely loaded?
     pub completely_loaded: bool,
 
@@ -306,6 +310,7 @@ impl Pipeline {
             history_entry_key: None,
             scroll_to_restore: None,
             sandboxing_flags,
+            left_its_tab: false,
             completely_loaded: false,
             load_finished: false,
             load_status: LoadStatus::Started,

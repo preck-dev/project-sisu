@@ -59,10 +59,12 @@ fn new_storage_thread_group(
     let (cache_storage_gates, cache_storage_processes) = channel_for_processes()?;
     let label = storage_thread_type.label();
     // The limits of IndexedDB, counted for both threads below.
-    let quota = Arc::new(Quota::new(match storage_thread_type {
-        StorageThreadType::Public(directory) => Limits::of_disk(disk_size(&directory.path())),
-        StorageThreadType::Private => Limits::private(),
-    }));
+    let quota = Arc::new(match storage_thread_type {
+        StorageThreadType::Public(directory) => {
+            Quota::new(Limits::of_disk(disk_size(&directory.path())))
+        },
+        StorageThreadType::Private => Quota::in_memory(Limits::private()),
+    });
     // IndexedDB keeps its databases where client storage says.
     let client_storage: ClientStorageThreadHandle = match storage_thread_type {
         StorageThreadType::Public(directory) => start_client_storage_thread(
@@ -83,6 +85,8 @@ fn new_storage_thread_group(
         idb_channel,
         quota,
         client_storage.clone(),
+        // A site that is emptied to make room loses its `localStorage` too.
+        web_storage_channel.0.clone(),
     );
 
     let storage_dir = match storage_thread_type {

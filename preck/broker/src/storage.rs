@@ -267,6 +267,8 @@ pub fn check_indexed_db(
 ) -> Result<(), Refused> {
     match message {
         IndexedDBThreadMsg::EndPrivateSession => first_process_only("EndPrivateSession"),
+        // Has chosen sites deleted; only a thread of the first process chooses.
+        IndexedDBThreadMsg::MakeRoom(_) => first_process_only("MakeRoom"),
         IndexedDBThreadMsg::ClearDataForSites { .. } => first_process_only("ClearDataForSites"),
         IndexedDBThreadMsg::Sync(operation) => check_sync_operation(record, operation),
         IndexedDBThreadMsg::Async(origin, ..) => storage_of(record, "Async", origin),
@@ -359,6 +361,7 @@ pub fn answer_indexed_db_turned_away(message: IndexedDBThreadMsg, _: &str) -> Op
         },
         IndexedDBThreadMsg::EndPrivateSession |
         IndexedDBThreadMsg::ClearDataForSites { .. } |
+        IndexedDBThreadMsg::MakeRoom(_) |
         IndexedDBThreadMsg::EngineTxnBatchComplete { .. } |
         IndexedDBThreadMsg::CollectMemoryReport(_) => None,
     }
@@ -431,6 +434,8 @@ pub fn check_client_storage(
         ClientStorageThreadMessage::DeleteDatabasesOfSites { .. } => {
             first_process_only("DeleteDatabasesOfSites")
         },
+        // Which sites are in a tab: a process must not keep others, or let go of one.
+        ClientStorageThreadMessage::SitesInTabs(_) => first_process_only("SitesInTabs"),
         ClientStorageThreadMessage::Exit(_) => first_process_only("Exit"),
         ClientStorageThreadMessage::EndPrivateSession => first_process_only("EndPrivateSession"),
     }
@@ -594,6 +599,18 @@ pub fn check_connection_message(
     }
 }
 
+/// Writes into a `persist()` on a connection what the first process knows of the permission
+/// (check 29), in place of what the process says.
+fn hold_to_the_answer(record: &ProcessRecord, origin: &ImmutableOrigin, message: &mut ToBackend) {
+    if let ToBackend::Request {
+        request: Request::StorageManager(StorageManagerRequest::Persist { permission_granted }),
+        ..
+    } = message
+    {
+        *permission_granted = record.was_allowed_to_persist(origin);
+    }
+}
+
 /// What a connection holds of the first process until its gate ends.
 struct ConnectionPlace {
     _slot: Slot,
@@ -626,7 +643,7 @@ fn connection_gate(
                 backend = None;
                 return;
             }
-            let (message, size) = match received {
+            let (mut message, size) = match received {
                 Ok(received) => received,
                 Err(error) => {
                     record.refuse(CLIENT_STORAGE, "(unreadable)", error.to_string());
@@ -637,6 +654,7 @@ fn connection_gate(
                 record.turn_away(CLIENT_STORAGE, &refused);
                 return;
             }
+            hold_to_the_answer(&record, &origin, &mut message);
             // Nothing is passed on after a `Close`, or once the thread has let go.
             if backend.is_none() {
                 return;

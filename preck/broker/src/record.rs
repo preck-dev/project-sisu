@@ -915,6 +915,9 @@ struct Held {
     /// The answers "allow" that the first process saw go to this process's pages, for the web
     /// views that they were in (check 29).
     allowed: HashSet<(WebViewId, Allowed)>,
+    /// The origins for which the window allowed a page of this process persistent storage
+    /// (check 29), as `PermissionSource` writes them.
+    persist_allowed: HashSet<String>,
     /// How many questions of the process the window has not answered yet (check 11).
     open_questions: usize,
     /// The storage bottles that the first process has handed to this process.
@@ -3818,6 +3821,23 @@ impl ProcessRecord {
     /// Whether the window answered "allow" for `what` to a page of any web view.
     pub fn was_allowed_anywhere(&self, what: Allowed) -> bool {
         self.held().allowed.iter().any(|(_, kind)| *kind == what)
+    }
+
+    /// The window answered a question of this process about persistent storage for `origin`.
+    pub fn note_persist_answer(&self, origin: &str, allowed: bool) {
+        let mut held = self.held();
+        if !allowed {
+            held.persist_allowed.remove(origin);
+        } else if held.persist_allowed.len() < MOST_ALLOWED_FEATURES {
+            held.persist_allowed.insert(origin.to_owned());
+        }
+    }
+
+    /// Whether the window allowed a page of this process persistent storage for `origin`.
+    pub fn was_allowed_to_persist(&self, origin: &ImmutableOrigin) -> bool {
+        self.held()
+            .persist_allowed
+            .contains(&*origin.ascii_serialization())
     }
 
     /// The process asks a question of the window. Whether it may: no more than

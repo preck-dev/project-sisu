@@ -22,7 +22,7 @@ use vedro::{DATABASE_FILE, database_in, is_held_in_memory, keep_in_memory};
 
 use crate::indexeddb::engines::{KvsEngine, KvsTransaction};
 use crate::indexeddb::{IndexedDBDescription, backend_error_from_sqlite_error};
-use crate::quota::{Quota, live_size};
+use crate::quota::{Quota, Room, live_size};
 use crate::shared::{DB_INIT_PRAGMAS, DB_PRAGMAS, is_sqlite_disk_full_error};
 
 mod create;
@@ -253,31 +253,44 @@ impl WriteFailure for BackendError {
 fn within_quota<T, E: WriteFailure>(
     connection: &Connection,
     counted: &Counted,
-    write: impl FnOnce() -> Result<T, E>,
+    mut write: impl FnMut() -> Result<T, E>,
 ) -> Result<T, BackendError> {
     let Some((quota, directory)) = counted else {
         return write().map_err(E::into_backend);
     };
-    // A savepoint: a part of the writer's transaction, which is the only place where pages
-    // write. SQLite may have rolled all of it back, as it does on a full disk; the error of
-    // `write` is the answer then too.
-    connection
-        .execute_batch("SAVEPOINT quota;")
-        .map_err(write_error)?;
-    let result = write().map_err(E::into_backend).and_then(|value| {
-        if !quota.grow(directory, live_size(connection).map_err(write_error)?) {
-            return Err(BackendError::QuotaExceeded);
-        }
+    let mut kept = None;
+    // Once more for each time that other sites had to be deleted first. The write is taken back
+    // while that is waited for, and done and counted again afterwards.
+    let attempt = || {
+        // A savepoint: a part of the writer's transaction, which is the only place where pages
+        // write. SQLite may have rolled all of it back, as it does on a full disk; the error of
+        // `write` is the answer then too.
         connection
-            .execute_batch("RELEASE quota;")
+            .execute_batch("SAVEPOINT quota;")
             .map_err(write_error)?;
-        Ok(value)
-    });
-    if result.is_err() {
-        let _ = connection.execute_batch("ROLLBACK TO quota; RELEASE quota;");
-        record(connection, counted);
-    }
-    result
+        let result = write().map_err(E::into_backend).and_then(|value| {
+            let room = quota.try_grow(directory, live_size(connection).map_err(write_error)?);
+            if room == Room::Made {
+                connection
+                    .execute_batch("RELEASE quota;")
+                    .map_err(write_error)?;
+                kept = Some(value);
+            }
+            Ok(room)
+        });
+        if !matches!(result, Ok(Room::Made)) {
+            let undone = connection.execute_batch("ROLLBACK TO quota; RELEASE quota;");
+            record(connection, counted);
+            // No second attempt after a failed rollback: SQLite may have ended the whole
+            // transaction, and that one would then write outside of it.
+            if matches!(result, Ok(Room::Wanted)) {
+                undone.map_err(write_error)?;
+            }
+        }
+        result
+    };
+    quota.with_room(attempt, || quota.make_room())?;
+    kept.ok_or(BackendError::QuotaExceeded)
 }
 
 /// A write-ahead log that is longer than this is cut. A shorter one stays, so that a small write
@@ -550,7 +563,7 @@ impl SqliteEngine {
         connection: &Connection,
         store: object_store_model::Model,
         key: IndexedDBKeyType,
-        value: Vec<u8>,
+        value: &[u8],
         should_overwrite: bool,
         key_generator_current_number: Option<i64>,
         index_keys: Vec<IndexKeys>,
@@ -817,8 +830,12 @@ impl KvsEngine for SqliteEngine {
         result
     }
 
+    fn is_busy(&self) -> bool {
+        Arc::strong_count(&self.batches) > 1
+    }
+
     fn wait_until_idle(&self) {
-        while Arc::strong_count(&self.batches) > 1 {
+        while self.is_busy() {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -972,12 +989,12 @@ impl KvsEngine for SqliteEngine {
                         let _ = callback.send(within_quota(connection, &counted, || {
                             Self::put_item(
                                 connection,
-                                object_store,
-                                key,
-                                value,
+                                object_store.clone(),
+                                key.clone(),
+                                &value,
                                 should_overwrite,
                                 key_generator_current_number,
-                                index_keys,
+                                index_keys.clone(),
                             )
                         }));
                     },
@@ -987,7 +1004,7 @@ impl KvsEngine for SqliteEngine {
                         records,
                     }) => {
                         let _ = callback.send(within_quota(connection, &counted, || {
-                            index::fill(connection, object_store.id, index_name, records)
+                            index::fill(connection, object_store.id, &index_name, &records)
                         }));
                     },
                     AsyncOperation::ReadOnlyIndex {
@@ -1094,8 +1111,8 @@ impl KvsEngine for SqliteEngine {
                             Self::create_index(
                                 connection,
                                 &request.store_name,
-                                index_name,
-                                key_path,
+                                index_name.clone(),
+                                key_path.clone(),
                                 unique,
                                 multi_entry
                             )
@@ -1363,8 +1380,8 @@ impl MallocSizeOf for SqliteEngine {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::path::PathBuf;
-    use std::sync::Arc;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
 
     use profile_traits::generic_callback::GenericCallback;
     use rusqlite::{Connection, Error};
@@ -1387,7 +1404,7 @@ mod tests {
     use crate::indexeddb::IndexedDBDescription;
     use crate::indexeddb::engines::sqlite::{encoding, within_quota};
     use crate::indexeddb::engines::{KvsEngine, KvsOperation, KvsTransaction, SqliteEngine};
-    use crate::quota::{Limits, Quota};
+    use crate::quota::{Limits, Quota, live_size};
     use crate::{ClientStorageThreadFactory, DataDirectory};
 
     fn install_test_namespace() {
@@ -1710,7 +1727,7 @@ mod tests {
             &db.connection,
             object_store.clone(),
             IndexedDBKeyType::Number(1.0),
-            vec![1, 2, 3],
+            &[1, 2, 3],
             true,
             None,
             Vec::new(),
@@ -1926,7 +1943,7 @@ mod tests {
                 &connection,
                 store.clone(),
                 IndexedDBKeyType::Number(f64::from(key)),
-                vec![key],
+                &[key],
                 false,
                 None,
                 vec![],
@@ -1981,7 +1998,7 @@ mod tests {
                     &db.connection,
                     store.clone(),
                     IndexedDBKeyType::Number(key as f64),
-                    vec![key as u8],
+                    &[key as u8],
                     false,
                     None,
                     Vec::new(),
@@ -2095,7 +2112,7 @@ mod tests {
                 &db.connection,
                 store.clone(),
                 IndexedDBKeyType::Number(key as f64),
-                vec![key as u8],
+                &[key as u8],
                 false,
                 None,
                 Vec::new(),
@@ -2339,6 +2356,73 @@ mod tests {
             "{result:?}"
         );
         assert_eq!(rows(), 0);
+    }
+
+    /// While a write waits for room, its database can be read and written by others, as the
+    /// thread that makes the room does. The write is done again afterwards, once.
+    #[test]
+    fn test_a_write_that_waits_for_room_holds_no_lock() {
+        // Which part of a name is the site is read from a resource.
+        use servo_default_resources as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("database");
+        let memory = PathBuf::from("file:/preck-test-waits-for-room?vfs=memdb");
+        for database in [file, memory] {
+            let connection = Connection::open(&database).unwrap();
+            vedro::keep_in_memory(&connection, &database).unwrap();
+            if !database.starts_with("file:") {
+                connection
+                    .query_row("PRAGMA journal_mode = WAL;", [], |_| Ok(()))
+                    .unwrap();
+            }
+            connection
+                .execute_batch("CREATE TABLE t (data BLOB)")
+                .unwrap();
+            let size = live_size(&connection).unwrap();
+            let quota = Arc::new(Quota::new(Limits {
+                site: 10_000_000,
+                total: 1_000_000,
+            }));
+            let stored = |name: &str| vedro::StoredDatabase {
+                bottle_id: 1,
+                name: "db".to_owned(),
+                origin: format!("https://{name}.test"),
+                path: PathBuf::from(format!("/none/{name}")),
+            };
+            quota.sync(&[stored("a"), stored("b")]);
+            let a = PathBuf::from("/none/a");
+            quota.record(&a, size);
+            quota.record(Path::new("/none/b"), 990_000);
+
+            let other = Connection::open(&database).unwrap();
+            vedro::keep_in_memory(&other, &database).unwrap();
+            other.busy_timeout(std::time::Duration::ZERO).unwrap();
+            let other = Mutex::new(other);
+            let ledger = Arc::downgrade(&quota);
+            quota.set_room_maker(move || {
+                let other = other.lock().unwrap();
+                other
+                    .query_row("SELECT COUNT(*) FROM t", [], |_| Ok(()))
+                    .unwrap();
+                other.execute("INSERT INTO t VALUES (x'01')", []).unwrap();
+                ledger.upgrade().unwrap().sync(&[stored("a")]);
+                true
+            });
+
+            let counted = Some((quota, a));
+            let mut writes = 0;
+            within_quota(&connection, &counted, || {
+                writes += 1;
+                connection.execute("INSERT INTO t VALUES (zeroblob(100000))", [])
+            })
+            .unwrap();
+            assert_eq!(writes, 2);
+            let rows: i64 = connection
+                .query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(rows, 2, "{database:?}");
+        }
     }
 
     #[test]

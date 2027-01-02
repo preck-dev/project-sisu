@@ -728,6 +728,9 @@ pub enum IndexedDBThreadMsg {
     /// Drop every database of private pages; their session has ended. Only the constellation
     /// sends this, and only to the thread of private pages.
     EndPrivateSession,
+    /// A write waits for room: delete the sites that are chosen, and answer. Only the
+    /// storage threads send this.
+    MakeRoom(GenericSender<()>),
     /// The person clears the data of these sites: close what is open of them, as the standard
     /// says for a forced close, and delete their databases. Only the first process sends this.
     ClearDataForSites {

@@ -44,6 +44,10 @@ pub trait KvsEngine: MallocSizeOf {
     #[cfg(test)]
     fn delete_store(&self, store_name: &str) -> Result<(), Self::Error>;
 
+    /// Whether a batch of requests is queued or runs, also one of a transaction that has
+    /// finished.
+    fn is_busy(&self) -> bool;
+
     /// Returns when no batch of requests is running.
     fn wait_until_idle(&self);
 

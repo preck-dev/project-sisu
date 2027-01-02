@@ -452,6 +452,7 @@ What a process makes there is counted as its own, and given back when it ends ([
 | `ObtainBottleMap` | **Yes** | the origin of the storage key (2); the answer is what grants a bottle (3). `Persisted`, `Persist` and `Estimate` go over a connection only since the merge of 2 January 2027 (check 69) |
 | `CreateDatabase`, `DeleteDatabase` | **Yes** | refused from a content process (6): only the storage threads of the first process send them |
 | `DatabaseOrigins`, `DeleteDatabasesOfSites` | **Yes** | refused from a content process (6): they name or delete the databases of other sites, and only the IndexedDB thread sends them |
+| `SitesInTabs` | **Yes** | refused from a content process (6): it says which sites are not deleted to make room, and only the constellation sends it |
 | `EndPrivateSession`, `NewConnection`, `Exit` | **Yes** | refused from a content process (6) |
 
 ### 5.5 The Cache API: `CacheStorageThreadMessage` (7), through the gate of `cache-storage`
@@ -677,7 +678,7 @@ These are the follow-ups. The ticket asks that the unchecked messages are filed 
 
 - **F53.** **Which sending ends a content process holds ([#1566](https://github.com/preck-dev/project-sisu/issues/1566)).** The smoke test compares a content process's handles with a written list, and requires of a channel that is shared that the process holds its sending end. It does not tell one channel from another: the first process does not write down which channel ends it gave to which process. That is owned by the work on the gates, that is by this page. To do: for each content process the first process records the channels whose sending ends it gave it, and either the list's check compares them or each gate shows that no other can reach the process. *Why it matters:* A gate judges what comes through it. A sending end that a process should not have goes round it.
 
-- **F54.** **Open: `persist()` is not held to the person's answer** (found by the review of #2268). `Persist` says whether the permission was granted, and the content process writes it, on the connection of check 69 (the older `ClientStorageThreadMessage::Persist` is gone since the merge of 2 January 2027). **`dom_storage_manager_api_enabled` stays off until `permission_granted` is held to the window's "allow"** (as check 29 holds `Allowed`), and until `Persist` is taken from a window only, not from a worker's manager. *Why it matters:* a taken-over process could keep the storage of its own site from being evicted without asking the person.
+- **F54.** **Done by #2884.** `persist()` is held to the person's answer: the first process writes into `Persist` what the window answered a page of the process about the origin, on the connection of check 69 ([the page of #2268](process-broker/2268-connections-to-storage.md)). A worker's manager gets the same: the answer goes by process and origin. Not seen: a permission that the person takes back without being asked again (as F28). *Why it mattered:* a taken-over process could keep the storage of its own site from being evicted without asking the person.
 
 ### 6.0 Where the first process waits for a process to write (#558)
 

@@ -11,11 +11,14 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+use embedder_traits::{EmbedderMsg, PermissionAnswer, PermissionFeature, PermissionSource};
 use ipc_channel::ipc;
 use preck_broker::storage::{
     MOST_CONNECTION_MESSAGE_BYTES, MOST_UNANSWERED_STORAGE_REQUESTS, check_connection_message,
 };
-use preck_broker::{MOST_STORAGE_CONNECTIONS, ProcessRecord, RELEASED_GRACE, constellation};
+use preck_broker::{
+    MOST_STORAGE_CONNECTIONS, ProcessRecord, RELEASED_GRACE, constellation, embedder,
+};
 use servo_base::generic_channel::{GenericCallback, use_ipc};
 use servo_base::id::{
     PainterId, PipelineId, PipelineNamespace, PipelineNamespaceId, TEST_PIPELINE_ID, WebViewId,
@@ -270,6 +273,79 @@ fn check_69_each_kind_of_message_is_held_to_the_origin_and_the_size() {
         assert!(check(&other(), 8).is_err(), "{message:?}");
     }
     assert!(check_connection_message(&world.record, &own(), &ToBackend::Close, 1).is_ok());
+}
+
+/// A page of the process asks for persistent storage, and the window answers.
+fn window_answers(world: &World, answer: PermissionAnswer) {
+    let (callback, answered) =
+        GenericCallback::<PermissionAnswer>::new_blocking().expect("a callback");
+    let source = PermissionSource {
+        origin: own().ascii_serialization().into_owned(),
+        is_frame: false,
+        pipeline_id: world.page,
+    };
+    let message = EmbedderMsg::RequestPermission(
+        world.webview,
+        PermissionFeature::PersistentStorage,
+        source,
+        callback,
+    );
+    let Some(EmbedderMsg::RequestPermission(_, _, _, window)) =
+        embedder::rule(&world.record, message)
+    else {
+        panic!("the question is passed on: {:?}", world.record.refusals());
+    };
+    window.send(answer).expect("the answer goes back");
+    assert_eq!(answered.recv().expect("an answer"), answer);
+}
+
+/// What reaches the storage thread as the permission of a `persist()` that says `said` on a
+/// connection.
+fn persist_reaches(connection: &Connection, said: bool) -> bool {
+    // The engine's client end writes the request; it is taken from it and sent to the gate.
+    let (requests, written) = channel();
+    let (backend, _) = callback(move |message| {
+        let _ = requests.send(message);
+    });
+    let (writer, process) = ClientStorageConnection::new().expect("a connection");
+    process
+        .send(ToClient::Connected {
+            to_backend: backend,
+        })
+        .expect("sent");
+    writer.send_request(
+        Request::StorageManager(StorageManagerRequest::Persist {
+            permission_granted: said,
+        }),
+        |_| {},
+    );
+    let message = written.recv_timeout(PATIENCE).expect("a request");
+    connection.to_backend.send(message).expect("sent");
+    let Ok(ToBackend::Request {
+        request:
+            Request::StorageManager(StorageManagerRequest::Persist {
+                permission_granted: on_connection,
+            }),
+        ..
+    }) = connection.reached.recv_timeout(PATIENCE)
+    else {
+        panic!("no persist()");
+    };
+    on_connection
+}
+
+#[test]
+fn check_29_persistence_is_what_the_window_allowed_and_not_what_the_process_says() {
+    let world = world();
+    let connection = connect(&world);
+    assert!(!persist_reaches(&connection, true));
+    window_answers(&world, PermissionAnswer::NotNow);
+    assert!(!persist_reaches(&connection, true));
+    window_answers(&world, PermissionAnswer::Allow);
+    assert!(persist_reaches(&connection, false));
+    window_answers(&world, PermissionAnswer::Deny);
+    assert!(!persist_reaches(&connection, true));
+    assert_eq!(world.record.refused(), 0);
 }
 
 #[test]
