@@ -17,8 +17,9 @@ pub enum ChildKind {
     /// A service worker manager or a shared worker manager, in a process of its own.
     Worker,
     /// The audio and video decoder of one content process (issue #460,
-    /// `docs/design/process-broker/454-media-process.md`). It has a lockdown of its own, on
-    /// Linux only, and is not started on another system.
+    /// `docs/design/process-broker/454-media-process.md`). On Linux it has a lockdown of its
+    /// own; on Windows it has the pieces that a content process has, and the ban on new machine
+    /// code in every build (issue #2764). It is not started on another system.
     Media,
     /// The compiler of one WebAssembly module (issue #1990). It has a lockdown of its own, on
     /// Linux and Windows, and is not started on another system.

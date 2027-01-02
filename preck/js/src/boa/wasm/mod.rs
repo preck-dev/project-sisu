@@ -255,7 +255,7 @@ fn build(bytes: &[u8], wanted: &dyn Fn() -> bool, asker: ThreadId) -> Result<Mod
 /// Leaves a `WebAssembly.CompileError` with `message` pending.
 pub fn throw_compile_error(cx: &mut JSContext, message: &str) {
     let ctx = cx.boa_context();
-    let error = bridge::Prelude::of(ctx).error(bridge::ErrorKind::Compile, message, ctx);
+    let error = bridge::ErrorTypes::of(ctx).error(bridge::ErrorKind::Compile, message, ctx);
     cx.set_pending(error);
 }
 
@@ -378,7 +378,7 @@ pub fn instantiate_after(
 /// Defines `CompileError`, `LinkError` and `RuntimeError` on the `WebAssembly` namespace object, and gives
 /// the object the prototype that WebIDL asks: `Object.prototype`, not the empty object of its own that
 /// `create_namespace_object` makes for `console`. The generated glue calls it when it makes the namespace,
-/// before any script of the realm runs.
+/// which can be after any script of the realm: nothing is read that a script can have changed.
 ///
 /// # Panics
 /// If the namespace object cannot have the properties.
@@ -392,8 +392,8 @@ pub fn define_namespace_errors(cx: &mut JSContext, constructor_id: u16) {
         .object()
         .prototype();
     namespace.set_prototype(Some(object_prototype));
-    let prelude = bridge::Prelude::of(cx.boa_context());
-    for (name, constructor) in prelude.error_constructors() {
+    let errors = bridge::ErrorTypes::of(cx.boa_context());
+    for (name, constructor) in errors.error_constructors() {
         define_value(
             cx,
             &namespace,
@@ -408,34 +408,27 @@ pub fn define_namespace_errors(cx: &mut JSContext, constructor_id: u16) {
     }
 }
 
-/// `[LegacyNamespace]`: the interface object of `name`, which `create_interface` has made a
-/// property of the global, becomes one of the namespace object in its place, and the class string
-/// of the interface is `Namespace.Name`. The generated glue calls it right after, before any
-/// script of the realm runs.
+/// `[LegacyNamespace]`: the interface object of `name`, which `create_interface_in_namespace` has
+/// made, becomes a property of the namespace object, and the class string of the interface is
+/// `Namespace.Name`. The generated glue calls it right after. All interfaces of a namespace are
+/// made with the namespace object, before a script gets it.
 ///
 /// # Panics
-/// If the property cannot be moved.
+/// If the property cannot be defined.
 pub fn define_in_namespace(
     cx: &mut JSContext,
-    global: *mut JSObject,
     namespace: *mut JSObject,
     namespace_name: &str,
     objects: &InterfaceObjects,
     name: &str,
 ) {
-    let object = |pointer| {
-        let pointer = std::ptr::NonNull::new(pointer).expect("an object, not null");
-        // SAFETY: the glue holds both objects rooted.
-        unsafe { object_from_raw(pointer) }
-    };
-    let (global, namespace) = (object(global), object(namespace));
+    let namespace = std::ptr::NonNull::new(namespace).expect("an object, not null");
+    // SAFETY: the glue holds the object rooted.
+    let namespace = unsafe { object_from_raw(namespace) };
     let interface = objects
         .interface
         .clone()
         .expect("an interface in a namespace has an interface object");
-    global
-        .delete_property_or_throw(key(name), cx.boa_context())
-        .expect("the property of the global is configurable");
     define_value(
         cx,
         &namespace,

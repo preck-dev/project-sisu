@@ -27,7 +27,6 @@ use preck_blocker::policy::counted;
 use serde_json::{Map, Value, json};
 
 use crate::site_state::Seen;
-use crate::strings;
 
 /// The name of the file in the profile.
 pub const FILE: &str = "blocked-count.json";
@@ -139,11 +138,12 @@ impl BlockedDays {
             .sum()
     }
 
-    /// The line of the new tab page, if it has one. A browser that blocks nothing and has
-    /// counted nothing has none: a line that said "0" would claim a protection that is not there.
-    pub fn line(&self, blocks: bool, today: u64) -> Option<String> {
+    /// The number of the new tab page's card, if the card has something to say. A browser that
+    /// blocks nothing and has counted nothing has none: a card that said "0" would claim a
+    /// protection that is not there.
+    pub fn card(&self, blocks: bool, today: u64) -> Option<u64> {
         let total = self.total(today);
-        (self.on && (blocks || total > 0)).then(|| strings::blocked_in_seven_days(total))
+        (self.on && blocks && total > 0).then_some(total)
     }
 
     /// Writes the file if there is something new and the last write is not just now.
@@ -283,7 +283,7 @@ mod tests {
         count.see(&stop(), 5);
         count.save();
         assert!(!folder.path().join(FILE).exists());
-        assert_eq!(count.line(true, 5), None);
+        assert_eq!(count.card(true, 5), None);
         count.switch(true);
         assert_eq!(count.total(5), 0);
     }
@@ -304,17 +304,13 @@ mod tests {
     }
 
     #[test]
-    fn the_line_says_what_was_counted() {
+    fn the_card_is_there_only_with_something_to_say() {
         let mut count = BlockedDays::open(None, true);
-        assert_eq!(count.line(false, 5), None);
-        assert_eq!(
-            count.line(true, 5).as_deref(),
-            Some("Blocked in the last 7 days: 0 requests.")
-        );
+        assert_eq!(count.card(true, 5), None);
         count.see(&stop(), 5);
-        assert_eq!(
-            count.line(false, 5).as_deref(),
-            Some("Blocked in the last 7 days: 1 request.")
-        );
+        assert_eq!(count.card(true, 5), Some(1));
+        assert_eq!(count.card(false, 5), None);
+        count.switch(false);
+        assert_eq!(count.card(true, 5), None);
     }
 }

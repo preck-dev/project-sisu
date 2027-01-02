@@ -8,8 +8,8 @@
 //! check, section 8, item 3).
 //!
 //! Every test makes a real `Window` for `about:blank` in a script thread of its own (`script::test::real_window`: the
-//! `ScriptThread`, `Window`, `WindowProxy` and `Document` that the browser makes, with every interface object of
-//! `DomTypeHolder` defined in the realm), evaluates JavaScript in the window's realm, and calls the getters, setters
+//! `ScriptThread`, `Window`, `WindowProxy` and `Document` that the browser makes, with the names of the
+//! interfaces of `DomTypeHolder` in the realm), evaluates JavaScript in the window's realm, and calls the getters, setters
 //! and methods that the generator wrote for `Node`, `Element`, `Document`, `DOMTokenList`, `Event` and others. A
 //! test ends in the orderly shutdown of the thread (the script thread is told to exit, every handle is dropped) and
 //! fails if a DOM object is still alive: the thread's count is zero or the test fails.
@@ -115,6 +115,60 @@ fn a_new_window_has_made_no_members_of_lists() {
             ",
         );
         assert!(page.has_made(PrototypeList::ID::CSSStyleProperties, "color"));
+    });
+}
+
+/// The interfaces that the window of an empty page makes before any script runs (issue 2679): those of the objects that
+/// its document consists of and of the events that loading it fires, with their parents. A name that is not here is an
+/// interface that every frame would pay for.
+const MADE_BY_ITSELF: [&str; 12] = [
+    "EventTarget",
+    "Window",
+    "AnimationTimeline",
+    "DocumentTimeline",
+    "Node",
+    "Document",
+    "DOMStringList",
+    "Element",
+    "HTMLElement",
+    "HTMLHtmlElement",
+    "HTMLHeadElement",
+    "HTMLBodyElement",
+];
+
+/// A new window has made only what it needs itself, and a script that names an interface makes that one and its
+/// parents. Listing the names makes none.
+#[test]
+fn a_new_window_has_made_only_the_interfaces_that_it_needs() {
+    in_a_window(|page| {
+        let made = page.made_interfaces();
+        let others: Vec<_> = made
+            .iter()
+            .filter(|name| !MADE_BY_ITSELF.contains(name))
+            .collect();
+        assert!(
+            others.is_empty(),
+            "made without need: {others:?} of {made:?}"
+        );
+
+        page.check(
+            "
+            const names = Object.getOwnPropertyNames(window);
+            for (const name in window) if (name === 'AudioBuffer') return false;
+            return names.includes('AudioBuffer') && names.includes('CanvasGradient') &&
+                !Object.keys(window).includes('AudioBuffer') && typeof notThere === 'undefined';
+            ",
+        );
+        assert_eq!(page.made_interfaces(), made);
+
+        page.check("return typeof HTMLTableElement === 'function';");
+        assert_eq!(page.made_interfaces()[made.len()..], ["HTMLTableElement"]);
+        // By an object of it, without its name.
+        page.check("return document.createElement('video').localName === 'video';");
+        assert_eq!(
+            page.made_interfaces()[made.len() + 1..],
+            ["HTMLMediaElement", "HTMLVideoElement"]
+        );
     });
 }
 
@@ -864,6 +918,11 @@ fn a_window_proxy_is_not_cloned() {
     });
 }
 
+#[test]
+fn a_port_that_is_gone_is_started_and_posted_to_without_a_panic() {
+    in_a_window(|page| page.use_ports_that_are_gone());
+}
+
 /// A transferred buffer and port arrive, and the sender's are detached (issue #916).
 #[test]
 fn an_object_is_transferred() {
@@ -906,6 +965,31 @@ fn an_object_is_transferred() {
                 canvas.width === 0 && canvas.height === 0;
             ",
         );
+    });
+}
+
+/// Sending on a port of a page that is gone gives an error (issue #2836).
+#[test]
+fn a_port_of_a_page_that_is_gone_is_not_sent_on() {
+    in_a_thread(|thread| {
+        let stays = thread.load_about_blank();
+        let goes = thread.load_about_blank();
+        thread.with_window(goes, |window| {
+            window.check("globalThis.port = new MessageChannel().port1; return true;");
+        });
+        thread.share("port", goes, stays);
+        thread.exit(goes);
+        thread.with_window(stays, |window| {
+            // Twice: a refused port is not changed by the refusal.
+            window.check(
+                "
+                return [1, 2].every(() => {
+                    try { structuredClone(null, { transfer: [port] }); }
+                    catch (error) { return error.name === 'DataCloneError'; }
+                });
+                ",
+            );
+        });
     });
 }
 
@@ -1441,5 +1525,42 @@ fn a_stop_during_json_ends_quietly() {
     in_a_window(|page| {
         assert!(page.a_stopped_json_body_ends_quietly());
         page.check("return JSON.parse('[1]')[0] === 1;");
+    });
+}
+
+/// A `DOMException` has a `stack`, and its copy has the same one (issue 1905), also with a name that is in no
+/// table and for an interface that inherits from it.
+#[test]
+fn a_dom_exception_keeps_its_stack_in_a_copy() {
+    in_a_window(|page| {
+        page.check(
+            "
+            function thrower() {
+                try { document.createElement(''); } catch (e) { return e; }
+            }
+            const thrown = thrower();
+            const copy = structuredClone(thrown);
+            return thrown.stack.startsWith('    at thrower (') && copy.stack === thrown.stack &&
+                !Object.hasOwn(thrown, 'stack') && !Object.hasOwn(copy, 'stack');
+            ",
+        );
+        page.check(
+            "
+            function make() { return new DOMException('m', 'mine'); }
+            const made = make();
+            const copy = structuredClone(made);
+            return copy.name === 'mine' && copy.message === 'm' && copy.code === 0 &&
+                made.stack.startsWith('    at make (') && copy.stack === made.stack;
+            ",
+        );
+        page.check(
+            "
+            function over() { return new QuotaExceededError('full'); }
+            const original = over();
+            const copy = structuredClone(original);
+            return copy instanceof QuotaExceededError && original.stack.startsWith('    at over (') &&
+                copy.stack === original.stack;
+            ",
+        );
     });
 }

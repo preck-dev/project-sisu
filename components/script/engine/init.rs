@@ -162,23 +162,32 @@ fn jit_forbidden() -> bool {
     false
 }
 
-/// The name of a time zone as the engine's data knows it, which the first process asks for before it gives a
-/// name to other processes (issue #1932). `None` if the data does not know it.
-#[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
+/// The name of a time zone as the data in the program knows it, which the first process asks for
+/// before it gives a name to other processes (issues #1932 and #1976). `None` if the data does not
+/// know it.
 pub fn known_time_zone(name: &str) -> Option<String> {
-    let known = js::intl::known_time_zone(name);
+    let known = name_in_the_zone_data(name);
     if known.is_none() {
         // Not `warn!`: the embedder sets up logging only after the first process has started.
         let start: String = name.chars().take(64).collect();
-        eprintln!("Date and Intl stay in UTC, the time zone {start:?} is not known");
+        eprintln!("Dates of pages stay in UTC, the time zone {start:?} is not known");
     }
-    known.map(str::to_owned)
+    known
 }
 
-/// SpiderMonkey reads the system's zone itself, so no name is given to other processes.
+#[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
+fn name_in_the_zone_data(name: &str) -> Option<String> {
+    js::intl::known_time_zone(name).map(str::to_owned)
+}
+
+/// SpiderMonkey reads the system's zone itself; the name is for `document.lastModified`.
 #[cfg(not(all(feature = "boa", not(feature = "spidermonkey"))))]
-pub fn known_time_zone(_name: &str) -> Option<String> {
-    None
+fn name_in_the_zone_data(name: &str) -> Option<String> {
+    let name = name
+        .strip_prefix("posix/")
+        .or_else(|| name.strip_prefix("right/"))
+        .unwrap_or(name);
+    jiff_tzdb::get(name).map(|(name, _)| name.to_owned())
 }
 
 /// Tells the engine what `Intl` and `Date` show where a script names none (issue #1932): the locale of

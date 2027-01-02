@@ -376,6 +376,13 @@ fn a_navigation_has_the_headers_of_its_load(
     }
 }
 
+/// The page that the first process writes into a request for which it knows none: an address of
+/// no site, the window's own word for an unknown page (`preck_blocker::request::UNKNOWN_PAGE`).
+/// No site's switch is off for it, and a rule `$third-party` sees a request without a referrer
+/// as another site's. An empty place would not do: the window would fill it with the tab's
+/// address.
+const UNKNOWN_PAGE: &str = "https://unknown-page.invalid/";
+
 /// **Checks 45 and 46, what the first process writes into a request.** The page that the content
 /// blocker judges the request by (the address of the tab, `top_level_url`) and whether the
 /// person's act led to a navigation (`user_activation`, the header `Sec-Fetch-User`). What the
@@ -386,7 +393,12 @@ fn say_what_the_first_process_knows(record: &ProcessRecord, message: &mut CoreRe
     else {
         return;
     };
-    let page = record.page_of_request(builder.pipeline_id, builder.target_webview_id);
+    let page = record.page_of_request(builder.pipeline_id).or_else(|| {
+        if let Some(line) = record.note_request_of_no_known_page() {
+            record.write_to_log(&line);
+        }
+        ServoUrl::parse(UNKNOWN_PAGE).ok()
+    });
     if let Some(client) = &mut builder.client {
         client.top_level_url = page;
     }
@@ -1143,7 +1155,8 @@ fn a_keepalive_request_can_be_counted(
 /// narrower rule ([`tab_of_the_process`]).
 ///
 /// **A request without a page** passes, unless it is a `keepalive` one: there is nothing to add
-/// its bytes to (the network panics at it). The engine's requests all name a page.
+/// its bytes to (the network panics at it). It goes on under a page that is no page of the engine
+/// ([`count_for_a_page_that_is_known`]). The engine's requests all name a page.
 ///
 /// A worker's manager has no namespace of its own, and a service worker's manager is given no
 /// page: it names the page that registered the worker. No number of such a process is refused.
@@ -1180,17 +1193,21 @@ fn a_page_of_the_process_asks(
 /// is a page that went longer ago than [`RELEASED_GRACE`](crate::RELEASED_GRACE): the network
 /// may have forgotten that it went, and would give the request no time limit. All such requests
 /// of one process count for one page, which is no page of the engine.
+///
+/// So does every request that names no page (#2738).
 fn count_for_a_page_that_is_known(record: &ProcessRecord, message: &mut CoreResourceMsg) {
     let (CoreResourceMsg::Fetch(builder, _) | CoreResourceMsg::FetchRedirect(builder, ..)) =
         message
     else {
         return;
     };
-    if builder.keep_alive &&
-        builder
-            .pipeline_id
-            .is_some_and(|page| !record.was_given_pipeline(page) || record.has_gone(page))
-    {
+    let is_known = match builder.pipeline_id {
+        None => false,
+        Some(page) => {
+            !builder.keep_alive || (record.was_given_pipeline(page) && !record.has_gone(page))
+        },
+    };
+    if !is_known {
         builder.pipeline_id = Some(record.page_of_unknown_numbers());
     }
 }
@@ -1284,6 +1301,11 @@ fn a_navigation_says_what_its_page_is(
 /// ([`ProcessRecord::webview_for_a_navigation`]). A process could otherwise hold a redirect back
 /// until the tab shows another site, and have its server's question for a password asked there. It
 /// is not refused, because a frame that a page makes while it is unloaded honestly loads.
+///
+/// Any **other request with no client** goes on for no tab (check 45, #2001). It has no place for
+/// the address of a page, so the window would judge it by the tab's, which may be another site's
+/// for [`RELEASED_GRACE`](crate::RELEASED_GRACE) after the process's page has left the tab. Of the
+/// engine's requests only that of a service worker's script has none, and it names no tab.
 fn for_a_tab_of_the_process(record: &ProcessRecord, message: &mut CoreResourceMsg) {
     let (CoreResourceMsg::Fetch(builder, _) | CoreResourceMsg::FetchRedirect(builder, ..)) =
         message
@@ -1297,6 +1319,8 @@ fn for_a_tab_of_the_process(record: &ProcessRecord, message: &mut CoreResourceMs
         builder
             .pipeline_id
             .and_then(|page| record.webview_for_a_navigation(page, named))
+    } else if builder.client.is_none() {
+        None
     } else {
         record.webview_for_a_request(named)
     };

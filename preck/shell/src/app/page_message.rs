@@ -5,14 +5,14 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! What the window does with a page's `alert`, `confirm` and `prompt`
-//! (`docs/design/ux/page-messages.md`): showing the box over the page area of its tab, its keys,
-//! and answering. What the box says is [`crate::page_message`]'s to say.
+//! (`docs/design/ux/page-messages.md`), and with its own box for a colour field: showing the box
+//! over the page area of its tab, its keys, and answering. What the box says is [`crate::page_message`]'s to say.
 
 use iced::widget::{Stack, column, mouse_area, opaque, scrollable, text_input};
 
 use super::reveal::Reveal;
 use super::*;
-use crate::page_message::{Kind, Pressed, Shown, Stop, typed};
+use crate::page_message::{Kind, Pressed, SWATCHES, Shown, Stop, colour_of, colour_text, typed};
 
 /// The ids that the survey finds the parts by, and the field's.
 pub(super) const BOX_ID: &str = "page-message";
@@ -20,13 +20,31 @@ pub(super) const FIELD_ID: &str = "page-message-field";
 const TICK_ID: &str = "page-message-tick";
 const CANCEL_ID: &str = "page-message-cancel";
 const ACCEPT_ID: &str = "page-message-accept";
+const SWATCH_IDS: [&str; SWATCHES.len()] = [
+    "colour-0",
+    "colour-1",
+    "colour-2",
+    "colour-3",
+    "colour-4",
+    "colour-5",
+    "colour-6",
+    "colour-7",
+    "colour-8",
+    "colour-9",
+    "colour-10",
+    "colour-11",
+    "colour-12",
+    "colour-13",
+    "colour-14",
+    "colour-15",
+];
 /// What of the box scrolls where the window is too low for all of it: all but the buttons.
 pub(super) const SCROLL_ID: &str = "page-message-scroll";
 
 /// The scroll that brings the field or the check box into view, when the keyboard goes there.
 /// The buttons are always in view.
 pub(super) fn reveal(stop: Stop) -> Option<Reveal> {
-    matches!(stop, Stop::Field | Stop::Tick).then(|| {
+    matches!(stop, Stop::Swatch(_) | Stop::Field | Stop::Tick).then(|| {
         let id = widget::Id::new(stop_id(stop));
         Reveal::new(id.clone(), id, widget::Id::new(SCROLL_ID))
     })
@@ -39,6 +57,7 @@ const TALLEST_TEXT: f32 = 160.0;
 /// The id that a control of the box has in Iced.
 fn stop_id(stop: Stop) -> &'static str {
     match stop {
+        Stop::Swatch(at) => SWATCH_IDS[usize::from(at) % SWATCHES.len()],
         Stop::Field => FIELD_ID,
         Stop::Tick => TICK_ID,
         Stop::Cancel => CANCEL_ID,
@@ -75,7 +94,7 @@ impl App {
         if let Some(shown) = &shown &&
             (self.tabs.active().content != Content::Web || self.ours().is_some())
         {
-            self.answer_page_message_of(shown.number, false);
+            self.answer_page_message_of(shown, false);
             return self.follow_page_message_of(None);
         }
         let number = |shown: &Option<Shown>| shown.as_ref().map(|shown| shown.number);
@@ -102,18 +121,34 @@ impl App {
         }
     }
 
-    fn answer_page_message_of(&self, number: u64, accept: bool) {
-        if let Some(engine) = &self.engine {
-            engine.answer_page_message(number, accept);
+    fn answer_page_message_of(&self, shown: &Shown, accept: bool) {
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        // The box of a colour field is answered by its own way. Its number comes from the same
+        // count as a message's, so that the next box is always seen as new.
+        if shown.kind == Kind::Colour {
+            let chosen = accept.then(|| colour_of(&shown.value)).flatten();
+            engine.answer_colour(shown.number, chosen);
+        } else {
+            engine.answer_page_message(shown.number, accept);
         }
     }
 
     /// Answers the box, and gives the keyboard back to the page if the box had it.
     pub(super) fn answer_shown_message(&mut self, accept: bool) -> Task<Message> {
+        // OK with no colour in the field leaves the box open.
+        if accept &&
+            self.page_message
+                .as_ref()
+                .is_some_and(|shown| !shown.can_accept())
+        {
+            return Task::none();
+        }
         let Some(shown) = self.page_message.take() else {
             return Task::none();
         };
-        self.answer_page_message_of(shown.number, accept);
+        self.answer_page_message_of(&shown, accept);
         if matches!(self.focus, Focus::Message(_)) {
             self.set_focus(Focus::Page)
         } else {
@@ -128,7 +163,24 @@ impl App {
         };
         change(shown);
         if let Some(engine) = &self.engine {
-            engine.set_page_message(shown.number, &shown.value, shown.ticked);
+            if shown.kind == Kind::Colour {
+                engine.set_colour_value(shown.number, &shown.value);
+            } else {
+                engine.set_page_message(shown.number, &shown.value, shown.ticked);
+            }
+        }
+    }
+
+    /// A colour of the box was pressed: it is put in the field, and the keyboard is on it.
+    pub(super) fn message_swatch(&mut self, at: u8) -> Task<Message> {
+        let Some((_, colour)) = SWATCHES.get(usize::from(at)) else {
+            return Task::none();
+        };
+        self.change_message(|shown| shown.value = colour_text(*colour));
+        if self.page_message.is_some() {
+            self.set_focus(Focus::Message(Stop::Swatch(at)))
+        } else {
+            Task::none()
         }
     }
 
@@ -148,9 +200,7 @@ impl App {
     }
 
     fn has_message_field(&self) -> bool {
-        self.page_message
-            .as_ref()
-            .is_some_and(|shown| shown.kind == Kind::Prompt)
+        self.page_message.as_ref().is_some_and(Shown::has_field)
     }
 
     /// The answer to [`App::message_probe`].
@@ -199,6 +249,7 @@ impl App {
         Some(match pressed {
             Pressed::Answer(accept) => self.answer_shown_message(accept),
             Pressed::Tick => self.message_ticked(),
+            Pressed::Swatch(at) => self.message_swatch(at),
         })
     }
 
@@ -213,7 +264,10 @@ impl App {
                 button(text(words).size(look::TEXT))
                     .height(look::TARGET)
                     .padding([look::BUTTON_PADDING, look::BUTTON_SIDE])
-                    .on_press(Message::PageMessageAnswer(accept)),
+                    .on_press_maybe(
+                        (!accept || shown.can_accept())
+                            .then_some(Message::PageMessageAnswer(accept)),
+                    ),
                 paint.button(),
                 true,
             ))
@@ -237,7 +291,25 @@ impl App {
         };
         let mut body =
             column![text(shown.heading.clone()).size(look::TEXT), words].spacing(look::GAP);
-        if shown.kind == Kind::Prompt {
+        if shown.kind == Kind::Colour {
+            let chosen = colour_of(&shown.value);
+            let swatches = SWATCHES.iter().zip(0_u8..).map(|(&(_, colour), at)| {
+                let stop = Stop::Swatch(at);
+                container(
+                    button(text(""))
+                        .width(look::TARGET)
+                        .height(look::TARGET)
+                        .on_press(Message::PageMessageSwatch(at))
+                        .style(paint.offered(colour, chosen == Some(colour))),
+                )
+                .id(stop_id(stop))
+                .padding(look::RING_WIDTH + look::RING_GAP)
+                .style(paint.ring(focused(stop)))
+                .into()
+            });
+            body = body.push(iced::widget::Row::with_children(swatches).wrap());
+        }
+        if shown.has_field() {
             body = body.push(field_ring(
                 paint,
                 text_input("", &shown.value)

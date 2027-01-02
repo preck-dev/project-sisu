@@ -99,6 +99,7 @@ pub const DATA_ANSWERS: &str = "Your answers to sites";
 /// The line under a box that is cleared for every site whatever the time (rule CL2).
 pub const WHATEVER_THE_TIME: &str = "Cleared for every site, whatever the time range: the browser does not know when this was kept.";
 pub const FILES_STAY: &str = "The files themselves stay where they are.";
+pub const PINNED_SITES_STAY: &str = "Sites pinned to the new tab page stay.";
 pub const UNTOUCHED: &str = "Bookmarks, settings and files are not touched.";
 pub const CLEAR_YES: &str = "Clear";
 pub const CLEAR_CANCEL: &str = "Cancel";

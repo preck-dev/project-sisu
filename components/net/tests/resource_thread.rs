@@ -31,9 +31,10 @@ use net_traits::request::{
     RequestMode,
 };
 use net_traits::response::ResponseInit;
+use net_traits::third_party::{self, Above};
 use net_traits::{
-    BlobTokenRefreshRequest, CookieSource, CoreResourceThread, FetchChannels, FetchResponseMsg,
-    NetworkError, ResourceThreads,
+    BlobTokenRefreshRequest, CookieOperationId, CookieSource, CoreResourceThread, FetchChannels,
+    FetchResponseMsg, NetworkError, ResourceThreads,
 };
 use profile_traits::mem::ProfilerChan as MemProfilerChan;
 use profile_traits::time::ProfilerChan;
@@ -341,7 +342,7 @@ fn test_backpressure_end_to_end() {
 type NetworkThreads = (CoreResourceThread, CoreResourceThread, TempDir);
 
 /// The (public, private) network threads for a server with a certificate of its own.
-fn network_threads_that_trust_anyone() -> (CoreResourceThread, CoreResourceThread) {
+pub(crate) fn network_threads_that_trust_anyone() -> (CoreResourceThread, CoreResourceThread) {
     let (public, private, _directory) = network_threads_with(true);
     (public, private)
 }
@@ -414,6 +415,15 @@ fn blob_token(thread: &CoreResourceThread, id: Uuid) -> GetTokenForFileReply {
     receiver.recv().unwrap()
 }
 
+/// What clears the cookies of every site, or the cached files.
+pub(crate) const CLEARINGS: [(&str, fn(&ResourceThreads)); 3] = [
+    ("cached files", |threads| threads.clear_cache()),
+    ("cookies", |threads| threads.clear_cookies()),
+    ("cookies, not waited for", |threads| {
+        threads.clear_cookies_async(CookieOperationId(1))
+    }),
+];
+
 /// Whether a request sent to `thread` gets a whole answer.
 fn answered(thread: &CoreResourceThread, url: &ServoUrl) -> bool {
     let request = RequestBuilder::new(
@@ -425,6 +435,11 @@ fn answered(thread: &CoreResourceThread, url: &ServoUrl) -> bool {
     .origin(url.origin())
     .pipeline_id(Some(TEST_PIPELINE_ID))
     .policy_container(Default::default());
+    is_answered(thread, request)
+}
+
+/// Whether `request`, sent to `thread`, gets a whole answer.
+pub(crate) fn is_answered(thread: &CoreResourceThread, request: RequestBuilder) -> bool {
     let (sender, receiver) = std::sync::mpsc::channel();
     net_traits::fetch_async(
         thread,
@@ -459,7 +474,7 @@ fn retire(thread: &CoreResourceThread) {
     }
 }
 
-fn exit(thread: &CoreResourceThread) {
+pub(crate) fn exit(thread: &CoreResourceThread) {
     let (sender, receiver) = generic_channel::oneshot().unwrap();
     thread.send(CoreResourceMsg::Exit(sender)).unwrap();
     receiver.recv().unwrap();
@@ -515,6 +530,9 @@ fn test_end_of_private_session_drops_the_private_state() {
 /// connections, and so does the public one (PV2).
 #[test]
 fn test_hosts_that_asked_for_https_are_kept_apart() {
+    // As the constellation does for the page of a tab. What a host asked for itself is followed
+    // only for a page that is known.
+    third_party::note_page(TEST_PIPELINE_ID, Above::Nothing, false);
     for private_learns in [true, false] {
         let (public, private) = network_threads_that_trust_anyone();
         let (learns, other) = if private_learns {

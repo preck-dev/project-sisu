@@ -80,6 +80,7 @@
 //! that is inherited. The desktop is asked about by the child, and only where the window system
 //! is loaded in it: a process without it is on no desktop yet.
 
+use std::borrow::Cow;
 use std::os::windows::io::{AsHandle, AsRawHandle, OwnedHandle, RawHandle};
 use std::process::Command;
 use std::sync::Arc;
@@ -516,6 +517,17 @@ impl WindowsLockdown {
         about(child.as_raw_handle())
     }
 
+    /// The pieces for a child of `kind`. A media process is under the ban on new machine code
+    /// also where the engine makes machine code: it holds no engine (issue #2764).
+    fn for_kind(&self, kind: ChildKind) -> Cow<'_, WindowsLockdown> {
+        if kind != ChildKind::Media || self.has(Piece::NoNewCode) {
+            return Cow::Borrowed(self);
+        }
+        let mut lockdown = self.clone();
+        lockdown.pieces.push(Piece::NoNewCode);
+        Cow::Owned(lockdown)
+    }
+
     fn has(&self, piece: Piece) -> bool {
         self.pieces.contains(&piece)
     }
@@ -650,7 +662,8 @@ impl WindowsLockdown {
 }
 
 impl Lockdown for WindowsLockdown {
-    fn prepare(&self, _kind: ChildKind, command: &mut Command) -> io::Result<()> {
+    fn prepare(&self, kind: ChildKind, command: &mut Command) -> io::Result<()> {
+        let this = self.for_kind(kind);
         // This runs in the first process, before the child exists.
         let level = WindowsTestToken::level_of_this_process()?;
         if level <= WindowsTestToken::LEVEL {
@@ -660,7 +673,7 @@ impl Lockdown for WindowsLockdown {
             )));
         }
         refuse_lower_levels(level)?;
-        command.env(WindowsLockdown::VARIABLE, self.description());
+        command.env(WindowsLockdown::VARIABLE, this.description());
         if self.has(Piece::Desktop) {
             let desktop = step(
                 "the desktop of the content processes could not be made",
@@ -685,6 +698,7 @@ impl Lockdown for WindowsLockdown {
         command: &mut Command,
         inherited: &Inherited,
     ) -> io::Result<ChildProcess> {
+        let this = self.for_kind(kind);
         let token = match self.token {
             Token::Low => Some(low_token()?),
             Token::Restricted => Some(restricted_token(Shape::StartsByItself)?),
@@ -711,7 +725,7 @@ impl Lockdown for WindowsLockdown {
             output: inherited.output(),
             app_container: container.as_ref().map(|container| container.identifier),
             less_privileged: self.token == Token::LessPrivilegedAppContainer,
-            mitigations: self.policies_at_creation(),
+            mitigations: this.policies_at_creation(),
             no_child_processes: self.has(Piece::NoChild),
             desktop: desktop.as_deref(),
         };
@@ -726,7 +740,7 @@ impl Lockdown for WindowsLockdown {
         Ok(ChildProcess::made(kind, made))
     }
 
-    fn adopt(&self, _kind: ChildKind, child: &ChildProcess) -> io::Result<()> {
+    fn adopt(&self, kind: ChildKind, child: &ChildProcess) -> io::Result<()> {
         let Some(first_thread) = child.first_thread() else {
             return Err(io::Error::other(
                 "the child was not made by this lockdown, so nothing can be said about it",
@@ -751,7 +765,8 @@ impl Lockdown for WindowsLockdown {
         // Everything that the launcher puts on is on now. Ask Windows, and only then let the
         // child run. The job's handle is closed when this returns; the job and its limits
         // last as long as the child.
-        self.check(process, &token, false, job.as_ref())?;
+        self.for_kind(kind)
+            .check(process, &token, false, job.as_ref())?;
         // SAFETY: the handle is that of the child's first thread, which this lockdown made
         // suspended.
         #[allow(unsafe_code)]
@@ -789,7 +804,8 @@ impl Lockdown for WindowsLockdown {
                 turn_on_strict_handle_checks(),
             )?;
         }
-        self.check(this_process, &token, true, None)?;
+        let this = self.for_kind(kind);
+        this.check(this_process, &token, true, None)?;
         drop(token);
         // Only where the window system is loaded, as it is in a program that links it: a
         // process without it is on no desktop yet, and loading it to ask would put it on one.
@@ -817,7 +833,7 @@ impl Lockdown for WindowsLockdown {
         // The policy is on, as `check` asked. Now try what it is to refuse, and say so: the
         // log then shows for each process that the ban holds (issue #1870). One `write`, so that
         // a line of another process cannot come in between its pieces.
-        if self.has(Piece::NoNewCode) {
+        if this.has(Piece::NoNewCode) {
             require_that_new_machine_code_is_refused()?;
             let line = format!(
                 "preck-lockdown: {} {}: new machine code is banned (Windows refused it with \
@@ -1766,6 +1782,21 @@ mod tests {
                 "lockdown,untrusted,job,job-ui,policies,{new_code}no-win32k,system-fonts,\
                  no-child,strict-handles,desktop"
             )
+        );
+    }
+
+    /// A media process is under the ban on new machine code also where the lockdown names no
+    /// such piece, as `--sandbox` does with an engine that makes machine code (issue #2764).
+    #[test]
+    fn a_media_process_is_under_the_ban_on_new_machine_code() {
+        let lockdown = WindowsLockdown::from_description("low,job").unwrap();
+        assert_eq!(
+            lockdown.for_kind(ChildKind::Media).description(),
+            "low,job,no-new-code"
+        );
+        assert_eq!(
+            lockdown.for_kind(ChildKind::Content).description(),
+            "low,job"
         );
     }
 

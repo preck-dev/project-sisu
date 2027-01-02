@@ -1112,6 +1112,8 @@ Item 11 of [process-split.md, section 6](process-split.md#6-the-steps-as-propose
 8. Is each difference from the reference design ([6.9](#69-where-this-differs-from-the-reference-design)) acceptable?
 9. What of this depends on the version of Windows?
 
+**The media process** (issue #2764) is a line of its own: a process that decodes a page's media, with its lockdown and what it is sent and sends ([the media process on Windows](process-broker/2764-media-process-windows.md#the-audit)). A lockdown for Windows' own decoders, if one is built, allows more than a content process's and is asked about by itself.
+
 **What comes of it.** A written report, with each finding and how serious it is. Each finding becomes an issue. Nothing is said in public until the serious ones are fixed and the auditor has looked at the fixes. The report, or a summary that the auditor agrees to, is published with the claim.
 
 **What may be said until then.** What the README says now: "There is no working sandbox, and there has been no security audit." The pieces are "pieces of the Windows lockdown" and `--sandbox` is "a test lockdown". No document, help text, release note or text in the browser says of a content process that it is sandboxed, and none calls the browser security-first. This holds for the pull requests of the work list too, each of which is security-critical code and gets the roadmap's second review.

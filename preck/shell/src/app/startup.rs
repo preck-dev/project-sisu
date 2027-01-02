@@ -123,15 +123,14 @@ impl App {
             Content::Downloads => app.set_focus(Focus::Page),
             _ => Task::none(),
         };
-        // The address that waited for the first-run screen opens in front of the welcome page.
-        let given = match app.options.then_open.take() {
-            Some(address) if app.engine.is_some() => app.open_in_front(address),
-            _ => Task::none(),
-        };
-        (
-            app,
-            Task::batch([focus, given, system::theme().map(Message::SystemMode)]),
-        )
+        // The addresses that waited for the first-run screen open in front of what is there.
+        let mut tasks = vec![focus, system::theme().map(Message::SystemMode)];
+        if app.engine.is_some() {
+            for address in std::mem::take(&mut app.options.then_open) {
+                tasks.push(app.open_in_front(address));
+            }
+        }
+        (app, Task::batch(tasks))
     }
 
     /// The window that "New window" or "New private window" opens from this one (rules WN1 and
@@ -312,7 +311,16 @@ impl App {
             engine: None,
             problem: None,
             tabs: Tabs::default(),
-            pinned: start_page::default_sites(),
+            tiles: start_page::default_sites(),
+            backdrop: Default::default(),
+            tiles_seen: None,
+            tile_edit: Default::default(),
+            tile_edit_tab: None,
+            resizes: 0,
+            resizing: false,
+            customising: None,
+            suggestions_below: false,
+            sites: program.sites.clone(),
             choices: Choices::default(),
             demo_panel: false,
             frame: None,

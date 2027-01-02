@@ -64,7 +64,7 @@ use uuid::Uuid;
 
 use crate::{
     create_generic_embedder_proxy_and_receiver, fetch, fetch_with_context, make_body, make_server,
-    make_ssl_server, mock_origin, new_fetch_context, receive_credential_prompt_msgs,
+    make_ssl_server, mock_origin, new_fetch_context, noted_page, receive_credential_prompt_msgs,
     replace_host_table, spawn_blocking_task,
 };
 
@@ -235,6 +235,12 @@ fn test_check_default_headers_loaded_in_every_request() {
         HeaderValue::from_static("same-origin"),
     );
 
+    // A navigation to a host that is not on the preloaded HSTS list.
+    headers.insert(
+        HeaderName::from_static("upgrade-insecure-requests"),
+        HeaderValue::from_static("1"),
+    );
+
     *expected_headers.lock() = Some(headers.clone());
 
     // Testing for method.GET
@@ -392,6 +398,12 @@ fn test_request_and_response_data_with_network_messages() {
     headers.insert(
         HeaderName::from_static("sec-fetch-site"),
         HeaderValue::from_static("cross-site"),
+    );
+
+    // A navigation to a host that is not on the preloaded HSTS list.
+    headers.insert(
+        HeaderName::from_static("upgrade-insecure-requests"),
+        HeaderValue::from_static("1"),
     );
 
     let httprequest = DevtoolsHttpRequest {
@@ -2387,7 +2399,7 @@ fn test_stale_while_revalidate_serves_cached_and_revalidates_in_background() {
             .method(Method::GET)
             .destination(Destination::Document)
             .origin(url.clone().origin())
-            .pipeline_id(Some(TEST_PIPELINE_ID))
+            .pipeline_id(noted_page())
             .policy_container(Default::default())
             .build()
     };

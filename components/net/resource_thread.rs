@@ -513,6 +513,8 @@ fn create_public_http_state(
         override_manager,
         embedder_proxy,
         is_private: false,
+        #[cfg(feature = "test-util")]
+        partitions_asked: Default::default(),
     })
 }
 
@@ -533,6 +535,8 @@ fn create_private_http_state(
         override_manager,
         embedder_proxy,
         is_private: true,
+        #[cfg(feature = "test-util")]
+        partitions_asked: Default::default(),
     })
 }
 
@@ -895,6 +899,9 @@ impl ResourceChannelManager {
                     .cookie_jar
                     .write()
                     .clear_storage(request.as_ref());
+                if request.is_none() {
+                    http_state.forget_preflights_and_connections();
+                }
                 if let Some(sender) = sender {
                     let _ = sender.send(());
                 }
@@ -1027,6 +1034,7 @@ impl ResourceChannelManager {
             },
             CoreResourceMsg::EmbedderClearCookies(operation_id) => {
                 http_state.cookie_jar.write().clear_storage(None);
+                http_state.forget_preflights_and_connections();
                 http_state
                     .embedder_proxy
                     .send(NetToEmbedderMsg::EmbedderCookieOperationResponse(
@@ -1087,6 +1095,7 @@ impl ResourceChannelManager {
             },
             CoreResourceMsg::ClearCache(sender) => {
                 http_state.http_cache.clear();
+                http_state.forget_preflights_and_connections();
                 if let Some(sender) = sender {
                     sender.send_or_ignore(());
                 }
@@ -1364,7 +1373,7 @@ impl CoreResourceManager {
                     let response = Response::from_init(res_init, timing_type);
 
                     let timing = ResourceFetchTiming::new(request.timing_type()).into();
-                    let mut fetch_params = FetchParams::new(request, timing);
+                    let mut fetch_params = FetchParams::new(request, timing, None);
                     // A redirect that the page's process follows does not come through `fetch`.
                     let record = track_keep_alive_request(&fetch_params.request, &context);
                     let mut request_body_stream_closer =

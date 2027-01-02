@@ -9,15 +9,13 @@
 //! `Drop` with "cancel", so every way of showing nothing is: let it go.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 
 use servo::{PipelineId, SimpleDialog};
 
 use super::Engine;
+use super::select::ASKED;
 use crate::page_message::{self, Kind, LONGEST_TEXT, Shown};
-
-/// Counts the requests of all tabs of all windows, so that a number names one of them.
-static ASKED: AtomicU64 = AtomicU64::new(0);
 
 /// The messages of one tab. What waits and when it is shown is [`page_message::Tab`]'s to say.
 #[derive(Default)]
@@ -91,7 +89,13 @@ impl Engine {
                 view.shared.message.0.borrow_mut().in_the_back();
             }
         }
-        self.view().shared.message.0.borrow_mut().front()
+        let message = self.view().shared.message.0.borrow_mut().front();
+        // Without a colour dialog of the system's the box is also the one of a colour field.
+        if cfg!(windows) {
+            message
+        } else {
+            message.or_else(|| self.colour_box())
+        }
     }
 
     /// The text in the field of a `prompt`, and the tick of the box.

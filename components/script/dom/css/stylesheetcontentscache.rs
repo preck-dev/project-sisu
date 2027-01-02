@@ -8,6 +8,7 @@ use std::collections::hash_map::Entry;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
+use net_traits::pub_domains::Site;
 use servo_arc::Arc as ServoArc;
 use style::context::QuirksMode;
 use style::shared_lock::SharedRwLock;
@@ -35,10 +36,19 @@ pub(crate) struct StylesheetContentsCacheKey {
     base_url: Atom,
     #[ignore_malloc_size_of = "defined in style crate"]
     quirks_mode: QuirksMode,
+    /// The site at the top and the document's own ([`Document::sites_to_share_by`]).
+    ///
+    /// [`Document::sites_to_share_by`]: crate::dom::document::Document::sites_to_share_by
+    sites: (Site, Site),
 }
 
 impl StylesheetContentsCacheKey {
-    fn new(stylesheet_text: &str, base_url: &str, quirks_mode: QuirksMode) -> Self {
+    fn new(
+        stylesheet_text: &str,
+        base_url: &str,
+        quirks_mode: QuirksMode,
+        sites: (Site, Site),
+    ) -> Self {
         // The stylesheet text may be quite lengthy, exceeding hundreds of kilobytes.
         // Instead of directly inserting such a huge string into AtomicString table,
         // take its hash value and use that. (This is not a cryptographic hash, so a
@@ -55,6 +65,7 @@ impl StylesheetContentsCacheKey {
             stylesheet_text: Rc::new(contents_atom),
             base_url: Atom::from(base_url),
             quirks_mode,
+            sites,
         }
     }
 
@@ -80,6 +91,10 @@ impl StylesheetContentsCache {
         !(rules.is_empty() || rules.iter().any(|rule| matches!(rule, CssRule::Import(_))))
     }
 
+    /// The contents of a style sheet with this text, and the key that they are shared by. Only
+    /// documents of the same site below a page of the same site share (`docs/design/kept-apart.md`):
+    /// a page finds out by the time it takes whether a text has been read before. What a document
+    /// of no known site reads is not shared.
     pub(crate) fn get_or_insert_with(
         stylesheet_text: &str,
         shared_lock: &SharedRwLock,
@@ -90,8 +105,25 @@ impl StylesheetContentsCache {
         Option<StylesheetContentsCacheKey>,
         ServoArc<StylesheetContents>,
     ) {
+        let parse = |url_data| {
+            let _span = profile_traits::trace_span!("ParseStylesheet").entered();
+            StylesheetContents::from_str(
+                stylesheet_text,
+                url_data,
+                Origin::Author,
+                shared_lock,
+                Some(&ElementStylesheetLoader::new(element)),
+                Some(element.owner_window().css_error_reporter()),
+                quirks_mode,
+                AllowImportRules::Yes,
+                /* sanitized_output = */ None,
+            )
+        };
+        let Some(sites) = element.owner_document().sites_to_share_by() else {
+            return (None, parse(url_data));
+        };
         let cache_key =
-            StylesheetContentsCacheKey::new(stylesheet_text, url_data.as_str(), quirks_mode);
+            StylesheetContentsCacheKey::new(stylesheet_text, url_data.as_str(), quirks_mode, sites);
         STYLESHEETCONTENTS_CACHE.with_borrow_mut(|stylesheetcontents_cache| {
             let entry = stylesheetcontents_cache.entry(cache_key);
             match entry {
@@ -104,20 +136,7 @@ impl StylesheetContentsCache {
                     )
                 },
                 Entry::Vacant(vacant_entry) => {
-                    let contents = {
-                        let _span = profile_traits::trace_span!("ParseStylesheet").entered();
-                        StylesheetContents::from_str(
-                            stylesheet_text,
-                            url_data,
-                            Origin::Author,
-                            shared_lock,
-                            Some(&ElementStylesheetLoader::new(element)),
-                            Some(element.owner_window().css_error_reporter()),
-                            quirks_mode,
-                            AllowImportRules::Yes,
-                            /* sanitized_output = */ None,
-                        )
-                    };
+                    let contents = parse(url_data);
                     if Self::contents_can_be_cached(&contents, shared_lock) {
                         let occupied_entry = vacant_entry.insert_entry(contents.clone());
                         // Use a copy of the cache key from `Entry` instead of the newly created one above
@@ -129,6 +148,11 @@ impl StylesheetContentsCache {
                 },
             }
         })
+    }
+
+    /// How many texts this thread keeps, for tests.
+    pub(crate) fn len() -> usize {
+        STYLESHEETCONTENTS_CACHE.with_borrow(HashMap::len)
     }
 
     pub(crate) fn remove(cache_key: StylesheetContentsCacheKey) {

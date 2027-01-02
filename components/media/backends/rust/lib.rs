@@ -1,0 +1,173 @@
+// Copyright (c) Preck.Dev
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The media backend that is written in Rust (`docs/design/media-rust.md`).
+//!
+//! It plays the sound of media elements. There is no output device yet: the samples are taken at
+//! the pace of one and dropped. Everything else (Web Audio, media streams, WebRTC) is as in the
+//! backend that decodes nothing.
+
+#![forbid(unsafe_code)]
+
+mod keyframe;
+mod mp4;
+pub mod player;
+pub mod reader;
+pub mod sound;
+pub mod source;
+pub mod types;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use servo_base::generic_channel::GenericCallback;
+use servo_media::{Backend, BackendInit, SupportsMediaType};
+use servo_media_audio::context::{AudioContext, AudioContextOptions};
+use servo_media_audio::sink::AudioSinkError;
+use servo_media_dummy::DummyBackend;
+use servo_media_player::context::PlayerGLContext;
+use servo_media_player::{Player, PlayerEvent, StreamType, audio, video};
+use servo_media_streams::capture::MediaTrackConstraintSet;
+use servo_media_streams::device_monitor::MediaDeviceMonitor;
+use servo_media_streams::registry::MediaStreamId;
+use servo_media_streams::{MediaOutput, MediaSocket, MediaStreamType};
+use servo_media_traits::ClientContextId;
+use servo_media_webrtc::{WebRtcController, WebRtcSignaller};
+
+use crate::player::{Control, Options, Pace, RustPlayer};
+
+/// The players by client context, and the contexts that are muted or suspended.
+#[derive(Default)]
+struct Contexts {
+    players: HashMap<ClientContextId, Vec<Control>>,
+    muted: HashSet<ClientContextId>,
+    suspended: HashSet<ClientContextId>,
+}
+
+impl Contexts {
+    fn tell(&mut self, context: &ClientContextId) {
+        let muted = self.muted.contains(context);
+        let suspended = self.suspended.contains(context);
+        if let Some(players) = self.players.get_mut(context) {
+            players.retain(|player| !player.is_gone());
+            for player in players {
+                player.set_context(muted, suspended);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct RustBackend {
+    contexts: Mutex<Contexts>,
+}
+
+impl RustBackend {
+    fn contexts(&self) -> MutexGuard<'_, Contexts> {
+        self.contexts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl BackendInit for RustBackend {
+    fn init() -> Box<dyn Backend> {
+        Box::new(RustBackend::default())
+    }
+}
+
+impl Backend for RustBackend {
+    fn create_player(
+        &self,
+        id: &ClientContextId,
+        stream_type: StreamType,
+        events: GenericCallback<PlayerEvent>,
+        _: Option<Arc<Mutex<dyn video::VideoFrameRenderer>>>,
+        // A media element that feeds a Web Audio graph comes with Web Audio's output.
+        _: Option<Arc<Mutex<dyn audio::AudioRenderer>>>,
+        _: Box<dyn PlayerGLContext>,
+    ) -> Arc<Mutex<dyn Player>> {
+        let player = RustPlayer::new(
+            stream_type,
+            events,
+            Box::new(Pace::default()),
+            Options::default(),
+        );
+        let mut contexts = self.contexts();
+        let players = contexts.players.entry(*id).or_default();
+        players.retain(|player| !player.is_gone());
+        players.push(player.control());
+        contexts.tell(id);
+        Arc::new(Mutex::new(player))
+    }
+
+    fn create_audiostream(&self) -> MediaStreamId {
+        DummyBackend.create_audiostream()
+    }
+
+    fn create_videostream(&self) -> MediaStreamId {
+        DummyBackend.create_videostream()
+    }
+
+    fn create_stream_output(&self) -> Box<dyn MediaOutput> {
+        DummyBackend.create_stream_output()
+    }
+
+    fn create_stream_and_socket(
+        &self,
+        ty: MediaStreamType,
+    ) -> (Box<dyn MediaSocket>, MediaStreamId) {
+        DummyBackend.create_stream_and_socket(ty)
+    }
+
+    fn create_audioinput_stream(&self, set: MediaTrackConstraintSet) -> Option<MediaStreamId> {
+        DummyBackend.create_audioinput_stream(set)
+    }
+
+    fn create_videoinput_stream(&self, set: MediaTrackConstraintSet) -> Option<MediaStreamId> {
+        DummyBackend.create_videoinput_stream(set)
+    }
+
+    fn create_audio_context(
+        &self,
+        id: &ClientContextId,
+        options: AudioContextOptions,
+    ) -> Result<Arc<Mutex<AudioContext>>, AudioSinkError> {
+        DummyBackend.create_audio_context(id, options)
+    }
+
+    fn create_webrtc(&self, signaller: Box<dyn WebRtcSignaller>) -> WebRtcController {
+        DummyBackend.create_webrtc(signaller)
+    }
+
+    fn can_play_type(&self, media_type: &str) -> SupportsMediaType {
+        types::can_play_type(media_type)
+    }
+
+    fn get_device_monitor(&self) -> Box<dyn MediaDeviceMonitor> {
+        DummyBackend.get_device_monitor()
+    }
+
+    fn mute(&self, id: &ClientContextId, muted: bool) {
+        let mut contexts = self.contexts();
+        if muted {
+            contexts.muted.insert(*id);
+        } else {
+            contexts.muted.remove(id);
+        }
+        contexts.tell(id);
+    }
+
+    fn suspend(&self, id: &ClientContextId) {
+        let mut contexts = self.contexts();
+        contexts.suspended.insert(*id);
+        contexts.tell(id);
+    }
+
+    fn resume(&self, id: &ClientContextId) {
+        let mut contexts = self.contexts();
+        contexts.suspended.remove(id);
+        contexts.tell(id);
+    }
+}

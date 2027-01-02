@@ -14,7 +14,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use dpi::PhysicalSize;
-use servo::{JSValue, Preferences, Scroll, WebView, WebViewBuilder};
+use servo::{
+    InputEvent, JSValue, Key, KeyState, KeyboardEvent, NamedKey, Preferences, Scroll, WebView,
+    WebViewBuilder,
+};
 use url::Url;
 use webrender_api::units::{DevicePoint, DeviceVector2D};
 
@@ -170,18 +173,6 @@ fn test_a_box_that_an_animation_moves_stays_listed() {
     }
 }
 
-/// What scrolls inside the page is listed as before.
-#[test]
-fn test_nothing_in_a_scroll_frame_of_the_page_is_left_out() {
-    let (test, webview) = open(
-        "<!DOCTYPE html><style>body { margin: 0; height: 30000px } \
-         #frame { height: 100px; overflow: auto } #frame div { height: 10000px }</style>\
-         <div id=frame><div></div><div></div><div></div></div>",
-        "always",
-    );
-    assert_eq!(left_out(&test, &webview, "0"), 0.0);
-}
-
 /// `overflow: hidden` on both axes with nothing to scroll is no scroll frame, so the content of
 /// such a box around the whole page is judged box by box (issue #2357). Any other box that
 /// scrolls stays one, also while it has nothing to scroll.
@@ -197,8 +188,8 @@ fn test_what_is_in_a_hidden_box_with_nothing_to_scroll_is_left_out() {
     for (style, left) in [
         ("overflow: auto", 0.0),
         ("overflow-x: hidden; overflow-y: scroll", 0.0),
-        // Something to scroll to.
-        ("height: 100px", 0.0),
+        // Something to scroll to: the two boxes at the end of it are far from what it shows.
+        ("height: 100px", 2.0),
         ("", 2.0),
     ] {
         let script = format!("document.getElementById('wrap').style.cssText = '{style}'");
@@ -326,4 +317,342 @@ fn test_lists_are_cut_while_the_person_scrolls_too() {
         assert!(Instant::now() < deadline, "The page never scrolled");
     }
     assert_eq!(number(&test, &webview, BURST), 3.0);
+}
+
+/// `#near` begins six viewports below the top: outside what is listed around a page at rest, and
+/// inside what is listed while the person scrolls it.
+const NEAR: &str = "<!DOCTYPE html><style>\
+    body { margin: 0 } \
+    div { height: 20px } \
+    .gap { height: 3000px } \
+    .far { height: 20000px } \
+    </style><div id=a></div><div class=gap></div><div id=near></div><div class=far></div><div></div>\
+    <script>\
+    function change() { \
+        document.body.style.color = document.body.style.color == 'red' ? 'blue' : 'red'; \
+        ServoTestUtils.forceLayout(); \
+        return ServoTestUtils.leftOutOfLastList(); \
+    } \
+    </script>";
+
+#[test]
+fn test_more_is_listed_while_the_person_scrolls() {
+    let (test, webview) = open(NEAR, "burst");
+    // At rest `#near`, the box after it and the last box are left out.
+    assert_eq!(number(&test, &webview, BURST), 3.0);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while number(&test, &webview, "scrollY") == 0.0 {
+        webview.notify_scroll_event(
+            Scroll::Delta(DeviceVector2D::new(0., 10.).into()),
+            DevicePoint::new(100., 100.).into(),
+        );
+        assert!(Instant::now() < deadline, "The page never scrolled");
+    }
+    assert_eq!(number(&test, &webview, BURST), 1.0);
+}
+
+/// 4,000 rows. `change()` changes one of them and has the page listed again.
+const ROWS: &str = "<!DOCTYPE html><style>body { margin: 0 } div { height: 20px } \
+    #box { height: 100px; overflow: auto } #box div { height: 400px } \
+    </style><div id=box><div></div></div><div id=row></div>\
+    <script>\
+    for (let i = 0; i < 3999; i++) { document.body.append(document.createElement('div')); } \
+    function change() { \
+        row.style.color = row.style.color == 'red' ? 'blue' : 'red'; \
+        ServoTestUtils.forceLayout(); \
+        return ServoTestUtils.leftOutOfLastList(); \
+    } \
+    </script>";
+
+/// Waits until lists that follow each other quickly are cut again.
+fn wait_until_cut_again(test: &ServoTest, webview: &WebView) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while number(test, webview, BURST) == 0.0 {
+        assert!(
+            Instant::now() < deadline,
+            "The lists stay whole after the glide"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn wait_for(test: &ServoTest, webview: &WebView, script: &str, reached: impl Fn(f64) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !reached(number(test, webview, script)) {
+        assert!(Instant::now() < deadline, "{script} never got there");
+    }
+}
+
+fn press(webview: &WebView, key: NamedKey) {
+    for state in [KeyState::Down, KeyState::Up] {
+        webview.notify_input_event(InputEvent::Keyboard(KeyboardEvent::from_state_and_key(
+            state,
+            Key::Named(key),
+        )));
+    }
+}
+
+/// Presses the key and waits until the page has had it.
+fn press_and_wait(test: &ServoTest, webview: &WebView, key: NamedKey) {
+    evaluate_javascript(
+        test,
+        webview.clone(),
+        "window.keys = 0; onkeyup = () => keys++",
+    )
+    .unwrap();
+    press(webview, key);
+    wait_for(test, webview, "keys", |keys| keys == 1.0);
+}
+
+/// Issue #2714.
+#[test]
+fn test_lists_are_cut_again_after_a_key_has_moved_the_page() {
+    let (test, webview) = open(ROWS, "burst");
+    evaluate_javascript(
+        &test,
+        webview.clone(),
+        "onkeydown = () => { change(); window.before = change(); }; \
+         addEventListener('keyup', () => window.after = ServoTestUtils.leftOutOfLastList())",
+    )
+    .unwrap();
+    press_and_wait(&test, &webview, NamedKey::PageDown);
+    // Cut before the key, whole once the glide is asked for.
+    assert!(number(&test, &webview, "before") > 0.0);
+    assert_eq!(number(&test, &webview, "after"), 0.0);
+    evaluate_javascript(&test, webview.clone(), "onkeydown = null").unwrap();
+    wait_for(&test, &webview, "scrollY", |y| y > 0.0);
+    wait_until_cut_again(&test, &webview);
+
+    // A second key, from a cut list. At the top the key for up has no way to go, and no
+    // picture ever moves.
+    evaluate_javascript(&test, webview.clone(), "scrollTo(0, 0)").unwrap();
+    press_and_wait(&test, &webview, NamedKey::ArrowUp);
+    wait_until_cut_again(&test, &webview);
+}
+
+/// Issue #2714.
+#[test]
+fn test_lists_are_cut_again_after_a_smooth_scroll() {
+    let (test, webview) = open(ROWS, "burst");
+    // Whole before the glide starts, and while it goes on.
+    let script = format!(
+        "{BURST}; scrollTo({{ top: 2000, behavior: 'smooth' }}); \
+         const first = ServoTestUtils.leftOutOfLastList(); change(); first + change()"
+    );
+    assert_eq!(number(&test, &webview, &script), 0.0);
+    wait_for(&test, &webview, "scrollY", |y| y == 2000.0);
+    wait_until_cut_again(&test, &webview);
+}
+
+/// Issue #2714. A box that glides is stopped by a scroll that jumps, also one to where it is,
+/// and the stop is heard as a scroll. A box that stands has nothing to stop.
+#[test]
+fn test_a_box_glides_no_more_once_it_has_arrived() {
+    let (test, webview) = open(ROWS, "burst");
+    let run = |script: &str| evaluate_javascript(&test, webview.clone(), script).unwrap();
+    run(
+        "window.heard = 0; box.addEventListener('scroll', () => heard++); \
+         box.scrollTo({ top: 200, behavior: 'smooth' })",
+    );
+    wait_for(&test, &webview, "box.scrollTop", |top| top == 200.0);
+    // Long enough for the last report of the glide.
+    let pause = || {
+        let until = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < until {
+            run("0");
+        }
+    };
+    pause();
+    run("heard = 0; box.scrollTop = 200");
+    pause();
+    assert_eq!(number(&test, &webview, "heard"), 0.0);
+}
+
+/// Issue #2714. The end of a glide can be heard after the next one has been asked for, and
+/// says nothing about that one: a scroll that jumps still has to stop it.
+#[test]
+fn test_the_late_end_of_a_glide_does_not_end_the_next_one() {
+    let (test, webview) = open(ROWS, "burst");
+    let run = |script: &str| evaluate_javascript(&test, webview.clone(), script).unwrap();
+    // The first glide ends while the script is busy.
+    run("box.scrollTo({ top: 200, behavior: 'smooth' }); \
+         const until = performance.now() + 600; while (performance.now() < until) {} \
+         box.scrollTo({ top: 0, behavior: 'smooth' })");
+    // A jump to where script knows the box to be: nothing tells painting of it but the stop.
+    let at = number(
+        &test,
+        &webview,
+        "const at = box.scrollTop; box.scrollTop = at; at",
+    );
+    assert!(at > 0.0, "The second glide has already arrived");
+    let until = Instant::now() + Duration::from_millis(800);
+    while Instant::now() < until {
+        run("0");
+    }
+    assert_eq!(number(&test, &webview, "box.scrollTop"), at);
+}
+
+/// `#box` has a scroll bar of its own and holds what `PLACES` holds, on a page that is not long.
+const BOXED: &str = "<!DOCTYPE html><style>\
+    body { margin: 0 } \
+    div { height: 20px } \
+    #box { height: 200px; overflow: auto } \
+    .gap { height: 20000px } \
+    </style><div id=box><div id=a></div><div class=gap></div><div id=far></div>\
+    <div class=gap></div><div></div></div>\
+    <script>\
+    function change() { \
+        document.body.style.color = document.body.style.color == 'red' ? 'blue' : 'red'; \
+        ServoTestUtils.forceLayout(); \
+        return ServoTestUtils.leftOutOfLastList(); \
+    } \
+    </script>";
+
+const LEFT_OUT: &str = "ServoTestUtils.leftOutOfLastList()";
+
+#[test]
+fn test_boxes_far_from_what_a_scroll_frame_shows_are_left_out() {
+    let (test, webview) = open(BOXED, "always");
+    assert_eq!(number(&test, &webview, "change()"), 3.0);
+}
+
+/// The list of the new place is there when the assignment returns.
+#[test]
+fn test_a_script_that_jumps_in_a_scroll_frame_gets_a_list_of_the_new_place() {
+    let (test, webview) = open(BOXED, "burst");
+    let jump = "document.getElementById('box').scrollTop = 20020; \
+                ServoTestUtils.leftOutOfLastList()";
+    let script = format!("{BURST}; {jump}");
+    assert_eq!(number(&test, &webview, &script), 2.0);
+}
+
+#[test]
+fn test_a_scroll_frame_that_a_script_sends_gliding_gets_a_whole_list_first() {
+    let (test, webview) = open(BOXED, "burst");
+    let script = format!(
+        "{BURST}; document.getElementById('box').scrollTo({{ top: 20020, behavior: 'smooth' }}); \
+         {LEFT_OUT}"
+    );
+    assert_eq!(number(&test, &webview, &script), 0.0);
+}
+
+/// The box and the page are at different places here: the glide starts where the box is.
+#[test]
+fn test_a_scroll_frame_with_a_cut_list_glides_from_where_it_is() {
+    let (test, webview) = open(BOXED, "burst");
+    let script = format!(
+        "document.getElementById('box').scrollTop = 5000; {BURST}; \
+         window.cut = {LEFT_OUT}; \
+         document.getElementById('box').scrollTo({{ top: 20020, behavior: 'smooth' }}); \
+         window.at = document.getElementById('box').scrollTop; \
+         {LEFT_OUT}"
+    );
+    assert_eq!(number(&test, &webview, &script), 0.0);
+    assert!(number(&test, &webview, "cut") > 0.0);
+    assert_eq!(number(&test, &webview, "at"), 5000.0);
+}
+
+#[test]
+fn test_a_scroll_frame_is_listed_whole_again_once_the_page_is_at_rest() {
+    let (test, webview) = open(BOXED, "");
+    assert_eq!(number(&test, &webview, BURST), 3.0);
+    wait_for_left_out(&test, &webview, 0.0);
+}
+
+/// Turns the wheel over the top of the page until `offset` is no longer zero.
+fn wheel_until_scrolled(test: &ServoTest, webview: &WebView, delta: f32, offset: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        webview.notify_scroll_event(
+            Scroll::Delta(DeviceVector2D::new(0., delta).into()),
+            DevicePoint::new(100., 100.).into(),
+        );
+        if number(test, webview, offset) != 0.0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "Nothing scrolled");
+    }
+}
+
+#[test]
+fn test_a_scroll_that_leaves_the_listed_area_of_a_scroll_frame_brings_a_new_list() {
+    let (test, webview) = open(BOXED, "always");
+    assert_eq!(number(&test, &webview, "change()"), 3.0);
+    // One turn, as for the page: a second one would take the box to its end.
+    webview.notify_scroll_event(
+        Scroll::Delta(DeviceVector2D::new(0., 20020.).into()),
+        DevicePoint::new(100., 100.).into(),
+    );
+    wait_for_left_out(&test, &webview, 2.0);
+}
+
+/// `#near` begins six viewports of the box below its top: outside what is listed around a box at
+/// rest, and inside what is listed while the person scrolls it.
+#[test]
+fn test_more_of_a_scroll_frame_is_listed_while_the_person_scrolls_it() {
+    let (test, webview) = open(
+        &BOXED.replace(
+            "<div id=a></div>",
+            "<div id=a></div><div style='height: 1200px'></div><div></div>",
+        ),
+        "burst",
+    );
+    // `#near`, the gap after it, `#far`, the other gap and the last box.
+    assert_eq!(number(&test, &webview, BURST), 5.0);
+    wheel_until_scrolled(
+        &test,
+        &webview,
+        10.,
+        "document.getElementById('box').scrollTop",
+    );
+    assert_eq!(number(&test, &webview, BURST), 3.0);
+}
+
+/// An area inside an area: each is cut around what it shows itself.
+#[test]
+fn test_a_scroll_frame_inside_a_scroll_frame_is_cut_too() {
+    let (test, webview) = open(
+        "<!DOCTYPE html><style>body { margin: 0 } div { height: 20px } \
+         #outer { height: 300px; overflow: auto } #inner { height: 200px; overflow: auto } \
+         .gap { height: 20000px }</style>\
+         <div id=outer><div id=inner><div class=gap></div><div></div></div>\
+         <div class=gap></div><div></div></div>",
+        "always",
+    );
+    // The last box of each; the gap of the outer one reaches into what it shows.
+    assert_eq!(left_out(&test, &webview, "0"), 2.0);
+    // The inner one alone jumps to its end.
+    let script = "document.getElementById('inner').scrollTop = 20000";
+    assert_eq!(left_out(&test, &webview, script), 1.0);
+    // The outer one too. The inner one stays listed: what it holds reaches to where the outer
+    // one now is, so only its own rule applies to what is in it.
+    let script = "document.getElementById('outer').scrollTop = 20000";
+    assert_eq!(left_out(&test, &webview, script), 0.0);
+}
+
+/// The boxes of a scroll frame under a transform are placed by it, and judged in its own
+/// coordinates.
+#[test]
+fn test_a_scroll_frame_in_a_moved_box_is_cut_around_what_it_shows() {
+    let (test, webview) = open(
+        &BOXED
+            .replace(
+                "<div id=box>",
+                "<div style='transform: translateY(100px); height: 200px'><div id=box>",
+            )
+            .replace("<div></div></div>", "<div></div></div></div>"),
+        "always",
+    );
+    assert_eq!(number(&test, &webview, "change()"), 3.0);
+    let script = "document.getElementById('box').scrollTop = 20020; change()";
+    assert_eq!(number(&test, &webview, script), 2.0);
+}
+
+/// A box that goes while it glides sends no end of its glide, and must not keep lists whole.
+#[test]
+fn test_lists_are_cut_again_after_a_gliding_box_has_gone() {
+    let (test, webview) = open(ROWS, "burst");
+    let run = |script: &str| evaluate_javascript(&test, webview.clone(), script).unwrap();
+    run("box.scrollTo({ top: 200, behavior: 'smooth' }); box.remove()");
+    wait_until_cut_again(&test, &webview);
 }

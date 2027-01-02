@@ -1372,6 +1372,48 @@ impl Display for FocusSequenceNumber {
     }
 }
 
+/// The number of one question for a page as a PDF, which the answer carries.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub struct PdfRequestId(pub usize);
+
+/// The largest PDF that the process of a page may answer with.
+pub const MOST_PDF_BYTES: usize = 256 * 1024 * 1024;
+
+/// The size of a sheet, in PDF points (1/72 inch).
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub struct PaperSize {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl PaperSize {
+    /// 210 mm by 297 mm.
+    pub const A4: Self = Self {
+        width: 595.276,
+        height: 841.89,
+    };
+    /// 8.5 inches by 11 inches.
+    pub const LETTER: Self = Self {
+        width: 612.,
+        height: 792.,
+    };
+}
+
+/// Why a page was not saved as a PDF.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum PdfError {
+    /// There is no page to ask.
+    NotReady,
+    /// A side of the sheet is not between 3 and 14,400 points, which is what a PDF holds.
+    PaperSize,
+    /// The PDF would be larger than [`MOST_PDF_BYTES`].
+    TooLarge,
+    /// The answer of the page's process does not begin as a PDF does.
+    NotAPdf,
+    /// The page was closed, or its process ended, or the PDF could not be written.
+    Failed,
+}
+
 /// An identifier for a particular JavaScript evaluation that is used to track the
 /// evaluation from the embedding layer to the script layer and then back.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -1659,10 +1701,11 @@ pub const WAITING_BYTES_FOR_THE_CONSTELLATION: usize = 16 << 20;
 /// content process sends does not pile up in the first process (#719). The constellation never
 /// sends into such a channel itself. In a single process the queue stays without an end: a script
 /// thread and the constellation could otherwise each wait for the other to read.
+/// `None` if the thread that reads the channel cannot be started.
 pub fn route_for_processes<T>(
     receiver: GenericReceiver<T>,
     several_processes: bool,
-) -> RoutedReceiver<T>
+) -> Option<RoutedReceiver<T>>
 where
     T: for<'de> Deserialize<'de> + Serialize + Send + 'static,
 {
@@ -1672,7 +1715,7 @@ where
             WAITING_BYTES_FOR_THE_CONSTELLATION,
         )
     } else {
-        receiver.route_preserving_errors()
+        Some(receiver.route_preserving_errors())
     }
 }
 

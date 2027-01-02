@@ -163,6 +163,8 @@ swatch = 28.0
 letter_circle = 28.0
 level_bar_width = 6.0
 level_bar_height = 14.0
+# The badge of a privacy level, as wide for each word, so that the badges stand in one line.
+level_badge_width = 96.0
 panel_max_height = 460.0
 # The panels that open from the toolbar (the site's, the downloads, a notification), the card of
 # a question, the find bar's field and count, and the button of the downloads with its line.
@@ -305,6 +307,11 @@ list_bar_pad = 8.0
 # of a line of its words, as a share of their size.
 first_run_width = 470.0
 first_run_height = 560.0
+# With the list of search engines: all of them at once, each on one line. The room left free of
+# a lower screen, for the title bar and the task bar.
+first_run_search_width = 760.0
+first_run_search_height = 800.0
+first_run_screen_room = 80.0
 first_run_top = 22.0
 first_run_side = 26.0
 first_run_bottom = 20.0
