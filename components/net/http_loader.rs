@@ -360,6 +360,11 @@ pub(crate) fn set_default_accept(request: &mut Request) {
             Destination::Document | Destination::Frame | Destination::IFrame => {
                 DOCUMENT_ACCEPT_HEADER_VALUE
             },
+            // A server that is not told of AVIF does not send it. The value that names it is
+            // Firefox's: one of our own would tell our users apart.
+            Destination::Image if pixels::DECODES_AVIF => HeaderValue::from_static(
+                "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5",
+            ),
             Destination::Image => {
                 HeaderValue::from_static("image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5")
             },

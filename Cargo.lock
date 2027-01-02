@@ -11483,6 +11483,7 @@ dependencies = [
  "serde_bytes",
  "servo-base",
  "servo-malloc-size-of",
+ "servo-media-av1",
  "webrender_api",
 ]
 

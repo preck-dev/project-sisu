@@ -183,6 +183,7 @@ A push to `dev` offers the programs of the Windows build as a download, for test
 - [`script_tests`](checks/tests/script_tests.md)
 - [`servo-media-av1`](checks/tests/servo-media-av1.md)
 - [`servo-media-rust`](checks/tests/servo-media-rust.md)
+- [`servo-pixels`](checks/tests/servo-pixels.md)
 - [`servo-script-bindings`](checks/tests/servo-script-bindings.md)
 
 #### Web platform tests on Boa

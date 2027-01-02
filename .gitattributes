@@ -4,6 +4,7 @@ tests/wpt/** linguist-vendored
 support/openharmony/**/*.ets linguist-language=ts
 
 # Denote all files that are truly binary and should not be modified.
+*.avif binary
 *.png binary
 *.jpg binary
 *.gz binary

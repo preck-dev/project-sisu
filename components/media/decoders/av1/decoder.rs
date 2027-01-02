@@ -22,7 +22,9 @@ use rav1d::src::lib::{
 /// The most pixels that a picture may have: 8192 by 4320.
 const PIXEL_LIMIT: u32 = 8192 * 4320;
 /// Threads of one decoder, and pictures that it works on at once. `rav1d` would take one thread
-/// for each processor, and hold more pictures for it.
+/// for each processor, and hold more pictures for it. Neither may be 1, on a computer with one
+/// processor either: `rav1d` 1.1.0 then ends the process at every broken picture (mended after
+/// that release).
 const THREADS: c_int = 4;
 const PICTURES_IN_WORK: c_int = 2;
 const AGAIN: c_int = -libc::EAGAIN;
@@ -124,7 +126,7 @@ impl Decoder {
         };
         settings.frame_size_limit = pixels;
         let processors = std::thread::available_parallelism().map_or(1, |count| count.get());
-        settings.n_threads = THREADS.min(processors as c_int);
+        settings.n_threads = (processors as c_int).clamp(PICTURES_IN_WORK, THREADS);
         settings.max_frame_delay = PICTURES_IN_WORK;
         // One picture for a packet, also where a file has spatial layers.
         settings.all_layers = 0;
