@@ -27,6 +27,7 @@ mod hsts;
 mod http_cache;
 mod http_loader;
 mod image_cache;
+mod network_partition;
 mod packed_bodies;
 mod preload;
 mod proxy;
@@ -149,6 +150,7 @@ fn create_http_state(
         override_manager,
         embedder_proxy: fc.unwrap_or_else(|| create_generic_embedder_proxy()),
         is_private: false,
+        partitions_asked: Default::default(),
     }
 }
 

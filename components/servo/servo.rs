@@ -1106,6 +1106,7 @@ impl ServoInner {
                     match &mut control {
                         EmbedderControl::FilePicker(picker) => picker.activation = activation,
                         EmbedderControl::ContextMenu(menu) => menu.activation = activation,
+                        EmbedderControl::ColorPicker(picker) => picker.activation = activation,
                         _ => {},
                     }
                     webview.delegate().show_embedder_control(webview, control);

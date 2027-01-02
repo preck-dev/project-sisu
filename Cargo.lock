@@ -8285,6 +8285,7 @@ dependencies = [
  "log",
  "mime",
  "postcard",
+ "preck-blocker",
  "preck-media",
  "preck-process",
  "preck-wasm-requests",

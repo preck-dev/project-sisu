@@ -113,3 +113,45 @@ fn from_the_second_box_of_a_site_it_can_be_stopped() {
     record.forget();
     assert_eq!(record.admit("https://a.example"), Some(false));
 }
+
+#[test]
+fn the_box_of_a_colour_field_offers_colours_and_takes_a_typed_one() {
+    let mut colour = colour_box(1, "#336699");
+    let stops = colour.stops();
+    assert_eq!(stops.len(), SWATCHES.len() + 3);
+    assert_eq!(stops[0], Stop::Swatch(0));
+    assert_eq!(
+        stops[SWATCHES.len()..],
+        [Stop::Field, Stop::Cancel, Stop::Accept]
+    );
+    assert_eq!(colour.first(), Stop::Field);
+    assert_eq!(
+        colour.press(Stop::Swatch(4), Key::Space),
+        Some(Pressed::Swatch(4))
+    );
+    assert_eq!(
+        colour.press(Stop::Swatch(4), Key::Enter),
+        Some(Pressed::Swatch(4))
+    );
+    assert_eq!(
+        colour.press(Stop::Swatch(4), Key::Escape),
+        Some(Pressed::Answer(false))
+    );
+    assert!(colour.can_accept());
+    colour.value = "#33669".to_owned();
+    assert!(!colour.can_accept());
+    // A message has nothing to check.
+    assert!(shown(Kind::Prompt, false).can_accept());
+}
+
+#[test]
+fn a_colour_is_six_digits() {
+    assert_eq!(colour_of("#a1B2c3"), Some([0xa1, 0xb2, 0xc3]));
+    assert_eq!(colour_of(" 000000 "), Some([0, 0, 0]));
+    for text in [
+        "", "#fff", "#1234567", "##123456", "#12345g", "+12345", "red",
+    ] {
+        assert_eq!(colour_of(text), None, "{text}");
+    }
+    assert_eq!(colour_text([1, 2, 255]), "#0102ff");
+}

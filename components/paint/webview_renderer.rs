@@ -146,8 +146,9 @@ pub(crate) struct WebViewRenderer {
     /// Whether the [`BaseRefreshDriver`] has an observer that moves them on.
     observing_scroll_glides: bool,
     /// The nodes of which script last heard that they are still on their way. It waits for
-    /// one more report before it says that their scroll ended.
-    told_unfinished: RefCell<Vec<(PipelineId, ExternalScrollId)>>,
+    /// one more report before it says that their scroll ended. Each with the number of the
+    /// last glide that script asked for, or zero.
+    told_unfinished: RefCell<Vec<(PipelineId, ExternalScrollId, u32)>>,
     /// Touch input state machine
     touch_handler: TouchHandler,
     /// "Desktop-style" zoom that resizes the viewport to fit the window.
@@ -361,16 +362,18 @@ impl WebViewRenderer {
         pipeline_id: PipelineId,
         scrolled_node: ExternalScrollId,
     ) {
-        self.send_scroll_report(pipeline_id, scrolled_node, false);
+        self.send_scroll_report(pipeline_id, scrolled_node, false, None);
     }
 
     /// Tell script where this node is. With `stopped`, this answers its stopping a glide,
-    /// which it waits for, so it is sent also when the node is gone.
+    /// which it waits for, so it is sent also when the node is gone. The same holds with
+    /// `answered`, the number of a glide of a node that stands: then nothing scrolled.
     fn send_scroll_report(
         &self,
         pipeline_id: PipelineId,
         scrolled_node: ExternalScrollId,
         stopped: bool,
+        answered: Option<u32>,
     ) {
         let mut offsets = self
             .pipelines
@@ -382,16 +385,18 @@ impl WebViewRenderer {
         // associated with this pipeline yet. In that case, the layout is not ready to
         // receive scroll offsets anyway, so just save time and prevent other issues by
         // not sending them.
-        if offsets.is_empty() && !stopped {
+        if offsets.is_empty() && !stopped && answered.is_none() {
             return;
         }
         offsets.retain(|&node, _| node == scrolled_node);
 
         let unfinished = self.scroll_glides.is_moving(pipeline_id, scrolled_node);
-        let mut told_unfinished = self.told_unfinished.borrow_mut();
-        told_unfinished.retain(|&told| told != (pipeline_id, scrolled_node));
+        let heard = self.take_told_unfinished(pipeline_id, scrolled_node);
+        let glide = answered.or(heard).unwrap_or(0);
         if unfinished {
-            told_unfinished.push((pipeline_id, scrolled_node));
+            self.told_unfinished
+                .borrow_mut()
+                .push((pipeline_id, scrolled_node, glide));
         }
 
         let _ = self.embedder_to_constellation_sender.send(
@@ -402,20 +407,54 @@ impl WebViewRenderer {
                     offsets,
                     unfinished,
                     stopped,
+                    glide,
+                    answer_only: answered.is_some(),
                 },
             ),
         );
     }
 
+    /// Take the node from those that script heard are on their way. Returns the number of its
+    /// last glide, if it was one of them.
+    fn take_told_unfinished(&self, pipeline_id: PipelineId, node: ExternalScrollId) -> Option<u32> {
+        let mut told_unfinished = self.told_unfinished.borrow_mut();
+        let index = told_unfinished
+            .iter()
+            .position(|&(told_pipeline, told, _)| told_pipeline == pipeline_id && told == node)?;
+        Some(told_unfinished.swap_remove(index).2)
+    }
+
+    /// Script asked for the glide with this number, and what it asked for has been done.
+    /// Script takes the node as gliding until it hears that it stands: the reports of a node
+    /// that is on its way will say so, and one that is not gets its answer now.
+    pub(crate) fn answer_glide(&self, pipeline_id: PipelineId, node: ExternalScrollId, glide: u32) {
+        if self.scroll_glides.is_moving(pipeline_id, node) {
+            self.take_told_unfinished(pipeline_id, node);
+            self.told_unfinished
+                .borrow_mut()
+                .push((pipeline_id, node, glide));
+        } else {
+            self.send_scroll_report(pipeline_id, node, false, Some(glide));
+        }
+    }
+
+    /// [`Self::answer_glide`] for a key that moves the viewport of the `WebView`.
+    pub(crate) fn answer_viewport_glide(&self, glide: u32) {
+        if let Some(root) = self.root_pipeline_id {
+            self.answer_glide(root, root.root_scroll_id(), glide);
+        }
+    }
+
     /// A glide can end without a last move: something stopped it, it had no way to go, or its
     /// area has ended. Script heard that its node was on its way, so say that it stands.
     fn report_stopped_glides(&self) {
-        let (moving, stopped): (Vec<_>, Vec<_>) = self
+        let stopped: Vec<_> = self
             .told_unfinished
-            .take()
-            .into_iter()
-            .partition(|&(pipeline_id, node)| self.scroll_glides.is_moving(pipeline_id, node));
-        self.told_unfinished.replace(moving);
+            .borrow()
+            .iter()
+            .filter(|&&(pipeline_id, node, _)| !self.scroll_glides.is_moving(pipeline_id, node))
+            .map(|&(pipeline_id, node, _)| (pipeline_id, node))
+            .collect();
         for (pipeline_id, node) in stopped {
             self.send_scroll_positions_to_layout_for_pipeline(pipeline_id, node);
         }
@@ -1535,7 +1574,7 @@ impl WebViewRenderer {
                 );
                 moved.or_else(|| tree.scroll_offset(node))
             });
-        self.send_scroll_report(pipeline_id, node, true);
+        self.send_scroll_report(pipeline_id, node, true, None);
         let Some(offset) = offset else {
             return vec![];
         };
@@ -1589,9 +1628,10 @@ impl WebViewRenderer {
     /// Script put this node somewhere: it stays there.
     pub(crate) fn cancel_scroll_glide(&mut self, pipeline_id: PipelineId, node: ExternalScrollId) {
         self.scroll_glides.cancel(pipeline_id, node);
-        self.told_unfinished
-            .borrow_mut()
-            .retain(|&told| told != (pipeline_id, node));
+        // No event for the glide: what script does to the node brings its own.
+        if let Some(glide) = self.take_told_unfinished(pipeline_id, node) {
+            self.send_scroll_report(pipeline_id, node, false, Some(glide));
+        }
     }
 
     /// What a scroll at the given [`DevicePoint`] is over.
@@ -2217,6 +2257,60 @@ mod tests {
         // Nothing was on its way: nothing to say.
         renderer.smooth_scroll_node(page(1), node(page(1)), here);
         assert!(unfinished(&heard).is_empty());
+    }
+
+    /// The number of the glide, whether the node is on its way and whether nothing scrolled,
+    /// of each report that was heard since the last call.
+    fn glides(
+        heard: &crossbeam_channel::Receiver<EmbedderToConstellationMessage>,
+    ) -> Vec<(u32, bool, bool)> {
+        heard
+            .try_iter()
+            .filter_map(|message| match message {
+                EmbedderToConstellationMessage::SetScrollStates(_, update) => {
+                    Some((update.glide, update.unfinished, update.answer_only))
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_glide_that_script_asked_for_is_heard_to_end() {
+        let (mut renderer, heard) = renderer_and_what_it_says();
+        let node_1 = node(page(1));
+        let far = START + LayoutVector2D::new(0.0, 500.0);
+
+        // On its way: the reports of the move say that it ended, with the number.
+        renderer.smooth_scroll_node(page(1), node_1, far);
+        renderer.answer_glide(page(1), node_1, 7);
+        assert_eq!(glides(&heard), [(0, true, false)]);
+        renderer.advance_scroll_glides(Instant::now() + Duration::from_secs(5));
+        assert_eq!(glides(&heard), [(7, false, false)]);
+
+        // No way to go.
+        renderer.smooth_scroll_node(page(1), node_1, far);
+        renderer.answer_glide(page(1), node_1, 8);
+        assert_eq!(glides(&heard), [(8, false, true)]);
+
+        // A page that painting does not know.
+        renderer.answer_glide(page(3), node(page(3)), 9);
+        assert_eq!(glides(&heard), [(9, false, true)]);
+
+        // A script moves the node by itself.
+        renderer.smooth_scroll_node(page(1), node_1, START);
+        renderer.answer_glide(page(1), node_1, 10);
+        glides(&heard);
+        renderer.cancel_scroll_glide(page(1), node_1);
+        assert_eq!(glides(&heard), [(10, false, true)]);
+
+        // A finger stops it, as it stops every glide.
+        renderer.smooth_scroll_node(page(1), node_1, far);
+        renderer.answer_glide(page(1), node_1, 11);
+        glides(&heard);
+        renderer.scroll_glides.clear();
+        renderer.report_stopped_glides();
+        assert_eq!(glides(&heard), [(11, false, false)]);
     }
 
     fn offset(renderer: &WebViewRenderer, page: PipelineId) -> Option<LayoutVector2D> {

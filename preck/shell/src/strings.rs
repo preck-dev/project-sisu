@@ -115,6 +115,27 @@ pub const MESSAGE_STOP: &str = "Stop this site from showing more messages";
 pub const MESSAGE_FIELD: &str = "Your answer";
 pub const MESSAGE_OK: &str = "OK";
 pub const MESSAGE_CANCEL: &str = "Cancel";
+
+/// The window's own box for a page's colour field (issue #2684).
+pub const COLOUR_HEADING: &str = "Choose a colour";
+pub const COLOUR_TEXT: &str = "Pick a colour, or type one as # and six digits.";
+pub const COLOUR_FIELD: &str = "Colour";
+pub const COLOUR_BLACK: &str = "Black";
+pub const COLOUR_GREY: &str = "Grey";
+pub const COLOUR_SILVER: &str = "Silver";
+pub const COLOUR_WHITE: &str = "White";
+pub const COLOUR_RED: &str = "Red";
+pub const COLOUR_ORANGE: &str = "Orange";
+pub const COLOUR_YELLOW: &str = "Yellow";
+pub const COLOUR_LIME: &str = "Lime";
+pub const COLOUR_GREEN: &str = "Green";
+pub const COLOUR_TEAL: &str = "Teal";
+pub const COLOUR_CYAN: &str = "Cyan";
+pub const COLOUR_BLUE: &str = "Blue";
+pub const COLOUR_NAVY: &str = "Navy";
+pub const COLOUR_PURPLE: &str = "Purple";
+pub const COLOUR_PINK: &str = "Pink";
+pub const COLOUR_BROWN: &str = "Brown";
 pub const TAB_MENU_MOVE_TO_NEW: &str = "Move to a new window";
 
 /// "Move to window: ...", with the name of that window's shown tab.

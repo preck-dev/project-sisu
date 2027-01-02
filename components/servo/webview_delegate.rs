@@ -597,12 +597,19 @@ pub struct ColorPicker {
     pub(crate) position: DeviceIntRect,
     pub(crate) constellation_proxy: ConstellationProxy,
     pub(crate) response_sent: bool,
+    pub(crate) activation: Option<InputEventId>,
 }
 
 impl ColorPicker {
     /// Return the [`EmbedderControlId`] associated with this element.
     pub fn id(&self) -> EmbedderControlId {
         self.id
+    }
+
+    /// The user's last click or key press, if it counts for the page that asks, by the rule
+    /// of [`CreateNewWebViewRequest::activation_reaching_asker`].
+    pub fn activation_reaching_asker(&self) -> Option<InputEventId> {
+        self.activation
     }
 
     /// Get the area occupied by the `<input>` element that triggered the prompt.
@@ -618,8 +625,8 @@ impl ColorPicker {
         self.current_color
     }
 
-    /// Set the selected color for this [`ColorPicker`]. Passing `None` behaves as if the default
-    /// color was selected.
+    /// Set the selected color for this [`ColorPicker`]. Passing `None` means that nothing was
+    /// chosen, and the field keeps its value.
     pub fn select(&mut self, color: Option<RgbColor>) {
         self.current_color = color;
     }
@@ -637,12 +644,13 @@ impl ColorPicker {
 }
 
 impl Drop for ColorPicker {
+    /// A picker that is dropped without [`ColorPicker::submit`] chooses nothing.
     fn drop(&mut self) {
         if !self.response_sent {
             self.constellation_proxy
                 .send(EmbedderToConstellationMessage::EmbedderControlResponse(
                     self.id,
-                    EmbedderControlResponse::ColorPicker(self.current_color),
+                    EmbedderControlResponse::ColorPicker(None),
                     None,
                 ));
         }
