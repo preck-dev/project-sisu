@@ -726,6 +726,8 @@ enum Message {
     TabsLeft,
     /// A dragged tab has been held on another tab or a label for half a second (`app/tab_drag.rs`).
     TabHeld(u64),
+    /// A picture was made while the row of tabs scrolls under a held tab.
+    DragScroll(std::time::Instant),
     /// The time that a page had to hand over a picture to copy is over (`app/page_menu.rs`).
     PictureWaitOver,
     /// The window's own title bar was used, or something about it changed (`chrome.rs`).
@@ -1451,13 +1453,12 @@ impl App {
                 self.let_go_outside();
                 Task::none()
             },
-            Message::PointerAt(at) => {
-                self.pointer_at(at);
-                Task::none()
-            },
+            Message::PointerAt(at) => self.pointer_at(at),
+            Message::DragScroll(now) => self.drag_scroll(now),
             Message::TabsScrolled(offset) => {
                 self.tab_scroll = offset;
-                Task::none()
+                // The wheel during a drag moves the row under what is held.
+                self.drag_on()
             },
             Message::CloseTab(index) => self.close_tab(index),
             Message::FindEdited(text) => self.find_edited(text),

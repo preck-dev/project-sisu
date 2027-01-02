@@ -968,7 +968,21 @@ pub struct Slots<'a, K, Message> {
     ghost: Option<Ghost<K>>,
     /// How far from the left edge of what is seen a thing on its way is still drawn.
     reach: f32,
+    held: Option<Lift<K>>,
 }
+
+/// What is held by the pointer: which things, how far from their places they are drawn, and
+/// the colour and corner of the ground under them.
+struct Lift<K> {
+    keys: Vec<K>,
+    by: f32,
+    colour: Color,
+    corner: f32,
+    inset: f32,
+}
+
+/// How far the shadow of what is held reaches.
+const LIFT_SHADOW: f32 = 6.0;
 
 impl<'a, K: Copy + PartialEq + 'static, Message: 'a> Slots<'a, K, Message> {
     pub fn new(
@@ -988,7 +1002,30 @@ impl<'a, K: Copy + PartialEq + 'static, Message: 'a> Slots<'a, K, Message> {
             motion,
             ghost: None,
             reach: 0.0,
+            held: None,
         }
+    }
+
+    /// Draws the things of `keys` `by` pixels from their places, above all the others and with
+    /// one ground and shadow under them: the first of `keys` in the row, `inset` from the edges
+    /// of its place. They go there at once; let go, they slide from there to their places.
+    pub fn lift(mut self, keys: Vec<K>, by: f32, colour: Color, corner: f32, inset: f32) -> Self {
+        self.held = Some(Lift {
+            keys,
+            by,
+            colour,
+            corner,
+            inset,
+        });
+        self
+    }
+
+    /// How far from its place the thing of `key` is held, if it is.
+    fn held_by(&self, key: K) -> Option<f32> {
+        self.held
+            .as_ref()
+            .filter(|held| held.keys.contains(&key))
+            .map(|held| held.by)
     }
 
     /// Leaves a face of this colour and corner where something of `which` has gone, shrinking.
@@ -1071,6 +1108,12 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
                     Tree::new(content),
                 ),
             };
+            let mut slot = slot;
+            // Also when no picture is made before it is let go.
+            if let Some(by) = self.held_by(place.key) {
+                slot.drawn = Tween::at([place.x + by, place.width]);
+                slot.fresh = false;
+            }
             state.slots.push(slot);
             tree.children.push(child);
         }
@@ -1165,6 +1208,11 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
         let snap = !self.motion || state.now.is_none() || state.stamp != self.stamp;
         let mut moving = false;
         for (slot, place) in state.slots.iter_mut().zip(&self.places) {
+            if let Some(by) = self.held_by(place.key) {
+                slot.drawn = Tween::at([place.x + by, place.width]);
+                slot.fresh = false;
+                continue;
+            }
             let end = [place.x, place.width];
             if snap {
                 slot.drawn = Tween::at(end);
@@ -1277,16 +1325,22 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
                 }
             }
         }
-        for (((content, tree), layout), (slot, place)) in self
-            .contents
-            .iter()
-            .zip(&tree.children)
-            .zip(layout.children())
-            .zip(state.slots.iter().zip(&self.places))
-        {
-            let [x, width] = state
-                .now
-                .map_or([place.x, place.width], |now| slot.drawn.value(now));
+        // What is held is drawn last, over the rest. It has no layer more than at rest: its
+        // ground is in the layer of the first of it.
+        let layouts: Vec<Layout<'_>> = layout.children().collect();
+        let mut order: Vec<usize> = (0..self.places.len()).collect();
+        order.sort_by_key(|&at| self.held_by(self.places[at].key).is_some());
+        let mut ground = self.held.as_ref();
+        for at in order {
+            let (content, tree, layout) = (&self.contents[at], &tree.children[at], layouts[at]);
+            let (slot, place) = (&state.slots[at], &self.places[at]);
+            let held = self.held_by(place.key);
+            let [x, width] = match (held, state.now) {
+                (Some(by), _) => [place.x + by, place.width],
+                (None, Some(now)) => slot.drawn.value(now),
+                (None, None) => [place.x, place.width],
+            };
+            let held = held.is_some();
             let width = if slot.fresh && self.motion && state.now.is_some() {
                 0.0
             } else {
@@ -1308,12 +1362,14 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
                     ..*viewport
                 }
                 .intersection(viewport)
-            } else if moved.x == 0.0 && !cut {
+            } else if moved.x == 0.0 && !cut && !held {
                 layout.bounds().intersection(viewport)
             } else {
+                // The layer of what is held has room for the shadow at its sides.
+                let shadow = if held { LIFT_SHADOW } else { 0.0 };
                 Rectangle {
-                    x: (origin.x + x).round(),
-                    width: width.round().max(1.0),
+                    x: (origin.x + x).round() - shadow,
+                    width: width.round().max(1.0) + 2.0 * shadow,
                     ..layout.bounds()
                 }
                 .intersection(viewport)
@@ -1322,6 +1378,28 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
                 continue;
             };
             renderer.with_layer(seen, |renderer| {
+                // One ground under all that is held: the first of it is a tab, the band of an
+                // open group, or the label of a folded one, and each is as wide as the whole.
+                if held && let Some(lift) = ground.take() {
+                    let face = Rectangle {
+                        x: (origin.x + x).round(),
+                        width: width.round(),
+                        ..layout.bounds()
+                    };
+                    renderer.fill_quad(
+                        Quad {
+                            bounds: face.shrink(lift.inset),
+                            border: border::rounded(lift.corner),
+                            shadow: iced::Shadow {
+                                color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+                                offset: Vector::new(0.0, 1.0),
+                                blur_radius: LIFT_SHADOW,
+                            },
+                            ..Quad::default()
+                        },
+                        lift.colour,
+                    );
+                }
                 renderer.with_translation(moved, |renderer| {
                     content.as_widget().draw(
                         tree,

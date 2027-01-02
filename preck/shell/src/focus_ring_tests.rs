@@ -327,6 +327,7 @@ fn a_tab_and_the_button_after_the_tabs_have_a_ring_for_the_keyboard_only() {
                 groups: &groups,
                 label_keyboard,
                 marked: None,
+                lifted: None,
             };
             let count = lit(|| {
                 drop(tab_view::tab_row(paint(rings), &tabs, &strip, &handlers));
@@ -355,6 +356,7 @@ fn a_tab_and_the_button_after_the_tabs_have_a_ring_for_the_keyboard_only() {
             groups: &groups,
             label_keyboard: None,
             marked: Some(marked),
+            lifted: None,
         };
         let count = lit(|| {
             drop(tab_view::tab_row(paint(false), &tabs, &strip, &handlers));

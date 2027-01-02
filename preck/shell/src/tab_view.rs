@@ -134,6 +134,23 @@ pub struct Tabs<'a> {
     /// The tab or the label that a dragged tab is held on, long enough to join it: it has the
     /// ring (rule GR5 of `tab-groups.md`).
     pub marked: Option<Hit>,
+    /// What is dragged, and is drawn under the pointer above the rest (rule TB7).
+    pub lifted: Option<Lifted>,
+}
+
+/// What a drag has taken hold of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Taken {
+    Tab(TabId),
+    /// A label, with the tabs of its group.
+    Group(GroupId),
+}
+
+/// What is held, and how far from its place in the row it is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lifted {
+    pub what: Taken,
+    pub by: f32,
 }
 
 /// A ring round a control, drawn when it has the keyboard. The room for it is there all the
@@ -432,7 +449,24 @@ fn list<'a, M: Clone + 'a>(
             cell,
         ));
     }
-    Slots::new(
+    let held: Vec<Key> = match tabs.lifted.map(|lifted| lifted.what) {
+        Some(Taken::Tab(tab)) => vec![Key::Tab(tab)],
+        Some(Taken::Group(group)) => {
+            let of_group = strip.items.iter().filter_map(|placed| match placed.entry {
+                Entry::Tab {
+                    index,
+                    group: Some(own),
+                } if own == group => Some(Key::Tab(tabs.ids[index])),
+                _ => None,
+            });
+            [Key::Band(group), Key::Label(group)]
+                .into_iter()
+                .chain(of_group)
+                .collect()
+        },
+        None => Vec::new(),
+    };
+    let row = Slots::new(
         slots,
         Length::Fixed(strip.content_width()),
         height,
@@ -445,7 +479,24 @@ fn list<'a, M: Clone + 'a>(
         look::BUTTON_RADIUS,
         |key| matches!(key, Key::Tab(_)),
     )
-    .reach(tabs.room)
+    .reach(tabs.room);
+    match tabs.lifted {
+        // What is held has a ground of its own, so that nothing under it shows through, and a
+        // shadow that parts it from the row.
+        Some(lifted) => row.lift(
+            held,
+            lifted.by,
+            paint.colour(Role::Background),
+            look::BUTTON_RADIUS,
+            // The band of an open group fills its place; a tab and a label have the room for
+            // the ring round them.
+            match lifted.what {
+                Taken::Group(group) if strip.bands.iter().any(|band| band.group == group) => 0.0,
+                _ => look::RING_WIDTH,
+            },
+        ),
+        None => row,
+    }
     .into()
 }
 
@@ -585,6 +636,7 @@ mod tests {
             label_keyboard: None,
             hints,
             marked: None,
+            lifted: None,
         };
         let close: fn(usize) = |_| ();
         let element: Element<'_, ()> = tab(paint, &tabs, 0, look::TAB_MIN_WIDTH, false, &close);
@@ -610,7 +662,7 @@ mod tests {
 
     /// A row of one shown tab with this title.
     fn titled_row(paint: Paint, title: &str) -> Element<'static, u32> {
-        row_with(paint, title, &[1], 0, None, true)
+        row_with(paint, title, &[1], 0, None, true, None)
     }
 
     /// A row of tabs with these numbers, in no group, the one at `shown` shown.
@@ -620,9 +672,45 @@ mod tests {
         pointed: Option<usize>,
         whole: bool,
     ) -> Element<'static, u32> {
-        row_with(light(), "a", ids, shown, pointed, whole)
+        row_with(light(), "a", ids, shown, pointed, whole, None)
     }
 
+    /// The held tab is drawn where the hand has it, at once, and with as many layers as at
+    /// rest; let go, it slides from there to its place.
+    #[test]
+    fn a_held_tab_is_drawn_under_the_hand_and_slides_home() {
+        let start = Instant::now();
+        let millis = Duration::from_millis;
+        let bounds = Rectangle::with_size(iced::Size::new(600.0, 60.0));
+        let row = |by| row_with(light(), "a", &[1, 2, 3], 0, None, true, by);
+        let mut held = Held::new(row(None));
+        held.picture(start, None);
+        let rest = face_of_the_shown_tab(&mut held);
+        let layers = draw(&mut held, bounds).layers().len();
+        for (by, from) in [(40.0, 10), (150.0, 20)] {
+            held = held.view(row(Some(by)));
+            // Before any further picture of the clock.
+            let face = face_of_the_shown_tab(&mut held);
+            assert_eq!(face.first(), Some(&(rest[0] + by as u32)), "{by}");
+            held.picture(start + millis(from), None);
+            assert_eq!(draw(&mut held, bounds).layers().len(), layers);
+        }
+        held = held.view(row(None));
+        held.picture(start + millis(30), None);
+        let leaving = face_of_the_shown_tab(&mut held);
+        assert!(leaving[0] > rest[0] + 100, "{leaving:?}");
+        held.picture(start + millis(100), None);
+        let between = face_of_the_shown_tab(&mut held);
+        assert!(
+            between[0] > rest[0] && between[0] < leaving[0],
+            "{between:?}"
+        );
+        held.picture(start + millis(400), None);
+        assert_eq!(face_of_the_shown_tab(&mut held), rest);
+    }
+
+    /// A row of tabs with these numbers, the one at `shown` shown and held `by` pixels from its
+    /// place, if anything is held.
     fn row_with(
         paint: Paint,
         title: &str,
@@ -630,6 +718,7 @@ mod tests {
         shown: usize,
         pointed: Option<usize>,
         whole: bool,
+        by: Option<f32>,
     ) -> Element<'static, u32> {
         let labels = vec![title.to_owned(); ids.len()];
         let marks: Vec<_> = ids.iter().map(|_| mark_of_a_page()).collect();
@@ -657,6 +746,10 @@ mod tests {
             label_keyboard: None,
             hints: true,
             marked: None,
+            lifted: by.map(|by| Lifted {
+                what: Taken::Tab(ids[shown]),
+                by,
+            }),
         };
         let close: fn(usize) -> u32 = |_| 0;
         if !whole {

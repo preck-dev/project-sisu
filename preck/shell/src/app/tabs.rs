@@ -711,11 +711,13 @@ impl App {
             Some(Hit::Tab(index)) => index,
             Some(Hit::Label(id)) => {
                 self.label_pressed = Some(id);
+                self.take_hold_of(Hit::Label(id), x);
                 self.hold_group(id, x);
                 return Task::none();
             },
             None => return Task::none(),
         };
+        self.take_hold_of(Hit::Tab(index), x);
         let shown = self.show_tab(index);
         self.hold_tab(index, x);
         shown

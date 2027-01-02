@@ -156,13 +156,20 @@ pub(super) fn move_between(from: &mut App, to: &mut App, id: TabId) -> Option<Mo
 
 impl App {
     /// The pointer is at `at` while the button is held that was pressed on the row.
-    pub(super) fn pointer_at(&mut self, at: Point) {
+    pub(super) fn pointer_at(&mut self, at: Point) -> Task<Message> {
         // Along the row it is the row that tells a drag from a press (`Hand::dragging`), in its
         // own coordinates. A pull out of the row is a drag however straight it goes.
         if out_of_row(at, self.window_width) {
             self.hand.pulled_out();
         }
         self.drag.at = Some(at);
+        // What is held follows the pointer also where the row itself does not hear of it: a
+        // little above or below, and over what stands beside it.
+        if out_of_row(at, self.window_width) {
+            Task::none()
+        } else {
+            self.drag_to(at.x - self.row_left())
+        }
     }
 
     /// How far from the window's left edge the row of tabs begins.
