@@ -66,7 +66,8 @@ impl Noted {
 ///
 /// Who clears notes it first and then empties the store. Who stores something asks here whether
 /// it was cleared since it began, and the clearing cannot be noted between the answer and the
-/// storing ([`Self::unless_cleared`]). So it is either not stored, or there to be cleared.
+/// storing ([`Self::unless_cleared`]). So it is either not stored, or there to be cleared. The disk
+/// cache, whose answers come back into memory, is held from before the noting until it is emptied.
 #[derive(Default)]
 pub struct Clearings(RwLock<Noted>);
 

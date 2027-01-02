@@ -238,12 +238,12 @@ The window keeps three things of sites between runs ([data-folder.md](ux/data-fo
 | --- | --- |
 | Cookies and HSTS, of WebSockets too | the site of the address that answered |
 | HTTP cache in memory, preflights | the two sites of the partition, and that of the address: the rule by which they are cleared |
-| HTTP cache on disk | the same, for the moment that the answer in memory was asked for. So one that had left the memory and was not on disk yet is not written either. What comes back from the disk counts from then |
+| HTTP cache on disk | the same, for the moment that the answer in memory was asked for. So one that had left the memory and was not on disk yet is not written either. What comes back from the disk counts from then; a clearing holds the disk cache from before it is noted until the answers are deleted, so none comes back in between |
 | Connections and TLS sessions | the same. A request from before that connects after the clearing gets a client of its own, which goes with it: it can carry a cookie that was cleared |
 
 - **The page still gets the whole answer.** Only what would be kept is left out, and only in the stores that were cleared: after "Cached files" the cookie is stored, after "Cookies and site data" the file is.
 - **A 304 from before** does not renew an answer that was stored after the clearing. The server is asked for the whole.
-- **Not held back:** cookies that a script sets, since an open page goes on. And clearing only the cookies without an expiry, or those of one address by WebDriver, is not noted.
+- **Not held back:** cookies that a script sets, since an open page goes on. A navigation that is redirected: each address is a fetch of its own, so one that begins after the clearing may store its answer, also if the redirect to it was asked for before. And clearing only the cookies without an expiry, or those of one address by WebDriver, is not noted.
 
 ## The steps
 

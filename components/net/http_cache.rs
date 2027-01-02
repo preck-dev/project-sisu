@@ -1386,11 +1386,7 @@ impl HttpCache {
 
     /// Clear the contents of this cache. An answer that was asked for before is not stored later.
     pub fn clear(&self) {
-        self.clearings.note(&[Kept::Answers], None);
-        self.entries.clear();
-        if let Some(disk_cache) = &self.disk_cache {
-            disk_cache.clear();
-        }
+        self.clear_all_or_sites(None);
     }
 
     /// Drop the answers that are kept for the sites that are named `names`
@@ -1399,10 +1395,23 @@ impl HttpCache {
     ///
     /// Blocks, as [`Self::clear`] does.
     pub fn clear_sites(&self, names: &[String]) {
-        self.clearings.note(&[Kept::Answers], Some(names));
-        self.entries.retain(|key, _| !key.is_of_sites(names));
-        if let Some(disk_cache) = &self.disk_cache {
-            disk_cache.clear_sites(names);
+        self.clear_all_or_sites(Some(names));
+    }
+
+    fn clear_all_or_sites(&self, names: Option<&[String]>) {
+        // Held until all is done, or an answer could come back from the disk after the clearing is
+        // noted, and be taken for a new one.
+        let mut on_disk = self.disk_cache.as_ref().map(|disk_cache| disk_cache.hold());
+        self.clearings.note(&[Kept::Answers], names);
+        match names {
+            None => self.entries.clear(),
+            Some(names) => self.entries.retain(|key, _| !key.is_of_sites(names)),
+        }
+        if let Some(on_disk) = &mut on_disk {
+            match names {
+                None => on_disk.clear(),
+                Some(names) => on_disk.clear_sites(names),
+            }
         }
     }
 

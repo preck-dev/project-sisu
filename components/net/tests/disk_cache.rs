@@ -17,9 +17,10 @@ use hyper::body::Incoming;
 use hyper::{Request as HyperRequest, Response as HyperResponse};
 use net::async_runtime::{self, spawn_blocking_task, spawn_task};
 use net::http_cache::{CacheKey, CachedResourcesOrGuard, HttpCache};
+use net::http_loader::HttpState;
 use net::test_util::{make_body, make_server};
 use net_traits::blob_url_store::UrlWithBlobClaim;
-use net_traits::request::{CacheMode, Referrer, RequestBuilder};
+use net_traits::request::{CacheMode, Referrer, Request, RequestBuilder};
 use net_traits::response::{Response, ResponseBody};
 use net_traits::third_party::{self, Above, NetworkPartition};
 use net_traits::{ResourceFetchTiming, ResourceTimingType};
@@ -570,47 +571,116 @@ fn a_body_from_the_disk_cache_is_counted() {
     });
 }
 
-/// Answers that have left the memory when the person clears them, and are not on disk yet, do not
-/// get there, and neither does the address alone of one that broke off.
-#[test]
-fn what_is_on_its_way_to_disk_during_a_clearing_is_not_written() {
-    const A: &str = "https://a.test/file";
-    const B: &str = "https://b.test/file";
+/// What is cleared, and what is on disk afterwards of an answer of a.test and one of b.test.
+const CLEARINGS: [(&str, fn(&HttpCache), &[&str]); 3] = [
+    ("everything", HttpCache::clear, &[]),
+    (
+        "a",
+        |cache| cache.clear_sites(&["a.test".to_owned()]),
+        &[B_ON_DISK],
+    ),
+    (
+        "another site",
+        |cache| cache.clear_sites(&["e.test".to_owned()]),
+        &[A_ON_DISK, B_ON_DISK],
+    ),
+];
+const A: &str = "https://a.test/file";
+const B: &str = "https://b.test/file";
+const A_ON_DISK: &str = "https://a.test  https://a.test/file";
+const B_ON_DISK: &str = "https://b.test  https://b.test/file";
 
+/// What the test page asks of `address`, its own site.
+fn request_of(address: &str) -> Request {
+    let url = ServoUrl::parse(address).unwrap();
+    RequestBuilder::new(
+        None,
+        UrlWithBlobClaim::new(url.clone(), None),
+        Referrer::NoReferrer,
+    )
+    .pipeline_id(noted_page())
+    .origin(url.origin())
+    .build()
+}
+
+/// Put an answer to [`request_of`] `address` into the memory cache.
+fn store_answer(state: &Arc<HttpState>, address: &str) {
+    let (state, request) = (state.clone(), request_of(address));
+    spawn_blocking_task(async move {
+        let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
+        let mut response = Response::new(request.current_url(), timing);
+        response
+            .headers
+            .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
+        *response.body.lock() = ResponseBody::Done(vec![0; 100]);
+        state.http_cache.store(&request, &response).await;
+    })
+}
+
+/// An answer that is being read back from the disk when the person clears it does not stay in
+/// memory, from where it would be written again.
+#[test]
+fn what_comes_back_from_disk_during_a_clearing_is_not_kept() {
     let _runtime = async_runtime::init_async_runtime();
     servo_config::prefs::set(Preferences {
         network_http_disk_cache_enabled: true,
         ..Default::default()
     });
-    let request = |address| {
-        let url = ServoUrl::parse(address).unwrap();
-        RequestBuilder::new(
-            None,
-            UrlWithBlobClaim::new(url.clone(), None),
-            Referrer::NoReferrer,
-        )
-        .pipeline_id(noted_page())
-        .origin(url.origin())
-        .build()
-    };
-    let (of_a, of_b) = (
-        "https://a.test  https://a.test/file",
-        "https://b.test  https://b.test/file",
-    );
-    let clearings: [(&str, fn(&HttpCache), &[&str]); 3] = [
-        ("everything", HttpCache::clear, &[]),
-        (
-            "a",
-            |cache| cache.clear_sites(&["a.test".to_owned()]),
-            &[of_b],
-        ),
-        (
-            "another site",
-            |cache| cache.clear_sites(&["e.test".to_owned()]),
-            &[of_a, of_b],
-        ),
-    ];
-    for (name, clear, expected) in clearings {
+    for (name, clear, expected) in CLEARINGS {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().to_owned();
+        let state = new_fetch_context_with_cache(None, None, None, Some(path)).state;
+        let drain = || {
+            let state = state.clone();
+            spawn_blocking_task(async move { state.http_cache.drain_to_disk().await });
+        };
+        store_answer(&state, A);
+        store_answer(&state, B);
+        drain();
+
+        // While another connection is writing, the cache finds the answer and then waits to
+        // delete it, for 5 seconds at most.
+        let other = rusqlite::Connection::open(folder.path().join("cache.sqlite3")).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let (read, is_read) = std::sync::mpsc::channel();
+        let (reader, key) = (state.clone(), CacheKey::of_request(&request_of(A)));
+        spawn_task(async move {
+            drop(reader.http_cache.get_or_guard(key).await);
+            let _ = read.send(());
+        });
+        // Nothing tells that the one or the other waits. If this is too short, the test passes
+        // without having tried it.
+        std::thread::sleep(Duration::from_millis(300));
+        std::thread::scope(|scope| {
+            scope.spawn(|| clear(&state.http_cache));
+            std::thread::sleep(Duration::from_millis(300));
+            other.execute_batch("ROLLBACK").unwrap();
+        });
+        is_read
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the cache did not answer");
+
+        let reader = state.clone();
+        let is_held =
+            spawn_blocking_task(async move { reader.http_cache.holds(&request_of(A)).await });
+        assert_eq!(is_held, expected.contains(&A_ON_DISK), "in memory, {name}");
+        drain();
+        let mut keys = state.http_cache.disk_cache().unwrap().keys_in_database();
+        keys.sort();
+        assert_eq!(keys, expected, "on disk, {name}");
+    }
+}
+
+/// Answers that have left the memory when the person clears them, and are not on disk yet, do not
+/// get there, and neither does the address alone of one that broke off.
+#[test]
+fn what_is_on_its_way_to_disk_during_a_clearing_is_not_written() {
+    let _runtime = async_runtime::init_async_runtime();
+    servo_config::prefs::set(Preferences {
+        network_http_disk_cache_enabled: true,
+        ..Default::default()
+    });
+    for (name, clear, expected) in CLEARINGS {
         for broken_off in [false, true] {
             let what = format!("{name}, broken off: {broken_off}");
             let folder = tempfile::tempdir().unwrap();
@@ -622,21 +692,9 @@ fn what_is_on_its_way_to_disk_during_a_clearing_is_not_written() {
                 keys.sort();
                 keys
             };
-            let store = |address| {
-                let (state, request) = (state.clone(), request(address));
-                spawn_blocking_task(async move {
-                    let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
-                    let mut response = Response::new(request.current_url(), timing);
-                    response
-                        .headers
-                        .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
-                    *response.body.lock() = ResponseBody::Done(vec![0; 100]);
-                    state.http_cache.store(&request, &response).await;
-                })
-            };
             // Somebody is at work on the entry, so whoever writes it waits.
             let hold = |address| {
-                let (state, key) = (state.clone(), CacheKey::of_request(&request(address)));
+                let (state, key) = (state.clone(), CacheKey::of_request(&request_of(address)));
                 spawn_blocking_task(async move {
                     match state.http_cache.get_or_guard(key).await {
                         CachedResourcesOrGuard::Value(entry) => entry,
@@ -644,8 +702,8 @@ fn what_is_on_its_way_to_disk_during_a_clearing_is_not_written() {
                     }
                 })
             };
-            store(A);
-            store(B);
+            store_answer(&state, A);
+            store_answer(&state, B);
             let mut held = [hold(A), hold(B)];
             if broken_off {
                 held.iter_mut().for_each(|entry| entry.clear());
@@ -669,13 +727,16 @@ fn what_is_on_its_way_to_disk_during_a_clearing_is_not_written() {
             assert_eq!(keys(), expected, "{what}");
 
             // What is asked for after the clearing is written, also when it has been on disk before.
-            store(A);
+            store_answer(&state, A);
             for _ in 0..2 {
                 let writer = state.clone();
                 spawn_blocking_task(async move { writer.http_cache.drain_to_disk().await });
-                assert!(keys().contains(&of_a.to_owned()), "later, {what}");
+                assert!(keys().contains(&A_ON_DISK.to_owned()), "later, {what}");
                 drop(hold(A));
-                assert!(!keys().contains(&of_a.to_owned()), "taken back, {what}");
+                assert!(
+                    !keys().contains(&A_ON_DISK.to_owned()),
+                    "taken back, {what}"
+                );
             }
         }
     }

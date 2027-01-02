@@ -17,7 +17,7 @@ use sea_query::{
 use sea_query_rusqlite::RusqliteBinder;
 use servo_config::pref;
 use servo_url::ServoUrl;
-use tokio::sync::{Mutex as TokioMutex, RwLock as TokioRwLock};
+use tokio::sync::{Mutex as TokioMutex, MutexGuard, RwLock as TokioRwLock};
 
 use crate::clearings::{Clearings, Kept};
 use crate::http_cache::{CacheEntry, CacheKey, CachedResource};
@@ -214,8 +214,8 @@ impl DiskCache {
                     error!("Could not get disk cache size");
                 }
             }
-            // Noted under the lock, which a clearing takes after it is noted: what is found here
-            // was not cleared before this moment.
+            // Noted under the lock, which a clearing holds from before it is noted until the
+            // answers are deleted: what is found here was not cleared before this moment.
             (bytes, self.clearings.now())
         };
         let _span = profile_traits::trace_span!("deserialize cache request").entered();
@@ -257,7 +257,7 @@ impl DiskCache {
 
         {
             let mut inner = self.inner.lock().await;
-            // Under the lock: a clearing that is noted later waits for it, and deletes this.
+            // Under the lock: a later clearing waits for it before it is noted, and deletes this.
             if self
                 .clearings
                 .is_cleared(began, Kept::Answers, |names| key.is_of_sites(names))
@@ -361,11 +361,44 @@ impl DiskCache {
         }
     }
 
-    /// Clears the disk cache.
+    /// Keeps everybody else from the disk cache, to clear it. To be taken before the clearing is
+    /// noted in the [`Clearings`], which [`Self::get`] and [`Self::store`] ask under this lock.
     /// Should only be called in sync context and will panic.
+    pub(crate) fn hold(&self) -> HeldDiskCache<'_> {
+        HeldDiskCache {
+            disk_cache: self,
+            inner: self.inner.blocking_lock(),
+        }
+    }
+
+    /// The keys in the database, as [`CacheKey::on_disk`] gives them.
+    #[cfg(feature = "test-util")]
+    pub fn keys_in_database(&self) -> Vec<String> {
+        let (query, params) = Query::select()
+            .columns([DiskCacheTable::Key])
+            .from(DiskCacheTable::Table)
+            .build_rusqlite(SqliteQueryBuilder);
+        let inner = self.inner.blocking_lock();
+        let mut statement = inner.db.prepare(query.as_str()).unwrap();
+        statement
+            .query_map(&*params.as_params(), |row| Ok(row.get_unwrap("key")))
+            .unwrap()
+            .flatten()
+            .collect()
+    }
+}
+
+/// A [`DiskCache`] that nobody else can read or write: see [`DiskCache::hold`].
+pub(crate) struct HeldDiskCache<'a> {
+    disk_cache: &'a DiskCache,
+    inner: MutexGuard<'a, DiskCacheInner>,
+}
+
+impl HeldDiskCache<'_> {
+    /// Clears the disk cache.
     #[servo_tracing::instrument(skip(self))]
-    pub(crate) fn clear(&self) {
-        let mut inner = self.inner.blocking_lock();
+    pub(crate) fn clear(&mut self) {
+        let inner = &mut *self.inner;
         let (query, params) = Query::delete()
             .from_table(DiskCacheTable::Table)
             .build_rusqlite(SqliteQueryBuilder);
@@ -382,9 +415,8 @@ impl DiskCache {
 
     /// Deletes what is kept for the sites that are named `names`, and what their servers answered
     /// to any other, by the rules that `HttpCache::clear_sites` has for the keys in memory.
-    /// Should only be called in sync context and will panic.
     #[servo_tracing::instrument(skip(self))]
-    pub(crate) fn clear_sites(&self, names: &[String]) {
+    pub(crate) fn clear_sites(&mut self, names: &[String]) {
         /// SQLite bounds the values that one statement can have.
         const KEYS_AT_ONCE: usize = 500;
 
@@ -403,8 +435,7 @@ impl DiskCache {
                     .and_then(|url| ServoUrl::parse(url).ok())
                     .is_some_and(|url| is_address_of_sites(&url, names))
         };
-        let mut guard = self.inner.blocking_lock();
-        let inner = &mut *guard;
+        let inner = &mut *self.inner;
         let mut keys = Vec::new();
         inner.entries.retain(|metadata| {
             let goes = is_of_sites(&metadata.key);
@@ -426,24 +457,8 @@ impl DiskCache {
                 error!("Could not delete the answers of a site from the disk cache");
             }
         }
-        if let Some(size) = self.get_disk_cache_total_size(&inner.db) {
+        if let Some(size) = self.disk_cache.get_disk_cache_total_size(&inner.db) {
             inner.size = size;
         }
-    }
-
-    /// The keys in the database, as [`CacheKey::on_disk`] gives them.
-    #[cfg(feature = "test-util")]
-    pub fn keys_in_database(&self) -> Vec<String> {
-        let (query, params) = Query::select()
-            .columns([DiskCacheTable::Key])
-            .from(DiskCacheTable::Table)
-            .build_rusqlite(SqliteQueryBuilder);
-        let inner = self.inner.blocking_lock();
-        let mut statement = inner.db.prepare(query.as_str()).unwrap();
-        statement
-            .query_map(&*params.as_params(), |row| Ok(row.get_unwrap("key")))
-            .unwrap()
-            .flatten()
-            .collect()
     }
 }
