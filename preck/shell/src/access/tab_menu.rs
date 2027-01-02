@@ -17,6 +17,7 @@ pub fn tab_menu_stop_node(stop: Stop) -> NodeId {
         Stop::Remove => TAB_MENU_STOP + 1,
         Stop::Close => TAB_MENU_STOP + 2,
         Stop::MoveToNew => TAB_MENU_STOP + 3,
+        Stop::Pin => TAB_MENU_STOP + 4,
         Stop::AddTo(group) => TAB_MENU_STOP + 10 + u64::from(group),
         Stop::MoveTo(window) => TAB_MENU_WINDOW + window,
     })
@@ -32,6 +33,7 @@ pub fn tab_menu_stop_of(node: NodeId) -> Option<Stop> {
         1 => Some(Stop::Remove),
         2 => Some(Stop::Close),
         3 => Some(Stop::MoveToNew),
+        4 => Some(Stop::Pin),
         number @ 10..10_000 => GroupId::try_from(number - 10).ok().map(Stop::AddTo),
         _ => None,
     }

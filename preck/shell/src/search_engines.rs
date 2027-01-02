@@ -48,6 +48,9 @@ pub const QUESTIONS: [&str; 3] = [
     "3. Does it say that it makes no profile for advertising?",
 ];
 
+/// Said over the list: whose words the short sentences are.
+pub const SHORT_SOURCE: &str = "Each sentence says what the engine's own privacy policy says.";
+
 pub const HOW_HEADING: &str = "How we decide";
 pub const HOW_SOURCE: &str = "The answers come only from each engine's own privacy policy, read without an account and with optional cookies refused. We do not check what a company does.";
 pub const HOW_LEVELS: &str = "High: yes to all three. Medium: yes to question 3, and no or not stated for question 1 or 2. Low: no or not stated for question 3.";
@@ -66,6 +69,8 @@ pub struct Engine {
     pub answers: [bool; 3],
     /// One sentence on why it has its level.
     pub why: &'static str,
+    /// The same in at most 60 signs, for its row (issue #2689).
+    pub short: &'static str,
     /// What it says it keeps.
     pub keeps: &'static str,
     /// Where its results come from.
@@ -100,15 +105,15 @@ impl Engine {
         self.name.chars().next().unwrap_or('?')
     }
 
-    /// The level in words, as it is shown and read.
+    /// The level in words, as it is read.
     pub fn level_line(&self) -> String {
         format!("Privacy: {}.", self.level().word())
     }
 
-    /// The lines of the engine after its name: what a screen reader reads with the name.
-    pub fn lines(&self) -> Vec<String> {
+    /// The lines of its details: what "Details" opens, on the screen and for a screen reader.
+    pub fn details(&self) -> Vec<String> {
         vec![
-            format!("{} {}", self.level_line(), self.why),
+            self.why.to_owned(),
             format!("What it says it keeps: {}", self.keeps),
             format!("Results: {}", self.results),
             format!("Company: {}. Policy read on {READ_ON}.", self.country),
@@ -128,6 +133,7 @@ pub const ENGINES: [Engine; 9] = [
         parameter: "q",
         answers: [true, true, true],
         why: "By its own privacy policy, it keeps nothing that links a search to you, does not share your IP address and builds no profile of you.",
+        short: "Keeps nothing that links a search to you; no profile.",
         keeps: "the words of searches with the device type, country, language and date; IP addresses only for seconds, against bots.",
         results: "its own index.",
         country: "United States",
@@ -140,6 +146,7 @@ pub const ENGINES: [Engine; 9] = [
         parameter: "q",
         answers: [true, true, true],
         why: "By its own privacy policy, it keeps no IP address or other identifier with searches, shares nothing that ties a search to you and builds no profile of you.",
+        short: "Keeps no identifier with searches; builds no profile.",
         keeps: "search words without any identifier.",
         results: "mostly Microsoft Bing for the links, with its own crawler and other sources.",
         country: "United States",
@@ -152,6 +159,7 @@ pub const ENGINES: [Engine; 9] = [
         parameter: "q",
         answers: [true, true, true],
         why: "By its own privacy policy, it records no IP address, sends no identifier to anyone and makes no profile.",
+        short: "Records no IP address and makes no profile.",
         keeps: "the search words, without your IP address, in logs for 90 days; words that were searched at least 20 times stay longer, in statistics; the words and your country also go to an advertising partner.",
         results: "its own index.",
         country: "United Kingdom",
@@ -164,6 +172,7 @@ pub const ENGINES: [Engine; 9] = [
         parameter: "query",
         answers: [true, true, true],
         why: "By its own privacy policy, it takes your IP address off a search before it passes it on, logs no searches and makes no profile.",
+        short: "Takes your IP address off searches and logs none.",
         keeps: "no searches and no IP address, except the address of an automated program that sends too many searches, which it blocks and keeps.",
         results: "Google and Microsoft Bing.",
         country: "Netherlands",
@@ -176,6 +185,7 @@ pub const ENGINES: [Engine; 9] = [
         parameter: "q",
         answers: [false, false, true],
         why: "By its own privacy policy, it makes no personal profile of you, but it keeps your IP address for a time and sends it with your search to Microsoft Bing or Google.",
+        short: "No profile, but keeps your IP address and passes it on.",
         keeps: "your IP address for up to 7 days; for how long its search partners keep it, it refers to their own policies.",
         results: "Microsoft Bing, Google and an index it builds with Qwant.",
         country: "Germany",
@@ -188,6 +198,7 @@ pub const ENGINES: [Engine; 9] = [
         parameter: "q",
         answers: [false, false, true],
         why: "By its own privacy policy, it makes no advertising profile without your consent, but it keeps a scrambled form of your IP address and sends part of the address, and for security sometimes all of it, to Microsoft.",
+        short: "No ad profile unless you agree; your IP can go to Microsoft.",
         keeps: "a scrambled form of your IP address with details of your search, for statistics, for 25 months.",
         results: "its own, and Microsoft Bing where it has none.",
         country: "France",
@@ -200,6 +211,7 @@ pub const ENGINES: [Engine; 9] = [
         parameter: "q",
         answers: [false, false, false],
         why: "By its own privacy policy, it uses your searches with your IP address and cookie identifiers, and can personalise ads with what you searched for.",
+        short: "Uses your searches, IP and cookies; can personalise ads.",
         keeps: "your searches with your IP address; its part about Bing names no time.",
         results: "Microsoft's own search.",
         country: "United States",
@@ -212,6 +224,7 @@ pub const ENGINES: [Engine; 9] = [
         parameter: "q",
         answers: [false, false, false],
         why: "By its own privacy policy, it can show you ads based on your interests and activity, searches among them.",
+        short: "Can show ads based on your searches and activity.",
         keeps: "your searches and IP address; in server logs, part of the address is removed after 9 months.",
         results: "Google's own search.",
         country: "United States",
@@ -224,6 +237,7 @@ pub const ENGINES: [Engine; 9] = [
         parameter: "p",
         answers: [false, false, false],
         why: "By its own privacy policy, ads may be fitted to your searches, and your search and IP address may be shared with its search partners.",
+        short: "May fit ads to searches and share your IP with partners.",
         keeps: "your searches, for as long as it says it needs them.",
         results: "Microsoft Bing.",
         country: "United States",
@@ -327,6 +341,8 @@ mod tests {
             assert!(engine.policy.starts_with("https://"));
             assert!(page.contains(engine.policy), "{}", engine.name);
             assert!(page.contains(engine.why), "{}", engine.name);
+            assert!(page.contains(engine.short), "{}", engine.name);
+            assert!(engine.short.chars().count() <= 60, "{}", engine.name);
         }
     }
 }

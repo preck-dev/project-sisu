@@ -277,6 +277,8 @@ pub struct Preferences {
     pub dom_geolocation_test_speed: f64,
     // feature: Screen Wake Lock API | #43615 | Web/API/Screen_Wake_Lock_API
     pub dom_wakelock_enabled: bool,
+    /// Media Source Extensions (issue #2699). Off until sound and pictures work together.
+    pub dom_mediasource_enabled: bool,
     // feature: IndexedDB | #6963 | Web/API/IndexedDB_API
     pub dom_indexeddb_enabled: bool,
     // feature: IntersectionObserver | #35767 | Web/API/Intersection_Observer_API
@@ -380,6 +382,9 @@ pub struct Preferences {
     /// scrolling waits for script's answer before it scrolls all the same
     /// (`docs/design/wheel-without-script.md`).
     pub input_event_script_wait_ms: i64,
+    /// How long, in milliseconds, a step of a wheel that finds nothing to scroll waits at most
+    /// for the layout of a page that has one outstanding.
+    pub input_wheel_layout_wait_ms: i64,
     /// A locale tag (eg. es-ES) to use for language negotiation instead of the system locale.
     /// An empty string represents no override.
     /// TODO: Option<> support in PrefValue
@@ -510,6 +515,10 @@ pub struct Preferences {
     pub media_process_enabled: bool,
     /// Enable a non-standard event handler for verifying behavior of media elements during tests.
     pub media_testing_enabled: bool,
+    /// What the network keeps is kept apart by site (`docs/design/kept-apart.md`). Off, every
+    /// request has the same partition. It is there to measure one build both ways, and is not in
+    /// Settings.
+    pub network_apart_enabled: bool,
     /// The default timeout set for establishing a network connection in seconds. This amount
     /// if for the entire process of connecting to an address. For instance, if a particular host is
     /// associated with multiple IP addresses, this timeout will be divided equally among
@@ -640,6 +649,7 @@ impl Preferences {
             dom_geolocation_test_longitude: -12.3111,
             dom_geolocation_test_speed: 0.0,
             dom_wakelock_enabled: false,
+            dom_mediasource_enabled: false,
             dom_indexeddb_enabled: false,
             dom_intersection_observer_enabled: false,
             dom_microdata_testing_enabled: false,
@@ -717,6 +727,7 @@ impl Preferences {
             image_key_batch_size: 10,
             inspector_show_servo_internal_shadow_roots: false,
             input_event_script_wait_ms: 400,
+            input_wheel_layout_wait_ms: 100,
             intl_locale_override: String::new(),
             js_asmjs_enabled: true,
             js_baseline_interpreter_enabled: true,
@@ -783,6 +794,7 @@ impl Preferences {
             media_process_audio_sink: String::new(),
             media_process_enabled: false,
             media_testing_enabled: false,
+            network_apart_enabled: true,
             network_connection_timeout: 15,
             network_cookies_third_party_blocked: true,
             network_cookies_third_party_allowed_sites: Vec::new(),

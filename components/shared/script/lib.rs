@@ -194,6 +194,9 @@ pub enum UpdatePipelineIdReason {
     /// The load that the `<iframe>` was asked to make a number for is not made. The pipeline
     /// id is that of the page the frame has.
     NotLoaded,
+    /// `document.open()` in the frame has stopped the load of this page. The pipeline id is that
+    /// of the page the frame has, whose `load` the `<iframe>` waits for again.
+    StoppedByDocumentOpen(PipelineId),
 }
 
 /// The document that is left or closed, of which a frame is told.

@@ -1011,6 +1011,9 @@ pub enum ScriptToConstellationMessage {
     LoadUrl(LoadData, NavigationHistoryBehavior, TargetSnapshotParams),
     /// Abort loading after sending a LoadUrl message.
     AbortLoadUrl,
+    /// `document.open()` was called on the sender's document: a navigation of its browsing
+    /// context that a page asked for and that is under way is stopped (issue #1946).
+    StopNavigationForDocumentOpen,
     /// The answer to `ScriptThreadMessage::Stop`: every navigation that the page asked for
     /// before it was stopped has been sent.
     Stopped,

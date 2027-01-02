@@ -104,6 +104,7 @@ pub mod address;
 pub mod animate;
 pub mod appearance;
 pub mod autoscroll;
+pub mod backdrop;
 pub mod blocked_days;
 pub mod bookmarks;
 pub mod broken;
@@ -153,6 +154,8 @@ pub mod look;
 pub mod menu;
 pub mod motion;
 pub mod new_tab;
+#[cfg(feature = "window")]
+pub mod new_tab_view;
 pub mod notice;
 pub mod notification;
 #[cfg(feature = "window")]
@@ -174,6 +177,8 @@ pub mod private_parts;
 pub mod report_page;
 pub mod resting;
 pub mod scroll;
+#[cfg(feature = "window")]
+pub mod search_engine_row;
 pub mod search_engines;
 pub mod select;
 #[cfg(feature = "window")]
@@ -186,6 +191,7 @@ pub mod site;
 pub mod site_button;
 pub mod site_icon;
 pub mod site_state;
+pub mod sites;
 pub mod smooth;
 #[cfg(feature = "window")]
 pub mod smooth_probe;
@@ -222,6 +228,8 @@ pub mod check_box;
 pub mod check_location;
 #[cfg(feature = "window")]
 pub mod check_system_location;
+#[cfg(all(windows, feature = "window"))]
+mod colour_dialog;
 #[cfg(feature = "window")]
 pub mod content_process;
 #[cfg(feature = "window")]

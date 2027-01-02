@@ -843,7 +843,8 @@ pub fn link_constructor_and_prototype(
 pub enum PrototypeBase {
     /// `%Object.prototype%`: every interface that has no parent.
     Object,
-    /// `%Error.prototype%`: an interface with `[ExceptionClass]` (`DOMException`).
+    /// `%Error.prototype%`: an interface with `[ExceptionClass]` (`DOMException`). An interface that
+    /// inherits from one says so too: the objects of both are errors to `Error.isError`.
     Error,
     /// `%IteratorPrototype%`: the prototype object of an iterator interface (`Headers Iterator`), which has
     /// `Symbol.iterator` returning `this`, so that an iterator is itself iterable (SpiderMonkey's
@@ -924,6 +925,9 @@ pub fn create_interface(
     global: &JsObject,
     spec: &InterfaceSpec<'_>,
 ) -> InterfaceObjects {
+    if spec.base == PrototypeBase::Error {
+        super::wrap::note_error_interface(spec.prototype_id);
+    }
     let base = match spec.base {
         PrototypeBase::Object => None,
         PrototypeBase::Error => Some(
