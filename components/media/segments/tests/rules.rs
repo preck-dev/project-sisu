@@ -545,6 +545,7 @@ fn a_media_segment_lasts_until_its_data_has_come() {
     assert!(!in_segment(&whole));
     assert!(in_segment(&cat(&[
         &open(0x1F43_B675),
+        &element(0xE7, &[100]),
         &block(0, 0x80, b"a")
     ])));
 }
