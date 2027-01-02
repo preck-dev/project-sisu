@@ -78,6 +78,15 @@ fn test_a_reset_decoder_starts_anew_at_a_key_frame() {
         decoder.decode(packet, &mut pictures).expect("not decoded");
     }
     decoder.reset();
+    // The seventh picture is built on the ones before it, which are forgotten. An error and no
+    // picture are both right.
+    let mut without_key_frame = Vec::new();
+    let _ = decoder.decode(&packets[6], &mut without_key_frame);
+    // A picture may come only when asked for once more.
+    let _ = decoder.finish(&mut without_key_frame);
+    assert!(without_key_frame.is_empty(), "the decoder was not reset");
+
+    decoder.reset();
     let from_the_ninth = decode(&mut decoder, &packets[8..]);
     let size = PICTURES.len() / 12;
     assert!(
