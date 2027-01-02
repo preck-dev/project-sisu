@@ -277,6 +277,8 @@ pub struct Preferences {
     pub dom_geolocation_test_speed: f64,
     // feature: Screen Wake Lock API | #43615 | Web/API/Screen_Wake_Lock_API
     pub dom_wakelock_enabled: bool,
+    /// Media Source Extensions (issue #2699). Off until sound and pictures work together.
+    pub dom_mediasource_enabled: bool,
     // feature: IndexedDB | #6963 | Web/API/IndexedDB_API
     pub dom_indexeddb_enabled: bool,
     // feature: IntersectionObserver | #35767 | Web/API/Intersection_Observer_API
@@ -643,6 +645,7 @@ impl Preferences {
             dom_geolocation_test_longitude: -12.3111,
             dom_geolocation_test_speed: 0.0,
             dom_wakelock_enabled: false,
+            dom_mediasource_enabled: false,
             dom_indexeddb_enabled: false,
             dom_intersection_observer_enabled: false,
             dom_microdata_testing_enabled: false,

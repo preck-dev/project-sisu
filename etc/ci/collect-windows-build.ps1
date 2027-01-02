@@ -11,8 +11,9 @@
 
 .DESCRIPTION
   Run from the root of a checkout, after the programs have been built. It puts into -Stage:
-  the programs from target\<TargetDir>, every *.dll beside them, the resources, LICENSE,
-  SOURCE.txt and the folder licences. It then fails (throws) if any of the licence files is
+  the programs from target\<TargetDir>, every *.dll beside them, LICENSE, SOURCE.txt and the
+  folder licences; with servoshell.exe also the pages it reads from resources\resource_protocol.
+  It then fails (throws) if any other file is under resources, if any of the licence files is
   missing, if the index names a text that is missing or empty, if a DLL has no line in
   licences\index.txt, or if anything of GStreamer is in the download. The downloads are built
   without GStreamer (`mach build --media-stack dummy`, issues #191 and #269): the script lists
@@ -44,9 +45,7 @@ $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Stage | Out-Null
 
 # `.\mach build --media-stack dummy` has put the DLLs that the programs load (ANGLE and the
-# Visual C++ runtime) next to them. It puts no GStreamer DLL there. The resources are laid
-# out as `.\mach package` lays them out: the repository's `resources`, and the engine's own
-# as `named_resources`.
+# Visual C++ runtime) next to them. It puts no GStreamer DLL there.
 foreach ($program in $Programs) {
   Copy-Item "target\$TargetDir\$program" -Destination $Stage
 }
@@ -64,8 +63,14 @@ if ($BoaCompilerPage) {
   Copy-Item $BoaCompilerPage -Destination "$Stage\LICENCES-preck-wasm-compiler.html"
 }
 Copy-Item "target\$TargetDir\*.dll" -Destination $Stage
-Copy-Item resources -Destination "$Stage\resources" -Recurse
-Copy-Item components\default-resources\resources -Destination "$Stage\resources\named_resources" -Recurse
+# The window reads no file of `resources`: what the engine needs is compiled into it (the
+# feature `bundled`). servoshell reads its own pages (`resource:` addresses) from
+# resources\resource_protocol. Servo's logos there stay out, as does everything else of the
+# folder (Servo's other logos, a certificate and settings for tests). Issue #2736.
+if ($Programs -contains 'servoshell.exe') {
+  New-Item -ItemType Directory -Force "$Stage\resources\resource_protocol" | Out-Null
+  Copy-Item resources\resource_protocol\*.html, resources\resource_protocol\*.css -Destination "$Stage\resources\resource_protocol"
+}
 
 # What the licences of the programs and of the libraries require of a download: the licence of
 # the programs, where their source is, and the licence text of every DLL. The texts are in
@@ -117,6 +122,14 @@ if ($BoaCompilerPage) {
   $compilerPage = Join-Path $Stage 'LICENCES-preck-wasm-compiler.html'
   if ((Get-Item $compilerPage).Length -lt 10000) { $problems += 'LICENCES-preck-wasm-compiler.html is too short to be a licence page' }
   if (Select-String -Path $compilerPage -SimpleMatch 'PLACEHOLDER' -Quiet) { $problems += 'LICENCES-preck-wasm-compiler.html still holds the word PLACEHOLDER' }
+}
+# Nothing else of `resources` travels (issue #2736): no folder at all without servoshell.exe.
+if ($Programs -notcontains 'servoshell.exe') {
+  if (Test-Path "$Stage\resources") { $problems += 'the folder resources is in a download without servoshell.exe, and the window reads nothing from it' }
+} else {
+  foreach ($file in @(Get-ChildItem "$Stage\resources" -Recurse -File)) {
+    if ($file.Directory.Name -ne 'resource_protocol' -or $file.Extension -notin '.html', '.css') { $problems += "$($file.FullName) is not a page that servoshell reads" }
+  }
 }
 $index = Get-Content "$licenceDir\index.txt" | Where-Object { $_.Trim() -and -not $_.StartsWith('#') }
 $rows = foreach ($line in $index) {

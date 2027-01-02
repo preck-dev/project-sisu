@@ -430,7 +430,7 @@ fn check_what_it_names(record: &ProcessRecord, message: &PaintMessage) -> Result
             pipeline(record, "ScrollNodeByKey", *view, *named)?;
             node_of("ScrollNodeByKey", (*named).into(), *node)
         },
-        PaintMessage::SmoothScrollNode(view, named, node, _) => {
+        PaintMessage::SmoothScrollNode(view, named, node, ..) => {
             pipeline(record, "SmoothScrollNode", *view, *named)?;
             node_of("SmoothScrollNode", (*named).into(), *node)
         },

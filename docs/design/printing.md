@@ -6,11 +6,11 @@
 
 # Printing a page
 
-- **Status:** a plan. Step 1 is built: `WebView::save_as_pdf` gives a PDF with one empty sheet; no menu offers it yet
+- **Status:** a plan. Step 1 is built (`WebView::save_as_pdf` gives a PDF with one empty sheet; no menu offers it yet), and step 10, the trial on Windows, is done ([what it showed](#what-the-trial-on-windows-showed))
 - **Date:** 1 January 2027, read on `dev` at `8db3d4e4b0`
 - **Issue:** [#555](https://github.com/preck-dev/project-sisu/issues/555)
 - **Builds on:** [the menu](ux/menu.md) (MN2 and MN4: "Print" is left out until it works), [the process broker](process-broker.md), [fonts through the first process](process-fonts.md)
-- **How it was found out:** by reading our source, our Stylo fork at the pinned `649b9871`, the source of the crates and the pages under [Sources](#8-sources). Nothing was built or run. What a trial has to show is marked **to try**
+- **How it was found out:** by reading our source, our Stylo fork at the pinned `649b9871`, the source of the crates and the pages under [Sources](#8-sources). Nothing was built or run for it, except the trial of step 10 (issue [#2727](https://github.com/preck-dev/project-sisu/issues/2727), 1 January 2027). What is still to be shown is marked **to try**
 
 ## In brief
 
@@ -22,7 +22,7 @@
 | Print styles? | `@media print` is parsed, and the style system can answer "print". Nothing ever asks it to. `@page` is not parsed in our build. |
 | Which crate writes the PDF? | **krilla.** Rust without `unsafe` of its own, MIT or Apache 2.0, takes glyphs that are already placed, and embeds only the glyphs used. |
 | Where is the PDF written? | In the process of the page. The first process gets finished bytes and treats them as a download from a stranger. |
-| What does Windows need? | An object that says how many pages there are and draws page N, for the preview and for the printer. We give it **pictures of the pages, not the PDF**, so that the first process never reads a PDF that a page had a hand in. |
+| What does Windows need? | An object that says how many pages there are and draws page N, for the preview and for the printer. We give it **pictures of the pages, not the PDF**, so that the first process never reads a PDF that a page had a hand in. Tried on Windows 11: the preview and "Microsoft Print to PDF" both take them. |
 
 ## 1. What the engine has
 
@@ -125,7 +125,7 @@ Fonts, pictures and fragments are in the process of the page, so the PDF is writ
 - **One question, one answer.** The first process asks with a number; the answer carries that number and the bytes in shared memory. The broker lets through one answer for each question, from the process that was asked, up to 256 MiB. New messages get their rows in `preck/broker/tests/inventory.rs`.
 - **The bytes are a stranger's.** A process that a page has taken over can send any bytes. The first process checks that they begin with `%PDF-`, writes them where the person said, and never opens them.
 - **The Senior's review** is needed for step 1 (the message) and step 11 (pictures of pages for the printer).
-- **Private windows:** the file goes where the person says and stays there, as a download does. The system's window for it must be the private one (`private_dialog.rs`), which today only opens files and has to learn to save. The name of a print job is shown in the printer's queue, so a private window gives "Document" and not the page's title.
+- **Private windows:** the file goes where the person says and stays there, as a download does. The system's window for it must be the private one (`private_dialog.rs`), which today only opens files and has to learn to save. The name of a print job is shown in the printer's queue, so a private window gives "Document" and not the page's title. **"Microsoft Print to PDF" leaves traces:** Windows opens its question for the file inside our process, as an ordinary file dialog, and the file's name then stands in the recent items and in the lists of the file dialogs (seen in the trial). `private_dialog.rs` does not reach that dialog. Step 12 has to find a way or say so in the private window; "Save page as PDF" has no such trace once its own window is the private one.
 
 ## 6. Windows and Linux
 
@@ -138,7 +138,7 @@ Fonts, pictures and fragments are in the process of the page, so the PDF is writ
 | What we write | Two COM objects: `IPrintDocumentPageSource` (`GetPreviewPageCollection`, `MakeDocument`) and `IPrintPreviewPageCollection` (`Paginate`, `MakePage`) | Nothing for the dialog; then the same drawing |
 | After the person changes the paper | `Paginate` is called again with the new choices. The number of pages can be told later (`SetJobPageCount`), which we need: our layout is in another process | The paper is known only when the sheet has closed |
 
-All of these are in the `windows` crate 0.62 that the window uses already, behind features that are not on yet (`Graphics_Printing`, `Win32_System_WinRT_Printing`, `Win32_Graphics_Printing`, `Win32_Storage_Xps_Printing`, `Win32_Graphics_Direct2D`). If the trial of step 10 fails, `PrintDlgEx` is the way out; Microsoft has a whole sample for it.[7]
+All of these are in the `windows` crate 0.62 that the window uses already, behind features that are not on yet (`Graphics_Printing`, `Win32_System_WinRT_Printing`, `Win32_Graphics_Printing`, `Win32_Storage_Xps_Printing`, `Win32_Graphics_Direct2D`). The trial of step 10 went well on Windows 11, so `PrintManager` stays. `PrintDlgEx` is the way out where the print window does not open (below); Microsoft has a whole sample for it.[7]
 
 ### What is drawn
 
@@ -148,7 +148,40 @@ In both cases a page reaches the printer as a Direct2D command list, one for eac
 2. **Windows' own PDF reader** (`IPdfRendererNative::RenderPageToDeviceContext`). Less to write, but a PDF reader in C++ would read a stranger's bytes with the person's rights, and we would have to put it into a locked process. Microsoft's pages also disagree on whether desktop programs may use it, and say that the page comes out as a bitmap.[9][10]
 3. **A second painter,** from the fragments to Direct2D. The finest print, and every later mend of the painter twice.
 
-**To try in step 10:** whether the preview and "Microsoft Print to PDF" take such pictures, the time for each page, and how print at 300 dots per inch looks beside another browser's.
+Whether the preview and "Microsoft Print to PDF" take such pictures, the time for each page, and how 300 dots per inch look beside another browser's: the next section.
+
+### What the trial on Windows showed
+
+A small program of its own (issue #2727; it is not kept) opened the print window from a plain desktop window. One thread stood for the process of the page: it held a PDF of four A4 pages that Edge had made and drew page N with hayro 0.10 at the size asked for. The rest stood for the first process and never saw the PDF. It ran on Windows 11 26H2 (a virtual machine with 4 cores, a GTX 1070 and a virtual screen at 96 dots per inch), and on GitHub's Windows Server 2022.
+
+| Question | Answer |
+| --- | --- |
+| Does the preview take pictures of pages? | **Yes.** `DrawPage` takes a Direct3D texture that is filled straight from the picture's bytes; no Direct2D is needed for the preview |
+| Does "Microsoft Print to PDF" take them? | **Yes,** through the print window and without it. Each page is one picture in the file, with all its pixels. Windows packs it as JPEG, and the text cannot be selected, so "Save page as PDF" gives the better file |
+| May a picture come late? | **Yes.** `MakePage` may return at once, and `DrawPage` may be called 0.7 seconds later from another thread. The number of pages may be corrected later from another thread too (`SetJobPageCount`, first `IntermediatePageCount`, then `FinalPageCount`) |
+| Is our window held up? | No. All calls come on threads of the system, not on the window's: in seven of eight runs its thread was not away for more than 59 ms, and 146 ms in one run beside another program. `MakeDocument` may wait there for each picture |
+| Does the preview ask again when the person zooms in? | **No,** it enlarges what it has. It asked for 415 by 536 pixels for a Letter page, which is blurred when enlarged. Twice the pixels, with `DrawPage` told 192 dots per inch, was taken and looks better enlarged: step 12 should do that |
+| And when the paper is turned? | `Paginate` is called with the new size, then `MakePage` for page 0xFFFFFFFF, which means "the page that you choose": the current page that `Paginate` named |
+| When is the paper known? | At the first `Paginate`. In `PrintTaskRequested`, `GetPageDescription` fails with 0x80070015 |
+| What if the person cancels the question for the file? | The print window stays open and we are told nothing; `MakeDocument` has not been called yet |
+
+**Time and memory,** four pages in portrait printed through the window on that Windows 11, three runs at 300 (in one of them the pictures were held back on purpose; its drawing and its total are left out) and one at 600; drawing and printing were in one program, so the way between two processes is not in it:
+
+| | 300 dots per inch | 600 dots per inch |
+| --- | --- | --- |
+| One page as a picture (Letter) | 2,550 by 3,300, 32 MB | 5,100 by 6,600, 128 MB |
+| Drawing it with hayro, with one copy | 20 to 104 ms | 113 to 136 ms |
+| Giving it to the printer | 127 to 458 ms | 592 to 749 ms |
+| Closing the job | 0.9 to 1.9 s | 2.3 s |
+| All four pages | 1.9 and 3.8 s | 5.7 s |
+| Most memory of the program | 200 MB | 402 MB |
+| The file | 3.4 MB | 9.5 MB |
+
+**How it looks.** The same page from Edge's own PDF and from ours, both drawn at 600 dots per inch and looked at enlarged: at 300 the edges of letters are a little soft, seen in 6 and 8 point text, and everything can be read; at 600 no difference was seen by eye. Nothing was printed on paper. So the first version asks for 300, the size stays a number that the first process chooses, and step 12 compares both on a real printer before it is settled.
+
+**Where the print window does not open.** On Windows Server 2022, `ShowPrintUIForWindowAsync` ended with 0x80070057 ("The parameter is incorrect"), as an administrator and with an ordinary user's rights (`runas /trustlevel`), although `PrintManager::IsSupported` said yes. Why was not found out. Microsoft has an open report that the call also fails for a program that runs as an administrator on Windows 11.[12] So `IsSupported` is not enough: step 12 needs an answer for the error itself, `PrintDlgEx` or at least a message that points to "Save page as PDF".
+
+**Not tried:** Windows 10, a real printer, a screen with more than 96 dots per inch, and a page process that ends while the print window is open.
 
 ### Linux
 
@@ -169,9 +202,9 @@ Each is one pull request. The sizes are estimates from reading: S is under 300 c
 | 7 | **"Save page as PDF"** in the page's menu, with the system's window for the file, a private window's too, and a line in the download list. A4, or Letter where the system uses it, and 10 mm margins. **From here on people have something** | M | 4, 6 |
 | 8 | **Forced and avoided breaks,** rules 2 and 3. The Stylo preference goes on | S | 6 |
 | 9 | **`@page`** with `size`, `margin` and `:first`. A topic in our Stylo fork, then the pin | M | 6 |
-| 10 | **Trial on Windows** ([section 6](#6-windows-and-linux)): a small program of its own opens the print window from a desktop window, shows a preview and prints to "Microsoft Print to PDF". It answers the questions marked "to try" there and is thrown away | S | |
+| 10 | **Trial on Windows: done** ([what it showed](#what-the-trial-on-windows-showed)). A small program of its own opened the print window from a desktop window, showed a preview and printed to "Microsoft Print to PDF" | S | |
 | 11 | **Pictures of pages:** the process of the page draws page N at the size asked for, with hayro; the broker checks number and size | M | 4, 6 |
-| 12 | **"Print" on Windows:** the two COM objects, the menu's entry, Ctrl+P, the rows in [menu](ux/menu.md) and [commands](ux/commands.md), the switch for backgrounds. **This is the goal of #555 on Windows** | L | 10, 11 |
+| 12 | **"Print" on Windows:** the two COM objects, the menu's entry, Ctrl+P, the rows in [menu](ux/menu.md) and [commands](ux/commands.md), the switch for backgrounds. Also what the trial left: an answer where the print window does not open, the traces of "Microsoft Print to PDF" in a private window, and 300 or 600 dots per inch on a real printer. **This is the goal of #555 on Windows** | L | 10, 11 |
 | 13 | **"Print" on Linux,** through the portal. Whichever of 12 and 13 lands first brings the menu's entry, Ctrl+P and the rows in the two documents, each system showing the entry only once it works there (MN4) | S | 7 |
 | 14 | **On every sheet:** fixed boxes, and table headers, for which the cut leaves room | M | 6 |
 | 15 | **Frames, canvas and video.** A frame may be in another process, so its sheet comes as a picture through the first process | M | 11 |
@@ -198,3 +231,4 @@ Read on 1 January 2027.
 - [9] Microsoft, `IPdfRendererNative`, "desktop apps | UWP apps": https://learn.microsoft.com/en-us/windows/win32/api/windows.data.pdf.interop/nn-windows-data-pdf-interop-ipdfrenderernative
 - [10] Microsoft, `RenderPageToDeviceContext`, "UWP apps only", "as a bitmap image": https://learn.microsoft.com/en-us/windows/win32/api/windows.data.pdf.interop/nf-windows-data-pdf-interop-ipdfrenderernative-renderpagetodevicecontext
 - [11] XDG Desktop Portal, Print: https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Print.html
+- [12] Microsoft, Windows App SDK, issue 3293, "Calling PrintManagerInterop.ShowPrintUIForWindowAsync() fails if app is run elevated": `https://github.com/microsoft/WindowsAppSDK/issues/3293`

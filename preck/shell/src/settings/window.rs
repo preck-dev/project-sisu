@@ -41,6 +41,7 @@ use crate::window_kind::WindowKind;
 /// The things of the page that this browser carries out today.
 pub const SHOWN: &[&str] = &[
     "startup.open",
+    "new_tab.sites_often",
     "network.proxy",
     "network.proxy_server",
     "network.proxy_bypass",
@@ -461,6 +462,11 @@ pub fn counts_blocked(profile: &Profile, context: &Context) -> bool {
 /// `history.keep`, rule HI3 of `docs/design/ux/history.md`).
 pub fn keeps_history(profile: &Profile, context: &Context) -> bool {
     profile.in_force(context, "history.keep") != "off"
+}
+
+/// Whether the new tab page adds the sites visited often (the switch `new_tab.sites_often`).
+pub fn shows_sites_often(profile: &Profile, context: &Context) -> bool {
+    profile.in_force(context, "new_tab.sites_often") != "off"
 }
 
 /// Whether each download waits for the person to choose Save (the switch `downloads.ask`).

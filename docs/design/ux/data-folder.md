@@ -65,6 +65,8 @@ This is the list for the privacy notice. All of it stays on this computer.
 
 The window's own lists: history 90 days (and at most 5,000 pages); bookmarks, settings, zoom by site and the list of downloads until the person removes them; answers to sites until removed, and "Always allow" is taken back after 8 weeks without use; the open tabs only with "the tabs from last time", and once after the window stopped drawing ([rule TB12 of the tabs](tabs.md)). Downloaded files are the person's own and stay.
 
+For the tiles of the new tab page the window keeps `sites.json` (the pinned sites, and the sites removed from the row) and `site-icons.bin` (the icons of sites that are in the history: the first that a page shows after a visit, at most 512 KiB in all, none from a private window or while the history is off). An icon goes when its site leaves the history. "Clear browsing data" with the history removes every icon and the list of removed sites; pinned sites stay until the person removes them.
+
 The window also keeps the number of blocked requests for each of the last seven days (`blocked-count.json`), with no address and no name of a site. It is removed when "Show how much was blocked" is switched off. Days older than seven are not counted, but they leave the file only when the next blocked request is counted.
 
 ## 6. Limits

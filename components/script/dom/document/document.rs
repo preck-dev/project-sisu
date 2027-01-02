@@ -32,7 +32,7 @@ use encoding_rs::{Encoding, UTF_8};
 use html5ever::{LocalName, QualName, local_name, ns};
 use hyper_serde::Serde;
 use indexmap::IndexSet;
-use jiff::ZonedDateTime;
+use jiff::Timestamp;
 use js::context::{JSContext, NoGC};
 use js::jsapi::JSObject;
 use js::realm::CurrentRealm;
@@ -250,6 +250,7 @@ use crate::event_loop::script_thread::{ScriptThread, SharedRwLocks};
 use crate::event_loop::timers::{OneshotTimerCallback, OneshotTimerHandle, OneshotTimers};
 use crate::fetch::fetch::DeferredFetchRecordInvokeState;
 use crate::fetch::network_listener::FetchResponseListener;
+use crate::local_time;
 use crate::mime::{APPLICATION, CHARSET};
 use crate::navigation::navigate;
 use crate::runtime::script_runtime::compute_size;
@@ -1307,8 +1308,8 @@ impl Document {
         // again.
         self.waiting_on_canvas_image_updates.set(false);
         // The same for a stop of a smooth scroll: until its answer comes, the page takes in
-        // no offset of that node.
-        self.window().forget_scroll_stops();
+        // no offset of that node. And for the end of a glide.
+        self.window().forget_scroll_glides();
         // And for the display list: the next one is sent, also if it shows what the last one
         // did. A page without a root element has no node that `dirty_all_nodes` could mark:
         // only the second call makes it due for a rendering update.
@@ -7388,7 +7389,7 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
     /// <https://html.spec.whatwg.org/multipage/#dom-document-lastmodified>
     fn LastModified(&self) -> DOMString {
         DOMString::from(self.last_modified.clone().unwrap_or_else(|| {
-            ZonedDateTime::now()
+            local_time::local(Timestamp::now())
                 .strftime("%m/%d/%Y %H:%M:%S")
                 .to_string()
         }))

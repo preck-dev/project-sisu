@@ -329,4 +329,9 @@ pub struct ScrollStateUpdate {
     /// Whether this answers a script that stopped a glide of the node. What was reported
     /// of the node before this answer is older than what the script did.
     pub stopped: bool,
+    /// The number of the last glide of the node that painting had heard of when this was
+    /// made, if the node was on its way since; else zero.
+    pub glide: u32,
+    /// Whether this only says that the node stands: nothing scrolled, so no event is due.
+    pub answer_only: bool,
 }

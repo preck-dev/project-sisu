@@ -2567,22 +2567,23 @@ fn check_18_a_painting_message_names_only_the_pages_of_the_process() {
     assert_eq!(
         painting(
             &world,
-            PaintMessage::ScrollViewportByKey(world.webview, delta, false)
+            PaintMessage::ScrollViewportByKey(world.webview, delta, false, 1)
         ),
         Ok(())
     );
     assert!(
         painting(
             &world,
-            PaintMessage::ScrollViewportByKey(world.foreign_webview, delta, false)
+            PaintMessage::ScrollViewportByKey(world.foreign_webview, delta, false, 1)
         )
         .is_err()
     );
 
     // A node of a pipeline of a web view.
     let node = |page: PipelineId| webrender_api::ExternalScrollId(0, page.into());
-    let by_key = |view, page| PaintMessage::ScrollNodeByKey(view, page, node(page), delta, false);
-    let smooth = |view, page| PaintMessage::SmoothScrollNode(view, page, node(page), delta);
+    let by_key =
+        |view, page| PaintMessage::ScrollNodeByKey(view, page, node(page), delta, false, 1);
+    let smooth = |view, page| PaintMessage::SmoothScrollNode(view, page, node(page), delta, 1);
     let stop = |view, page| PaintMessage::StopScrollGlide(view, page, node(page), delta);
     assert_eq!(painting(&world, stop(world.webview, world.page)), Ok(()));
     assert!(painting(&world, stop(world.foreign_webview, world.page)).is_err());
@@ -2601,8 +2602,8 @@ fn check_18_a_painting_message_names_only_the_pages_of_the_process() {
     assert_eq!(painting(&world, by_delta(node(page))), Ok(()));
     assert!(painting(&world, by_delta(other)).is_err());
     for foreign in [
-        PaintMessage::ScrollNodeByKey(world.webview, page, other, delta, false),
-        PaintMessage::SmoothScrollNode(world.webview, page, other, delta),
+        PaintMessage::ScrollNodeByKey(world.webview, page, other, delta, false, 1),
+        PaintMessage::SmoothScrollNode(world.webview, page, other, delta, 1),
         PaintMessage::StopScrollGlide(world.webview, page, other, delta),
     ] {
         assert!(painting(&world, foreign).is_err());

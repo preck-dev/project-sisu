@@ -616,7 +616,7 @@ impl Dialog {
                 );
 
                 if !is_open {
-                    prompt.select(prompt.current_color());
+                    maybe_prompt.take().unwrap().submit();
                 }
                 is_open
             },
