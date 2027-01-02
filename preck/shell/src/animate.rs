@@ -27,6 +27,7 @@ use iced::{
     mouse, touch, window,
 };
 
+use crate::drawing::{Drawer, Draws as _};
 use crate::motion::{self, Tween};
 use crate::paint::Paint;
 
@@ -1387,6 +1388,15 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
             let Some(seen) = seen.filter(|seen| seen.width >= 1.0) else {
                 continue;
             };
+            // The processor draws no shadow (`raised.rs`): it would stay behind the held tab.
+            let shadow = match renderer.drawer() {
+                Drawer::Card => iced::Shadow {
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+                    offset: Vector::new(0.0, 1.0),
+                    blur_radius: LIFT_SHADOW,
+                },
+                Drawer::Processor => iced::Shadow::default(),
+            };
             renderer.with_layer(seen, |renderer| {
                 // One ground under all that is held: the first of it is a tab, the band of an
                 // open group, or the label of a folded one, and each is as wide as the whole.
@@ -1400,11 +1410,7 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
                         Quad {
                             bounds: face.shrink(lift.inset),
                             border: border::rounded(lift.corner),
-                            shadow: iced::Shadow {
-                                color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
-                                offset: Vector::new(0.0, 1.0),
-                                blur_radius: LIFT_SHADOW,
-                            },
+                            shadow,
                             ..Quad::default()
                         },
                         lift.colour,

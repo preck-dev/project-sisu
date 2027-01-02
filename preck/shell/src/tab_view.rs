@@ -547,9 +547,16 @@ pub fn tab_row<'a, M: Clone + 'a>(
                 paint.band_button(Role::ButtonPressed),
                 true,
             ),
-            container(text(Command::NewTab.hint()).size(look::SMALL_TEXT))
-                .padding(look::GAP)
-                .style(paint.panel()),
+            // None while something is dragged: the tip would lie on what is held. The button
+            // keeps its place in the tree of widgets, and so its colours.
+            if tabs.lifted.is_some() {
+                Element::from(Space::new())
+            } else {
+                container(text(Command::NewTab.hint()).size(look::SMALL_TEXT))
+                    .padding(look::GAP)
+                    .style(paint.panel())
+                    .into()
+            },
             // To the left, over the row of tabs: below it the tip would cover the buttons at the
             // right end of the toolbar (issue #472, W9).
             tooltip::Position::Left,
@@ -707,6 +714,68 @@ mod tests {
         );
         held.picture(start + millis(400), None);
         assert_eq!(face_of_the_shown_tab(&mut held), rest);
+    }
+
+    /// The processor would leave a shadow behind the held tab, as it did under the shown one
+    /// (`raised.rs`).
+    #[test]
+    fn the_processor_draws_no_shadow_under_a_held_tab() {
+        let bounds = Rectangle::with_size(iced::Size::new(600.0, 60.0));
+        let mut held = Held::new(row_with(light(), "a", &[1, 2], 0, None, true, Some(40.0)));
+        held.picture(Instant::now(), None);
+        let shadows = draw(&mut held, bounds)
+            .layers()
+            .iter()
+            .flat_map(|layer| &layer.quads)
+            .filter(|(quad, _)| quad.shadow.color.a > 0.0)
+            .count();
+        assert_eq!(shadows, 0);
+    }
+
+    /// The tip of the button after the row opens to its left, over the row.
+    #[test]
+    fn the_new_tab_button_says_nothing_while_a_tab_is_held() {
+        let bounds = Rectangle::with_size(iced::Size::new(600.0, 100.0));
+        let drawn = |by| {
+            let mut held = Held::new(row_with(light(), "a", &[1, 2], 0, None, true, by));
+            let node = held.layout();
+            let at = node.children().last().unwrap().bounds().center();
+            held.tell(
+                iced::Event::Mouse(mouse::Event::CursorMoved { position: at }),
+                Some(at),
+            );
+            let mut overlay = held
+                .element
+                .as_widget_mut()
+                .overlay(
+                    &mut held.tree,
+                    Layout::new(&node),
+                    &held.renderer,
+                    &bounds,
+                    iced::Vector::ZERO,
+                )
+                .expect("the pointer is on the button");
+            let tip = overlay
+                .as_overlay_mut()
+                .layout(&held.renderer, bounds.size());
+            held.renderer.reset(bounds);
+            overlay.as_overlay().draw(
+                &mut held.renderer,
+                &iced::Theme::Light,
+                &renderer::Style {
+                    text_color: iced::Color::BLACK,
+                },
+                Layout::new(&tip),
+                mouse::Cursor::Available(at),
+            );
+            let iced_renderer::fallback::Renderer::Secondary(software) = &mut held.renderer else {
+                panic!("not the software renderer");
+            };
+            let layers = software.layers().iter();
+            layers.map(|layer| layer.quads.len()).sum::<usize>()
+        };
+        assert!(drawn(None) > 0, "the tip");
+        assert_eq!(drawn(Some(40.0)), 0);
     }
 
     /// A row of tabs with these numbers, the one at `shown` shown and held `by` pixels from its
