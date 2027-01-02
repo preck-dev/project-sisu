@@ -65,6 +65,15 @@ slider.onpointerdown = e => {
 for (const type of ['mousedown', 'mouseup'])
   addEventListener(type, e => e.button == 1 && tell(`middle ${type} ${e.target.localName == 'div' ? e.target.id : e.target.localName}`));
 slider.ongotpointercapture = () => tell('got');
+// A press that is taken away: the pointer leaves, and comes back at the next move.
+let gone = false;
+slider.onpointercancel = e => { gone = true; tell(`pressure ${e.pressure}`); };
+slider.addEventListener('pointerout', () => gone && tell('pointerout slider'));
+slider.addEventListener('pointerleave', () => gone && tell('pointerleave slider'));
+addEventListener('pointerover', e => {
+  if (gone) tell(`pointerover ${name(e.target)}`);
+  gone = false;
+});
 slider.onlostpointercapture = () => tell('lost');
 for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mouseup', 'click'])
   addEventListener(type, e => tell(`${type} ${name(e.target)} ${e.clientX} ${e.clientY}`));
@@ -261,7 +270,9 @@ fn drag_out_of_the_frame(multiprocess: bool) -> Result<(), String> {
         take_away(&webview);
         let heard =
             take_log(&servo_test, &webview, "lost").map_err(|error| format!("{case}: {error}"))?;
-        if heard != "pointercancel slider 0 0,lost" {
+        if heard !=
+            "pressure 0.5,pointercancel slider 50 50,pointerout slider,pointerleave slider,lost"
+        {
             return Err(format!("{case}: {heard}"));
         }
         wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
@@ -275,13 +286,19 @@ fn drag_out_of_the_frame(multiprocess: bool) -> Result<(), String> {
         }
         // The capture has ended, and the next press is a new one.
         move_to(&webview, 150., 190.);
-        take_log(&servo_test, &webview, "pointermove body 150 90")
+        let heard = take_log(&servo_test, &webview, "pointermove body 150 90")
             .map_err(|error| format!("{case}: {error}"))?;
+        if heard != "pointerover body,pointermove body 150 90" {
+            return Err(format!("{case}: back in the frame: {heard}"));
+        }
         button(&webview, MouseButtonAction::Down, 50., 150.);
         take_log(&servo_test, &webview, "got").map_err(|error| format!("{case}: {error}"))?;
         button(&webview, MouseButtonAction::Up, 50., 150.);
-        take_log(&servo_test, &webview, "mouseup slider 50 50")
+        let heard = take_log(&servo_test, &webview, "click slider 50 50")
             .map_err(|error| format!("{case}: {error}"))?;
+        if heard != "pointerup slider 50 50,lost,mouseup slider 50 50,click slider 50 50" {
+            return Err(format!("{case}: the next press: {heard}"));
+        }
     }
     Ok(())
 }

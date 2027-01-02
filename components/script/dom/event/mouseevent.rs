@@ -436,7 +436,42 @@ impl MouseEvent {
         pointer_event
     }
 
-    /// Create a PointerEvent for hover events (pointerover, pointerenter, pointerout, pointerleave).
+    /// A `mouseout` or `mouseleave` with the position and buttons of this event, for a pointer
+    /// that leaves without another event of the platform.
+    pub(crate) fn to_boundary_event(
+        &self,
+        cx: &mut JSContext,
+        event_type: Atom,
+        bubbles: EventBubbles,
+    ) -> DomRoot<MouseEvent> {
+        let window = self.global();
+        let cancelable = match bubbles {
+            EventBubbles::Bubbles => EventCancelable::Cancelable,
+            EventBubbles::DoesNotBubble => EventCancelable::NotCancelable,
+        };
+        let event = MouseEvent::new(
+            cx,
+            window.as_window(),
+            event_type,
+            bubbles,
+            cancelable,
+            self.uievent.GetView().as_deref(),
+            0,
+            self.screen_point.get(),
+            self.client_point.get(),
+            self.page_point.get(),
+            self.modifiers.get(),
+            MouseButton::Primary,
+            self.buttons.get(),
+            None,
+            self.point_in_target.get(),
+        );
+        event.upcast::<Event>().set_trusted(self.IsTrusted());
+        event
+    }
+
+    /// Create a PointerEvent for hover events (pointerover, pointerenter, pointerout,
+    /// pointerleave), and for `pointercancel`.
     /// <https://w3c.github.io/pointerevents/#the-primary-pointer>
     /// For mouse, the pointer ID is always -1, and is_primary is always true.
     pub(crate) fn to_pointer_hover_event(
@@ -452,7 +487,14 @@ impl MouseEvent {
             "pointerenter" | "pointerleave" => {
                 (EventBubbles::DoesNotBubble, EventCancelable::NotCancelable)
             },
+            "pointercancel" => (EventBubbles::Bubbles, EventCancelable::NotCancelable),
             _ => (EventBubbles::Bubbles, EventCancelable::Cancelable),
+        };
+        // `pointercancel` has the pressure of the pointer event before it.
+        let pressure = if event_type == "pointercancel" && !self.buttons.get().is_empty() {
+            0.5
+        } else {
+            0.0
         };
 
         let window = self.global();
@@ -477,13 +519,13 @@ impl MouseEvent {
             PointerId::Mouse as i32, // Mouse pointer ID is always -1
             1,                       // width
             1,                       // height
-            0.0,                     // pressure: 0.0 for hover events
-            0.0,                     // tangential_pressure
-            0,                       // tilt_x
-            0,                       // tilt_y
-            0,                       // twist
-            PI / 2.0,                // altitude_angle (perpendicular to surface)
-            0.0,                     // azimuth_angle
+            pressure,
+            0.0,      // tangential_pressure
+            0,        // tilt_x
+            0,        // tilt_y
+            0,        // twist
+            PI / 2.0, // altitude_angle (perpendicular to surface)
+            0.0,      // azimuth_angle
             DOMString::from_static("mouse"),
             true, // is_primary (mouse is always primary)
             &[],  // coalesced_events

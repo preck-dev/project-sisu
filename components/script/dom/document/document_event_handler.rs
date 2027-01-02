@@ -286,6 +286,9 @@ pub(crate) struct DocumentEventHandler {
     /// having no mouse buttons pressed to having any and vice-versa.
     #[no_trace]
     mouse_button_state: Cell<MouseButtons>,
+    /// The mouse event behind the last pointer event of the mouse: a press that is taken away
+    /// is told with its position.
+    last_mouse_pointer_event: MutNullableDom<MouseEvent>,
     /// The element that is currently hovered by the cursor.
     current_hover_target: MutNullableDom<Element>,
     /// The element that was hovered when the pointer went into a frame of this document. It
@@ -358,6 +361,7 @@ impl DocumentEventHandler {
             pending_input_state: Default::default(),
             button_click_state: Default::default(),
             mouse_button_state: Cell::new(MouseButtons::empty()),
+            last_mouse_pointer_event: Default::default(),
             current_hover_target: Default::default(),
             hover_target_behind_frame: Default::default(),
             point_behind_frame: Default::default(),
@@ -1270,6 +1274,7 @@ impl DocumentEventHandler {
         .unwrap_or_else(|| DomRoot::from_ref(new_target.upcast::<EventTarget>()));
 
         if !is_compatibility_event_for_touch {
+            self.last_mouse_pointer_event.set(Some(&mouse_event));
             let pointer_event = mouse_event.to_pointer_event(cx, Atom::from("pointermove"));
             pointer_event.upcast::<Event>().set_composed(true);
             pointer_event.upcast::<Event>().fire(cx, &pointer_target);
@@ -1468,8 +1473,9 @@ impl DocumentEventHandler {
     }
 
     /// A press whose release will not come, as its window lost the focus or its tab is hidden:
-    /// `pointercancel`, the end of a capture, and no `mouseup` or `click`.
-    /// <https://w3c.github.io/pointerevents/#the-pointercancel-event>
+    /// `pointercancel`, the pointer leaves, a capture ends, and no `mouseup` or `click`. A
+    /// document that is no longer active hears nothing.
+    /// <https://w3c.github.io/pointerevents/#suppressing-a-pointer-event-stream>
     pub(crate) fn cancel_press(&self, cx: &mut JSContext) {
         if self.mouse_button_state.get().is_empty() {
             return;
@@ -1480,25 +1486,75 @@ impl DocumentEventHandler {
             let mut click_state = self.button_click_state.safe_borrow_mut(cx.no_gc());
             click_state.forget_presses();
         }
+        self.mouse_button_state.set(MouseButtons::empty());
 
         let pointer_id = PointerId::Mouse as i32;
+        if !self.window.Document().is_fully_active() {
+            self.pending_pointer_capture
+                .safe_borrow_mut(cx.no_gc())
+                .remove(&pointer_id);
+            self.pointer_capture_target
+                .safe_borrow_mut(cx.no_gc())
+                .remove(&pointer_id);
+            return;
+        }
+
         self.release_disconnected_pointer_capture(cx, pointer_id, "mouse", true);
         let target = self
             .get_pointer_capture_target(pointer_id)
-            .or_else(|| self.current_hover_target.get())
-            .or_else(|| self.window.Document().GetDocumentElement());
-        self.mouse_button_state.set(MouseButtons::empty());
-        if let Some(target) = target {
-            self.fire_pointer_capture_event_at_target(
-                cx,
-                "pointercancel",
-                pointer_id,
-                "mouse",
-                true,
-                target.upcast(),
-            );
+            .or_else(|| self.current_hover_target.get());
+        if let Some(target) = target &&
+            let Some(last_event) = self.last_mouse_pointer_event.get()
+        {
+            self.fire_cancel_and_leave(cx, &target, &last_event);
         }
+
+        // The pointer has left: the next move comes into the document anew.
+        if let Some(hover_target) = self.current_hover_target.get() {
+            hover_target.set_hover_state_on_inclusive_ancestors(cx.no_gc(), false);
+        }
+        self.update_current_hover_target_and_status(cx, None);
+        self.most_recent_mousemove_point.set(None);
+
         self.implicit_release_pointer_capture(cx, pointer_id, "mouse", true);
+    }
+
+    /// `pointercancel` at `target`, then the events of a pointer that leaves the document from
+    /// there. All of them have the position of `last_event`.
+    fn fire_cancel_and_leave(&self, cx: &mut JSContext, target: &Element, last_event: &MouseEvent) {
+        // Collected first: a handler may move the target.
+        let entered: Vec<_> = target
+            .upcast::<Node>()
+            .inclusive_ancestors_in_flat_tree_unrooted(cx.no_gc())
+            .filter(|node| node.is::<Element>())
+            .map(|node| node.as_rooted())
+            .collect();
+
+        last_event
+            .to_pointer_hover_event(cx, "pointercancel")
+            .upcast::<Event>()
+            .fire(cx, target.upcast());
+
+        let mouse_out =
+            last_event.to_boundary_event(cx, Atom::from("mouseout"), EventBubbles::Bubbles);
+        mouse_out
+            .to_pointer_hover_event(cx, "pointerout")
+            .upcast::<Event>()
+            .fire(cx, target.upcast());
+        mouse_out.upcast::<Event>().fire(cx, target.upcast());
+
+        for node in entered {
+            let mouse_leave = last_event.to_boundary_event(
+                cx,
+                Atom::from("mouseleave"),
+                EventBubbles::DoesNotBubble,
+            );
+            mouse_leave
+                .to_pointer_hover_event(cx, "pointerleave")
+                .upcast::<Event>()
+                .fire(cx, node.upcast());
+            mouse_leave.upcast::<Event>().fire(cx, node.upcast());
+        }
     }
 
     /// What a release, or anything else while a button is held, is aimed at when the pointer
@@ -1668,6 +1724,9 @@ impl DocumentEventHandler {
             input_event.active_keyboard_modifiers,
             click_count,
         );
+        if !is_compatibility_event_for_touch {
+            self.last_mouse_pointer_event.set(Some(&mouse_event));
+        }
 
         match mouse_button_event.action {
             MouseButtonAction::Down => {

@@ -189,7 +189,7 @@ fn check_39_all_processes_together_have_a_total_and_one_that_reads_is_answered()
     assert_eq!(answers.written(), 1);
     read_regions(&unread, 4);
     wait_until("all to be written and given back", || {
-        answers.written() == 4 && answers.in_flight() == 0
+        answers.written() == 4 && answers.in_flight() == 0 && budget.in_flight() == 90
     });
     assert_eq!(answers.dropped(), 0);
     assert_eq!(budget.in_flight(), 90);

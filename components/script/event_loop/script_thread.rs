@@ -3577,8 +3577,11 @@ impl ScriptThread {
         let Some(document) = self.documents.borrow().find_document(pipeline_id) else {
             return;
         };
-        // The press itself may still wait for the next rendering: it comes first.
-        self.process_pending_input_events(cx, pipeline_id);
+        // The press itself may still wait for the next rendering: it comes first. A page that
+        // another has taken the place of gets nothing.
+        if document.is_fully_active() {
+            self.process_pending_input_events(cx, pipeline_id);
+        }
         document.event_handler().cancel_press(cx);
     }
 

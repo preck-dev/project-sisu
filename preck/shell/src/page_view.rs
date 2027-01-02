@@ -292,6 +292,9 @@ where
                     });
                 }
             },
+            // The release of a button that is held may never come to a window that has lost the
+            // focus.
+            Event::Window(window::Event::Unfocused) => state.held.clear(),
             Event::Mouse(mouse::Event::CursorMoved { .. }) => match landed
                 .position()
                 .filter(|position| {
