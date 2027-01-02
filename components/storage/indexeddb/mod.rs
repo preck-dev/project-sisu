@@ -2890,7 +2890,7 @@ mod tests {
     };
     use url::Host;
 
-    use super::{IndexedDBDescription, IndexedDBEnvironment, delete_stored_database};
+    use super::{IndexedDBDescription, IndexedDBEnvironment, WriteSlot, delete_stored_database};
     use crate::indexeddb::engines::{KvsEngine, SqliteEngine};
     use crate::{ClientStorageThreadFactory, DataDirectory};
 
@@ -3162,21 +3162,30 @@ mod tests {
         let (sender, receiver) = generic_channel::channel().unwrap();
         env.start_transaction(test_origin(), "test_db".to_string(), 1, Some(sender));
         receiver.recv().unwrap().unwrap();
+        env.engine.wait_until_idle();
 
-        // Holds the commit where it is about to write into the database.
         let holder =
             rusqlite::Connection::open(vedro::database_in(&directory, vedro::DATABASE_FILE))
                 .unwrap();
-        holder.execute_batch("BEGIN IMMEDIATE;").unwrap();
-        let committed = commit(&mut env, 1);
+        let writer = match &env.writer {
+            Some(WriteSlot::Writing(_, writer)) => writer.clone(),
+            _ => panic!("the transaction has written"),
+        };
+        let mut committed = None;
+        writer.while_held(|| {
+            committed = Some(commit(&mut env, 1));
+            // Locks the database as the commit does when it puts the writes into it.
+            holder.execute_batch("BEGIN IMMEDIATE;").unwrap();
 
-        assert_eq!(env.version().unwrap(), 0);
-        assert_eq!(env.object_store_names(), Ok(vec!["books".to_string()]));
-        let store = env.object_store("books").unwrap();
-        assert_eq!(store.key_generator_current_number, Some(2));
+            assert_eq!(env.version().unwrap(), 0);
+            assert_eq!(env.object_store_names(), Ok(vec!["books".to_string()]));
+            let store = env.object_store("books").unwrap();
+            assert_eq!(store.key_generator_current_number, Some(2));
+        });
 
         holder.execute_batch("ROLLBACK;").unwrap();
         committed
+            .expect("a commit")
             .recv_timeout(Duration::from_secs(10))
             .expect("the commit")
             .unwrap();

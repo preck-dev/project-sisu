@@ -113,6 +113,13 @@ enum WriterState {
 }
 
 impl Writer {
+    /// Keeps a commit from going on while `run` runs.
+    #[cfg(test)]
+    pub fn while_held(&self, run: impl FnOnce()) {
+        let _state = self.lock();
+        run();
+    }
+
     fn lock(&self) -> MutexGuard<'_, WriterState> {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -2265,9 +2272,16 @@ mod tests {
             directory.path().to_owned(),
         ));
         let insert = "INSERT INTO t VALUES (zeroblob(100000))";
+        let rows = || {
+            connection
+                .query_row("SELECT COUNT(*) FROM t", [], |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
 
+        // As the writer of a transaction does: nobody else can write between what is read here
+        // and what is written.
+        connection.execute_batch("BEGIN IMMEDIATE;").unwrap();
         let result = within_quota(&connection, &counted, || {
-            // Nobody else can write between what is read here and what is written.
             assert!(other.execute("INSERT INTO t VALUES (1)", []).is_err());
             connection.execute(insert, [])
         });
@@ -2275,9 +2289,12 @@ mod tests {
             matches!(result, Err(BackendError::QuotaExceeded)),
             "{result:?}"
         );
-        assert!(connection.is_autocommit());
+        assert_eq!(rows(), 0);
 
         // SQLite may have taken the transaction back already.
+        if connection.is_autocommit() {
+            connection.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        }
         let result = within_quota(&connection, &counted, || -> Result<(), Error> {
             connection.execute_batch("ROLLBACK")?;
             Err(Error::SqliteFailure(
