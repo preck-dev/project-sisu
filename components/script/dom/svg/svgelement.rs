@@ -375,7 +375,13 @@ impl<'dom> LayoutDom<'dom, SVGElement> {
         // <https://drafts.fxtf.org/css-masking-1/#the-mask>: `mask` is a shorthand, and both
         // properties can be switched off by a preference.
         for name in ["mask", "mask-type"] {
-            self.parse_svg_attribute_by_name(&url_data, document.quirks_mode(), name, push);
+            self.parse_svg_attribute_by_name(
+                &url_data,
+                parsing_mode,
+                document.quirks_mode(),
+                name,
+                push,
+            );
         }
 
         // Parse geometry attributes based on element type
@@ -474,6 +480,7 @@ impl<'dom> LayoutDom<'dom, SVGElement> {
     fn parse_svg_attribute_by_name(
         self,
         url_data: &UrlExtraData,
+        parsing_mode: ParsingMode,
         quirks_mode: QuirksMode,
         name: &str,
         push: &mut impl FnMut(PropertyDeclaration),
@@ -493,7 +500,7 @@ impl<'dom> LayoutDom<'dom, SVGElement> {
             Origin::Author,
             url_data,
             None,
-            ParsingMode::DEFAULT,
+            parsing_mode,
             quirks_mode,
             CssRuleType::Style,
         )
