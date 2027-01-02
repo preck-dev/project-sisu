@@ -633,6 +633,58 @@ mod leaks {
         });
     }
 
+    /// Row 7. `this` of a timer's function is not the global of its world but, from reading, the window proxy of the page,
+    /// which refuses the world every property, since its principals are of another origin. Step B3.
+    #[test]
+    #[should_panic(
+        expected = "row 7: `this` of a timer is the global of its world, and not: Some(\"SecurityError\")"
+    )]
+    fn row_7_this_of_a_timer_is_of_its_world() {
+        const SET_A_TIMER: &str = "globalThis.given = null;
+             setTimeout(function () {
+                 given = [this === globalThis, 'nothing'];
+                 try { given[1] = String(this.owner); } catch (e) { given[1] = e.name; }
+             });";
+        beside_a_page(STRICT, |thread, page, world| {
+            thread.with_window(page, |page| {
+                run(page, "globalThis.owner = 'page';");
+                run(page, SET_A_TIMER);
+                page.in_isolated_world(world, |content| {
+                    run(content, "globalThis.owner = 'world';");
+                    run(content, SET_A_TIMER);
+                });
+            });
+            // A timer without a delay can still be due a moment later.
+            for _ in 0..1000 {
+                run_what_is_queued(thread, page);
+                let both_ran = thread.with_window(page, |page| {
+                    page.eval_bool("given !== null") &&
+                        page.in_isolated_world(world, |content| {
+                            content.eval_bool("given !== null")
+                        })
+                });
+                if both_ran {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            thread.with_window(page, |page| {
+                page.check("return given[0] && given[1] === 'page';");
+                page.in_isolated_world(world, |content| {
+                    content.check("return given !== null;");
+                    let owner = ["page", "world", "SecurityError"]
+                        .into_iter()
+                        .find(|owner| content.eval_bool(&format!("given[1] === '{owner}'")));
+                    let own = content.eval_bool("given[0]");
+                    assert!(
+                        own && owner == Some("world"),
+                        "row 7: `this` of a timer is the global of its world, and not: {owner:?}"
+                    );
+                });
+            });
+        });
+    }
+
     /// Row 7, found with this step: a listener is given the page's wrapper of the event. `#[dom_struct]` writes
     /// `to_jsval` with the page's slot, and the generated callbacks are given a `&Event`. Step B3.
     #[test]
