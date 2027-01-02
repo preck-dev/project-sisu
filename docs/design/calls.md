@@ -82,7 +82,7 @@ The times at 20 % loss count only the calls whose calling side was connected: 34
 
 ### Against Chrome and Firefox
 
-**Yes to `rtc`:** it carried calls with both browsers, with one fault whose cause is open (b) and with additions of ours (next part).
+**Yes to `rtc`:** it carried calls with both browsers, with one fault of its own that we get round (b) and with additions of ours (next parts).
 
 [`browsers.sh`](calls/trial/browsers.sh) makes calls between a library and a real browser on one computer ([#2821](https://github.com/preck-dev/project-sisu/issues/2821)): Google Chrome 158, which stands for Chromium here, and Firefox 161, both without a window. A call has Opus sound, VP8 video and 40 messages on a data channel, all of them both ways. Every picture and every sound says which one it is, so a mix-up shows. Each case ran 3 times with the library offering and 3 times with the browser offering. A second run added 6 times each for four of the cases: no loss, 10 %, tracks, and the new port that nobody is told of. The two cases with several sizes have one direction each, because a browser sends several sizes only in its own offer. The limits were set before the first run.
 
@@ -107,7 +107,7 @@ Calls passed, of those made:
 In calls that the browser offers, `str0m` names no streams in its answer, and no public way to set them was found. A page then finds its tracks in streams with random names. Calls that failed only by this count as passed here.
 
 - (a) In the first run the number in one picture of about 600 was read wrongly at the browser. It did not come again in the 12 calls of the second run. The cause is not known.
-- (b) **Open.** In one call of the first run, offered by Chrome, the browser showed no picture in 20 seconds, while sound, messages and the pictures to the library went on. The browser asked for 456 lost packets again, and no request for a key picture reached our program. Chrome's log has a lead: 14 times within 56 ms it received a packet that was not DTLS before its DTLS was complete. So `rtc` was already sending while Chrome's side of the handshake was unfinished, which probably cost the first key picture. The same start came again in the same call of the second run (the same round, so the same dice), and in no other call of `rtc` with Chrome. There Chrome asked for a key picture twice, both requests reached our program, and the call passed. Open is why no request reached it in the first call: that run did not count what Chrome asked for. A key picture of our own shortly after connecting would probably help; that is not tried. Six calls of `str0m` with Chrome on a bad line have the same lines in the log.
+- (b) **The cause is found, and it is the library's:** `rtc` dropped Chrome's requests for a key picture. See [the call without a picture](#the-call-without-a-picture). Six calls of `str0m` with Chrome on a bad line also began before Chrome's DTLS was complete.
 - (c) Too few pictures reached the browser in three calls with Chrome (43, 44 and 49 %, where the limit is 50 %) and in one with Firefox (41 %). In one more with Chrome the first picture was read wrongly. The last failure in each column was the trial's own fault, mended for the second run: it used the data channel before it was ready.
 - (d) When the library had made the first offer and Firefox added tracks, Firefox refused the answer of `str0m` ("no codecs in common").
 - (e) Firefox did not follow to the new port with either library, so this does not rank them. A new offer with an ICE restart brought sound and pictures back in all 24 calls of the second run, within 1 to 4 s of it.
@@ -128,6 +128,25 @@ After a change of address the picture stood still for 2.5 to 6 s with Chrome, wi
 
 **Not tried:** a real network, a router in between, a real camera, a real service, Chrome or Firefox on Windows, H.264.
 
+### The call without a picture
+
+One call of the first run (b), offered by Chrome at 10 % lost and 10 % late, showed no picture in 20 seconds ([#2896](https://github.com/preck-dev/project-sisu/issues/2896)). Its start was repeated in calls of 8 seconds that look only at the first picture. Every datagram was written down.
+
+| Calls, all offered by Chrome | No picture |
+| --- | --- |
+| The dice of that call | 35 of 260 |
+
+**Two things have to come together:**
+
+1. **The first key picture is lost.** `rtc` sends as soon as its own side of the handshake is done. If the last message of the handshake is late or lost, Chrome throws away what comes before it ("Received non-DTLS packet before DTLS complete"). Chrome only asks again for packets that are missing after the first one it took, so the key picture does not come again.
+2. **The library drops the request for a new one.** Chrome sends the request in one datagram behind its receiver report. `handle_rtcp_message` passes on all or nothing, by the first stream that the first report names, and it does not know our stream of packets sent again. As soon as Chrome has received one packet of that stream, its report names both streams, and every request behind it is lost.
+
+In the 35 failed calls Chrome asked 1,402 times. 1,231 requests reached the library and none our program. In the 225 good calls 217 did. Where the datagrams were kept (the 35 and 3 good calls), their sizes tell a request behind a report on one stream from one behind a report on two: every one of the first kind reached our program, and none of the second. That Chrome names the stream of packets sent again first is read in its source, not seen, since the reports are encrypted.
+
+The start of a call is only where it shows most. By the same rule every later request is lost too, once a packet has been sent again.
+
+**What we do:** our own interceptor reads the requests, before the library sorts the reports (`rtc-taken` in `with_rtc.rs`). The library mended its side on 25 December 2026 ([pull request 484](https://github.com/webrtc-rs/rtc/pull/484)), after the version tried here, and no release has it yet. We keep our interceptor then too: it does not depend on how the library sorts.
+
 ### What we have to add to `rtc`
 
 Seen while writing the trial, with version 0.22.0-alpha.2:
@@ -135,14 +154,12 @@ Seen while writing the trial, with version 0.22.0-alpha.2:
 | What | Why | In the trial |
 | --- | --- | --- |
 | The way through a relay | The TURN client is a part of its own beside the connection. The program asks for the relay's address, gives it to the connection, asks for permission for each address, and on TCP cuts the stream into messages | `net.rs` |
-| Requests for a key picture | The library keeps the other side's reports to itself unless an interceptor of the program marks them. Without one our encoder never learns that a picture is wanted | `KeyRequests` in `with_rtc.rs` |
+| Requests for a key picture | The library keeps the other side's reports to itself. An interceptor of the program can mark them, but then the library still [drops some](#the-call-without-a-picture). So ours reads the requests itself | `KeyRequests` in `with_rtc.rs`, as `rtc-taken` |
 | Several sizes of one picture, sending | The program writes the names of the media section and of the size into the header of each packet | `write` in `with_rtc.rs` |
 | Order and gaps of pictures | The library hands on packets. Its `SampleBuilder` puts pictures together, but the program sets its limits and asks for a key picture after a gap | `meet`, `drain` in `with_rtc.rs` |
 | Shorter waits before a way is taken | The table above | `rtc-prompt` in `with_rtc.rs` |
 | A new offer when the line goes silent | Firefox does not follow to a new port by itself | `moved` in `page.html` |
 | A test against a live Firefox | The makers' own suite drives Chrome; for Firefox it holds a recorded offer only | `browsers.sh` |
-
-**Read in its source, not shown by a run:** `handle_rtcp_message` passes a bundle of reports on, or drops it, by the first stream that its first report names. A request for a key picture behind a report on an unknown stream would be lost. In the second run every request that reached the library also reached our program. We will take the requests in our own interceptor, which sees them before that place. The trial only marks them there and still gets them through that function.
 
 ### Why `rtc`
 
@@ -152,8 +169,8 @@ Against it: `rtc` moves very fast, depends on one person, and 0.22 breaks its in
 
 - Our trait stands between the engine and the library, so that the library can be replaced.
 - The version is pinned, and raised only when our tests against Chromium and Firefox pass.
-- **The call without a picture (b) is looked into before step 6:** round 1 at 10 % loss, offered by Chrome, many times, then many calls with new dice, all with the counters that the second run had. Then the same with a key picture of our own after connecting.
-- **Change to `str0m`** if that fault turns out to be the library's and is not mended, if `rtc` fails against the two browsers once it is built in, or if its upkeep stops.
+- **Requests for a key picture are read by our own interceptor** from step 6 on, because of [the call without a picture](#the-call-without-a-picture) (b). The test for it: on a bad line, as many requests reach our encoder as reach the library.
+- **Change to `str0m`** if `rtc` fails against the two browsers once it is built in, or if its upkeep stops.
 
 ## 2. Encoders
 
