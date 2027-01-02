@@ -128,23 +128,25 @@ impl Writer {
     /// runs, without waiting for one that does: it calls this itself when it has ended. A batch
     /// that has not started yet writes nothing afterwards.
     fn end_if_asked(&self) {
+        // Held while the writer is looked at: a request made beside this one is filed once the
+        // writer is free again, so that whoever comes for it finds the writer free.
+        let mut once_free = self
+            .0
+            .once_free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut state = match self.0.state.try_lock() {
             Ok(state) => state,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(TryLockError::WouldBlock) => return,
         };
-        let Some(then) = self
-            .0
-            .once_free
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        else {
+        let Some(then) = once_free.take() else {
             return;
         };
         // SQLite rolls back a connection that is closed in a transaction.
         *state = WriterState::Ended;
         drop(state);
+        drop(once_free);
         then();
     }
 }
