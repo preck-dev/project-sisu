@@ -148,7 +148,10 @@ impl VirtualMethods for SVGElement {
                 &local_name!("width") |
                 &local_name!("height") |
                 &local_name!("d")
-        ) || self
+        ) ||
+            // Not one of the names that `local_name!` knows.
+            &**attr.local_name() == "text-overflow" ||
+            self
             .super_type()
             .unwrap()
             .attribute_affects_presentational_hints(attr)
@@ -372,9 +375,9 @@ impl<'dom> LayoutDom<'dom, SVGElement> {
             push,
         );
 
-        // <https://drafts.fxtf.org/css-masking-1/#the-mask>: `mask` is a shorthand, and both
-        // properties can be switched off by a preference.
-        for name in ["mask", "mask-type"] {
+        // <https://svgwg.org/svg2-draft/styling.html#PresentationAttributes>: properties that
+        // a preference can switch off. `mask` is a shorthand.
+        for name in ["mask", "mask-type", "text-overflow"] {
             self.parse_svg_attribute_by_name(
                 &url_data,
                 parsing_mode,
