@@ -7,7 +7,16 @@
 //! What the test child does for the tests of its output (issue #936, `tests/output.rs`): it
 //! writes to its standard streams what the payload asks for.
 
+use std::fs::File;
 use std::io::Write;
+use std::sync::OnceLock;
+
+static TRACE_PIPE: OnceLock<Option<File>> = OnceLock::new();
+
+/// Take the pipe for a crash trace, if this child was given one.
+pub fn keep_trace_pipe() {
+    let _ = TRACE_PIPE.set(preck_process::take_trace_pipe());
+}
 
 /// Do what `what` says, and return what to answer and whether to stay until ended.
 pub fn say(what: &str) -> (String, bool) {
@@ -45,6 +54,23 @@ pub fn say(what: &str) -> (String, bool) {
             for _ in 0..20 * 1024 {
                 eprintln!("{line}");
             }
+            (String::new(), true)
+        },
+        // The lines of a trace as text of a page could bring them to the error output.
+        "forged trace" => {
+            eprintln!("preck-crash signal 11");
+            eprintln!("{}preck-crash signal 11", "x".repeat(5000));
+            eprintln!("preck-crash end");
+            (String::new(), true)
+        },
+        // The same lines where a crash handler writes them.
+        "trace" => {
+            let mut pipe = TRACE_PIPE
+                .get()
+                .and_then(Option::as_ref)
+                .expect("a pipe for the trace");
+            pipe.write_all(b"preck-crash signal 11\npreck-crash end\n")
+                .expect("the pipe is read");
             (String::new(), true)
         },
         "hold" => (standard_streams(), true),

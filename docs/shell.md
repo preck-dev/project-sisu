@@ -484,6 +484,32 @@ Settings, under Privacy and protection, shows the folder and opens it. `--profil
 
 The rules, and what is kept of websites and for how long, are in [`design/ux/data-folder.md`](design/ux/data-folder.md). The code is `preck/shell/src/data_folder.rs` (which folder, the lock, the second start) and `engine/websites.rs` (what the engine keeps).
 
+### When the browser crashes (issue #2797)
+
+A crash leaves a small text file in the folder above, in `crashes`: `crash-1.txt` is the newest, and at most five are kept. **Nothing is ever sent.** To report a crash, a person reads the file and attaches it to an issue themselves.
+
+```
+version: 0.9.0 (abc1234def)
+system: linux x86_64
+process: window
+kind: signal 11
+places:
+   0: preck-shell+0x1a2b3c
+   1: libc.so.6+0x45330
+```
+
+* `process` is `window`, or `content`, `worker`, `media` or `compiler` for one of the processes that the window starts.
+* `kind` is the signal (Linux), the exception's code (Windows), or `panic` for a panic that ended the program.
+* A place is a file of the program or of a library, without its folder, and the distance into it. `etc/crash_names.py crash-1.txt preck-shell` finds the functions' names, given the same build with its symbols.
+
+There is no address of a page, no title, no typed text, no name of a folder and no memory in it. While a private window is open, and for 30 seconds after the last one has closed, nothing is written, whichever process crashed. "Clear browsing data", whatever is ticked in it, removes the files. A run that keeps no profile writes none.
+
+The window's process writes its own file from the handler. A child process may not write files under its lockdown, so its handler only says the lines (they begin with `preck-crash`), and the window's process writes the file. It reads them from a pipe that the child is given for this alone (`preck/process/src/crash_trace.rs`), not from the child's error output, which also carries panic messages and the log and with them text of pages. It takes nothing from the lines but a number and places in files that it knows; other names become `?`. A child that a page has taken over can write such lines without having crashed, so a file of a child is no proof of a crash.
+
+A crashed process ends within two seconds: the window's process by a time limit of one second on Linux and of a second and a half on Windows, a child on Linux by the window's process if it is still there a second and a half after its first line, and a child on Windows by its own limit. The process ends as it would have without the handler.
+
+Not seen: an end that raises no signal and no exception, such as `kill -KILL`, the system ending a process for its memory, and on Windows a fail-fast end (`abort`), which no filter of a program sees. The handler is `preck/shell/src/crash.rs`; its tests are beside it and in `tests/crash_page.rs`.
+
 ### What the window writes out (issue #2023)
 
 The window writes lines of its own (most begin with `preck-shell:`), and no line of the engine's log. To have the log, set `RUST_LOG` (for example `RUST_LOG=warn`); it then goes to the error output. A content process of a release build is not given `RUST_LOG` ([`design/process-split.md`](design/process-split.md)), so there it says what it says by default, which is errors. A crash report is made the same way with and without it.
