@@ -31,7 +31,7 @@ These are in `components/net/datagrams.rs`, for the first process is the one tha
 | The page is there. When it goes, its sockets close; so they do when its process goes | `PageGone` |
 | A page has 4 sockets, all pages 64 | `TooManySockets` |
 | The sockets of a page know 64 addresses, all 256. When that is full, the address that was only heard longest ago is forgotten for a new one | `TooManyAddresses` |
-| A page sends 2 MiB in a second and is given 2 MiB, however often it opens a socket anew; all pages 8 MiB | `TooManyBytes` |
+| A page sends 2 MiB in a second and is given 2 MiB, however often it opens a socket anew; all pages 8 MiB. Each datagram counts 48 bytes of headers beside what it carries | `TooManyBytes` |
 | A datagram has at most 1,500 bytes | `TooLarge` |
 | The address can be one computer's and is of the socket's family | `NoSuchAddress` |
 | To an address of the local network nothing goes until a connection check has come from it | `LocalAddress` |

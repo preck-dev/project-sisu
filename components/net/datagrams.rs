@@ -19,6 +19,7 @@
 //! * nothing at all with a proxy, and everything ends with its page.
 
 use std::collections::{HashMap, VecDeque};
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
@@ -43,6 +44,9 @@ pub const ADDRESSES: usize = 256;
 /// The bytes of one page, and of all pages, in a second, in each direction.
 pub const BYTES_OF_A_PAGE: usize = 2 * 1024 * 1024;
 pub const BYTES: usize = 8 * 1024 * 1024;
+/// What a datagram counts beside what it carries: the IPv6 and UDP headers. Without it the limit
+/// of bytes would be none for empty datagrams.
+pub const DATAGRAM_HEADERS: usize = 48;
 /// The largest datagram.
 pub const LARGEST_DATAGRAM: usize = 1500;
 /// The largest datagram that goes to an address that has not answered.
@@ -501,11 +505,12 @@ impl Datagrams {
         }
 
         let of_page = &mut ledger.pages.get_mut(&page).ok_or(PageGone)?.traffic.sent;
-        if !of_page.has(data.len(), now) || !ledger.traffic.sent.has(data.len(), now) {
+        let bytes = data.len() + DATAGRAM_HEADERS;
+        if !of_page.has(bytes, now) || !ledger.traffic.sent.has(bytes, now) {
             return Err(TooManyBytes);
         }
-        of_page.take(data.len());
-        ledger.traffic.sent.take(data.len());
+        of_page.take(bytes);
+        ledger.traffic.sent.take(bytes);
         let peer = ledger.peer(id, to, forgotten).ok_or(PageGone)?;
         if let Some(transaction) = answers {
             peer.theirs.retain(|other| *other != transaction);
@@ -569,11 +574,12 @@ impl Datagrams {
         let Some(of_page) = ledger.pages.get_mut(&page).map(|p| &mut p.traffic.received) else {
             return false;
         };
-        if !of_page.has(data.len(), now) || !ledger.traffic.received.has(data.len(), now) {
+        let bytes = data.len() + DATAGRAM_HEADERS;
+        if !of_page.has(bytes, now) || !ledger.traffic.received.has(bytes, now) {
             return false;
         }
-        of_page.take(data.len());
-        ledger.traffic.received.take(data.len());
+        of_page.take(bytes);
+        ledger.traffic.received.take(bytes);
 
         let Some(peer) = ledger.peer(id, from, forgotten) else {
             return false;
@@ -601,6 +607,15 @@ impl Datagrams {
         }
         true
     }
+}
+
+/// Whether a read failed only for the one datagram or notice that it used up. Windows says so of
+/// a datagram larger than the buffer (`WSAEMSGSIZE`, where Linux cuts it), and of an earlier
+/// datagram that found nobody (`WSAECONNRESET`).
+fn is_of_one_datagram(error: &io::Error) -> bool {
+    const WSAEMSGSIZE: i32 = 10040;
+    const WSAECONNRESET: i32 = 10054;
+    cfg!(windows) && matches!(error.raw_os_error(), Some(WSAEMSGSIZE | WSAECONNRESET))
 }
 
 /// Open a socket for `page` and serve it until the page closes it or goes away, or `gate` is
@@ -716,7 +731,8 @@ async fn serve(
                     }
                     DatagramEvent::Received(from, data.to_vec())
                 },
-                // Windows says so when an earlier datagram found nobody.
+                // Any sender can cause these, and each takes one datagram or notice with it.
+                Err(error) if is_of_one_datagram(&error) => continue,
                 Err(_) if failed < FAILED_READS => {
                     failed += 1;
                     continue;

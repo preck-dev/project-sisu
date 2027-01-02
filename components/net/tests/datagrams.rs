@@ -558,7 +558,8 @@ fn test_datagrams_bytes_are_limited() {
     let (rules, now) = (rules(), Instant::now());
     let pages: [PipelineId; BYTES / BYTES_OF_A_PAGE + 1] = pages();
     let peer = server(1);
-    let data = [0; 1024];
+    // Each counts for 1,024 bytes.
+    let data = [0; 1024 - DATAGRAM_HEADERS];
     let open = |page| {
         let id = socket(&rules, page, now);
         assert_eq!(rules.may_send(id, peer, &check(1), now), Ok(()));
@@ -574,7 +575,7 @@ fn test_datagrams_bytes_are_limited() {
     // A second later the checks of above are forgotten.
     let now = now + Duration::from_secs(1);
     for (number, id) in ids[..ids.len() - 1].iter().enumerate() {
-        for _ in 0..BYTES_OF_A_PAGE / data.len() {
+        for _ in 0..BYTES_OF_A_PAGE / (data.len() + DATAGRAM_HEADERS) {
             assert_eq!(
                 rules.may_send(*id, peer, &data, now),
                 Ok(()),
@@ -594,6 +595,24 @@ fn test_datagrams_bytes_are_limited() {
     let later = now + Duration::from_secs(1);
     assert_eq!(rules.may_send(last, peer, &data, later), Ok(()));
     assert!(rules.received(last, peer, &data, later));
+}
+
+/// An empty datagram costs its headers.
+#[test]
+fn test_datagrams_empty_ones_are_counted() {
+    let (rules, now) = (rules(), Instant::now());
+    let id = socket(&rules, pages::<1>()[0], now);
+    let peer = server(1);
+    assert_eq!(rules.may_send(id, peer, &check(1), now), Ok(()));
+    assert!(rules.received(id, peer, &stun(ANSWER, 1, &[]), now));
+    // A second later the two above are forgotten.
+    let now = now + Duration::from_secs(1);
+    for number in 0..BYTES_OF_A_PAGE / DATAGRAM_HEADERS {
+        assert_eq!(rules.may_send(id, peer, &[], now), Ok(()), "{number}");
+        assert!(rules.received(id, peer, &[], now), "{number}");
+    }
+    assert_eq!(rules.may_send(id, peer, &[], now), Err(TooManyBytes));
+    assert!(!rules.received(id, peer, &[], now));
 }
 
 #[test]
@@ -716,6 +735,72 @@ fn test_datagrams_go_and_come() {
         DatagramEvent::Closed(TooManySockets)
     );
     assert_eq!(held[0].next(), DatagramEvent::Opened);
+}
+
+/// A socket of the network that has sent a check to `other`, and its address there.
+fn open_and_ask(other: &UdpSocket) -> (Open, SocketAddr) {
+    network();
+    let rules = Datagrams::new(Surroundings {
+        is_local: |_| false,
+        own: |_| None,
+    });
+    other.set_read_timeout(Some(WAIT)).unwrap();
+    let open = open_on(&rules, pages::<1>()[0], &Gate::default());
+    assert_eq!(open.next(), DatagramEvent::Opened);
+    open.send(other.local_addr().unwrap(), check(1));
+    let mut buffer = [0; 2048];
+    let (_, from) = other.recv_from(&mut buffer).unwrap();
+    (open, SocketAddr::from(([127, 0, 0, 1], from.port())))
+}
+
+/// Windows fails the read of a datagram that does not fit, where Linux cuts it. Anyone who knows
+/// the port can send such ones.
+#[test]
+fn test_datagrams_too_large_ones_do_not_end_a_socket() {
+    let other = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let peer = other.local_addr().unwrap();
+    let (open, to) = open_and_ask(&other);
+    for _ in 0..101 {
+        other.send_to(&[0; 2000], to).unwrap();
+        // So that none is lost for want of room.
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    other.send_to(&check(2), to).unwrap();
+    assert_eq!(open.next(), DatagramEvent::Received(peer, check(2)));
+}
+
+/// Windows fails a read for each earlier datagram that found nobody.
+#[test]
+fn test_datagrams_ports_where_nobody_is_do_not_end_a_socket() {
+    let other = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let peer = other.local_addr().unwrap();
+    let (open, to) = open_and_ask(&other);
+    // Two computers, since one is asked no more than 64 times without an answer.
+    for computer in [1, 2] {
+        // The ports are free once the sockets are dropped, which is at once.
+        let nobody: [u16; 4] = std::array::from_fn(|_| {
+            let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+            socket.local_addr().unwrap().port()
+        });
+        for port in nobody {
+            for number in 0..CHECKS_OF_A_SOCKET as u16 {
+                open.send(
+                    SocketAddr::from(([127, 0, 0, computer], port)),
+                    check(number),
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+    other.send_to(&check(2), to).unwrap();
+    // The last check of the first computer is one too many for it.
+    let event = loop {
+        match open.next() {
+            DatagramEvent::NotSent(_, TooManyChecks) => {},
+            event => break event,
+        }
+    };
+    assert_eq!(event, DatagramEvent::Received(peer, check(2)));
 }
 
 /// What the first process holds for a socket, which its events carry, is kept as long as the
