@@ -87,7 +87,7 @@ fn new_storage_thread_group(
         web_storage_channel,
     );
     let cache_storage: CacheStorageThreadHandle =
-        CacheStorageThreadFactory::new(cache_storage_channel);
+        CacheStorageThreadFactory::new(cache_storage_channel, client_storage.clone());
 
     Some(StorageThreads::new(
         client_storage.into(),

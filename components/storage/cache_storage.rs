@@ -20,8 +20,10 @@ use storage_traits::cache_storage::{
     CacheHandle, CacheOperation, CacheOperationResponse, CacheQueryOptions, CacheStorageError,
     CacheStorageThreadHandle, CacheStorageThreadMessage, CacheStorageThreadResponse,
 };
-use storage_traits::client_storage::StorageProxyMap;
+use storage_traits::client_storage::{ClientStorageThreadHandle, StorageProxyMap};
 use url::Position;
+
+use crate::CLIENT_STORAGE_WAIT;
 
 trait CacheStorageEngine {
     type Error: Debug;
@@ -294,6 +296,9 @@ pub struct MemCacheStorageEngine {
     caches: HashMap<CacheId, RequestResponseList>,
     next_cache_id: u64,
     events: Sender<CacheEvent>,
+    /// The first process's own way to client storage. The one in a message is what a content
+    /// process wrote, and is not waited on.
+    client_storage: ClientStorageThreadHandle,
 }
 
 impl CacheStorageEngine for MemCacheStorageEngine {
@@ -372,10 +377,10 @@ impl CacheStorageEngine for MemCacheStorageEngine {
         // If this cache write operation failed due to exceeding the granted quota limit,
         // reject promise with a QuotaExceededError and abort these steps.
         // Note: there are no quota checks storage side at this point.
-        let Ok(response) = proxy_map
-            .handle
+        let Ok(response) = self
+            .client_storage
             .create_database(proxy_map.bottle_id, cache_name.clone())
-            .recv()
+            .try_recv_timeout(CLIENT_STORAGE_WAIT)
         else {
             return Err(CacheStorageError::Internal(()));
         };
@@ -431,10 +436,10 @@ impl CacheStorageEngine for MemCacheStorageEngine {
         }
 
         if has {
-            let Ok(response) = proxy
-                .handle
+            let Ok(response) = self
+                .client_storage
                 .delete_database(proxy.bottle_id, cache_name.to_string())
-                .recv()
+                .try_recv_timeout(CLIENT_STORAGE_WAIT)
             else {
                 return Err(CacheStorageError::Internal(()));
             };
@@ -456,12 +461,15 @@ type CacheStorageChannel = (
 );
 
 pub trait CacheStorageThreadFactory {
-    fn new(channel: CacheStorageChannel) -> Self;
+    fn new(channel: CacheStorageChannel, client_storage: ClientStorageThreadHandle) -> Self;
 }
 
 impl CacheStorageThreadFactory for CacheStorageThreadHandle {
     /// <https://html.spec.whatwg.org/multipage/#starting-a-new-parallel-queue>
-    fn new((generic_sender, generic_receiver): CacheStorageChannel) -> CacheStorageThreadHandle {
+    fn new(
+        (generic_sender, generic_receiver): CacheStorageChannel,
+        client_storage: ClientStorageThreadHandle,
+    ) -> CacheStorageThreadHandle {
         // Current memory-only implementation needs no tempdir or config dir.
         let sender_clone = generic_sender.clone();
         // Step 1: Let parallelQueue be a new parallel queue.
@@ -475,6 +483,7 @@ impl CacheStorageThreadFactory for CacheStorageThreadHandle {
                     caches: HashMap::new(),
                     next_cache_id: 0,
                     events: events_sender,
+                    client_storage,
                 };
                 let mut cache_storage_thread = CacheStorageThread::new(
                     sender_clone,

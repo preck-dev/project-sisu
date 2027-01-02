@@ -167,11 +167,13 @@ impl Caches {
     fn new() -> Caches {
         let (sender, databases) =
             generic_channel::channel::<ClientStorageThreadMessage>().expect("a channel");
+        let client_storage = ClientStorageThreadHandle::new(sender);
         let caches = Caches {
             thread: <CacheStorageThreadHandle as CacheStorageThreadFactory>::new(
                 generic_channel::channel().expect("a channel"),
+                client_storage.clone(),
             ),
-            client_storage: ClientStorageThreadHandle::new(sender),
+            client_storage,
             databases,
         };
         caches.wait_until_it_reads();
