@@ -321,6 +321,11 @@ impl<'a> LeftOut<'a> {
         let (Fragment::Box(box_fragment) | Fragment::Float(box_fragment)) = fragment else {
             return false;
         };
+        // A box that holds lines is met once for its background and once for what is in them,
+        // and what was left out the first time stays out, with nothing to judge again.
+        if self.boxes.contains(&Arc::as_ptr(box_fragment)) {
+            return true;
+        }
         // A box with a stacking context is met here too, but its stacking context paints it,
         // and judges it with the scroll node that is its own.
         if box_fragment.stacking_context_type().is_some() {
