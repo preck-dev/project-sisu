@@ -356,3 +356,29 @@ fn the_keyboard_goes_to_cancel_and_back_from_the_question_about_the_sites_data()
         assert!(app.site.is_open());
     }
 }
+
+/// A question about a site's data does not wait in a tab that is left for the page that the tab
+/// shows when the person comes back (rules SP3 and SD4).
+#[test]
+fn the_question_about_the_sites_data_is_gone_when_its_tab_is_shown_again() {
+    let mut app = window(WindowKind::Ordinary);
+    show(&mut app, "https://www.example.org/");
+    let first = app.tabs.active().id;
+    let _ = app.open_tab(None, false);
+    let _ = app.toggle_site_panel();
+    let _ = app.panel_press(Control::ClearData);
+    let _ = app.show_tab(1);
+    // The page of the first tab goes to another site while it is behind.
+    app.parked
+        .get_mut(&first)
+        .expect("the first tab")
+        .site
+        .see(Seen::NewDocument((1, 2)));
+    app.tabs.get_mut(0).expect("the first tab").page.url =
+        Some("https://other.example.net/".to_owned());
+    let _ = app.show_tab(0);
+    assert_eq!(app.page_address(), "https://other.example.net/");
+    assert!(!app.site.is_open());
+    assert!(app.site_panel().is_none());
+    assert_ne!(app.access_state().focus, Focus::Panel(Control::ClearCancel));
+}

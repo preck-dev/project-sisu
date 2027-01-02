@@ -405,6 +405,13 @@ impl SiteState {
     /// The panel for the page at `address`, if it is open.
     pub fn panel(&self, address: &str) -> Option<Panel> {
         let open = self.page.panel.as_ref()?;
+        if open.view == View::Clear {
+            // The question names the site it was asked for, and is none once the tab shows
+            // another (rule SD4).
+            let asked = open.asked.as_deref()?;
+            return (site_key(address).as_deref() == Some(asked))
+                .then(|| Panel::clear_view(asked, self.window.is_private()));
+        }
         let waiting = self.waiting(address);
         let panel = Panel::new(&Facts {
             address,
@@ -785,6 +792,34 @@ mod tests {
             Pressed::Nothing
         );
         assert!(!state.is_open());
+    }
+
+    #[test]
+    fn the_question_is_never_about_a_site_it_was_not_asked_for() {
+        let mut state = state();
+        state.open_panel();
+        state.press(Control::ClearData, PAGE);
+        let other = "https://other.example.net/";
+        assert!(state.panel(other).is_none());
+        assert_eq!(state.press(Control::ClearConfirm, other), Pressed::Nothing);
+    }
+
+    #[test]
+    fn the_question_in_a_private_window_is_about_private_windows() {
+        let mut state = state();
+        let asked = |state: &mut SiteState| {
+            state.open_panel();
+            state.press(Control::ClearData, PAGE);
+            state.panel(PAGE).expect("a panel").description
+        };
+        assert!(!asked(&mut state).contains("private windows"));
+        state.set_window(WindowKind::Private);
+        assert_eq!(
+            asked(&mut state),
+            "You will be signed out of example.org in private windows, and what it has stored \
+             in private windows will be removed. Open pages of example.org in private windows \
+             will be reloaded."
+        );
     }
 
     #[test]

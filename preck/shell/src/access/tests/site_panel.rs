@@ -162,16 +162,7 @@ fn the_list_of_what_was_blocked_is_a_list_of_buttons_and_items() {
 fn the_question_before_clearing_is_read_at_cancel() {
     // Rules SD3 and SA10.
     let mut state = state();
-    state.panel = Some(Panel::new(&Facts {
-        address: "https://www.example.org/",
-        connection: Connection::Encrypted,
-        blocking: Some(Blocking::On),
-        count: 0,
-        waiting: None,
-        view: View::Clear,
-        list: None,
-        open: &[],
-    }));
+    state.panel = Some(Panel::clear_view("example.org", false));
     state.focus = Focus::Panel(Control::ClearCancel);
     let update = build(&state, &layout());
     assert_eq!(update.focus, control_node(Control::ClearCancel));

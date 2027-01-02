@@ -236,12 +236,6 @@ impl Panel {
         {
             return Panel::list_view(facts, heading, under_heading, list);
         }
-        if facts.view == View::Clear &&
-            let (Some(site), Some(_)) = (&site, blocking)
-        {
-            return Panel::clear_view(&site.name);
-        }
-
         let mut sections = vec![Section {
             name: strings::SECTION_CONNECTION.to_owned(),
             description: Some(format!("{first} {second}")),
@@ -595,9 +589,9 @@ impl Panel {
     /// The question before the site's data is cleared, which replaces the panel's contents
     /// (rules SD3 and SA10). The keyboard starts on "Cancel", whose description is the whole
     /// question, so that it is heard there.
-    fn clear_view(site: &str) -> Panel {
+    pub fn clear_view(site: &str, private: bool) -> Panel {
         let heading = strings::clear_question(site);
-        let explanation = strings::clear_explanation(site);
+        let explanation = strings::clear_explanation(site, private);
         let button = |control, words: &str, description: String| Row::Button {
             control,
             beside: None,

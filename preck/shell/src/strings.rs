@@ -523,8 +523,16 @@ pub fn clear_question(site: &str) -> String {
     format!("Clear cookies and data for {site}?")
 }
 
-/// What the question says will happen (rule SD3).
-pub fn clear_explanation(site: &str) -> String {
+/// What the question says will happen (rule SD3). A private window clears only what private
+/// windows hold (rule SD7).
+pub fn clear_explanation(site: &str, private: bool) -> String {
+    if private {
+        return format!(
+            "You will be signed out of {site} in private windows, and what it has stored in \
+             private windows will be removed. Open pages of {site} in private windows will be \
+             reloaded."
+        );
+    }
     format!(
         "You will be signed out of {site}, and what it has stored on this computer will be \
          removed. Open pages of {site} will be reloaded."
