@@ -124,9 +124,9 @@ use embedder_traits::{
     InputEventOutcome, JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId, KeyboardEvent,
     LoadStatus, MediaSessionActionType, MediaSessionEvent, MediaSessionPlaybackState,
     MouseButtonAction, MouseButtonEvent, NO_PRIVATE_SESSION, NewWebViewDetails, PaintHitTestResult,
-    PermissionFeature, Theme, ViewportDetails, WakeLockDelegate, WakeLockType, WebDriverCommandMsg,
-    WebDriverCookieCommand, WebDriverLoadStatusMessage, WebDriverScriptCommand, files_of_send_keys,
-    route_for_processes,
+    PaperSize, PdfError, PdfRequestId, PermissionFeature, Theme, ViewportDetails, WakeLockDelegate,
+    WakeLockType, WebDriverCommandMsg, WebDriverCookieCommand, WebDriverLoadStatusMessage,
+    WebDriverScriptCommand, files_of_send_keys, route_for_processes,
 };
 use euclid::default::Size2D as UntypedSize2D;
 use fonts::SystemFontServiceProxy;
@@ -167,7 +167,8 @@ use script_traits::{
 use servo_background_hang_monitor::HangMonitorRegister;
 use servo_base::generic_channel;
 use servo_base::generic_channel::{
-    GenericCallback, GenericReceiver, GenericSend, GenericSender, RoutedReceiver, SendError,
+    GenericCallback, GenericReceiver, GenericSend, GenericSender, GenericSharedMemory,
+    RoutedReceiver, SendError,
 };
 use servo_base::id::{
     BrowsingContextId, CONSTELLATION_PIPELINE_NAMESPACE_ID, FIRST_CONTENT_PIPELINE_NAMESPACE_ID,
@@ -230,6 +231,7 @@ use crate::manager_sender::ManagerSender;
 use crate::media_processes::{MediaProcessSetup, MediaProcesses, web_view_of_page};
 #[cfg(feature = "multiprocess")]
 use crate::orphaned_ports::OrphanedPorts;
+use crate::pending_pdfs::PendingPdfs;
 use crate::pipeline::{Pipeline, TabPage};
 use crate::port_backlog::{MOST_SHARED_IN_ONE_MESSAGE, PortBacklog, PortSender, what_goes_after};
 use crate::port_transfer::{Asker, MessagePortInfo, TransferState, may_disentangle};
@@ -444,7 +446,7 @@ mod existing_contexts_tests {
 }
 
 /// Whether a browsing context shows the document of this pipeline.
-fn is_shown(
+pub(crate) fn is_shown(
     pipelines: &FxHashMap<PipelineId, Pipeline>,
     browsing_contexts: &FxHashMap<BrowsingContextId, BrowsingContext>,
     pipeline_id: PipelineId,
@@ -457,7 +459,7 @@ fn is_shown(
 }
 
 /// Whether every document above `browsing_context_id` is the one that its frame or tab shows.
-fn is_in_shown_page(
+pub(crate) fn is_in_shown_page(
     pipelines: &FxHashMap<PipelineId, Pipeline>,
     browsing_contexts: &FxHashMap<BrowsingContextId, BrowsingContext>,
     browsing_context_id: BrowsingContextId,
@@ -791,6 +793,9 @@ pub struct Constellation<STF, SWF> {
     /// that was asked. A page that goes answers none (its process may have ended with the script
     /// still waiting in it), so this answers for it (issue #1375).
     pending_javascript_evaluations: FxHashMap<JavaScriptEvaluationId, PipelineId>,
+
+    /// The questions for a page as a PDF that are not answered, and the page that was asked.
+    pending_pdfs: PendingPdfs,
 
     /// Bitmask which indicates which combination of mouse buttons are
     /// currently being pressed.
@@ -1164,6 +1169,7 @@ where
                     pages_left: 0,
                     stopping: Default::default(),
                     pending_javascript_evaluations: Default::default(),
+                    pending_pdfs: Default::default(),
                     pressed_mouse_buttons: MouseButtons::empty(),
                     active_keyboard_modifiers: Modifiers::empty(),
                     hard_fail,
@@ -2406,6 +2412,9 @@ where
             EmbedderToConstellationMessage::PaintMetric(pipeline_id, paint_metric_event) => {
                 self.handle_paint_metric(pipeline_id, paint_metric_event);
             },
+            EmbedderToConstellationMessage::SaveAsPdf(webview_id, request, paper) => {
+                self.handle_save_as_pdf(webview_id, request, paper);
+            },
             EmbedderToConstellationMessage::EvaluateJavaScript(
                 webview_id,
                 evaluation_id,
@@ -2634,6 +2643,48 @@ where
         } else {
             self.pending_javascript_evaluations
                 .insert(evaluation_id, pipeline_id);
+        }
+    }
+
+    /// Asks the page of `webview_id` for itself as a PDF.
+    fn handle_save_as_pdf(
+        &mut self,
+        webview_id: WebViewId,
+        request: PdfRequestId,
+        paper: PaperSize,
+    ) {
+        let browsing_context_id = BrowsingContextId::from(webview_id);
+        let Some(pipeline) = self
+            .browsing_contexts
+            .get(&browsing_context_id)
+            .and_then(|browsing_context| self.pipelines.get(&browsing_context.pipeline_id))
+        else {
+            self.finish_save_as_pdf(request, Err(PdfError::NotReady));
+            return;
+        };
+
+        let pipeline_id = pipeline.id;
+        let question = ScriptThreadMessage::SaveAsPdf(webview_id, pipeline_id, request, paper);
+        if pipeline.event_loop.send(question).is_err() {
+            self.finish_save_as_pdf(request, Err(PdfError::Failed));
+        } else {
+            self.pending_pdfs.ask(request, pipeline_id);
+        }
+    }
+
+    fn finish_save_as_pdf(
+        &mut self,
+        request: PdfRequestId,
+        result: Result<GenericSharedMemory, PdfError>,
+    ) {
+        self.constellation_to_embedder_proxy
+            .send(ConstellationToEmbedderMsg::FinishSaveAsPdf(request, result));
+    }
+
+    /// Answers the questions for a PDF that the page `pipeline_id`, which is gone, has not answered.
+    fn fail_pdfs(&mut self, pipeline_id: PipelineId) {
+        for request in self.pending_pdfs.page_gone(pipeline_id) {
+            self.finish_save_as_pdf(request, Err(PdfError::Failed));
         }
     }
 
@@ -3281,6 +3332,12 @@ where
                 {
                     self.pending_javascript_evaluations.remove(&evaluation_id);
                     self.handle_finish_javascript_evaluation(evaluation_id, result)
+                }
+            },
+            ScriptToConstellationMessage::FinishSaveAsPdf(request, result) => {
+                // Only the page that was asked answers, and only once.
+                if self.pending_pdfs.answered_by(request, source_pipeline_id) {
+                    self.finish_save_as_pdf(request, result);
                 }
             },
             ScriptToConstellationMessage::ForwardKeyboardScroll(pipeline_id, scroll, repeat) => {
@@ -5304,6 +5361,7 @@ where
         );
 
         self.fail_javascript_evaluations(pipeline_id);
+        self.fail_pdfs(pipeline_id);
         self.stop_waiting_for_pending_service_worker_state_update(&pipeline_id);
 
         // The media process of a page ends when its content process holds the page no more.
@@ -5666,13 +5724,30 @@ where
         pipeline_id: PipelineId,
     ) -> Option<NeedsToReload> {
         let load_data = load_from_history(self.refresh_load_data(pipeline_id)?);
+        let on_entry = self.pipelines.get(&pipeline_id)?.history_entry_key;
         let webview = self.webviews.get_mut(&webview_id)?;
-        Some(webview.session_history.split_lost_document(
+        let mut entry_keys = webview.session_history.entry_keys_in_order(pipeline_id);
+        // History has cut all but one of the page's entries, or it never had another: the one
+        // that the page is on, which a reload may have renamed.
+        if entry_keys.is_empty() {
+            entry_keys.push(on_entry);
+        }
+        // The first entry stays with the lost page's id.
+        let mut documents = vec![pipeline_id];
+        let present = webview.session_history.split_lost_document(
             browsing_context_id,
             pipeline_id,
             load_data,
-            PipelineId::new,
-        ))
+            || {
+                let id = PipelineId::new();
+                documents.push(id);
+                id
+            },
+        );
+        webview
+            .kept_entry_scrolls
+            .split_lost_page(pipeline_id, documents.into_iter().zip(entry_keys));
+        Some(present)
     }
 
     /// Shows the crash page in the frame `browsing_context_id`, whose page `pipeline_id` is
@@ -6005,6 +6080,10 @@ where
 
     #[servo_tracing::instrument(skip_all)]
     fn handle_set_has_system_focus(&mut self, webview_id: WebViewId, has_system_focus: bool) {
+        // Another window takes the release of a button that is held.
+        if !has_system_focus {
+            self.cancel_held_press(webview_id);
+        }
         let Some(webview) = self.webviews.get_mut(&webview_id) else {
             return warn!("Tried to focus a nonexistent WebView: {webview_id:?}");
         };
@@ -6049,6 +6128,26 @@ where
                 }
                 self.handled_warnings.push_back((thread_name, reason));
             },
+        }
+    }
+
+    /// Take away the press of a mouse button that stands on a page of this web view, and tell
+    /// the page (issue #2688).
+    fn cancel_held_press(&mut self, webview_id: WebViewId) {
+        let Some(press) = self
+            .webviews
+            .get_mut(&webview_id)
+            .and_then(ConstellationWebView::take_held_press)
+        else {
+            return;
+        };
+        self.pressed_mouse_buttons &= !press.buttons;
+        if let Some(pipeline) = self.pipelines.get(&press.pipeline_id) &&
+            let Err(error) = pipeline
+                .event_loop
+                .send(ScriptThreadMessage::CancelPress(press.pipeline_id))
+        {
+            warn!("Sending CancelPress to script failed ({error}).");
         }
     }
 
@@ -7022,9 +7121,18 @@ where
 
         // The page that the frame shows is the constellation's to say, not the process's
         // (docs/design/process-broker.md, check 17).
+        // Script has looked at a page of the parent's own event loop itself, and has settled
+        // what a frame asked for, where the person's activation counts too.
+        let parent_event_loop = self
+            .pipelines
+            .get(&parent_pipeline_id)
+            .map(|parent| parent.event_loop.id());
         let history_handling =
             frame_load::history_handling(history_handling, browsing_context.pipeline_id, |page| {
-                Some(self.pipelines.get(&page)?.completely_loaded)
+                let shown = self.pipelines.get(&page)?;
+                let settled_by_script =
+                    frame_request.is_some() || parent_event_loop == Some(shown.event_loop.id());
+                (!settled_by_script).then_some(shown.completely_loaded)
             });
 
         let replace = if history_handling == NavigationHistoryBehavior::Replace {
@@ -11418,6 +11526,13 @@ where
         if !webview.set_hidden(hidden) {
             return;
         }
+        // The release of a press that a hidden tab holds goes to the tab that is shown.
+        if hidden {
+            self.cancel_held_press(webview_id);
+        }
+        let Some(webview) = self.webviews.get_mut(&webview_id) else {
+            return;
+        };
         if !hidden {
             let has_focus = webview.has_system_focus();
             self.note_shown_tab(webview_id, has_focus);

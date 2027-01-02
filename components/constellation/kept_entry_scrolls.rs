@@ -118,6 +118,25 @@ impl KeptEntryScrolls {
         }
     }
 
+    /// `page` is lost, and each of its entries is a document of its own from now on, which is
+    /// on that entry as `None`. `entries` has the new document of each and the name that the
+    /// lost page had for it. One of them has the id of the lost page.
+    pub(crate) fn split_lost_page(
+        &mut self,
+        page: PipelineId,
+        entries: impl IntoIterator<Item = (PipelineId, Option<HistoryEntryKey>)>,
+    ) {
+        let Some(of_page) = self.pages.remove(&page) else {
+            return;
+        };
+        for (new_page, entry_key) in entries {
+            if let Some(&(mut kept)) = of_page.get(&entry_key) {
+                kept.entry_key = None;
+                self.pages.entry(new_page).or_default().insert(None, kept);
+            }
+        }
+    }
+
     /// What is kept of the entries of `page` that its new document is not on.
     pub(crate) fn of_other_entries(&self, page: PipelineId) -> Vec<KeptEntryScroll> {
         self.pages.get(&page).map_or_else(Vec::new, |entries| {

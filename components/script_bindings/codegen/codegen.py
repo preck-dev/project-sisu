@@ -10107,6 +10107,9 @@ class GlobalGenRoots:
     def InterfaceObjectMapData(config: Configuration) -> CGThing:
         pairs: list[tuple[str, str, str]] = []
         for d in config.getDescriptors(hasInterfaceObject=True, isInline=False):
+            # A property of its namespace and not of the global: the namespace makes it (Boa's back end only).
+            if d.legacyNamespace:
+                continue
             binding_mod = toBindingModuleFileFromDescriptor(d)
             binding_ns = toBindingNamespace(d.name)
             pairs.append((d.name, binding_mod, binding_ns))

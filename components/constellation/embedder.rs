@@ -4,9 +4,10 @@
 
 use embedder_traits::{
     EmbedderControlId, InputEventId, InputEventOutcome, JSValue, JavaScriptEvaluationError,
-    JavaScriptEvaluationId, MediaSessionEvent, NewWebViewDetails, TraversalId,
+    JavaScriptEvaluationId, MediaSessionEvent, NewWebViewDetails, PdfError, PdfRequestId,
+    TraversalId,
 };
-use servo_base::generic_channel::GenericSender;
+use servo_base::generic_channel::{GenericSender, GenericSharedMemory};
 use servo_base::id::{PipelineId, WebViewId};
 use servo_constellation_traits::NavigationRequestNumber;
 use servo_url::{ImmutableOrigin, ServoUrl};
@@ -29,6 +30,8 @@ pub enum ConstellationToEmbedderMsg {
     InputEventsHandled(WebViewId, Vec<InputEventOutcome>),
     /// A `WebView` was destroyed.
     WebViewClosed(WebViewId),
+    /// The page that was asked for itself as a PDF has answered, or has gone.
+    FinishSaveAsPdf(PdfRequestId, Result<GenericSharedMemory, PdfError>),
     /// Inform the embedding layer that a JavaScript evaluation has
     /// finished with the given result.
     FinishJavaScriptEvaluation(

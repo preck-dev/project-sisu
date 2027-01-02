@@ -38,6 +38,7 @@ mod manager_sender;
 mod media_processes;
 #[cfg(feature = "multiprocess")]
 mod orphaned_ports;
+mod pending_pdfs;
 mod pipeline;
 mod port_backlog;
 mod port_transfer;

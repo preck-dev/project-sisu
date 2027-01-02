@@ -8,8 +8,8 @@
 //! check, section 8, item 3).
 //!
 //! Every test makes a real `Window` for `about:blank` in a script thread of its own (`script::test::real_window`: the
-//! `ScriptThread`, `Window`, `WindowProxy` and `Document` that the browser makes, with every interface object of
-//! `DomTypeHolder` defined in the realm), evaluates JavaScript in the window's realm, and calls the getters, setters
+//! `ScriptThread`, `Window`, `WindowProxy` and `Document` that the browser makes, with the names of the
+//! interfaces of `DomTypeHolder` in the realm), evaluates JavaScript in the window's realm, and calls the getters, setters
 //! and methods that the generator wrote for `Node`, `Element`, `Document`, `DOMTokenList`, `Event` and others. A
 //! test ends in the orderly shutdown of the thread (the script thread is told to exit, every handle is dropped) and
 //! fails if a DOM object is still alive: the thread's count is zero or the test fails.
@@ -115,6 +115,60 @@ fn a_new_window_has_made_no_members_of_lists() {
             ",
         );
         assert!(page.has_made(PrototypeList::ID::CSSStyleProperties, "color"));
+    });
+}
+
+/// The interfaces that the window of an empty page makes before any script runs (issue 2679): those of the objects that
+/// its document consists of and of the events that loading it fires, with their parents. A name that is not here is an
+/// interface that every frame would pay for.
+const MADE_BY_ITSELF: [&str; 12] = [
+    "EventTarget",
+    "Window",
+    "AnimationTimeline",
+    "DocumentTimeline",
+    "Node",
+    "Document",
+    "DOMStringList",
+    "Element",
+    "HTMLElement",
+    "HTMLHtmlElement",
+    "HTMLHeadElement",
+    "HTMLBodyElement",
+];
+
+/// A new window has made only what it needs itself, and a script that names an interface makes that one and its
+/// parents. Listing the names makes none.
+#[test]
+fn a_new_window_has_made_only_the_interfaces_that_it_needs() {
+    in_a_window(|page| {
+        let made = page.made_interfaces();
+        let others: Vec<_> = made
+            .iter()
+            .filter(|name| !MADE_BY_ITSELF.contains(name))
+            .collect();
+        assert!(
+            others.is_empty(),
+            "made without need: {others:?} of {made:?}"
+        );
+
+        page.check(
+            "
+            const names = Object.getOwnPropertyNames(window);
+            for (const name in window) if (name === 'AudioBuffer') return false;
+            return names.includes('AudioBuffer') && names.includes('CanvasGradient') &&
+                !Object.keys(window).includes('AudioBuffer') && typeof notThere === 'undefined';
+            ",
+        );
+        assert_eq!(page.made_interfaces(), made);
+
+        page.check("return typeof HTMLTableElement === 'function';");
+        assert_eq!(page.made_interfaces()[made.len()..], ["HTMLTableElement"]);
+        // By an object of it, without its name.
+        page.check("return document.createElement('video').localName === 'video';");
+        assert_eq!(
+            page.made_interfaces()[made.len() + 1..],
+            ["HTMLMediaElement", "HTMLVideoElement"]
+        );
     });
 }
 

@@ -854,7 +854,7 @@ pub(crate) unsafe extern "C" fn enumerate_global(
     }
 }
 
-// SpiderMonkey's: a lazy hook of its global's class, for listing the interface names of a window lazily: each interface object is a property of the global from the day the realm is made (`define_all_exposed_interfaces`, D7), non-enumerable, so there is nothing to list in its place.
+// SpiderMonkey's: a lazy hook of its global's class, for listing the interface names of a window without making them: Boa's is `js::dom::defer_interfaces`.
 #[cfg(feature = "spidermonkey")]
 /// Enumerate lazy properties of a global object that is a Window.
 /// <https://github.com/mozilla/gecko-dev/blob/3fd619f47/dom/base/nsGlobalWindowInner.cpp#3297>
@@ -904,7 +904,7 @@ pub(crate) unsafe extern "C" fn may_resolve_global(
     unsafe { JS_MayResolveStandardClass(names, id, maybe_obj) }
 }
 
-// SpiderMonkey's: a lazy hook of its global's class, for telling the JIT that an interface name may be made on first use: every interface object is there when the realm is made (`define_all_exposed_interfaces`, D7).
+// SpiderMonkey's: a lazy hook of its global's class, for telling the JIT that an interface name may be made on first use: Boa's caches never keep an absence for such a global (`js::dom::defer_interfaces`).
 #[cfg(feature = "spidermonkey")]
 /// Returns true if the resolve hook for this window may resolve the provided id.
 /// <https://searchfox.org/mozilla-central/rev/f3c8c63a097b61bb1f01e13629b9514e09395947/dom/base/nsGlobalWindowInner.cpp#3275>
@@ -943,7 +943,7 @@ pub(crate) unsafe extern "C" fn resolve_global(
     }
 }
 
-// SpiderMonkey's: a lazy hook of its global's class, for making an interface object or a named constructor on first use: `define_all_exposed_interfaces` of `Wrap` defines each one when the realm is made (D7), and the table of names is `InterfaceObjectMap`, as before.
+// SpiderMonkey's: a lazy hook of its global's class, for making an interface object or a named constructor on first use: Boa's is `js::dom::defer_interfaces`, and the table of names is `InterfaceObjectMap` for both.
 #[cfg(feature = "spidermonkey")]
 /// Resolve a lazy global property for a Window global.
 pub(crate) unsafe extern "C" fn resolve_window<D: DomTypes>(

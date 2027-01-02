@@ -144,11 +144,15 @@ impl Launcher {
     ) -> Result<ChildProcess, StartError> {
         // Before the child exists: how it ends is for this process to read (issue #1269).
         crate::child_signal::take_back();
-        // The media process has a lockdown on Linux only, and is not started anywhere else
-        // (`docs/design/process-broker/454-media-process.md`, section 8.3).
-        let has_media = cfg!(all(
-            target_os = "linux",
-            any(target_arch = "x86_64", target_arch = "aarch64")
+        // The media process has a lockdown on Linux and Windows, and is not started anywhere
+        // else (`docs/design/process-broker/454-media-process.md`, section 8.3, and
+        // `2764-media-process-windows.md` beside it).
+        let has_media = cfg!(any(
+            windows,
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
         ));
         if kind == ChildKind::Media && !has_media {
             return Err(StartError::new(
@@ -167,7 +171,7 @@ impl Launcher {
         }
         // The same holds for the compiler (issue #1990): without its lockdown nothing holds
         // its limits.
-        if kind == ChildKind::Compiler && !(has_media || cfg!(windows)) {
+        if kind == ChildKind::Compiler && !has_media {
             return Err(StartError::new(
                 kind,
                 io::ErrorKind::Unsupported,

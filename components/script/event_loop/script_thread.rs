@@ -46,13 +46,15 @@ use embedder_traits::resources::{self, Resource};
 use embedder_traits::user_contents::{UserContentManagerId, UserContents, UserScript};
 use embedder_traits::{
     EmbedderControlId, EmbedderControlResponse, EmbedderMsg, FocusSequenceNumber, InputEvent,
-    InputEventOutcome, JavaScriptEvaluationError, JavaScriptEvaluationId, MediaSessionActionType,
-    TouchEventType, ViewportDetails, WebDriverScriptCommand,
+    InputEventOutcome, JavaScriptEvaluationError, JavaScriptEvaluationId, MOST_PDF_BYTES,
+    MediaSessionActionType, PaperSize, PdfError, PdfRequestId, TouchEventType, ViewportDetails,
+    WebDriverScriptCommand,
 };
 use encoding_rs::Encoding;
 use euclid::Rect;
 use fonts::{FontContext, SystemFontServiceProxy, WebFontLoadEvent};
 use headers::{HeaderMapExt, LastModified, ReferrerPolicy as ReferrerPolicyHeader};
+use html5ever::local_name;
 use http::Method;
 use http::header::REFRESH;
 use hyper_serde::Serde;
@@ -96,6 +98,7 @@ use script_traits::{
 };
 use servo_arc::Arc as ServoArc;
 use servo_base::cross_process_instant::CrossProcessInstant;
+use servo_base::generic_channel::GenericSharedMemory;
 use servo_base::id::{
     BrowsingContextId, HistoryStateId, PipelineId, PipelineNamespace, ScriptEventLoopId,
     ServiceWorkerId, ServiceWorkerRegistrationId, WebViewId, WorkerId,
@@ -2513,6 +2516,9 @@ impl ScriptThread {
             ScriptThreadMessage::SetWebViewHidden(pipeline_id, hidden) => {
                 self.handle_set_webview_hidden_msg(cx, pipeline_id, hidden)
             },
+            ScriptThreadMessage::CancelPress(pipeline_id) => {
+                self.handle_cancel_press(cx, pipeline_id)
+            },
             ScriptThreadMessage::PostMessage {
                 target: target_pipeline_id,
                 source_webview,
@@ -2685,6 +2691,9 @@ impl ScriptThread {
             ScriptThreadMessage::LoseWebGLContexts(..) => {},
             ScriptThreadMessage::SetScrollStates(pipeline_id, scroll_states) => {
                 self.handle_set_scroll_states(pipeline_id, scroll_states)
+            },
+            ScriptThreadMessage::SaveAsPdf(webview_id, pipeline_id, request, paper) => {
+                self.handle_save_as_pdf(webview_id, pipeline_id, request, paper);
             },
             ScriptThreadMessage::EvaluateJavaScript(
                 webview_id,
@@ -3700,6 +3709,19 @@ impl ScriptThread {
         {
             load.webview_hidden = hidden;
         }
+    }
+
+    /// End the press of a mouse button whose release will not come.
+    fn handle_cancel_press(&self, cx: &mut JSContext, pipeline_id: PipelineId) {
+        let Some(document) = self.documents.borrow().find_document(pipeline_id) else {
+            return;
+        };
+        // The press itself may still wait for the next rendering: it comes first. A page that
+        // another has taken the place of gets nothing.
+        if document.is_fully_active() {
+            self.process_pending_input_events(cx, pipeline_id);
+        }
+        document.event_handler().cancel_press(cx);
     }
 
     /// Tell the page's window, and its pictures, whether its `WebView` is hidden. Pictures of a
@@ -5884,6 +5906,42 @@ impl ScriptThread {
             webview_id,
             pipeline_id,
             ScriptToConstellationMessage::FinishJavaScriptEvaluation(evaluation_id, result),
+        ));
+    }
+
+    fn handle_save_as_pdf(
+        &self,
+        webview_id: WebViewId,
+        pipeline_id: PipelineId,
+        request: PdfRequestId,
+        paper: PaperSize,
+    ) {
+        let document = self.documents.borrow().find_document(pipeline_id);
+        let result = match document {
+            Some(document) => {
+                let title = document.Title();
+                let language = document
+                    .GetDocumentElement()
+                    .map(|root| root.get_string_attribute(&local_name!("lang")))
+                    .unwrap_or_default();
+                document
+                    .window()
+                    .layout()
+                    .write_pdf(paper, &title.str(), &language.str())
+            },
+            None => Err(PdfError::NotReady),
+        };
+        // The first process refuses a larger one, and counts it against this process.
+        let result = result.and_then(|pdf| {
+            if pdf.len() > MOST_PDF_BYTES {
+                return Err(PdfError::TooLarge);
+            }
+            Ok(GenericSharedMemory::from_vec(pdf))
+        });
+        let _ = self.senders.pipeline_to_constellation_sender.send((
+            webview_id,
+            pipeline_id,
+            ScriptToConstellationMessage::FinishSaveAsPdf(request, result),
         ));
     }
 

@@ -54,6 +54,7 @@ mod geolocation_delegate;
 mod gstreamer_plugins;
 mod javascript_evaluator;
 mod network_manager;
+mod pdf_saver;
 mod proxies;
 mod responders;
 mod servo;

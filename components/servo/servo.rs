@@ -98,6 +98,7 @@ use crate::gamepad_delegate::{GamepadHapticEffectRequest, GamepadHapticEffectReq
 use crate::geolocation_delegate::{PositionRequest, PositionWatch};
 use crate::javascript_evaluator::JavaScriptEvaluator;
 use crate::network_manager::NetworkManager;
+use crate::pdf_saver::{PdfSaver, the_pdf_of};
 use crate::proxies::{ConstellationProxy, ProxyPreferences};
 use crate::responders::{AutomaticResponder, ServoErrorChannel};
 use crate::servo_delegate::{DefaultServoDelegate, ServoDelegate, ServoError};
@@ -376,6 +377,7 @@ struct ServoInner {
     /// A struct that tracks ongoing JavaScript evaluations and is responsible for
     /// calling the callback when the evaluation is complete.
     javascript_evaluator: Rc<RefCell<JavaScriptEvaluator>>,
+    pdf_saver: Rc<RefCell<PdfSaver>>,
     /// Tracks whether we are in the process of shutting down, or have shut down.
     /// This is shared with `WebView`s and the `ServoRenderer`.
     shutdown_state: Rc<Cell<ShutdownState>>,
@@ -1127,6 +1129,14 @@ impl ServoInner {
                     webview.delegate().notify_closed(webview);
                 }
             },
+            ConstellationToEmbedderMsg::FinishSaveAsPdf(request, result) => {
+                // The callback is the embedder's and may ask again: not while borrowed.
+                let callback = self.pdf_saver.borrow_mut().take(request);
+                match callback {
+                    Some(callback) => callback(result.and_then(|bytes| the_pdf_of(&bytes))),
+                    None => warn!("No one waits for the answer of {request:?}"),
+                }
+            },
             ConstellationToEmbedderMsg::FinishJavaScriptEvaluation(evaluation_id, result) => {
                 self.javascript_evaluator
                     .borrow_mut()
@@ -1470,6 +1480,7 @@ impl Servo {
             #[cfg(feature = "storage-sql-conformance")]
             sql_provider: Arc::new(SqliteProvider),
             _cache_directory: cache_directory,
+            pdf_saver: Rc::new(RefCell::new(PdfSaver::new(constellation_proxy.clone()))),
             javascript_evaluator: Rc::new(RefCell::new(JavaScriptEvaluator::new(
                 constellation_proxy.clone(),
             ))),
@@ -1626,6 +1637,10 @@ impl Servo {
 
     pub(crate) fn constellation_proxy(&self) -> &ConstellationProxy {
         &self.0.constellation_proxy
+    }
+
+    pub(crate) fn pdf_saver_mut<'a>(&'a self) -> RefMut<'a, PdfSaver> {
+        self.0.pdf_saver.borrow_mut()
     }
 
     pub(crate) fn javascript_evaluator_mut<'a>(&'a self) -> RefMut<'a, JavaScriptEvaluator> {

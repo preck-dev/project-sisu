@@ -72,6 +72,7 @@ Each part's steps are a list under its name: **one line for each step, sorted by
 - Build: `./mach build --features boa`, and the build-check page on that build (issue #443, #444). The build part renders the same page with the SpiderMonkey build; both parts hand their PNGs on as one-day artefacts (`build-check-spidermonkey`, `build-check-boa`), and whichever of the two parts is later compares the bytes, or else the job after both (issue #2428)
 - Glue: the tests of the glue of the real interfaces on Boa (issue #447)
 - Smoke tests: Servo's, `preck-headless`'s three runs, the leak test of the proxy and the GStreamer check, on the Boa build (issue #2209). Side by side with the three runs: the pages of two origins and the dedicated, shared and service workers (issue #2232)
+- Late interfaces: a page on interfaces that are made when a script first names them (`late-interfaces.html`, issue #2679)
 - Layout deep in a recursion: layout at the bottom of getter and event recursions, with content processes (`python3 tests/boa/stack/run.py target/debug/servoshell --multiprocess`, issue #1872)
 - Message ports: a page of message ports whose state changes while a message is written (`ports.html`, issue #1868)
 - Named access: a page of named access on `window` and `document` (issues #632 and #1012)

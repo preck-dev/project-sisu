@@ -17,7 +17,8 @@ use accesskit::{ActionRequest, Node};
 use app_units::Au;
 use bitflags::bitflags;
 use embedder_traits::{
-    EmbedderMsg, ScriptToEmbedderChan, Theme, UntrustedNodeAddress, ViewportDetails,
+    EmbedderMsg, PaperSize, PdfError, ScriptToEmbedderChan, Theme, UntrustedNodeAddress,
+    ViewportDetails,
 };
 use encoding_rs::ISO_8859_8;
 use euclid::{Point2D, Rect, Scale, Size2D};
@@ -352,6 +353,15 @@ fn preferred_motion() -> PrefersReducedMotion {
 impl Layout for LayoutThread {
     fn device(&self) -> &Device {
         self.stylist.device()
+    }
+
+    fn write_pdf(
+        &self,
+        paper: PaperSize,
+        title: &str,
+        language: &str,
+    ) -> Result<Vec<u8>, PdfError> {
+        crate::pdf::write(paper, title, language)
     }
 
     fn set_theme(&mut self, theme: Theme) -> bool {

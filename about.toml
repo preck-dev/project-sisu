@@ -43,6 +43,31 @@ ignore-dev-dependencies = true
 # graph" about an entry that nothing uses, and a page that shows "<year> <copyright holders>" shows what
 # is missing.)
 
+# krilla's published package holds no licence file. The copy in etc/licences is the file `LICENSE_MIT`
+# of its repository (https://github.com/LaurenzV/krilla) at the commit 3ffdf0588cf9, the one that
+# krilla 0.8.2 names in its `.cargo_vcs_info.json`. The page takes the MIT licence of the two.
+[krilla.clarify]
+license = "MIT"
+
+[[krilla.clarify.files]]
+path = "{repository}/etc/licences/krilla-LICENSE_MIT"
+checksum = "9d1eb142840c7acfd5511b4dd298cece3f0053f5809228906445cd8a3365592f"
+
+# subsetter has a NOTICE file, which the Apache License asks to pass on (section 4(d)). The page takes
+# that licence of the two, and shows the NOTICE with it.
+[subsetter.clarify]
+license = "Apache-2.0"
+
+[[subsetter.clarify.files]]
+path = "LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+
+[[subsetter.clarify.files]]
+path = "NOTICE"
+license = "Apache-2.0"
+checksum = "756e3179c6911701fb3fd41e5a364a7fe38360670955444aab40a0070a512c27"
+
 # iced_core also holds a file of its own, `src/layout/DRUID_LICENSE`: the layout code that Iced took
 # from Druid is under the Apache License 2.0, and the package carries that licence for it.
 [iced_core.clarify]
