@@ -8,6 +8,10 @@
 pub use crate::dom::bindings::str::{ByteString, DOMString};
 // pub use crate::dom::node::Node;
 
+pub mod animation_event_times {
+    pub use crate::dom::animations::eventorder::microseconds;
+}
+
 pub mod gathering {
     pub use crate::event_loop::gathering::{gather, put_behind_older};
 }
