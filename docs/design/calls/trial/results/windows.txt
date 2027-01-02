@@ -1,0 +1,37 @@
+== opus.md
+148 frames of 20 ms, 20 times, 32000 bits a second, one channel, 48 kHz
+| Encoder | Complexity | Encoding 20 ms, mean | The slowest 1 % | Bits a second | Closeness | Decoding 20 ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| opus-pure | 5 | 106 µs | 135 µs | 30298 | 3.56 dB at 300 samples | 20 µs |
+| rusty-opus | 5 | 95 µs | 107 µs | 33888 | 3.61 dB at 340 samples | 21 µs |
+| opus-rs | 5 | 118 µs | 146 µs | 30560 | 3.54 dB at 300 samples | 20 µs |
+| ropus | 5 | 161 µs | 196 µs | 30530 | 3.54 dB at 300 samples | 20 µs |
+| opus-pure | 10 | 181 µs | 208 µs | 30372 | 3.58 dB at 300 samples | 20 µs |
+| rusty-opus | 10 | 139 µs | 161 µs | 33788 | 3.59 dB at 340 samples | 21 µs |
+| opus-rs | 10 | 211 µs | 235 µs | 30624 | 3.57 dB at 300 samples | 20 µs |
+| ropus | 10 | 302 µs | 348 µs | 30594 | 3.58 dB at 300 samples | 20 µs |
+== video.md
+round 1
+240 pictures of 1280 x 720, 30 a second, 1500000 bits a second wanted
+| Encoder | Processor | For one picture | Delay: half of them | Size | Pictures | Time | Brightness (H.264 only) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| vp8-encoder | 34 % of a core | 11.4 ms | 11.2 ms, 95 %: 12.6 ms, longest 28.7 ms | 1.50 Mbit/s | 240 of 240 (0 only at the end) | 8.0 s for 8 s |
+| rusty_h264 | 34 % of a core | 11.4 ms | 11.3 ms, 95 %: 12.3 ms, longest 22.4 ms | 1.51 Mbit/s | 240 of 240 (0 only at the end) | 8.0 s for 8 s | 38.70 dB |
+| Windows Software: Media Foundation H264 Encoder MFT (software, Constrained Baseline, low latency) | 24 % of a core | 8.1 ms | 3.5 ms, 95 %: 3.9 ms, longest 65.7 ms | 1.56 Mbit/s | 240 of 240 (1 only at the end) | 8.3 s for 8 s | 39.83 dB |
+HardwareOnly: unsupported: no hardware H.264 encoder MFT on this machine
+round 2
+240 pictures of 1280 x 720, 30 a second, 1500000 bits a second wanted
+| Encoder | Processor | For one picture | Delay: half of them | Size | Pictures | Time | Brightness (H.264 only) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| vp8-encoder | 35 % of a core | 11.5 ms | 11.4 ms, 95 %: 12.5 ms, longest 28.3 ms | 1.50 Mbit/s | 240 of 240 (0 only at the end) | 8.0 s for 8 s |
+| rusty_h264 | 36 % of a core | 12.0 ms | 11.7 ms, 95 %: 13.4 ms, longest 24.9 ms | 1.51 Mbit/s | 240 of 240 (0 only at the end) | 8.0 s for 8 s | 38.70 dB |
+| Windows Software: Media Foundation H264 Encoder MFT (software, Constrained Baseline, low latency) | 23 % of a core | 7.7 ms | 3.4 ms, 95 %: 3.8 ms, longest 9.3 ms | 1.56 Mbit/s | 240 of 240 (1 only at the end) | 8.3 s for 8 s | 39.83 dB |
+HardwareOnly: unsupported: no hardware H.264 encoder MFT on this machine
+round 3
+240 pictures of 1280 x 720, 30 a second, 1500000 bits a second wanted
+| Encoder | Processor | For one picture | Delay: half of them | Size | Pictures | Time | Brightness (H.264 only) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| vp8-encoder | 36 % of a core | 12.1 ms | 12.1 ms, 95 %: 13.0 ms, longest 29.2 ms | 1.50 Mbit/s | 240 of 240 (0 only at the end) | 8.0 s for 8 s |
+| rusty_h264 | 37 % of a core | 12.3 ms | 12.0 ms, 95 %: 13.2 ms, longest 29.1 ms | 1.51 Mbit/s | 240 of 240 (0 only at the end) | 8.0 s for 8 s | 38.70 dB |
+| Windows Software: Media Foundation H264 Encoder MFT (software, Constrained Baseline, low latency) | 25 % of a core | 8.3 ms | 3.5 ms, 95 %: 4.2 ms, longest 10.4 ms | 1.56 Mbit/s | 240 of 240 (1 only at the end) | 8.3 s for 8 s | 39.83 dB |
+HardwareOnly: unsupported: no hardware H.264 encoder MFT on this machine
