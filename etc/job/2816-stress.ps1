@@ -14,7 +14,10 @@ $load = 1..[Environment]::ProcessorCount | ForEach-Object {
 }
 # `no-wgl` (ANGLE): the whole unit run has it from servoshell; `-p servo` alone does not, and the runner
 # has no card for WGL.
-.\mach test-unit -p servo --features=no-wgl test_a_lost_load_from_history_keeps_the_page_shown --test multiprocess `
+# `--nextest-profile ci`: the limit of the CI run (60 s on Windows). The default profile ends a test
+# after 20 s, which every run under this load passed.
+.\mach test-unit -p servo --features=no-wgl --nextest-profile ci `
+    test_a_lost_load_from_history_keeps_the_page_shown --test multiprocess `
     --stress-count 200 --success-output immediate *>&1 |
     Out-File "$results\stress.log"
 $stress = $LASTEXITCODE
@@ -22,7 +25,8 @@ $load | Stop-Process -Force
 
 $reused = @(Select-String -Path "$results\stress.log" -Pattern 'REUSED-ID').Count
 $failed = @(Select-String -Path "$results\stress.log" -Pattern '^\s*(TRY \d+ )?FAIL ').Count
-"stress: exit $stress, $failed FAIL lines, $reused runs where a new process had an ended one's id" |
+$timedOut = @(Select-String -Path "$results\stress.log" -Pattern '^\s*(TRY \d+ )?TIMEOUT ').Count
+"stress: exit $stress, $failed FAIL lines, $timedOut TIMEOUT lines, $reused runs where a new process had an ended one's id" |
     Tee-Object "$results\summary.md"
 Get-Content "$results\stress.log" -Tail 15
 
