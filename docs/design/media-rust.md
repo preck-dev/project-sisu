@@ -92,6 +92,23 @@ A proposal. Symphonia reads the container (MP4 or ADTS) and hands the raw AAC fr
 - **[#2698](https://github.com/preck-dev/project-sisu/issues/2698), video.** The sound's clock is the clock that pictures follow, so the player reports it. Reading the container and decoding are separate parts, so that a video decoder takes packets from the same reader. A decoder with `unsafe`, assembly or system code does not inherit the reason above for decoding in the content process; that is decided there.
 - **[#2699](https://github.com/preck-dev/project-sisu/issues/2699), Media Source Extensions.** The player gets a second kind of source, fed with coded frames that are already taken out of their container, one queue for each track: add a track (codec and its initial data), append frames (times, duration, whether it is a key frame, bytes), remove a range of a track, end the stream. Seeking stays with the player; the buffered ranges and the quota stay with script. #2699 adds this to the `Player` trait. Step 1 keeps the way open: the part that reads a container is apart from the player (bytes in, tracks and frames out), so that script's side can use it piece by piece, first an initial segment and then media segments, and decoders take frames from a queue wherever they come from. Symphonia's readers ask for bytes themselves, so piece by piece means a reader on a thread of its own over a source that waits; that this works for fragmented MP4 and WebM is to be shown in #2699.
 
+## Still pictures in AVIF
+
+We have no decoder for AVIF, so such a picture arrives and stays empty. Of the 200 sites counted for [#2704](https://github.com/preck-dev/project-sisu/issues/2704), two showed this ([#2804](https://github.com/preck-dev/project-sisu/issues/2804)). Looked at on 2 January 2027:
+
+- **The format is AVIF** (the first four broken pictures of each site).
+- **The page did not ask for it:** no broken picture seen was in a `<picture>` element or named AVIF in its address. (`<source type="image/avif">` is already passed over.)
+- **The servers choose by `Accept`, and our value already gets PNG** from both, for an address that no cache holds yet. Firefox's value gets AVIF.
+- **A shared cache in front of them does not look at `Accept`:** it gives everybody the format that the first visitor got. So the pictures of these pages came as AVIF for all six values tried, `*/*` and values without `image/*` among them. One server even says `Vary: Accept`.
+
+So `Accept` stays as it is: another value would not bring these pictures back, and a rare one tells people apart. **They stay empty wherever a cache holds the AVIF copy, until we decode AVIF.**
+
+A proposal for that, after [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has chosen the AV1 decoder and the walled-off place it runs in:
+
+1. The AVIF container is read in Rust, and its AV1 data, with that of the transparency, is decoded by that same decoder, in that same place. Pictures get limits on size and memory like other pictures.
+2. Still pictures first; animated AVIF later.
+3. Only with the decoder does `image/avif` join `Accept`, the types that `<source>` takes and the sniffing of pictures.
+
 ## The steps
 
 Each is a pull request; the numbers of the web platform tests for media and Web Audio, beside `dummy` and GStreamer, are taken before the first and after the last.
