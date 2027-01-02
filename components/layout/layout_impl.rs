@@ -39,7 +39,8 @@ use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
 use net_traits::image_cache::ImageCache;
 use net_traits::request::InternalRequest;
 use paint_api::display_list::{
-    AxesScrollSensitivity, PaintDisplayListInfo, ScriptBlocks, ScrollType, SpatialTreeNodeInfo,
+    AxesScrollSensitivity, PaintDisplayListInfo, ScriptBlocks, ScrollTree, ScrollType,
+    SpatialTreeNodeInfo,
 };
 use paint_api::{CrossProcessPaintApi, ImageUpdate};
 use parking_lot::{Mutex, RwLock};
@@ -1196,15 +1197,13 @@ impl LayoutThread {
         }
     }
 
-    /// Whether the page or a box that is still in it is on its way somewhere.
-    fn is_gliding(&self, reflow_request: &ReflowRequest) -> bool {
-        let tree = self.stacking_context_tree.borrow();
-        tree.as_ref().is_some_and(|tree| {
-            reflow_request.gliding.iter().any(|&id| {
-                let scroll_tree = &tree.paint_info.scroll_tree;
-                scroll_tree.node_with_external_scroll_node_id(id).is_some()
-            })
-        })
+    /// Whether the page or a box that is still in it is on its way somewhere. The caller holds
+    /// the stacking context tree.
+    fn is_gliding(scroll_tree: &ScrollTree, reflow_request: &ReflowRequest) -> bool {
+        reflow_request
+            .gliding
+            .iter()
+            .any(|&id| scroll_tree.node_with_external_scroll_node_id(id).is_some())
     }
 
     /// Asks for a new list if the last one was cut and does not hold what is about to be seen.
@@ -1213,15 +1212,15 @@ impl LayoutThread {
         if areas.is_empty() {
             return;
         }
-        // On its way somewhere the page or a box can pass any place.
-        if self.is_gliding(reflow_request) {
-            self.need_new_display_list.set(true);
-            return;
-        }
         let tree = self.stacking_context_tree.borrow();
         let Some(info) = tree.as_ref().map(|tree| &tree.paint_info) else {
             return;
         };
+        // On its way somewhere the page or a box can pass any place.
+        if Self::is_gliding(&info.scroll_tree, reflow_request) {
+            self.need_new_display_list.set(true);
+            return;
+        }
         let holds_all = areas.iter().all(|&(external_id, area)| {
             // A script that scrolls gets the list of the new place before the scroll.
             let to = match reflow_request.reflow_goal {
@@ -2170,6 +2169,10 @@ impl LayoutThread {
             )
         });
 
+        let gliding = Self::is_gliding(
+            &stacking_context_tree.paint_info.scroll_tree,
+            reflow_request,
+        );
         let mut mask_images = self.mask_images.borrow_mut();
         let built_display_list = DisplayListBuilder::build(
             stacking_context_tree,
@@ -2182,7 +2185,7 @@ impl LayoutThread {
             paint_timing_handler,
             reflow_statistics,
             reflow_request.frame_focused,
-            self.last_list.cuts_next(self.is_gliding(reflow_request)),
+            self.last_list.cuts_next(gliding),
             &self.last_list,
             blocked_nodes,
         );

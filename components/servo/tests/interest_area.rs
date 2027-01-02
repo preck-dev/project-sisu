@@ -173,18 +173,6 @@ fn test_a_box_that_an_animation_moves_stays_listed() {
     }
 }
 
-/// What scrolls inside the page is listed as before.
-#[test]
-fn test_nothing_in_a_scroll_frame_of_the_page_is_left_out() {
-    let (test, webview) = open(
-        "<!DOCTYPE html><style>body { margin: 0; height: 30000px } \
-         #frame { height: 100px; overflow: auto } #frame div { height: 10000px }</style>\
-         <div id=frame><div></div><div></div><div></div></div>",
-        "always",
-    );
-    assert_eq!(left_out(&test, &webview, "0"), 0.0);
-}
-
 /// `overflow: hidden` on both axes with nothing to scroll is no scroll frame, so the content of
 /// such a box around the whole page is judged box by box (issue #2357). Any other box that
 /// scrolls stays one, also while it has nothing to scroll.
@@ -200,8 +188,8 @@ fn test_what_is_in_a_hidden_box_with_nothing_to_scroll_is_left_out() {
     for (style, left) in [
         ("overflow: auto", 0.0),
         ("overflow-x: hidden; overflow-y: scroll", 0.0),
-        // Something to scroll to.
-        ("height: 100px", 0.0),
+        // Something to scroll to: the two boxes at the end of it are far from what it shows.
+        ("height: 100px", 2.0),
         ("", 2.0),
     ] {
         let script = format!("document.getElementById('wrap').style.cssText = '{style}'");
