@@ -536,6 +536,22 @@ fn test_a_scroll_frame_that_a_script_sends_gliding_gets_a_whole_list_first() {
     assert_eq!(number(&test, &webview, &script), 0.0);
 }
 
+/// The box and the page are at different places here: the glide starts where the box is.
+#[test]
+fn test_a_scroll_frame_with_a_cut_list_glides_from_where_it_is() {
+    let (test, webview) = open(BOXED, "burst");
+    let script = format!(
+        "document.getElementById('box').scrollTop = 5000; {BURST}; \
+         window.cut = {LEFT_OUT}; \
+         document.getElementById('box').scrollTo({{ top: 20020, behavior: 'smooth' }}); \
+         window.at = document.getElementById('box').scrollTop; \
+         {LEFT_OUT}"
+    );
+    assert_eq!(number(&test, &webview, &script), 0.0);
+    assert!(number(&test, &webview, "cut") > 0.0);
+    assert_eq!(number(&test, &webview, "at"), 5000.0);
+}
+
 #[test]
 fn test_a_scroll_frame_is_listed_whole_again_once_the_page_is_at_rest() {
     let (test, webview) = open(BOXED, "");

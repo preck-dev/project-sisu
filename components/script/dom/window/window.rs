@@ -3108,7 +3108,7 @@ impl Window {
         // A list that was cut does not hold all that a gliding page or box passes: with the
         // node marked as gliding, this builds a whole one before the glide starts.
         if self.layout().whole_list_due_in().is_some() {
-            let here = self.scroll_offset(cx);
+            let here = self.scroll_offset_query_with_external_scroll_id(cx, scroll_id);
             self.reflow_for_scroll(cx, scroll_id, here);
         }
         glide
