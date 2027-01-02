@@ -910,9 +910,12 @@ class CommandBase(object):
             # with them. Both engines in one build do not compile, so the defaults are named one by one.
             if "--no-default-features" not in itertools.takewhile(lambda arg: arg != "--", cargo_args):
                 tables = self.workspace_features(env)
-                features = [name for name in feature_names(features) if name != "spidermonkey"]
-                features += spidermonkey_features({name: tables[name] for name in selected_packages(cargo_args)})
-                cargo_args.insert(0, "--no-default-features")
+                # `-p` also names packages from outside the workspace (`selectors`): Cargo takes no features for those.
+                selected = {name: tables[name] for name in selected_packages(cargo_args) if name in tables}
+                if selected:
+                    features = [name for name in feature_names(features) if name != "spidermonkey"]
+                    features += spidermonkey_features(selected)
+                    cargo_args.insert(0, "--no-default-features")
 
         if features:
             args += ["--features", " ".join(features)]

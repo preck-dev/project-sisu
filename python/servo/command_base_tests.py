@@ -85,7 +85,8 @@ class CargoCommand(unittest.TestCase):
             command = command_base.CommandBase(SimpleNamespace(topdir=topdir))
             command.features = ["spidermonkey,test-util"]
             with patch.object(command, "workspace_features", return_value=tables):
-                cargo_args = ["-p", "servo", "--package=servo-url"]
+                # `selectors` is not in the workspace, and `mach test-unit` names it all the same.
+                cargo_args = ["-p", "servo", "--package=servo-url", "-p", "selectors"]
                 command.run_cargo_build_like_command("nextest", cargo_args, env={"PATH": ""}, subcommand="run")
         args = call.call_args.args[0]
         self.assertIn("--no-default-features", args)
