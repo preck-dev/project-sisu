@@ -62,8 +62,8 @@ base64 = "0.23.0"
 base64ct = { version = "1.8", features = ["alloc"] }
 bitflags = "2.11"
 blurmock = "0.1.2"
-boa_engine = { git = "https://github.com/Preckster/boa", rev = "00ff4609a65db5c5923f09c3d2ff05520ae2345f", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
-boa_gc = { git = "https://github.com/Preckster/boa", rev = "00ff4609a65db5c5923f09c3d2ff05520ae2345f", features = ["crossbeam-channel"] }
+boa_engine = { git = "https://github.com/Preckster/boa", rev = "7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
+boa_gc = { git = "https://github.com/Preckster/boa", rev = "7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2", features = ["crossbeam-channel"] }
 bpaf = "0.9.26"
 brotli = "9.1.1"
 btleplug = "0.13"
@@ -304,7 +304,7 @@ stylo_traits = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a
 surfman = "0.14.0"
 svgtypes = "0.16"
 swapper = "0.1"
-symphonia = { version = "0.6.1", default-features = false, features = ["adpcm", "flac", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+symphonia = { version = "0.6.1", default-features = false, features = ["adpcm", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 symphonia-opus = "0.1.3"
 syn = { version = "2", default-features = false, features = ["clone-impls", "derive", "parsing"] }
 synstructure = "0.13"

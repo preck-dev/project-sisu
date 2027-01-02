@@ -26,9 +26,11 @@ use hyper_util::client::legacy::connect::{Connected, Connection};
 use hyper_util::rt::TokioTimer;
 use log::warn;
 use net_traits::ConnectionTimingInfo;
+use net_traits::pub_domains::Site;
+use net_traits::third_party::NetworkPartition;
 use parking_lot::Mutex;
 use rustls::client::danger::ServerCertVerifier;
-use rustls::client::{ClientConnection, EchStatus};
+use rustls::client::{ClientConnection, EchStatus, Resumption};
 use rustls::crypto::CryptoProvider;
 use rustls::{CipherSuite, ClientConfig, NamedGroup, ProtocolVersion};
 use rustls_pki_types::{CertificateDer, ServerName, TrustAnchor, UnixTime};
@@ -1230,18 +1232,33 @@ impl std::error::Error for ConnectionError {
 
 pub type ServoClient = Client<InstrumentedConnector<Door>, RequestBoxedBody>;
 
-/// What connects under one proxy configuration: the configuration, the HTTP client that was made
-/// for it and the connections that were opened with it. A change of the configuration closes all
+/// The most partitions whose clients a [`Road`] keeps.
+const MOST_CLIENTS: usize = 64;
+
+/// Who shares a client: the site in the address field, and whether the one that asks is embedded
+/// in it (`docs/design/kept-apart.md`).
+type ClientKey = (Site, bool);
+
+/// The clients of one partition, over the same door and with one store of TLS sessions.
+struct Clients {
+    usual: ServoClient,
+    /// Keeps no connection: what it sends goes over a new one. For the repeat of a request that a
+    /// closed connection lost (issue #2786).
+    fresh: ServoClient,
+}
+
+/// What connects under one proxy configuration: the configuration, the HTTP clients that were made
+/// for it and the connections that were opened with them. A change of the configuration closes all
 /// of it and makes a new one (XP10), so that nothing of the old one is used again: not an idle
 /// connection, and not the certificate verifier, which depends on the configuration (XP14).
 pub struct Road {
     pub proxy: Arc<ProxyConfig>,
-    /// What the certificates of `client`, and of WebSockets, are checked with.
+    /// What the certificates of the clients, and of WebSockets, are checked with.
     pub verifier: VerifierChoice,
-    pub(crate) client: ServoClient,
-    /// The same as `client`, over the same door, but it keeps no connection: what it sends goes
-    /// over a new one. For the repeat of a request that a closed connection lost (issue #2786).
-    pub(crate) fresh_client: ServoClient,
+    tls_config: TlsConfig,
+    /// The clients of each partition, since the pool of `hyper-util` takes no key of ours. Those
+    /// that were used last are at the end.
+    clients: Mutex<Vec<(ClientKey, Clients)>>,
     pub(crate) gate: Gate,
     pub(crate) limits: Arc<ConnectionLimits>,
 }
@@ -1305,29 +1322,87 @@ impl Road {
         tls_config: TlsConfig,
         limits: Arc<ConnectionLimits>,
     ) -> Self {
-        let gate = Gate::default();
+        Self {
+            tls_config,
+            clients: Default::default(),
+            limits,
+            proxy,
+            verifier,
+            gate: Gate::default(),
+        }
+    }
+
+    /// The client for requests of `partition`, with connections and TLS sessions of its own; with
+    /// `new_connection` the one that keeps no connection. Past [`MOST_CLIENTS`] the partition that
+    /// was used longest ago goes, and its idle connections with it. A request that is under way
+    /// holds its own client.
+    pub(crate) fn client_for(
+        &self,
+        partition: &NetworkPartition,
+        new_connection: bool,
+    ) -> ServoClient {
+        let choose = |clients: &Clients| {
+            if new_connection {
+                clients.fresh.clone()
+            } else {
+                clients.usual.clone()
+            }
+        };
+        // Nothing comes back to such a client, and keeping it would push out another.
+        if partition.is_of_nobody() {
+            return choose(&self.new_clients());
+        }
+        let key = (partition.top().clone(), partition.inner().is_some());
+        // Dropped after the lock.
+        let _gone;
+        let mut clients = self.clients.lock();
+        let found = match clients.iter().position(|(other, _)| *other == key) {
+            Some(at) => clients.remove(at).1,
+            None => {
+                _gone = (clients.len() >= MOST_CLIENTS).then(|| clients.remove(0));
+                self.new_clients()
+            },
+        };
+        let client = choose(&found);
+        clients.push((key, found));
+        client
+    }
+
+    fn new_clients(&self) -> Clients {
+        let mut tls_config = self.tls_config.clone();
+        // A clone alone shares the store of sessions.
+        tls_config.resumption = Resumption::default();
         // hyper keeps up to so many idle connections to a host.
         let client = |idle| {
             create_http_client(
                 tls_config.clone(),
-                proxy.clone(),
-                gate.clone(),
-                limits.clone(),
+                self.proxy.clone(),
+                self.gate.clone(),
+                self.limits.clone(),
                 idle,
             )
         };
-        Self {
+        Clients {
             // Other browsers control the maximum connections per host, tyipcally set to 6, but
             // hyper does not allow controlling this directly. Until we have code to manually do
             // that, this limit controls the maximum idle connections per host, which we still
             // don't want to grow without bound.
-            client: client(6),
-            fresh_client: client(0),
-            limits,
-            proxy,
-            verifier,
-            gate,
+            usual: client(6),
+            fresh: client(0),
         }
+    }
+
+    /// Keep no client any more: their idle connections close, and their TLS sessions are not taken
+    /// up again. A request that is under way holds its own client, which goes with it.
+    pub(crate) fn forget_clients(&self) {
+        // Dropped after the lock.
+        let _gone = std::mem::take(&mut *self.clients.lock());
+    }
+
+    /// How many clients are kept.
+    #[cfg(feature = "test-util")]
+    pub fn clients(&self) -> usize {
+        self.clients.lock().len()
     }
 }
 

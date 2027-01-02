@@ -244,15 +244,17 @@ fn test_an_upgraded_navigation_has_the_partition_of_the_address_it_asks() {
 
     let mut index = 0;
     for (by_hsts, by_policy) in [(false, false), (true, false), (false, true)] {
-        let upgraded = by_hsts || by_policy;
-        let own = if upgraded { &secure } else { &plain };
-        for (above, top, inner) in [
-            (Above::Nothing, own.clone(), None),
-            (below_top(), site(TOP), Some(own.clone())),
+        let own = |upgraded| if upgraded { &secure } else { &plain }.clone();
+        // What the host asked for itself counts in a tab alone.
+        let in_a_tab = by_hsts || by_policy;
+        for (above, upgraded, top, inner) in [
+            (Above::Nothing, in_a_tab, own(in_a_tab), None),
+            (below_top(), by_policy, site(TOP), Some(own(by_policy))),
             (
                 below("https://localhost/"),
+                by_policy,
                 secure.clone(),
-                (!upgraded).then(|| plain.clone()),
+                (!by_policy).then(|| plain.clone()),
             ),
         ] {
             index += 1;

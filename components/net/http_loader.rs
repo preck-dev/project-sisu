@@ -129,6 +129,10 @@ type DevtoolsResponse = Option<devtools_traits::ChromeToDevtoolsControlMsg>;
 #[cfg(not(feature = "devtools"))]
 type DevtoolsResponse = Option<()>;
 
+/// The longest that the answer to a CORS preflight is kept, whatever
+/// `Access-Control-Max-Age` says. Chromium has the same limit.
+const MAX_PREFLIGHT_MAX_AGE: Duration = Duration::from_secs(2 * 60 * 60);
+
 /// The various states an entry of the HttpCache can be in.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HttpCacheEntryState {
@@ -197,6 +201,13 @@ pub fn change_proxy(
 impl HttpState {
     pub fn road(&self) -> StdArc<Road> {
         self.road.read().clone()
+    }
+
+    /// What goes with the cookies of every site, and with the cached files, when the person clears
+    /// either: the preflights that are kept, idle connections and TLS sessions.
+    pub(crate) fn forget_preflights_and_connections(&self) {
+        *self.cors_cache.write() = CorsCache::default();
+        self.road().forget_clients();
     }
 
     pub(crate) fn memory_reports(&self, suffix: &str, ops: &mut MallocSizeOfOps) -> Vec<Report> {
@@ -991,12 +1002,13 @@ async fn obtain_response(
     let tunnel_refused = proxy_wants_password.clone();
     let captured = capture_connection(&mut request);
     let (on_connection, lost) = (captured.clone(), lost.clone());
-    let asker = Asker::of(&fetch_params.request, context.cancellation_listener.clone());
-    let client = if new_connection {
-        &road.fresh_client
-    } else {
-        &road.client
-    };
+    let partition = fetch_params.network_partition();
+    let asker = Asker::of(
+        &fetch_params.request,
+        &partition,
+        context.cancellation_listener.clone(),
+    );
+    let client = road.client_for(&partition, new_connection);
     let response = connections::track(client.request(request), captured, asker.clone());
     let client_future = ASKER
         .scope(asker, response)
@@ -1404,6 +1416,7 @@ pub(crate) async fn http_fetch(
 ) -> Response {
     // This is a new async fetch, reset the channel we are waiting on
     *done_chan = None;
+    let partition = fetch_params.network_partition();
     // Step 1. Let request be fetchParams’s request.
     let request = &mut fetch_params.request;
 
@@ -1464,7 +1477,8 @@ pub(crate) async fn http_fetch(
         if cors_preflight_flag {
             let (method_mismatch, header_mismatch) = {
                 let mut cors_cache = context.state.cors_cache.write();
-                let method_cache_match = cors_cache.match_method(request, &request.method);
+                let method_cache_match =
+                    cors_cache.match_method(request, &partition, &request.method);
 
                 // > There is no method cache entry match for request's method using request, and either
                 // > request's method is not a CORS-safelisted method or request's use-CORS-preflight flag
@@ -1477,7 +1491,7 @@ pub(crate) async fn http_fetch(
                 let header_mismatch = request
                     .cors_unsafe_header_names()
                     .iter()
-                    .any(|name| !cors_cache.match_header(request, name));
+                    .any(|name| !cors_cache.match_header(request, &partition, name));
                 (method_mismatch, header_mismatch)
             };
 
@@ -1485,8 +1499,7 @@ pub(crate) async fn http_fetch(
             if method_mismatch || header_mismatch {
                 // Step 4.1.1. Let preflightResponse be the result of running
                 // CORS-preflight fetch given request.
-                let partition = fetch_params.network_partition.clone();
-                let preflight_response = cors_preflight_fetch(request, partition, context).await;
+                let preflight_response = cors_preflight_fetch(request, &partition, context).await;
                 // Step 4.1.2. If preflightResponse is a network error, then return preflightResponse.
                 if let Some(error) = preflight_response.get_network_error() {
                     return Response::network_error(error.clone());
@@ -1935,6 +1948,11 @@ async fn http_network_or_cache_fetch(
     // Step 7. Let the revalidatingFlag be unset.
     let mut revalidating_flag = false;
 
+    // Step 8.23 Set httpCache to the result of determining the HTTP cache partition, given
+    // httpRequest. (Asked for once: a request whose partition is not known would get a new one
+    // each time.)
+    let partition = fetch_params.network_partition();
+
     // TODO(#33616): Step 8. Run these steps, but abort when fetchParams is canceled:
     // Step 8.1. If request’s traversable for user prompts is "no-traversable"
     // and request’s redirect mode is "error", then set httpFetchParams to fetchParams and httpRequest to request.
@@ -2155,6 +2173,7 @@ async fn http_network_or_cache_fetch(
         let mut cache_guard = block_for_cache_ready(
             context,
             http_request,
+            &partition,
             done_chan,
             &mut revalidating_flag,
             &mut response,
@@ -2179,7 +2198,7 @@ async fn http_network_or_cache_fetch(
                     .await;
 
             let http_request = &mut http_fetch_params.request;
-            let request_key = CacheKey::new(http_request);
+            let request_key = CacheKey::new(http_request, &partition);
             cache_guard = context
                 .state
                 .http_cache
@@ -2414,11 +2433,12 @@ async fn http_network_or_cache_fetch(
 async fn block_for_cache_ready<'a>(
     context: &'a FetchContext,
     http_request: &mut Request,
+    partition: &NetworkPartition,
     done_chan: &mut DoneChannel,
     revalidating_flag: &mut bool,
     response: &mut Option<Response>,
 ) -> CachedResourcesOrGuard<'a> {
-    let entry_key = CacheKey::new(http_request);
+    let entry_key = CacheKey::new(http_request, partition);
     let guard_result = context.state.http_cache.get_or_guard(entry_key).await;
 
     match guard_result {
@@ -2426,8 +2446,6 @@ async fn block_for_cache_ready<'a>(
             *done_chan = None;
         },
         CachedResourcesOrGuard::Value(ref cached_resources) => {
-            // TODO(#33616): Step 8.23 Set httpCache to the result of determining the
-            // HTTP cache partition, given httpRequest.
             // Step 8.25.1 Set storedResponse to the result of selecting a response from the httpCache,
             //              possibly needing validation, as per the "Constructing Responses from Caches"
             //              chapter of HTTP Caching, if any.
@@ -2752,11 +2770,13 @@ async fn http_network_fetch(
 ) -> Response {
     let mut response_end_timer = ResponseEndTimer(Some(fetch_params.timing_info.clone()));
 
+    let partition = fetch_params.network_partition();
     #[cfg(feature = "test-util")]
-    context.state.partitions_asked.lock().push((
-        fetch_params.request.method.clone(),
-        fetch_params.network_partition(),
-    ));
+    context
+        .state
+        .partitions_asked
+        .lock()
+        .push((fetch_params.request.method.clone(), partition.clone()));
 
     // Step 1: Let request be fetchParams’s request.
     let request = &mut fetch_params.request;
@@ -2829,6 +2849,7 @@ async fn http_network_fetch(
                 resource_event_sender,
                 protocols,
                 request,
+                &partition,
                 tls_config,
                 dom_action_receiver,
                 context.cancellation_listener.clone(),
@@ -3051,9 +3072,11 @@ async fn http_network_fetch(
     let mut response = Response::new(url.clone(), timing);
 
     if let Some(handshake_info) = response_stream.extensions().get::<TlsHandshakeInfo>() {
-        let mut hsts_enabled = url
-            .host_str()
-            .is_some_and(|host| context.state.hsts_list.read().is_host_secure(host));
+        let mut hsts_enabled = context
+            .state
+            .hsts_list
+            .read()
+            .is_secure_for(&url, &partition);
 
         if url.scheme() == "https" &&
             let Some(strict_transport_security) = response_stream
@@ -3219,13 +3242,11 @@ async fn http_network_fetch(
     }
     // An embedded site makes the browser keep nothing of it: a list of hosts that are asked
     // over TLS from now on would name the person as a cookie does.
-    if may_use_cookies(request, &url, context.state.is_private) {
-        context
-            .state
-            .hsts_list
-            .write()
-            .update_hsts_list_from_response(&url, &response.headers);
-    }
+    context
+        .state
+        .hsts_list
+        .write()
+        .update_hsts_list_from_response(&url, &response.headers, &partition);
 
     // TODO these steps
     // Step 16
@@ -3550,7 +3571,7 @@ impl Drop for BackpressureGuard {
 /// `network_partition` is that of `request`: a preflight does not pass `main_fetch`.
 async fn cors_preflight_fetch(
     request: &Request,
-    network_partition: Option<NetworkPartition>,
+    network_partition: &NetworkPartition,
     context: &FetchContext,
 ) -> Response {
     // Step 1. Let preflight be a new request whose method is `OPTIONS`, URL list is a clone
@@ -3615,7 +3636,7 @@ async fn cors_preflight_fetch(
     let mut fetch_params = FetchParams::new(
         preflight.clone(),
         ResourceFetchTiming::new(ResourceTimingType::None).into(),
-        network_partition,
+        Some(network_partition.clone()),
     );
 
     send_early_httprequest_to_devtools(&preflight, context);
@@ -3728,7 +3749,7 @@ async fn cors_preflight_fetch(
         let max_age = max_age.unwrap_or(Duration::from_secs(5));
 
         // Step 7.10 If max-age is greater than an imposed limit on max-age, then set max-age to the imposed limit.
-        // TODO: Need to define what an imposed limit on max-age is
+        let max_age = max_age.min(MAX_PREFLIGHT_MAX_AGE);
 
         // Step 7.11 If the user agent does not provide for a cache, then return response.
         // NOTE: This can be ignored, we do have a CORS cache
@@ -3740,7 +3761,7 @@ async fn cors_preflight_fetch(
             // Step 7.13 For each method in methods for which there is no method cache entry match using request,
             // create a new cache entry with request, max-age, method, and null.
             for method in &methods {
-                cors_cache.match_method_and_update(request, method, max_age);
+                cors_cache.match_method_and_update(request, network_partition, method, max_age);
             }
 
             // Step 7.14 For each headerName in headerNames for which there is a header-name cache entry match using request,
@@ -3748,7 +3769,12 @@ async fn cors_preflight_fetch(
             // Step 7.15 For each headerName in headerNames for which there is no header-name cache entry match using request,
             // create a new cache entry with request, max-age, null, and headerName.
             for header_name in &header_names {
-                cors_cache.match_header_and_update(request, header_name, max_age);
+                cors_cache.match_header_and_update(
+                    request,
+                    network_partition,
+                    header_name,
+                    max_age,
+                );
             }
         }
 

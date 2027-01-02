@@ -10,6 +10,7 @@ use base64::Engine;
 use embedder_traits::resources::ResourceBytes;
 use net::hsts::{HstsEntry, HstsList, HstsPreloadList};
 use net_traits::IncludeSubdomains;
+use net_traits::third_party::NetworkPartition;
 use servo_url::ServoUrl;
 
 #[test]
@@ -32,6 +33,18 @@ fn test_hsts_entry_is_expired_when_it_has_reached_its_max_age() {
     };
 
     assert!(entry.is_expired());
+}
+
+#[test]
+fn test_hsts_entry_with_the_largest_max_age_is_not_expired() {
+    let entry = HstsEntry::new(
+        "example.com".to_owned(),
+        IncludeSubdomains::NotIncluded,
+        Some(StdDuration::from_secs(u64::MAX)),
+    )
+    .unwrap();
+
+    assert!(!entry.is_expired());
 }
 
 #[test]
@@ -494,7 +507,8 @@ fn test_apply_hsts_rules_for_a_host_under_a_preloaded_ending() {
     let list = HstsList::default();
     let apply = |address: &str| {
         let mut url = ServoUrl::parse(address).unwrap();
-        list.apply_hsts_rules(&mut url);
+        // The list that comes with the browser holds for whoever asks.
+        list.apply_hsts_rules(&mut url, &NetworkPartition::of_nobody());
         url.into_string()
     };
 

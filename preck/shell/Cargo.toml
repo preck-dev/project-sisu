@@ -201,8 +201,12 @@ windows = { workspace = true, features = [
     "Win32_System_Power",
     # The graphics card that Windows' settings name for this program (`src/drawing.rs`).
     "Win32_System_Registry",
-    # The event by which a second start calls the first-run screen (`src/one_screen.rs`).
+    # The pipe by which a second start calls the first-run screen and gives it its address
+    # (`src/one_screen.rs`).
     "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Pipes",
+    "Win32_System_RemoteDesktop",
     # The console that the program was started from (`src/main.rs`, issue #2256).
     "Win32_System_Console",
     "Win32_System_Threading",

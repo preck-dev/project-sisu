@@ -284,6 +284,9 @@ impl FireMouseEventType {
     }
 }
 
+/// The longest that a declarative refresh waits, in seconds. Chromium's limit.
+const MAX_REFRESH_SECONDS: u64 = i32::MAX as u64 / 1000;
+
 #[derive(JSTraceable, MallocSizeOf)]
 pub(crate) struct RefreshRedirectDue {
     #[no_trace]
@@ -6197,7 +6200,10 @@ impl Document {
             return;
         };
         let time = if let Some(time_string) = captures.name("time") {
-            u64::from_str(&String::from_utf8_lossy(time_string.as_bytes())).unwrap_or(0)
+            // Only digits are matched, so the one thing that can fail is a number too large.
+            u64::from_str(&String::from_utf8_lossy(time_string.as_bytes()))
+                .unwrap_or(u64::MAX)
+                .min(MAX_REFRESH_SECONDS)
         } else {
             0
         };
@@ -6423,6 +6429,30 @@ impl Document {
                 .filter(|top| Some(top.origin().immutable()) == top_level_origin.as_ref())
                 .map(|top_level_document| top_level_document.url())
         }
+    }
+
+    /// The top-level site and the own site of this document, or `None` if one of them is opaque or
+    /// not known. What a script thread keeps of one document for another goes by this pair: a
+    /// document without one shares with nobody (`docs/design/kept-apart.md`).
+    ///
+    /// Both are those that the document was made with. The tab may show another page by now, so it
+    /// is not asked, and an address is not either: that of `about:srcdoc` or of a sandboxed
+    /// document does not say whose it is.
+    pub(crate) fn sites_to_share_by(&self) -> Option<(Site, Site)> {
+        // An opaque origin is like no other, so it has no site.
+        let site = |origin: &ImmutableOrigin| match Site::from_origin(origin) {
+            Site::Opaque(_) => None,
+            site => Some(site),
+        };
+        let own = site(self.origin().immutable())?;
+        let ancestors = self.internal_ancestor_origin_objects_list();
+        let top_level = match ancestors.as_ref()?.last() {
+            Some(origin) => site(origin)?,
+            None if self.window().is_top_level() => own.clone(),
+            // A frame whose container could not be asked.
+            None => return None,
+        };
+        Some((top_level, own))
     }
 
     /// <https://fetch.spec.whatwg.org/#determine-the-network-partition-key>

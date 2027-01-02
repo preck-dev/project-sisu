@@ -196,6 +196,7 @@ use servo_constellation_traits::{
     SharedWorkerClientMessage, SharedWorkerConnect, SharedWorkerManagerMessage,
     SharedWorkerManagerSenders, StructuredSerializedData, TargetSnapshotParams, TraversalDirection,
     UserContentManagerAction, WindowSizeType, WorkerAnimationFrameTick,
+    service_worker_manager_channel,
 };
 use servo_url::{Host, ImmutableOrigin, OriginSnapshot, ServoUrl};
 use storage_traits::StorageThreads;
@@ -988,7 +989,9 @@ where
                 servo_base::threadboost::boost_thread(ThreadPriority::Elevated, BoostAffinity::Boost);
                 let (script_ipc_sender, script_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
-                let script_receiver = route_for_processes(script_ipc_receiver, opts::get().multiprocess);
+                let script_receiver =
+                    route_for_processes(script_ipc_receiver, opts::get().multiprocess)
+                        .expect("a thread to read a channel");
 
                 let (namespace_ipc_sender, namespace_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
@@ -1001,7 +1004,9 @@ where
                 let (media_ipc_sender, media_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
                 #[cfg(feature = "multiprocess")]
-                let media_receiver = route_for_processes(media_ipc_receiver, opts::get().multiprocess);
+                let media_receiver =
+                    route_for_processes(media_ipc_receiver, opts::get().multiprocess)
+                        .expect("a thread to read a channel");
 
                 #[cfg(feature = "multiprocess")]
                 let (redirect_sender, redirect_receiver) = unbounded();
@@ -1009,15 +1014,15 @@ where
                 let (background_hang_monitor_ipc_sender, background_hang_monitor_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
                 let background_hang_monitor_receiver =
-                    route_for_processes(background_hang_monitor_ipc_receiver, opts::get().multiprocess);
+                    route_for_processes(background_hang_monitor_ipc_receiver, opts::get().multiprocess)
+                        .expect("a thread to read a channel");
 
-                let (sw_manager_sender, sw_manager_ipc_receiver) =
-                    generic_channel::channel().expect("ipc channel failure");
-                let sw_manager_receiver = sw_manager_ipc_receiver.route_preserving_errors();
-                let (private_sw_manager_sender, private_sw_manager_ipc_receiver) =
-                    generic_channel::channel().expect("ipc channel failure");
-                let private_sw_manager_receiver =
-                    private_sw_manager_ipc_receiver.route_preserving_errors();
+                let (sw_manager_sender, sw_manager_receiver) =
+                    service_worker_manager_channel(opts::get().multiprocess)
+                        .expect("a channel for service worker managers");
+                let (private_sw_manager_sender, private_sw_manager_receiver) =
+                    service_worker_manager_channel(opts::get().multiprocess)
+                        .expect("a channel for service worker managers");
                 let (shared_worker_exit_sender, shared_worker_exit_receiver) = unbounded();
 
                 // If we are in multiprocess mode,
@@ -6798,10 +6803,11 @@ where
     /// the channel that its service worker managers answer on. `None` if not all of it can be
     /// made; [`Self::private_session_missing`] then says so.
     fn start_private_session(&mut self) -> Option<(ResourceThreads, StorageThreads)> {
-        let started = generic_channel::channel().and_then(|(sender, receiver)| {
+        let channel = service_worker_manager_channel(opts::get().multiprocess);
+        let started = channel.and_then(|(sender, receiver)| {
             let threads = (self.new_private_session_threads)(self.private_session)?;
             self.private_sw_manager_sender = sender;
-            self.private_sw_manager_receiver = receiver.route_preserving_errors();
+            self.private_sw_manager_receiver = receiver;
             Some(threads)
         });
         self.private_session_missing = started.is_none();

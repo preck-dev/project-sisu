@@ -358,6 +358,25 @@ fn test_closing_a_webview_removes_its_pipelines_from_the_scene() {
 }
 
 #[test]
+fn test_a_refresh_with_a_long_time_waits() {
+    let servo_test = ServoTest::new();
+    for time in ["2147483", "18446744073709551615", "18446744073709551616"] {
+        let delegate = Rc::new(WebViewDelegateImpl::default());
+        let url = format!(
+            "data:text/html,<!DOCTYPE html><meta http-equiv=refresh content='{time};url=data:,'>page"
+        );
+        let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .delegate(delegate.clone())
+            .url(Url::parse(&url).unwrap())
+            .build();
+        servo_test.spin(move || !delegate.load_status_changed.get());
+
+        let result = evaluate_javascript(&servo_test, webview, "document.body.textContent");
+        assert_eq!(result, Ok(JSValue::String("page".into())), "{time}");
+    }
+}
+
+#[test]
 fn test_theme_change() {
     let servo_test = ServoTest::new();
     let delegate = Rc::new(WebViewDelegateImpl::default());
@@ -6632,8 +6651,10 @@ fn test_a_new_body_does_not_make_a_stopped_page_load_again() {
     slow.wait_for_requests(&servo_test, "/b", 1);
     slow.answer_headers("/b", start.len() + 100);
     slow.send_part("/b", &start);
-    spin_for(&servo_test, "the title of the held page", || {
-        webview.page_title().as_deref() == Some("held")
+    // The page says its title itself, so that may arrive before the engine has said that the
+    // page has taken the place of the one shown (issue #2867). The new address comes after it.
+    spin_for(&servo_test, "the held page", || {
+        webview.url() == Some(slow.url("/b")) && webview.page_title().as_deref() == Some("held")
     });
     assert_eq!(webview.load_status(), LoadStatus::Started);
 

@@ -7,12 +7,14 @@
 //! The media backend that is written in Rust (`docs/design/media-rust.md`).
 //!
 //! It plays the sound of media elements: on the output device where the backend is made
-//! [with it](RustBackend::with_device), and else taken at the pace of one and dropped. Everything else (Web Audio, media streams, WebRTC) is as in the
-//! backend that decodes nothing.
+//! [with it](RustBackend::with_device), and else taken at the pace of one and dropped. Everything
+//! else (Web Audio, media streams, WebRTC) is as in the backend that decodes nothing.
 
 #![forbid(unsafe_code)]
 
 pub mod device;
+mod keyframe;
+mod mp4;
 pub mod output;
 pub mod player;
 pub mod reader;
