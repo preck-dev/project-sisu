@@ -38,6 +38,9 @@ const BLOCK: usize = RATE as usize / 100;
 const REPORT_EVERY: usize = RATE as usize / 10;
 /// Packets in a row that may be broken before the resource is given up.
 const BROKEN_PACKETS: usize = 100;
+/// Seconds of a WebM file that are decoded before the place of a seek, and not played: Opus
+/// needs 80 ms to settle.
+const PRE_ROLL: f64 = 0.2;
 /// A declared length that is this near to what was decoded is kept.
 const LENGTH_SLACK: f64 = 0.05;
 
@@ -337,6 +340,8 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
     let mut next_time: Option<f64> = None;
     // Where a seek goes, until the first sound from there is there.
     let mut target: Option<f64> = None;
+    // The time of the last packet that a seek passed over.
+    let mut passed: Option<f64> = None;
     let mut broken = 0;
     let mut samples = Vec::new();
     loop {
@@ -362,6 +367,7 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
             // Not every reader says that it cannot go back: some go on from where they are.
             let behind = !shared.bytes.can_seek() && next_time.is_none_or(|time| to < time);
             next_time = None;
+            passed = None;
             target = Some(to);
             let sought = if behind || reader.seeks_only_when_new() {
                 Err(Error::SeekError(SeekErrorKind::ForwardOnly))
@@ -374,19 +380,14 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
                 Err(Error::DecodeError(_) | Error::SeekError(SeekErrorKind::ForwardOnly)) => {
                     open(shared).and_then(|opened| {
                         reader = opened;
-                        reader.seek(id, to)
+                        // See `Reader::is_webm`: the packets before the place are passed over
+                        // as they are read.
+                        if reader.is_webm() {
+                            Ok(())
+                        } else {
+                            reader.seek(id, to)
+                        }
                     })
-                },
-                sought => sought,
-            };
-            // The WebM reader says "out of range" for a place before its first cue too. Unless
-            // the place is past the end, the sound is read from the start, and what comes
-            // before the place is dropped.
-            let sought = match sought {
-                Err(Error::SeekError(SeekErrorKind::OutOfRange))
-                    if reader.is_webm() && length.is_none_or(|length| to < length) =>
-                {
-                    open(shared).map(|opened| reader = opened)
                 },
                 sought => sought,
             };
@@ -416,6 +417,13 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
         match reader.next_packet() {
             Ok(Some(read)) => {
                 if read.packet.track_id != id {
+                    continue;
+                }
+                let before_the_place = target
+                    .zip(read.time)
+                    .is_some_and(|(to, time)| time + read.duration.unwrap_or(0.) < to - PRE_ROLL);
+                if reader.is_webm() && before_the_place {
+                    passed = read.time;
                     continue;
                 }
                 #[cfg(test)]
@@ -481,7 +489,10 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
         }
         if at_end {
             // A seek can find the end at once, with no packet that says where it is.
-            let end = next_time.or(shared.lock().duration).unwrap_or(start);
+            let end = next_time
+                .or(shared.lock().duration)
+                .or(passed)
+                .unwrap_or(start);
             finish(shared, end);
         }
     }

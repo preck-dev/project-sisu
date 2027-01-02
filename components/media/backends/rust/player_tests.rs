@@ -398,13 +398,15 @@ fn a_seek_goes_on_from_there_and_a_loop_plays_again() {
 /// Three seconds of a tone, made by FFmpeg. The WebM files have a picture too, which puts the
 /// first cue of the Vorbis one at 3 ms.
 const WEBM_VORBIS: &[u8] = include_bytes!("testdata/vorbis.webm");
+/// The same with the cues before the sound, where a reader sees them.
+const WEBM_CUES_FIRST: &[u8] = include_bytes!("testdata/cues-first.webm");
 const WEBM_OPUS: &[u8] = include_bytes!("testdata/opus.webm");
 /// Written as a live stream: no cues and no length.
 const WEBM_LIVE: &[u8] = include_bytes!("testdata/live.webm");
 const MP4_OPUS: &[u8] = include_bytes!("testdata/opus.mp4");
 
 /// One file of each format, with the length of one that does not give it.
-fn formats() -> [(&'static str, Vec<u8>, Option<f64>); 9] {
+fn formats() -> [(&'static str, Vec<u8>, Option<f64>); 10] {
     [
         ("wav", wav(&[1000, 2000, 3000]), None),
         ("mp3", MP3.to_vec(), None),
@@ -412,6 +414,7 @@ fn formats() -> [(&'static str, Vec<u8>, Option<f64>); 9] {
         ("flac", FLAC.to_vec(), None),
         ("opus", opus(), None),
         ("webm vorbis", WEBM_VORBIS.to_vec(), None),
+        ("webm cues first", WEBM_CUES_FIRST.to_vec(), None),
         ("webm opus", WEBM_OPUS.to_vec(), None),
         ("webm without cues", WEBM_LIVE.to_vec(), Some(3.)),
         ("mp4 opus", MP4_OPUS.to_vec(), None),

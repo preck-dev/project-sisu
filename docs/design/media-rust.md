@@ -64,6 +64,7 @@ The `unsafe` column counts lines that hold the word in `src`, in the version nam
 - `buffered` is an estimate from the bytes held, the length of the file and the duration.
 - A file that breaks off plays as far as it goes, and then ends or fails as the element's rules say for a fetch that broke.
 - A known limit: a seek in an MP3 file reads every frame from the start, or from the current place when it goes forward, so a far seek in a long file downloads all that is before it.
+- A known limit: a seek in a WebM file reads it from the start, as for MP3. Symphonia's seek by cues is not used: it gives wrong times for files as FFmpeg writes them.
 - A change of speed changes the pitch too. Nothing plays backwards. Of a chain of Ogg streams only the first plays.
 - `canPlayType` answers from a fixed table of the types above: `probably` with a codec that is decoded, `maybe` for a container without one, nothing else.
 - `decodeAudioData` runs the same readers over the whole buffer.

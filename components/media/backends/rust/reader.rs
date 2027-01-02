@@ -7,6 +7,8 @@
 //! Reading a container: bytes in, tracks and packets out. It knows nothing of the player, so
 //! that a video decoder and Media Source Extensions can take packets from it too.
 
+use std::io::{self, Read, Seek, SeekFrom};
+
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::common::Limit;
 use symphonia::core::formats::probe::{Hint, Probe};
@@ -40,6 +42,45 @@ pub struct TimedPacket {
     pub key: bool,
 }
 
+/// A source that says that it cannot be sought in, for the WebM reader. Else that reader goes to
+/// the end of the file for the cues as it opens, and fails on a file that breaks off before them.
+/// The cues are not used: see [`Reader::is_webm`].
+struct Forward(Box<dyn MediaSource>);
+
+impl Read for Forward {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buffer)
+    }
+}
+
+impl Seek for Forward {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.0.seek(to)
+    }
+}
+
+impl MediaSource for Forward {
+    fn is_seekable(&self) -> bool {
+        false
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.0.byte_len()
+    }
+}
+
+/// Whether the file begins as a WebM or Matroska file does. The source is left where it was.
+fn begins_as_webm(source: &mut dyn MediaSource) -> io::Result<bool> {
+    if !source.is_seekable() {
+        return Ok(false);
+    }
+    let start = source.stream_position()?;
+    let mut magic = [0; 4];
+    let found = source.read_exact(&mut magic).is_ok() && magic == [0x1a, 0x45, 0xdf, 0xa3];
+    source.seek(SeekFrom::Start(start))?;
+    Ok(found)
+}
+
 fn probe() -> Probe {
     let mut probe = Probe::new();
     symphonia::default::register_enabled_formats(&mut probe);
@@ -49,6 +90,9 @@ fn probe() -> Probe {
 impl Reader {
     pub fn open(mut source: Box<dyn MediaSource>) -> symphonia::core::errors::Result<Self> {
         let codecs = mp4::video_codecs(source.as_mut())?;
+        if begins_as_webm(source.as_mut())? {
+            source = Box::new(Forward(source));
+        }
         let stream = MediaSourceStream::new(source, Default::default());
         let format = probe().probe(
             &Hint::new(),
@@ -77,13 +121,16 @@ impl Reader {
     }
 
     /// Whether a seek has to start from a reader that was opened anew. The FLAC reader keeps
-    /// what it had read before, and loses sound by it. The WebM reader keeps laced frames, and
-    /// without cues it searches forward only, but says that it went back.
+    /// what it had read before, and loses sound by it. The MP4 reader cannot go back after it
+    /// has reached the end. The WebM reader keeps laced frames, and without cues it searches
+    /// forward only, but says that it went back.
     pub fn seeks_only_when_new(&self) -> bool {
-        self.format.format_info().short_name == "flac" || self.is_webm()
+        matches!(self.format.format_info().short_name, "flac" | "isomp4") || self.is_webm()
     }
 
-    /// Whether the file is WebM or Matroska.
+    /// Whether the file is WebM or Matroska. Such a reader is not asked to seek: Symphonia's
+    /// seek by cues gives packets the wrong times when a cue points into the middle of a
+    /// cluster, as FFmpeg writes them. What comes before the place is read and passed over.
     pub fn is_webm(&self) -> bool {
         self.format.format_info().short_name == "matroska"
     }
