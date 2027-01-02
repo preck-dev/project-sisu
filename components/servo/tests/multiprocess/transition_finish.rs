@@ -22,6 +22,8 @@ tests![
     test_finish_of_a_running_transition_sends_transitionend_once,
     test_finish_of_a_transition_in_its_delay_sends_start_and_end,
     test_finished_transitions_end_in_composite_order,
+    test_finish_of_a_new_transition_sends_run_before_start,
+    test_finish_of_a_new_transition_with_a_delay_sends_run_before_start,
     test_cancel_of_a_transition_sends_transitioncancel,
     test_cancel_right_after_finish_sends_transitioncancel_only,
 ];
@@ -148,6 +150,24 @@ fn test_finished_transitions_end_in_composite_order() {
         page.take_log(2),
         "transitionend margin-left;transitionend opacity"
     );
+}
+
+/// Made and finished in one script, so that `transitionrun` is still to be sent.
+fn finish_at_once(transition: &str) {
+    let page = Page::new();
+    page.run(&format!("begin('{transition}'); animations[0].finish();"));
+    assert_eq!(
+        page.take_log(3),
+        "transitionrun margin-left;transitionstart margin-left;transitionend margin-left"
+    );
+}
+
+fn test_finish_of_a_new_transition_sends_run_before_start() {
+    finish_at_once("margin-left 100s");
+}
+
+fn test_finish_of_a_new_transition_with_a_delay_sends_run_before_start() {
+    finish_at_once("margin-left 100s 100s");
 }
 
 fn test_cancel_of_a_transition_sends_transitioncancel() {

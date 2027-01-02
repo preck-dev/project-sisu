@@ -499,6 +499,9 @@ impl AnimationManager {
         // new start time no longer tells.
         let order = CompositeOrder::of_transition(transition);
         let had_not_started = transition.state == AnimationState::Pending;
+        // No event of `finish()` is due before the transition was made, or its
+        // `transitionstart` would pass a `transitionrun` that still waits to be sent.
+        let made = (transition.start_time - transition.delay).min(now);
         transition.start_time = now - transition.property_animation.duration;
         transition.state = AnimationState::Finished;
 
@@ -520,6 +523,7 @@ impl AnimationManager {
             pipeline_id,
         );
         for event in &mut self.pending_events.borrow_mut()[queued..] {
+            event.scheduled_time = event.scheduled_time.max(made);
             event.order = order.clone();
             event.queued_by_finish = true;
         }
