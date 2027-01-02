@@ -43,7 +43,7 @@ use servo_default_resources as _;
 use servo_url::ServoUrl;
 use storage_traits::StorageThreads;
 use storage_traits::client_storage::{
-    ClientStorageThreadMessage, StorageIdentifier, StorageProxyMap, StorageType,
+    ClientStorageThreadMessage, StorageIdentifier, StorageKey, StorageProxyMap, StorageType,
 };
 use stylo_atoms::Atom;
 use uuid::Uuid;
@@ -462,8 +462,8 @@ fn answers_that_need_a_channel_are_refused_and_not_a_panic() {
     let bottle = |sender| ClientStorageThreadMessage::ObtainBottleMap {
         storage_type: StorageType::Local,
         webview: None,
+        storage_key: StorageKey::new(own.origin()).expect("a storage key"),
         storage_identifier: StorageIdentifier::LocalStorage,
-        origin: own.origin(),
         sender,
     };
     let (reply, answer) = channel::<Result<StorageProxyMap, String>>().expect("a channel");

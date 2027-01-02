@@ -49,7 +49,7 @@ Over the bound, each kind of message that a process may send is one of three:
 |---|---|
 | **Gives back**, goes on | `RemoveFonts` that names something the process added; the deletions in an `UpdateImages` (the rest of that message is dropped) |
 | **Awaited**, goes on while fewer than 69,632 messages wait in all (the bound in number and 4,096 more) | `GenerateImageKeysForPipeline` (the image cache waits for the batch and asks for no other), `DelayNewFrameForCanvas` (the document is not rendered until painting answers; its keys are taken out, so painting waits for no picture), `GenerateFrame` (which brings that answer), `StopScrollGlide` (the page takes no offset of the node until the answer), `PipelineExited` |
-| **May be dropped** | `SendDisplayList`, `UpdateEpoch`, `UpdateProperties`, `SendInitialTransaction`, `ScrollNodeByDelta`, `ScrollNodeByKey`, `SmoothScrollNode`, `ScrollViewportByKey`, `Viewport`, `GenerateImageKey` (the closed reply is the answer), images that are added or changed, `AddFont`, `AddFontInstance` |
+| **May be dropped** | `SendDisplayList`, `UpdateEpoch`, `UpdateProperties`, `SendInitialTransaction`, `ScrollNodeToOffset`, `ScrollNodeByKey`, `SmoothScrollNode`, `ScrollViewportByKey`, `Viewport`, `GenerateImageKey` (the closed reply is the answer), images that are added or changed, `AddFont`, `AddFontInstance` |
 
 A message that is dropped goes with what it holds, as one does for which the process has no
 descriptor left (#744): its picture or font is lost, and that is no refusal that counts. After a
@@ -103,6 +103,9 @@ a gate with a thread of its own, not in a route on the router's thread.
 - the constellation's queue of redirected page loads (`redirect_receiver`, #941), which has no
   bound;
 - the size of a single message;
+- two ways into the threads of client and cache storage that do not go through the second
+  channel and end in queues without a bound: the events of client storage connections and the
+  operations on a cache handle (`CacheOperation`, among them `AddAll` with whole responses);
 - what stays in the sockets: the kernel holds hundreds of small messages, and a message that
   carries shared memory is small. Their regions are the first process's only when it reads them;
 - what the first process has sent towards a child (request bodies, #1530).

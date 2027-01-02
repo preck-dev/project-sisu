@@ -46,7 +46,7 @@ use boa_gc::{Finalize, Gc, GcRefCell, Trace};
 use super::handle::{Dom, DomRoot};
 use super::late_interfaces::Waiting;
 use super::proxy::{LengthAttribute, Reflect};
-use super::reflector::{DomObject, ReflectorBase};
+use super::reflector::{DomObject, PAGE_WORLD, ReflectorBase};
 use crate::boa::context::JSContext;
 use crate::boa::realm::{AutoRealm, CurrentRealm};
 
@@ -149,6 +149,10 @@ pub(super) struct WorldData {
     /// to find in it: it is an origin.
     #[unsafe_ignore_trace]
     principals: std::cell::RefCell<Option<Rc<dyn Any>>>,
+    /// The content security policy of an isolated world, which holds in place of the page's. As with the principals, the
+    /// stand-in does not know the type, and there is nothing in it for the collector.
+    #[unsafe_ignore_trace]
+    policy: std::cell::RefCell<Option<Rc<dyn Any>>>,
 }
 
 /// What the world keeps for its observable arrays (`observable_array.rs`), made when the first array is.
@@ -234,6 +238,7 @@ pub fn install_world(cx: &mut impl ContextAccess, number: u32) {
         array_methods,
         waiting: std::cell::OnceCell::new(),
         principals: std::cell::RefCell::new(None),
+        policy: std::cell::RefCell::new(None),
     });
     assert!(replaced.is_none(), "the current realm is a world already");
 }
@@ -517,6 +522,29 @@ pub fn world_principals<T: Any>(cx: &mut impl ContextAccess) -> Option<Rc<T>> {
     let host = ctx.realm().host_defined();
     let principals = host.get::<WorldData>()?.principals.borrow().clone()?;
     principals.downcast::<T>().ok()
+}
+
+/// Sets the content security policy of the current realm, an isolated world, in place of an earlier one. The value must
+/// hold nothing of the collector's.
+///
+/// # Panics
+/// If the current realm is not an isolated world: the policy of a page is its document's.
+pub fn set_world_policy(cx: &mut impl ContextAccess, policy: Rc<dyn Any>) {
+    let ctx = cx.boa_context();
+    let host = ctx.realm().host_defined();
+    let world = host
+        .get::<WorldData>()
+        .expect("the current realm is not a world");
+    assert_ne!(world.number, PAGE_WORLD, "a page has its document's policy");
+    *world.policy.borrow_mut() = Some(policy);
+}
+
+/// The policy that [`set_world_policy`] gave the current realm, as a `T`, if it has one and it is a `T`.
+pub fn world_policy<T: Any>(cx: &mut impl ContextAccess) -> Option<Rc<T>> {
+    let ctx = cx.boa_context();
+    let host = ctx.realm().host_defined();
+    let policy = host.get::<WorldData>()?.policy.borrow().clone()?;
+    policy.downcast::<T>().ok()
 }
 
 /// Reads a handle to a base as a handle to a `T`, if the object is one.

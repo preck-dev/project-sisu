@@ -45,7 +45,7 @@ use servo_url::ServoUrl;
 use storage::{DataDirectory, new_private_storage_threads, new_storage_threads};
 use storage_traits::StorageThreads;
 use storage_traits::cache_storage::CacheStorageThreadMessage;
-use storage_traits::client_storage::{ClientStorageThreadMessage, StorageProxyMap};
+use storage_traits::client_storage::{ClientStorageThreadMessage, StorageKey, StorageProxyMap};
 use webrender_api::IdNamespace;
 
 #[path = "support/descriptor_limit.rs"]
@@ -618,13 +618,16 @@ fn flood_storage<T, A>(
 fn what_one_process_sends_to_client_storage_does_not_pile_up() {
     let url = ServoUrl::parse("https://www.own.example/").expect("an address");
     let (record, threads, admitted) = storage_of_a_process(&url);
-    let (stall, stalled) = GenericCallback::new_blocking().expect("a callback");
-    let origin = url.origin();
+    let (stall, stalled) = channel().expect("a channel");
     thread::spawn(move || {
         for _ in 0..STALLS {
-            threads
-                .persisted(origin.clone(), stall.clone())
-                .expect("the control channel takes it");
+            GenericSend::send(
+                &threads,
+                ClientStorageThreadMessage::DatabaseOrigins {
+                    sender: stall.clone(),
+                },
+            )
+            .expect("the control channel takes it");
         }
     });
     thread::sleep(Duration::from_secs(1));
@@ -648,13 +651,14 @@ fn what_one_process_sends_to_cache_storage_does_not_pile_up() {
     let url = ServoUrl::parse("https://www.own.example/").expect("an address");
     let (record, threads, admitted) = storage_of_a_process(&url);
     let (stall, stalled) = GenericCallback::new_blocking().expect("a callback");
-    let origin = url.origin();
+    let storage_key = StorageKey::new(url.origin()).expect("a storage key");
+    let key = storage_key.clone();
     thread::spawn(move || {
         for _ in 0..STALLS {
             GenericSend::send(
                 &threads,
                 CacheStorageThreadMessage::CacheNames {
-                    origin: origin.clone(),
+                    storage_key: key.clone(),
                     callback: stall.clone(),
                 },
             )
@@ -667,15 +671,16 @@ fn what_one_process_sends_to_cache_storage_does_not_pile_up() {
         bottle_id: 1,
         handle: admitted.client_storage_handle(),
     };
-    let origin = url.origin();
+    // 1 MiB on the wire: each unit takes one byte.
+    let cache_name: Arc<[u16]> = vec![u16::from(b'x'); EACH].into();
     let send = move || {
         GenericSend::send(
             &admitted,
             CacheStorageThreadMessage::HasCache {
-                cache_name: "x".repeat(EACH),
+                cache_name: cache_name.clone(),
                 callback: reply.clone(),
                 proxy: proxy.clone(),
-                origin: origin.clone(),
+                storage_key: storage_key.clone(),
             },
         )
         .is_ok()

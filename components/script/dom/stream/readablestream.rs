@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
-use js::conversions::ToJSValConvertible;
+use js::conversions::{FromJSValConvertible, ToJSValConvertible};
 use js::jsapi::{Heap, JSObject};
 use js::jsval::{JSVal, ObjectValue, UndefinedValue};
 use js::realm::CurrentRealm;
@@ -19,7 +19,7 @@ use js::rust::{
     HandleObject as SafeHandleObject, HandleValue as SafeHandleValue,
     MutableHandleValue as SafeMutableHandleValue,
 };
-use js::typedarray::{ArrayBufferViewU8, Uint8};
+use js::typedarray::{ArrayBufferViewU8, Uint8, Uint8Array};
 use rustc_hash::FxHashMap;
 use servo_base::id::{MessagePortId, MessagePortIndex};
 use servo_constellation_traits::MessagePortImpl;
@@ -2453,13 +2453,34 @@ pub(crate) fn get_read_promise_bytes(
     }
 
     rooted!(&in(cx) let object = v.to_object());
-    get_property::<Vec<u8>>(
-        cx,
-        object.handle(),
-        c"value",
-        ConversionBehavior::EnforceRange,
-    )?
-    .ok_or(Error::Type(c"Promise has no value property.".to_owned()))
+    rooted!(&in(cx) let mut value = UndefinedValue());
+    get_property_jsval(cx, object.handle(), c"value", value.handle_mut())?;
+    if value.is_undefined() {
+        return Err(Error::Type(c"Promise has no value property.".to_owned()));
+    }
+
+    // A conversion element by element takes over a second for 1 MiB in a debug build, and
+    // holds the page's thread for that time: a `Uint8Array` is copied in one piece.
+    if let Some(bytes) = copy_of_uint8_array(cx, value.handle()) {
+        return Ok(bytes);
+    }
+    match Vec::<u8>::from_jsval(cx, value.handle(), ConversionBehavior::EnforceRange) {
+        Ok(ConversionResult::Success(bytes)) => Ok(bytes),
+        Ok(ConversionResult::Failure(error)) => Err(Error::Type(error.into_owned())),
+        Err(()) => Err(Error::JSFailed),
+    }
+}
+
+/// The bytes of `value`, if it is a `Uint8Array` whose memory is not shared.
+fn copy_of_uint8_array(cx: &mut JSContext, value: SafeHandleValue) -> Option<Vec<u8>> {
+    auto_root!(&in(cx) let array = match Uint8Array::from_jsval(cx, value, ()) {
+        Ok(ConversionResult::Success(array)) => array,
+        _ => return None,
+    });
+    if array.is_shared() {
+        return None;
+    }
+    array.as_slice_safe(cx.no_gc()).map(<[u8]>::to_vec)
 }
 
 /// <https://streams.spec.whatwg.org/#rs-transfer>

@@ -282,6 +282,12 @@ required-features = ["window"]
 name = "animating_page"
 required-features = ["window"]
 
+# The test that the window's engine has `backdrop-filter` where the card draws the pages
+# (issue #2758).
+[[test]]
+name = "backdrop_on_card"
+required-features = ["window"]
+
 # The page test of the content blocker (issue #248): a page with a tracker, an icon and a redirect,
 # loaded in the engine, from a server of its own on the loopback address.
 [[test]]

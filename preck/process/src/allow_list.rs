@@ -420,6 +420,7 @@ fn kernel_knows_noexec_seal() -> bool {
 }
 
 /// [`content_rules`] for a kernel that knows `MFD_NOEXEC_SEAL`, or does not.
+#[expect(clippy::fn_params_excessive_bools)]
 fn content_rules_for(makes_machine_code: bool, knows_noexec_seal: bool) -> std::io::Result<Rules> {
     let mut rules = common_rules(knows_noexec_seal)?;
     // The files that describe the machine (`linux::readable_paths`).

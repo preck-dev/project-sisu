@@ -45,6 +45,9 @@ pub struct LateInterfaces {
     pub enabled: fn(&mut JSContext, HandleObject, &'static [u8]) -> bool,
     /// Defines the interface of this name of the table on the global, if it is exposed there and was not made yet.
     pub define: fn(&mut JSContext, HandleObject, &'static [u8]),
+    /// Makes the objects of the interface with this prototype id, if they were not made yet, also of one that has no
+    /// name or is not exposed: for a wrapper.
+    pub make_prototype: fn(&mut JSContext, HandleObject, u16),
     /// The bit of a window in the exposure of a world (`set_world_exposure`).
     pub window: u32,
 }
@@ -233,6 +236,28 @@ impl LateNames for Interfaces {
         });
         listed.unwrap_or_default()
     }
+}
+
+/// Makes the prototype object of the interface `proto_id` in the current realm. `false` if the realm has no table to
+/// make it from.
+///
+/// An object of the page has its interface made by the generated `Wrap`, when it is made. In an isolated world it gets
+/// its wrapper when the world first sees it, and nothing but the id says what it is.
+pub(super) fn make_prototype(context: &mut Context, proto_id: u16) -> bool {
+    let interfaces = {
+        let host = context.realm().host_defined();
+        host.get::<WorldData>()
+            .and_then(|world| world.waiting.get())
+            .map(|waiting| waiting.interfaces)
+    };
+    let Some(interfaces) = interfaces else {
+        return false;
+    };
+    let global = context.global_object();
+    in_realm_of(&global, context, |cx, handle| {
+        (interfaces.make_prototype)(cx, handle, proto_id)
+    })
+    .is_some()
 }
 
 /// Defines the interface `name` of the table, if it is waiting. `cx` is in the realm of `global`.

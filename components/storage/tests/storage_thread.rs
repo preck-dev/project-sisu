@@ -16,10 +16,12 @@ use servo_default_resources as _;
 use servo_url::{ImmutableOrigin, ServoUrl};
 use storage::DataDirectory;
 use storage_traits::StorageThreads;
-use storage_traits::cache_storage::{CacheStorageThreadMessage, CacheStorageThreadResponse};
+use storage_traits::cache_storage::{
+    CacheName, CacheStorageThreadMessage, CacheStorageThreadResponse,
+};
 use storage_traits::client_storage::{
-    ClientStorageThreadHandle, ClientStorageThreadMessage, StorageIdentifier, StorageProxyMap,
-    StorageType,
+    ClientStorageThreadHandle, ClientStorageThreadMessage, StorageIdentifier, StorageKey,
+    StorageProxyMap, StorageType,
 };
 use storage_traits::indexeddb::{
     AsyncSchemaOperation, BackendError, IndexedDBThreadMsg, IndexedDBTxnMode, KeyPath,
@@ -95,8 +97,8 @@ fn bottle(threads: &StorageThreads, identifier: StorageIdentifier) -> StoragePro
         .obtain_a_storage_bottle_map(
             StorageType::Local,
             Some(WebViewId::new(TEST_PAINTER_ID)),
+            storage_key(),
             identifier,
-            origin(),
         )
         .recv()
         .unwrap()
@@ -105,6 +107,14 @@ fn bottle(threads: &StorageThreads, identifier: StorageIdentifier) -> StoragePro
 
 fn origin() -> ImmutableOrigin {
     ServoUrl::parse("https://example.com").unwrap().origin()
+}
+
+fn storage_key() -> StorageKey {
+    StorageKey::new(origin()).unwrap()
+}
+
+fn cache_name(name: &str) -> CacheName {
+    name.encode_utf16().collect()
 }
 
 /// A callback of the kind that IndexedDB takes, and where its answer arrives.
@@ -203,10 +213,10 @@ fn test_end_of_private_session_empties_cache_storage() {
     GenericSend::send(
         &threads,
         CacheStorageThreadMessage::OpenCache {
-            cache_name: "kept".to_string(),
+            cache_name: cache_name("kept"),
             callback,
             proxy: bottle(&threads, StorageIdentifier::Caches),
-            origin: origin(),
+            storage_key: storage_key(),
             writer: Default::default(),
         },
     )
@@ -217,7 +227,7 @@ fn test_end_of_private_session_empties_cache_storage() {
         GenericSend::send(
             &threads,
             CacheStorageThreadMessage::CacheNames {
-                origin: origin(),
+                storage_key: storage_key(),
                 callback,
             },
         )
@@ -227,7 +237,7 @@ fn test_end_of_private_session_empties_cache_storage() {
             other => panic!("{other:?}"),
         }
     };
-    assert_eq!(names(), ["kept"]);
+    assert_eq!(names(), [cache_name("kept")]);
 
     GenericSend::send(&threads, CacheStorageThreadMessage::EndPrivateSession).unwrap();
     assert!(names().is_empty());
@@ -245,7 +255,7 @@ fn test_end_of_private_session_empties_indexeddb() {
         &threads,
         IndexedDBThreadMsg::Sync(SyncOperation::OpenDatabase(
             callback,
-            origin(),
+            storage_key(),
             "db".to_string(),
             Some(1),
             Uuid::new_v4(),
@@ -258,7 +268,7 @@ fn test_end_of_private_session_empties_indexeddb() {
         let (callback, receiver) = idb_callback();
         GenericSend::send(
             &threads,
-            IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(callback, origin())),
+            IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(callback, storage_key())),
         )
         .unwrap();
         receiver.recv().unwrap().unwrap().len()
@@ -282,7 +292,7 @@ fn test_a_transaction_asked_of_an_ended_private_session_is_refused() {
         &threads,
         IndexedDBThreadMsg::Sync(SyncOperation::OpenDatabase(
             callback,
-            origin(),
+            storage_key(),
             "db".to_string(),
             Some(1),
             Uuid::new_v4(),

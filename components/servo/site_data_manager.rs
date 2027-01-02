@@ -121,8 +121,8 @@ enum CookieOperationCallback {
 /// Support for site scoped management operations (e.g. clearing data for a
 /// specific site) will be added in the future.
 ///
-/// Note: Network layer state (such as the HTTP cache) is intentionally not
-/// handled by `SiteDataManager`. That functionality lives in `NetworkManager`.
+/// Note: Clearing the HTTP cache as a whole is intentionally not handled by
+/// `SiteDataManager`. That functionality lives in `NetworkManager`.
 pub struct SiteDataManager {
     public_resource_threads: ResourceThreads,
     public_storage_threads: StorageThreads,
@@ -261,6 +261,11 @@ impl SiteDataManager {
     ///
     /// The clearing is restricted to the provided `storage_types` bitflags, and to the data of
     /// the pages of `kind`.
+    ///
+    /// With [`StorageType::Cookies`] goes what the network keeps for the sites: their files in the
+    /// HTTP cache, the answers to their preflights, idle connections, TLS sessions, what their
+    /// hosts asked for by HSTS, and the passwords of their HTTP sign-ins. A page that is open goes
+    /// on, with new connections.
     pub fn clear_site_data(&self, kind: PageKind, sites: &[&str], storage_types: StorageType) {
         if storage_types.contains(StorageType::Cookies) {
             for threads in self.resource_threads(kind) {
