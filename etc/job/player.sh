@@ -63,7 +63,7 @@ if [ "$code" = 0 ]; then
     mutant remove-track crates $rust/frames.rs 's/\*self = Self::default();/let _ = self;/'
 fi
 
-engine "$OUT/engine-rust.log\"
+engine "$OUT/engine-rust.log"
 code=$?
 say "engine, rust media: $code"
 show "$OUT/engine-rust.log"
