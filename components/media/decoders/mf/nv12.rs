@@ -69,9 +69,9 @@ impl Layout {
                 .checked_add(chroma_start)?
                 .checked_add(left)?;
             let pairs = data.get(start..start.checked_add(chroma_width * 2)?)?;
-            for pair in pairs.chunks_exact(2) {
-                blue.push(pair[0]);
-                red.push(pair[1]);
+            for &[first, second] in pairs.as_chunks::<2>().0 {
+                blue.push(first);
+                red.push(second);
             }
         }
         Some(Picture {

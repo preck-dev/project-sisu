@@ -173,8 +173,13 @@ nothing, the lockdown that it takes by itself knows these pieces when the first 
 browser starts such a process yet.
 
 - The job lets it commit 1 GiB at most, which the first process and the child ask Windows about like every other piece,
-  and the first process is told to hold it to 256 threads. Whether that limit also counts shared memory
-  (`CreateFileMapping`) was not tried.
+  and the first process is told to hold it to 256 threads. **That limit does not count shared memory**: in the test the
+  process makes and maps a section of 1.5 GiB that the page file backs (`CreateFileMapping`).
+- The decoders themselves are the crate `servo-media-mf` (`components/media/decoders/mf`): H.264 and AAC, made only in a
+  process in an AppContainer. Its test starts itself as a child under this lockdown and decodes two clips there. COM
+  is taken from `combase.dll`: a program that imports `ole32.dll` does not start under `no-win32k` (`0xC0000142`).
+  servoshell and preck-shell load `ole32.dll` late already; `mfplat.dll` is not on their list, which the change that
+  links the crate into them has to look at.
 - `the_decoders_process_opens_nothing_makes_no_connection_and_starts_nothing`
   (`preck/process/tests/windows_lockdown.rs`) tries on a real child: the user's files, a connection to this computer
   and one to another (refused by Windows, and not merely unanswered), a program, more memory than the limit, and the
@@ -221,10 +226,10 @@ browser starts such a process yet.
 8. The strict process has no limit on its memory and no count of its threads: on Linux it has both. The one for
    Windows' decoder has both.
 9. A test of the whole path, and the smoke test under the lockdown with a clip.
-10. For H.264 by Windows' decoder: the decoder itself, and starting the AppContainer kind above. The card, VP9 and
-    AV1 by Windows are not needed for it ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)).
-11. For the same: **shared memory against the 1 GiB, measured** (a section of 1.5 GiB made and mapped in the child).
-    If the limit does not count it, something else has to hold it, or that is accepted in writing.
+10. For H.264 by Windows' decoder: the player that uses the decoders, and starting the AppContainer kind above. The
+    card, VP9 and AV1 by Windows are not needed for it ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)).
+11. For the same: **shared memory is not held by the 1 GiB** (measured, above). Something else has to hold it, or that
+    is accepted in writing.
 
 ## The audit
 

@@ -7,6 +7,7 @@
 //! The calls into Media Foundation. Each decoder is one of its transforms (MFT): a sample goes
 //! in, and what is ready comes out.
 
+use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::mem::{ManuallyDrop, size_of};
 use std::{fmt, ptr};
@@ -26,11 +27,9 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFVideoFormat_H264, MFVideoFormat_NV12,
 };
 use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenIsAppContainer};
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-use windows::core::GUID;
+use windows::core::{GUID, HRESULT, Interface};
 
 use crate::avc;
 use crate::nv12::{Layout, PIXEL_LIMIT, Picture};
@@ -43,6 +42,22 @@ const AAC_DECODER: GUID = GUID::from_u128(0x32d186a7_218f_4c75_8876_dd77273a8999
 const PACKET_LIMIT: usize = 16 * 1024 * 1024;
 /// How often in a row a decoder may change what it gives before it gives something.
 const CHANGES_IN_A_ROW: u32 = 4;
+
+// COM from `combase.dll`, where it is. The `windows` crate takes these three from `ole32.dll`,
+// which brings the window system with it: a process under `no-win32k` that imports it does not
+// start (`0xC0000142`), and one that loads it later cannot.
+#[link(name = "combase.dll", kind = "raw-dylib", modifiers = "+verbatim")]
+unsafe extern "system" {
+    fn CoInitializeEx(reserved: *const c_void, model: u32) -> HRESULT;
+    fn CoCreateInstance(
+        class: *const GUID,
+        outer: *mut c_void,
+        context: u32,
+        interface: *const GUID,
+        object: *mut *mut c_void,
+    ) -> HRESULT;
+    fn CoUninitialize();
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -91,7 +106,7 @@ impl MediaFoundation {
             return Err(Error::NotInAppContainer);
         }
         // SAFETY: a plain call; each success is matched by `CoUninitialize` on this thread.
-        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok()?;
+        unsafe { CoInitializeEx(ptr::null(), COINIT_MULTITHREADED.0 as u32) }.ok()?;
         // SAFETY: a plain call; a success is matched by `MFShutdown`.
         if let Err(error) = unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) } {
             // SAFETY: COM was started above.
@@ -139,7 +154,20 @@ struct Transform(IMFTransform);
 impl Transform {
     fn new(class: &GUID) -> Result<Transform, Error> {
         // SAFETY: COM is started, as every caller borrows `MediaFoundation`.
-        let transform = unsafe { CoCreateInstance(class, None, CLSCTX_INPROC_SERVER) }?;
+        // A success gives one reference to the interface that was asked for, which
+        // `from_raw` takes over.
+        let transform = unsafe {
+            let mut object = ptr::null_mut();
+            CoCreateInstance(
+                class,
+                ptr::null_mut(),
+                CLSCTX_INPROC_SERVER.0,
+                &IMFTransform::IID,
+                &mut object,
+            )
+            .ok()?;
+            IMFTransform::from_raw(object)
+        };
         Ok(Transform(transform))
     }
 
@@ -529,8 +557,10 @@ fn sound(
     (pcm.rate, pcm.channels) = (*rate, *channels);
     read_sample(&sample, |data| {
         pcm.samples.extend(
-            data.chunks_exact(4)
-                .map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])),
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|bytes| f32::from_le_bytes(*bytes)),
         );
     })?;
     Ok(true)
