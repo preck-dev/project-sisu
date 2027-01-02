@@ -46,6 +46,7 @@ pub trait IndexedDBThreadFactory {
             GenericReceiver<IndexedDBThreadMsg>,
         ),
         quota: Arc<Quota>,
+        client_storage: ClientStorageThreadHandle,
     ) -> Self;
 }
 
@@ -58,6 +59,7 @@ impl IndexedDBThreadFactory for GenericSender<IndexedDBThreadMsg> {
             GenericReceiver<IndexedDBThreadMsg>,
         ),
         quota: Arc<Quota>,
+        client_storage: ClientStorageThreadHandle,
     ) -> GenericSender<IndexedDBThreadMsg> {
         let chan2 = chan.clone();
 
@@ -67,7 +69,7 @@ impl IndexedDBThreadFactory for GenericSender<IndexedDBThreadMsg> {
             .name("IndexedDBManager".to_owned())
             .spawn(move || {
                 mem_profiler_chan.run_with_memory_reporting(
-                    || IndexedDBManager::new(port, manager_sender, quota).start(),
+                    || IndexedDBManager::new(port, manager_sender, quota, client_storage).start(),
                     reporter_name,
                     chan2,
                     IndexedDBThreadMsg::CollectMemoryReport,
@@ -1173,8 +1175,9 @@ struct IndexedDBManager {
     /// What each site may keep.
     quota: Arc<Quota>,
 
-    /// Taken from the first request to open a database.
-    client_storage: Option<ClientStorageThreadHandle>,
+    /// The client storage thread of the same group, as the first process reaches it: a handle
+    /// that came with a page's request speaks for the page.
+    client_storage: ClientStorageThreadHandle,
 
     /// A global counter to produce unique transaction ids.
     /// TODO: remove once db connections lifecyle is managed.
@@ -1194,6 +1197,7 @@ impl IndexedDBManager {
         port: GenericReceiver<IndexedDBThreadMsg>,
         manager_sender: GenericSender<IndexedDBThreadMsg>,
         quota: Arc<Quota>,
+        client_storage: ClientStorageThreadHandle,
     ) -> IndexedDBManager {
         debug!("New indexedDBManager");
 
@@ -1203,7 +1207,7 @@ impl IndexedDBManager {
             databases: HashMap::new(),
             thread_pool: ThreadPool::global(),
             quota,
-            client_storage: None,
+            client_storage,
             serial_number_counter: 0,
             connection_queues: Default::default(),
             connections: Default::default(),
@@ -1991,8 +1995,6 @@ impl IndexedDBManager {
         };
 
         let requested_version = *version;
-        self.client_storage
-            .get_or_insert_with(|| proxy_map.handle.clone());
 
         // Step 4: Let db be the database named name in origin, or null otherwise.
         let db_version = match self.databases.entry(key.clone()) {
@@ -2742,10 +2744,6 @@ impl IndexedDBManager {
         if !wrote || !self.quota.is_over_total() {
             return;
         }
-        // Client storage is reached through what a request to open brought.
-        let Some(client_storage) = self.client_storage.clone() else {
-            return;
-        };
         let waiting = self
             .connection_queues
             .iter()
@@ -2767,7 +2765,8 @@ impl IndexedDBManager {
         let Some((sender, receiver)) = servo_base::generic_channel::channel() else {
             return warn!("Nothing is evicted: no channel could be made");
         };
-        if client_storage
+        if self
+            .client_storage
             .send(ClientStorageThreadMessage::SitesToEvict { keep, sender })
             .is_err()
         {
@@ -2787,7 +2786,7 @@ impl IndexedDBManager {
             }
             !evicted
         });
-        delete_databases_of_sites(&client_storage, sites);
+        delete_databases_of_sites(&self.client_storage, sites);
     }
 
     /// The person clears the data of the `sites`. Every connection to it is closed as the

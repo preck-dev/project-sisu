@@ -1945,6 +1945,7 @@ mod tests {
                 value: vec![7; 8 * 1024 * 1024],
                 should_overwrite: false,
                 key_generator_current_number: None,
+                index_keys: vec![],
             },
         ));
         assert!(std::fs::metadata(&file).unwrap().len() > 8 * 1024 * 1024);
@@ -1967,6 +1968,7 @@ mod tests {
                 value: vec![7; 16 * 1024 * 1024],
                 should_overwrite: false,
                 key_generator_current_number: None,
+                index_keys: vec![],
             },
         ));
         let result = refused.1.recv().unwrap();
@@ -1996,9 +1998,24 @@ mod tests {
             false,
         )
         .unwrap();
+        let number = |number: u32| IndexedDBKeyType::Number(number.into());
+        // The records that the index is filled with.
+        let records = db.connection.unchecked_transaction().unwrap();
+        for n in 0..20_000 {
+            records
+                .execute(
+                    "INSERT INTO object_data (object_store_id, key, data)
+                     SELECT id, ?1, x'00' FROM object_store",
+                    [encoding::serialize(&number(n))],
+                )
+                .unwrap();
+        }
+        records.commit().unwrap();
+        // Room for little more than the records.
+        let limit = db.size().unwrap() + 64 * 1024;
         let quota = Arc::new(Quota::new(Limits {
-            site: 1024 * 1024,
-            total: 1024 * 1024,
+            site: limit,
+            total: limit,
         }));
         quota.sync(&[vedro::StoredDatabase {
             bottle_id: 1,
@@ -2035,7 +2052,6 @@ mod tests {
                 })
                 .unwrap()
         };
-        let number = |number: u32| IndexedDBKeyType::Number(number.into());
 
         let many = (0..20_000).map(|n| (number(n), vec![number(n)])).collect();
         let result = fill(many);

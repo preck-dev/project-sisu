@@ -73,6 +73,7 @@ fn new_storage_thread_group(
         format!("indexedDB-reporter-{label}{suffix}"),
         idb_channel,
         quota,
+        client_storage.clone(),
     );
 
     let storage_dir = match storage_thread_type {
