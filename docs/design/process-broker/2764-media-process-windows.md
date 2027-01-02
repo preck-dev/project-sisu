@@ -1,0 +1,174 @@
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+
+# The media process on Windows (issue #2764)
+
+Video is decoded in a process of its own ([the media page](454-media-process.md)). This page is about Windows: what the
+launcher starts today, what Windows' own decoders do under each piece of the lockdown, a lockdown for them that is
+**proposed and not built**, and what is missing before the media process can be on by default.
+
+## What the launcher starts
+
+`ChildKind::Media` is started on Windows under the pieces that a content process has ([section 5.15 of the Windows
+lockdown](../process-lockdown-windows.md#515-the-switch-945)), and **under the ban on new machine code in every build**:
+it holds no engine, so it has no reason to make code. That is enough for a decoder that works on the processor and is
+linked into the program (AV1 in Rust, [#2698](https://github.com/preck-dev/project-sisu/issues/2698)): it opens nothing,
+makes no connection and starts nothing. `a_media_process_opens_nothing_makes_no_connection_and_starts_nothing`
+(`preck/process/tests/windows_lockdown.rs`) tries each on a real child.
+
+Nothing in the browser starts one on Windows yet (see [What is missing](#what-is-missing-before-it-can-be-on-by-default)),
+and Windows' own decoders do not work under these pieces.
+
+## The probe
+
+[`2764-probe/`](2764-probe/) is a program of its own. The first process, which is not locked down, takes the compressed
+pictures of a clip out of its file. A child, made by the three calls of the launcher, starts COM and Media Foundation,
+asks for the decoders, makes one and decodes 30 pictures, on the processor and with the graphics card. Each row is one
+child under one piece, or a set of them; a piece that is not a token is tried on the token `low`. Three orders:
+
+- `after`: everything after the lockdown;
+- `again`: one decoding before the lockdown, thrown away; then everything again with a new decoder;
+- `before`: decoder and graphics device made before `enter`, decoding after it.
+
+To run it: `2764-probe/run.ps1`, on a Windows machine with the repository; the program it builds runs alone
+(`media-lockdown-probe.exe results.md h264=h264.mp4 av1=av1.mp4 vp9=vp9.mp4`).
+
+### H.264 on GitHub's Windows Server 2022
+
+The runner has no graphics card: the card columns show only where a device can be made.
+
+| Pieces | processor, `after` | processor, `again` | processor, `before` | card, `after` | card, `again` | card, `before` |
+|---|---|---|---|---|---|---|
+| no lockdown | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| token `low` | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| token `restricted` | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| token `lockdown` | no start: combase.dll not loaded: 0x80070005 | no decoder: 0x80070005 | no decoder: 0x80070005 | no start: combase.dll not loaded: 0x80070005 | no device: 0x887A0004 | no decoder: 0xC00D36B2 |
+| `untrusted` | yes | yes | yes | no device: 0x8000FFFF | card refused: 0x80004002 | card refused: 0x80004002 |
+| `job` | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| `job`, `job-ui` | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| `policies` | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| `no-new-code` | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| `no-win32k` | yes | yes | yes | no device: 0x8000FFFF | no device: 0x8000FFFF | no device: 0x8000FFFF |
+| `microsoft-only` | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| `system-fonts` | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| `no-child` | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| `strict-handles` | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| `desktop` | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| all of the content lockdown | no start: combase.dll not loaded: 0x80070005 | no decoder: 0x80070005 | no decoder: 0x80070005 | no start: combase.dll not loaded: 0x80070005 | no device: 0x8000FFFF | no device: 0x8000FFFF |
+| all, and `microsoft-only` | no start: combase.dll not loaded: 0x80070005 | no decoder: 0x80070005 | no decoder: 0x80070005 | no start: combase.dll not loaded: 0x80070005 | no device: 0x8000FFFF | no device: 0x8000FFFF |
+| all but `no-win32k` | no start: combase.dll not loaded: 0x80070005 | no decoder: 0x80070005 | no decoder: 0x80070005 | no start: combase.dll not loaded: 0x80070005 | no device: 0x887A0004 | no decoder: 0xC00D36B2 |
+| all but `no-win32k`, token `restricted` | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| all but `no-win32k`, token `low` | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| all, token `low` | yes | yes | yes | no device: 0x8000FFFF | no device: 0x8000FFFF | no device: 0x8000FFFF |
+| all but `no-win32k`, token `low`, and `microsoft-only`, `untrusted` | yes | yes | yes | no device: 0x8000FFFF | card refused: 0x80004002 | card refused: 0x80004002 |
+| all but `no-win32k`, token `restricted`, `untrusted` | yes | yes | yes | no device: 0x8000FFFF | card refused: 0x80004002 | card refused: 0x80004002 |
+| all, token `restricted` | yes | yes | yes | no device: 0x8000FFFF | no device: 0x8000FFFF | no device: 0x8000FFFF |
+| all, token `restricted`, and `microsoft-only` | yes | yes | yes | no device: 0x8000FFFF | no device: 0x8000FFFF | no device: 0x8000FFFF |
+| all but `no-win32k`, `appcontainer` | yes | yes | yes | card refused: 0x80004002 | card refused: 0x80004002 | card refused: 0x80004002 |
+| all but `no-win32k`, `lpac` | no start: COM: 0x80070005 | no start: COM: 0x80070005 | no start: COM: 0x80070005 | no start: COM: 0x80070005 | no start: COM: 0x80070005 | no start: COM: 0x80070005 |
+| all, `appcontainer` | yes | yes | yes | no device: 0x8000FFFF | no device: 0x8000FFFF | no device: 0x8000FFFF |
+
+"All of the content lockdown" is the token `lockdown`, `untrusted`, the job with its window limits, the policies, the ban
+on new code, `no-win32k`, system fonts only, no child process, strict handle checks and a desktop of its own.
+
+AV1 and VP9: the runner lists no decoder for either (`MF_E_TOPO_CODEC_NOT_FOUND`, 0xC00D5212, in every row, also with no
+lockdown). They come as extensions from the Store and need a Windows 11 machine.
+
+### What the table says
+
+1. **On the processor, H.264 is stopped by one piece only: the token `lockdown`.** With it the library of COM cannot be
+   loaded, and a process that had loaded it cannot make a decoder (access denied, 0x80070005), also where the first
+   decoder was made before `enter`. The child's process has the `lockdown` token from its start; only its first thread
+   has the starting token.
+2. **Every other piece of the content lockdown can stay, all at once**, with the token `restricted` or `low` in its
+   place: also `untrusted`, `no-win32k`, `microsoft-only` and the ban on new machine code.
+3. **A graphics device is not made after the lockdown under `no-win32k` or under `untrusted`**, on a machine without a
+   card.
+
+TODO-CARD
+
+### The AppContainer
+
+The two tokens under which the decoder works still let a process make connections ([5.1 of the Windows
+lockdown](../process-lockdown-windows.md#51-the-tokens)). So an AppContainer with no capability was tried as the token,
+with a registered profile, and the program readable by every AppContainer:
+
+- **The plain AppContainer** decodes H.264 on the processor in all three orders, with every other piece, `no-win32k`
+  too. `untrusted` is not among them: Windows sets an AppContainer's integrity level.
+- **The less privileged one** (`lpac`) does not get as far as COM (access denied, 0x80070005).
+
+## A lockdown for Windows' decoders (proposed, not built)
+
+To be read before it is built ([#2764](https://github.com/preck-dev/project-sisu/issues/2764)).
+
+For a second kind of media process, which runs Windows' decoders; the one above stays as it is for decoders linked into
+the program. What the table allows on the processor:
+
+| Piece | Proposed |
+|---|---|
+| token | `appcontainer` with `profile`, no capability, one container for each process |
+| job | `job`, `job-ui` |
+| policies | `policies`, `no-new-code`, `no-win32k`, `system-fonts`, `strict-handles` |
+| processes and desktop | `no-child`, `desktop` |
+
+What it costs, against a content process's lockdown:
+
+- **It is looser.** In the measurement of [5.1](../process-lockdown-windows.md#51-the-tokens) an AppContainer read a
+  file of Windows and the user's registry, loaded libraries, and could listen on a port. The registry is the one to
+  weigh: a fault in a decoder could read what the user's programs keep there. Its connection to a port of the same
+  computer got no answer. That it reaches no other computer is what Microsoft says of a container without the network
+  capabilities; it was not tried.
+- **The program must be readable by every AppContainer.** A folder under `Program Files` is; one that the user unpacked
+  somewhere may not be, and then the process does not start. It must not be started with a looser token instead.
+- **A profile** is an entry in the user's registry and a folder, made for each process and deleted with it. One is left
+  behind where the first process ends without letting go of the child.
+
+Before it is built: a refusal test for each thing that it must not do (the user's files, a connection to this computer
+and to another one, a program started), and the same rows as above with `microsoft-only`, which was not tried with an
+AppContainer. A restricted token and an AppContainer in one, which is what Chromium does
+([6.7](../process-lockdown-windows.md#67-an-appcontainer-later-and-on-top)), would close the registry; the lockdown
+cannot make that today, and the probe did not try it.
+
+**With a graphics card nothing is proposed yet.** The rows above come from a machine without one.
+
+## What is missing before it can be on by default
+
+"On by default" is `media_process_enabled` in a published build.
+
+**On both systems**
+
+1. The media process is started only with several processes and `--sandbox`, and a published build has neither. Either
+   `--sandbox` becomes the default, which waits for the audit ([#1595](https://github.com/preck-dev/project-sisu/issues/1595)),
+   or the media process is started without it, which is a change to [section 8.3 of the media page](454-media-process.md).
+2. A published build has no media library. Video in it needs the decoder in Rust ([#2698](https://github.com/preck-dev/project-sisu/issues/2698))
+   and the sound ([#2697](https://github.com/preck-dev/project-sisu/issues/2697)) to run in the media process, over the
+   protocol that it has.
+3. `decodeAudioData`, `AudioContext` and `MediaElementAudioSourceNode` are the dummy backend's in a locked-down content
+   process ([#460](https://github.com/preck-dev/project-sisu/issues/460), step 3).
+
+**Linux**
+
+4. What [the media page lists under the sound](454-media-process.md#what-was-built-for-the-sound-460): the offset between
+   picture and sound and a check by ear; pause and resume; the release measurement, the 140 media tests, the pixel check
+   and the idle measurement; the system calls measured with `strace`.
+5. What `--sandbox` needs to be the default ([#700](https://github.com/preck-dev/project-sisu/issues/700)).
+
+**Windows**
+
+6. The first process does not make what a media process is started with: `media_process_setup` (`components/servo/servo.rs`)
+   answers only on Linux, and so does the lockdown that the constellation picks for it
+   (`components/constellation/media_processes.rs`).
+7. The sound: the pipe to the first process, and the thread that plays it (`preck/media/src/sound.rs`,
+   `MediaLockdown`), are Linux only.
+8. No limit on the memory of the process and no count of its threads: on Linux it has both.
+9. A test of the whole path, and the smoke test under the lockdown with a clip.
+10. For Windows' own decoders (H.264, later AV1 and VP9 with a card): the lockdown above.
+
+## The audit
+
+The media process is a line of its own in the audit ([#1595](https://github.com/preck-dev/project-sisu/issues/1595)), on
+each system: its lockdown, what it is sent and what it sends, gone through by somebody who did not write them. A lockdown
+for Windows' decoders is a further one: it allows more than a content process's.

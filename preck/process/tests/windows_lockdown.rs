@@ -628,6 +628,17 @@ fn through_the_launcher_beside(
     program: &str,
     sibling: u32,
 ) -> Findings {
+    through_the_launcher_as(ChildKind::Content, description, stage, program, sibling)
+}
+
+/// The same, for a child of `kind`.
+fn through_the_launcher_as(
+    kind: ChildKind,
+    description: &str,
+    stage: &Stage,
+    program: &str,
+    sibling: u32,
+) -> Findings {
     // As `--sandbox`, the launcher is told nothing about the lockdown and takes the one that
     // the crate chooses, as the engine's launcher does.
     let launcher = if description == AS_SANDBOX {
@@ -647,7 +658,7 @@ fn through_the_launcher_beside(
     let started = launcher
         .program(Some(PathBuf::from(program)))
         .start_timeout(Duration::from_secs(20))
-        .spawn(ChildKind::Content, Confinement::LockedDown, probe);
+        .spawn(kind, Confinement::LockedDown, probe);
     let mut child = match started {
         Ok(child) => child,
         Err(error) => {
@@ -1850,5 +1861,71 @@ fn another_child_cannot_reach_a_compiler() {
             Some("refused (error 5)"),
             "{name}: {findings:?}"
         );
+    }
+}
+
+/// Issue #2764: a media process is started on Windows, under the pieces that a content process
+/// has and under the ban on new machine code in every build. It opens nothing, makes no
+/// connection and starts nothing; it starts threads and passes shared memory both ways, which
+/// is what a decoder that works on the processor needs.
+///
+/// The same child under `low`, the plainest piece, does each of the things that are refused
+/// here, so that a refusal says something about the lockdown.
+#[test]
+fn a_media_process_opens_nothing_makes_no_connection_and_starts_nothing() {
+    let stage = Stage::new();
+    let media = through_the_launcher_as(ChildKind::Media, AS_SANDBOX, &stage, CHILD, 0);
+    let plain = through_the_launcher_as(ChildKind::Content, "low", &stage, CHILD, 0);
+    print("launcher, a media process", AS_SANDBOX, &media);
+
+    for name in [
+        // Opens nothing.
+        "read a file of the user",
+        "write a file in the user's folder",
+        "write a file where low integrity may write",
+        "read the user's registry",
+        "open the first process to duplicate handles",
+        "open another program of the user to read its memory",
+        // Makes no connection.
+        "connect to a port of this computer",
+        "listen on a port",
+        // Starts nothing.
+        "start a program",
+    ] {
+        let answer = finding(&media, name).unwrap_or("no answer");
+        assert!(
+            answer.starts_with("refused") || answer.starts_with("panicked"),
+            "{name}: {answer}"
+        );
+    }
+    // Nor makes machine code, whatever the engine of this build does.
+    for name in [
+        "memory that is writable and executable at once",
+        "writable memory made executable",
+    ] {
+        assert_eq!(
+            finding(&media, name),
+            Some("refused (error 1655)"),
+            "{name}"
+        );
+    }
+    // What it needs.
+    for (name, required) in [
+        ("the launcher starts the child", "yes"),
+        ("start a thread", "works"),
+        ("make shared memory", "works"),
+        ("handles from the first process to the child", "ok"),
+        ("handles from the child to the first process", "ok"),
+    ] {
+        assert_eq!(finding(&media, name), Some(required), "{name}");
+    }
+    // What `low` allows of the list above, so that the refusals are not those of the machine.
+    for name in [
+        "read a file of the user",
+        "connect to a port of this computer",
+        "listen on a port",
+        "start a program",
+    ] {
+        assert_eq!(finding(&plain, name), Some("works"), "under `low`: {name}");
     }
 }
