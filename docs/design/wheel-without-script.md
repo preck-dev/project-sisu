@@ -140,6 +140,13 @@ against 887 with a process for each site, lower in all 15 runs, and 809 against 
 979). About 460 pictures with the change (157 without) were not read, so "none of 12,543" is of
 those read. The cause is not traced; it is left as a follow-up.
 
+The wheel's first picture and memory did not get worse (4 runs each in turns of four test pages,
+both programs, 5 notches with the page's script idle and 5 while it was busy). Notch to the first
+changed picture, median: 32.0 ms before and 31.8 ms after with the script idle. While it was busy,
+two pages answered in about 32 ms both times and the two whose listeners make the wheel wait for
+the script in 429 and 428 ms (`window`), 429 and 433 ms (`content`). Memory of both processes
+together, median: private 284 and 283 MB, working set 251 and 252 MB.
+
 ## What was measured (31 December 2026)
 
 ### By replay: notch to the page moved in `Paint`
