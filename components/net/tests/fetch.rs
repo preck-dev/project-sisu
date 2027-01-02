@@ -606,8 +606,9 @@ fn test_cors_preflight_cache_with_the_largest_max_age() {
         .origin(mock_origin())
         .build();
     let mut cache = CorsCache::default();
-    cache.match_method_and_update(&request, &Method::PUT, Duration::MAX);
-    assert!(!cache.match_method(&request, &Method::PUT));
+    let partition = NetworkPartition::of_the_browser();
+    cache.match_method_and_update(&request, &partition, &Method::PUT, Duration::MAX);
+    assert!(!cache.match_method(&request, &partition, &Method::PUT));
 }
 
 #[test]
