@@ -38,7 +38,8 @@ const PAGE: &str = r#"<!DOCTYPE html>
   #host { display: block; }
   @media print {
     html { font-size: 40px; }
-    body { height: 100px; background: url(print.png); }
+    /* Stronger than what the test's own wait for the first frame writes on the body. */
+    body { height: 100px; background: url(print.png) !important; }
     #box { width: 50px; background: blue; }
     #spin { animation: none; width: 5px; }
     #scroller { display: none; }
