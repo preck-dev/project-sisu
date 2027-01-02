@@ -46,9 +46,11 @@ impl App {
         }
     }
 
-    /// The address of the page on screen, which the site button speaks of. It is not what is
-    /// typed in the address field: a person who is typing another address has not left the page.
-    /// A page of the window's own has its own address.
+    /// The address of the page on screen, which the site button speaks of. It is never what is
+    /// in the address field: that may be typed, or asked for and not shown yet. Empty, which is
+    /// no site, until a page is shown: on the first empty page, and where a page of the window's
+    /// own stands for a load that failed or a page that crashed (issue #2914). A page of the
+    /// window's own has its own address.
     pub(super) fn page_address(&self) -> String {
         let tab = self.tabs.active();
         match tab.content {
@@ -62,9 +64,20 @@ impl App {
                 .page
                 .url
                 .clone()
-                .filter(|url| url != "about:blank")
-                .unwrap_or_else(|| tab.address.clone()),
+                .filter(|url| url != "about:blank" && self.ours().is_none())
+                .unwrap_or_default(),
         }
+    }
+
+    /// The site of the address that the engine reports for the tab's page of the web, if it
+    /// reports one. A panel that is open closes when this is no longer the same (rule SP3): the
+    /// failure or the crash of a page does not change it.
+    pub(super) fn reported_site(&self) -> Option<String> {
+        let tab = self.tabs.active();
+        let url = tab.page.url.as_deref()?;
+        (tab.content == Content::Web)
+            .then(|| crate::site::site_key(url))
+            .flatten()
     }
 
     /// The address of what is loading: the page that is waited for, or the page on screen.
@@ -72,7 +85,11 @@ impl App {
         self.engine
             .as_ref()
             .and_then(Engine::pending_url)
-            .unwrap_or_else(|| self.page_address())
+            .unwrap_or_else(|| {
+                let tab = self.tabs.active();
+                let reported = tab.page.url.clone().filter(|url| url != "about:blank");
+                reported.unwrap_or_else(|| tab.address.clone())
+            })
     }
 
     /// What the panel over the page says, if it is shown.

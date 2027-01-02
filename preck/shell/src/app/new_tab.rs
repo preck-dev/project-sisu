@@ -139,7 +139,7 @@ impl App {
             .as_ref()
             .filter(|_| self.suggestions_below && self.shows_new_tab())?;
         let scale = self.pixel_scale();
-        Some(Box::new(move || {
+        let made = move || {
             let icons = self.suggestion_icons(panel);
             suggest_view::panel(
                 paint,
@@ -154,7 +154,11 @@ impl App {
                 Message::AddressSubmitted,
                 Message::SuggestionsHeld,
             )
-        }))
+        };
+        Some(new_tab_view::Suggested {
+            height: suggest_view::height(panel),
+            panel: Box::new(made),
+        })
     }
 
     /// The site icon of each row that has one.
@@ -246,7 +250,7 @@ impl App {
             let (width, height, rgba) = chosen.draw(size.0, size.1)?;
             *kept = Some((
                 (size, chosen),
-                crate::backdrop_view::BackdropPicture::new(width, height, &rgba),
+                crate::backdrop_view::BackdropPicture::new(width, height, &rgba, chosen.plain()),
             ));
         }
         kept.as_ref().map(|(_, picture)| picture.clone())

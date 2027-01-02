@@ -299,6 +299,7 @@ impl App {
             shown: false,
             takes_keyboard: false,
             wants_window: None,
+            cleared_site: None,
             tab_move: None,
             other_windows: Vec::new(),
             applied,

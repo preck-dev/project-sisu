@@ -105,8 +105,13 @@ pub enum NewTabSaid {
     Panel(PanelItem),
 }
 
-/// The panel of suggestions under the search field, made when the page is drawn.
-pub type Suggested<'a, M> = Box<dyn Fn() -> Element<'a, M> + 'a>;
+/// The panel of suggestions under the search field.
+pub struct Suggested<'a, M> {
+    /// How high it is (`suggest_view::height`).
+    pub height: f32,
+    /// Makes it, when the page is drawn.
+    pub panel: Box<dyn Fn() -> Element<'a, M> + 'a>,
+}
 
 pub fn search_id() -> Id {
     Id::new("new-tab-search")
@@ -710,7 +715,7 @@ pub fn view<'a, M: Clone + 'static>(
             let field = search_field(paint, plain, scale, typed, engine, own);
             let mut below = column![stop(paint, find(Stop::Search), field, focus)];
             if let Some(suggested) = &suggested {
-                below = below.push(suggested());
+                below = below.push((suggested.panel)());
             }
             container(container(below).max_width(SEARCH_WIDTH))
                 .padding(iced::Padding {
@@ -726,6 +731,10 @@ pub fn view<'a, M: Clone + 'static>(
             SEARCH_ABOVE + SEARCH_HEIGHT + ring
         } else {
             0.0
+        };
+        let suggested_height = match &suggested {
+            Some(suggested) if shows.search => suggested.height,
+            _ => 0.0,
         };
         let narrow = size.width < NARROW;
         let number = usize::from(blocked.is_some()) + usize::from(!closed.is_empty());
@@ -788,6 +797,7 @@ pub fn view<'a, M: Clone + 'static>(
             lines * (TILE_HEIGHT + ring + look::GAP) +
             under_height +
             search_height +
+            suggested_height +
             cards_height +
             MARGIN;
         let mut between = (size.height - used).max(BETWEEN);

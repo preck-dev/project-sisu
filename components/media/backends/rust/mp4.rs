@@ -20,11 +20,9 @@ const MOOV_LIMIT: u64 = 8 * 1024 * 1024;
 const BOXES_BEFORE_MOOV: usize = 64;
 
 /// The numbers of the AV1 and VP9 tracks. The source is left where it was. Nothing is found in a
-/// file that is not MP4, cannot be sought in or is broken: Symphonia says what is wrong with it.
+/// file that is not MP4 or is broken (Symphonia says what is wrong with it), and nothing in one
+/// that cannot be sought in and has its `moov` box after the data.
 pub fn video_codecs(source: &mut dyn MediaSource) -> io::Result<Vec<(u32, VideoCodecId)>> {
-    if !source.is_seekable() {
-        return Ok(Vec::new());
-    }
     let start = source.stream_position()?;
     let moov = read_moov(source, start);
     source.seek(SeekFrom::Start(start))?;
@@ -37,7 +35,8 @@ fn read_moov(source: &mut dyn MediaSource, mut at: u64) -> io::Result<Vec<u8>> {
         let mut header = [0; 8];
         source.read_exact(&mut header)?;
         let name = &header[4..];
-        if index == 0 && name != b"ftyp" {
+        // Without ranges, to pass the data would be to drop it.
+        if index == 0 && name != b"ftyp" || name == b"mdat" && !source.is_seekable() {
             break;
         }
         let mut header_size = 8;

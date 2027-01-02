@@ -21,7 +21,6 @@ use log::{debug, error, info};
 use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
 use malloc_size_of_derive::MallocSizeOf;
 use net_traits::http_status::HttpStatus;
-use net_traits::pub_domains::is_address_of_sites;
 use net_traits::request::{CacheMode, Request};
 use net_traits::response::{PackedBody, Response, ResponseBody};
 use net_traits::third_party::NetworkPartition;
@@ -38,6 +37,7 @@ use tokio::sync::mpsc::{UnboundedSender as TokioSender, unbounded_channel as unb
 use tokio::sync::{OwnedRwLockWriteGuard, RwLock as TokioRwLock};
 
 use crate::byte_range::ByteRange;
+use crate::clearings::{Clearings, Kept, Moment, is_of_sites};
 use crate::decoder::unpack;
 use crate::disk_cache::DiskCache;
 use crate::fetch::methods::{Data, DoneChannel};
@@ -188,6 +188,11 @@ impl CacheKey {
         Self::new(request, &crate::http_loader::network_partition(request))
     }
 
+    /// Whether the answers go when the sites that are named `names` are cleared.
+    pub(crate) fn is_of_sites(&self, names: &[String]) -> bool {
+        is_of_sites(&self.partition, &self.url, names)
+    }
+
     /// The key in the disk cache. `None` if a site of it is opaque: no later run could have that
     /// one again, so the answer is not written to disk.
     pub fn on_disk(&self) -> Option<String> {
@@ -323,6 +328,10 @@ pub struct CachedResource {
     #[ignore_malloc_size_of = "a number"]
     #[serde(skip)]
     last_used: AtomicU64,
+    /// When the fetch that brought it began, or when it came back from the disk. Not written to
+    /// disk.
+    #[serde(skip)]
+    pub(crate) began: Moment,
 }
 
 impl CachedResource {
@@ -487,6 +496,9 @@ pub struct HttpCache {
     /// No fewer than the bytes that they take: what the last count found, and all since.
     /// A count under way has taken it out and adds back what it found, see [`Self::count`].
     held_bytes: AtomicU64,
+    /// What the person cleared, for all that the [`HttpState`](crate::http_loader::HttpState)
+    /// with this cache keeps.
+    clearings: StdArc<Clearings>,
 }
 
 impl std::fmt::Debug for HttpCache {
@@ -515,10 +527,11 @@ impl HttpCache {
             .try_into()
             .expect("http_cache_size needs to fit into u64");
 
+        let clearings = StdArc::new(Clearings::default());
         let disk_cache = if pref!(network_http_disk_cache_enabled) &&
             let HttpCacheAssignment::Public(cache_directory) = assignment
         {
-            DiskCache::new(cache_directory)
+            DiskCache::new(cache_directory, clearings.clone())
         } else {
             None
         };
@@ -536,7 +549,13 @@ impl HttpCache {
             disk_cache,
             max_bytes: AtomicU64::new(memory_limit(physical_memory())),
             held_bytes: AtomicU64::new(0),
+            clearings,
         }
+    }
+
+    /// See [`HttpState::clearings`](crate::http_loader::HttpState::clearings).
+    pub fn clearings(&self) -> &Clearings {
+        &self.clearings
     }
 
     /// Keeps the memory cache within its limit of bytes. To be called when a body has ended,
@@ -1110,6 +1129,7 @@ fn create_resource_with_bytes_from_resource(
         revalidating: resource.revalidating.clone(),
         last_validated: resource.last_validated,
         last_used: Default::default(),
+        began: resource.began,
     })
 }
 
@@ -1364,26 +1384,34 @@ impl HttpCache {
             .collect()
     }
 
-    /// Clear the contents of this cache.
-    pub(crate) fn clear(&self) {
-        self.entries.clear();
-        if let Some(disk_cache) = &self.disk_cache {
-            disk_cache.clear();
-        }
+    /// Clear the contents of this cache. An answer that was asked for before is not stored later.
+    pub fn clear(&self) {
+        self.clear_all_or_sites(None);
     }
 
     /// Drop the answers that are kept for the sites that are named `names`
     /// ([`NetworkPartition::is_of_sites`]), and those that their servers gave to any other, in
-    /// memory and on disk. One that is waited for now can still be stored, as the cookies that
-    /// come with it are.
+    /// memory and on disk. One that was asked for before is not stored later.
     ///
     /// Blocks, as [`Self::clear`] does.
     pub fn clear_sites(&self, names: &[String]) {
-        self.entries.retain(|key, _| {
-            !key.partition.is_of_sites(names) && !is_address_of_sites(&key.url, names)
-        });
-        if let Some(disk_cache) = &self.disk_cache {
-            disk_cache.clear_sites(names);
+        self.clear_all_or_sites(Some(names));
+    }
+
+    fn clear_all_or_sites(&self, names: Option<&[String]>) {
+        // Held until all is done, or an answer could come back from the disk after the clearing is
+        // noted, and be taken for a new one.
+        let mut on_disk = self.disk_cache.as_ref().map(|disk_cache| disk_cache.hold());
+        self.clearings.note(&[Kept::Answers], names);
+        match names {
+            None => self.entries.clear(),
+            Some(names) => self.entries.retain(|key, _| !key.is_of_sites(names)),
+        }
+        if let Some(on_disk) = &mut on_disk {
+            match names {
+                None => on_disk.clear(),
+                Some(names) => on_disk.clear_sites(names),
+            }
         }
     }
 
@@ -1391,7 +1419,7 @@ impl HttpCache {
     #[cfg(feature = "test-util")]
     pub async fn store(&self, request: &Request, response: &Response) {
         let guard = self.get_or_guard(CacheKey::of_request(request)).await;
-        guard.insert(request, response);
+        guard.insert(request, response, self.clearings.now());
     }
 
     /// Try to construct a cached response for `request`.
@@ -1507,8 +1535,25 @@ impl HttpCache {
         let guard = guard_or_value.unwrap_err();
 
         if let Some(disk_cache) = &self.disk_cache {
-            if let Some(response) = disk_cache.get(entry_key).await {
-                if guard.insert(response.clone()).is_err() {
+            if let Some(response) = disk_cache.get(entry_key.clone()).await {
+                // It is in neither cache now, so a clearing may have missed it.
+                let began = response
+                    .read()
+                    .await
+                    .first()
+                    .map(|resource| resource.began)
+                    .unwrap_or_default();
+                let mut guard = Some(guard);
+                let inserted = self.clearings.unless_cleared(
+                    began,
+                    Kept::Answers,
+                    |names| entry_key.is_of_sites(names),
+                    || guard.take().map(|guard| guard.insert(response.clone())),
+                );
+                if let Some(guard) = guard {
+                    return CachedResourcesOrGuard::Guard(guard);
+                }
+                if let Some(Some(Err(_))) = inserted {
                     error!(
                         "Cache guard is invalid. This should not happen. Cache will be in inconsistent state."
                     );
@@ -1544,8 +1589,8 @@ pub enum CachedResourcesOrGuard<'a> {
 }
 
 impl<'a> CachedResourcesOrGuard<'a> {
-    /// Insert into the cache according to http spec
-    pub fn insert(self, request: &Request, response: &Response) {
+    /// Insert into the cache according to http spec. The fetch of `response` began at `began`.
+    pub fn insert(self, request: &Request, response: &Response, began: Moment) {
         if !pref!(network_http_cache_enabled) {
             return;
         }
@@ -1599,6 +1644,7 @@ impl<'a> CachedResourcesOrGuard<'a> {
             revalidating: StdArc::new(AtomicBool::new(false)),
             last_validated: SystemTime::now(),
             last_used: AtomicU64::new(next_use()),
+            began,
         };
 
         match self {
@@ -1676,6 +1722,7 @@ mod tests {
             revalidating: StdArc::new(AtomicBool::new(false)),
             last_validated: SystemTime::now(),
             last_used: Default::default(),
+            began: Default::default(),
         }
     }
 

@@ -5,12 +5,13 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Isolated worlds: the second world that the scripts of an extension will run in, beside a real page (issue 2752,
-//! steps A1 to A3 of `docs/design/extensions.md`).
+//! steps A1 to A4 of `docs/design/extensions.md`).
 //!
 //! The first tests are about what works. Those in [`leaks`] are the rows 3 to 7, 9 and 10 of section 2.3 of the
 //! document: the places where the two worlds still meet, or where the second one breaks. **Each states the rule and is
-//! expected to fail** (`should_panic`, with the message of that rule). Who mends a place sees its test turn red, and
-//! takes the `should_panic` away. Row 8, the realm's own principals and policy, is mended and tested here, and so is
+//! expected to fail** (`should_panic`, with the message of that rule, or of the check of debug builds in
+//! `preck/js/src/boa/dom/handed.rs`, which stops before it). Who mends a place sees its test turn red, and takes the
+//! `should_panic` away. Row 8, the realm's own principals and policy, is mended and tested here, and so is
 //! the refusal of row 11, row 1, what a constructor makes, and row 2, the values that an event keeps, for three of
 //! the events.
 //!
@@ -443,6 +444,7 @@ fn keep_what_the_world_reads(
     name: &str,
     attribute: &str,
 ) {
+    page.leave_listeners_unchecked();
     page.in_isolated_world(world, |content| {
         run(
             content,
@@ -683,6 +685,7 @@ fn an_error_that_a_listener_of_a_world_throws_is_null_in_the_page() {
             "globalThis.errors = [];
              addEventListener('error', e => { errors.push(e.error); });",
         );
+        page.leave_listeners_unchecked();
         page.in_isolated_world(world, |content| {
             run(
                 content,
@@ -699,6 +702,52 @@ fn an_error_that_a_listener_of_a_world_throws_is_null_in_the_page() {
              document.dispatchEvent(new Event('pong'));",
         );
         page.check("return errors.length === 2 && errors[1] === own;");
+    });
+}
+
+/// A listener that is an object, and has lost its prototype when it throws `error`: on Boa the prototypes of a plain
+/// object say of which realm it is.
+fn add_a_listener_that_drops_its_prototype(window: &mut RealWindow, error: &str) {
+    run(
+        window,
+        &format!(
+            "document.addEventListener('ping', {{ handleEvent() {{
+                 Object.setPrototypeOf(this, null);
+                 throw {error};
+             }} }});"
+        ),
+    );
+}
+
+/// Keeps in the global `errors` what the page is told of errors.
+const KEEP_ERRORS: &str = "globalThis.errors = [];
+    addEventListener('error', e => { errors.push(e.error); });";
+
+/// Row 6, a part: the error is reported in the realm that the listener had before the call.
+#[test]
+fn an_error_of_a_listener_of_a_world_that_drops_its_prototype_is_null_in_the_page() {
+    in_two_worlds(STRICT, |page, world| {
+        run(page, KEEP_ERRORS);
+        page.leave_listeners_unchecked();
+        page.in_isolated_world(world, |content| {
+            add_a_listener_that_drops_its_prototype(content, "new Error('x')");
+        });
+        run(page, "document.dispatchEvent(new Event('ping'));");
+        page.check("return errors.length === 1 && errors[0] === null;");
+    });
+}
+
+/// The other way: the page is given its own error, also when a content script dispatches the event.
+#[test]
+fn an_error_of_a_listener_of_the_page_that_drops_its_prototype_is_the_pages_own() {
+    in_two_worlds(STRICT, |page, world| {
+        run(page, KEEP_ERRORS);
+        run(page, "globalThis.own = new Error('y');");
+        add_a_listener_that_drops_its_prototype(page, "own");
+        page.in_isolated_world(world, |content| {
+            run(content, "document.dispatchEvent(new Event('ping'));");
+        });
+        page.check("return errors.length === 1 && errors[0] === own;");
     });
 }
 
@@ -822,7 +871,9 @@ mod leaks {
 
     /// Row 5. There is one handler for both worlds, so the page is given a function of the other. Step B3.
     #[test]
-    #[should_panic(expected = "row 5: a page does not see the handler of another world")]
+    #[should_panic(
+        expected = "the value of a native function is of world 1 and is handed to world 0"
+    )]
     fn row_5_a_page_does_not_see_the_handler_of_another_world() {
         in_two_worlds(STRICT, |page, world| {
             page.in_isolated_world(world, |content| {
@@ -852,6 +903,35 @@ mod leaks {
                 page,
                 "row 6: a page does not hear of an error in another world",
                 "return seen === 'nothing';",
+            );
+        });
+    }
+
+    /// Row 6. A listener that never had a prototype has no realm that Boa could find, so it is called in the realm of
+    /// whoever dispatches the event, and its error is reported there. Step B3.
+    #[test]
+    #[should_panic(
+        expected = "row 6: a page is not given the error of a listener without a prototype"
+    )]
+    fn row_6_a_page_is_not_given_the_error_of_a_listener_without_a_prototype() {
+        in_two_worlds(STRICT, |page, world| {
+            run(page, KEEP_ERRORS);
+            page.leave_listeners_unchecked();
+            page.in_isolated_world(world, |content| {
+                run(
+                    content,
+                    "document.addEventListener('ping', {
+                         __proto__: null,
+                         handleEvent() { throw new Error('x'); },
+                     });",
+                );
+            });
+            run(page, "document.dispatchEvent(new Event('ping'));");
+            page.check("return errors.length === 1;");
+            rule(
+                page,
+                "row 6: a page is not given the error of a listener without a prototype",
+                "return errors[0] === null;",
             );
         });
     }
@@ -902,7 +982,7 @@ mod leaks {
 
     /// Row 7. `this` of a listener is the page's wrapper. Step B3.
     #[test]
-    #[should_panic(expected = "row 7: `this` of a listener is of its world")]
+    #[should_panic(expected = "`this` of a callback is of world 0 and is handed to world 1")]
     fn row_7_this_of_a_listener_is_of_its_world() {
         in_two_worlds(STRICT, |page, world| {
             listen_in_the_world(page, world, "this === document");
@@ -916,12 +996,10 @@ mod leaks {
         });
     }
 
-    /// Row 7. `this` of a timer's function is not the global of its world but, from reading, the window proxy of the page,
-    /// which refuses the world every property, since its principals are of another origin. Step B3.
+    /// Row 7. `this` of a timer's function is not the global of its world but an object of the page's: from reading, its
+    /// window proxy, which refuses the world every property, since its principals are of another origin. Step B3.
     #[test]
-    #[should_panic(
-        expected = "row 7: `this` of a timer is the global of its world, and not: Some(\"SecurityError\")"
-    )]
+    #[should_panic(expected = "`this` of a callback is of world 0 and is handed to world 1")]
     fn row_7_this_of_a_timer_is_of_its_world() {
         const SET_A_TIMER: &str = "globalThis.given = null;
              setTimeout(function () {
@@ -971,10 +1049,19 @@ mod leaks {
     /// Row 7, found with this step: a listener is given the page's wrapper of the event. `#[dom_struct]` writes
     /// `to_jsval` with the page's slot, and the generated callbacks are given a `&Event`. Step B3.
     #[test]
-    #[should_panic(expected = "row 7: the event of a listener is of its world")]
+    #[should_panic(expected = "an argument of a callback is of world 0 and is handed to world 1")]
     fn row_7_the_event_of_a_listener_is_of_its_world() {
         in_two_worlds(STRICT, |page, world| {
-            listen_in_the_world(page, world, "e instanceof Event");
+            page.in_isolated_world(world, |content| {
+                run(
+                    content,
+                    "globalThis.right = null;
+                     document.addEventListener('ping', {
+                         handleEvent(e) { right = e instanceof Event; },
+                     });",
+                );
+            });
+            assert!(page.fire_trusted_event(Target::Document, "ping", false));
             page.in_isolated_world(world, |content| {
                 rule(
                     content,
@@ -987,15 +1074,49 @@ mod leaks {
 
     /// Row 7. `window.event` is the page's wrapper of the event. Step B3.
     #[test]
-    #[should_panic(expected = "row 7: `event` is of the world that asks")]
+    #[should_panic(
+        expected = "the value of a native function is of world 0 and is handed to world 1"
+    )]
     fn row_7_the_current_event_is_of_the_world_that_asks() {
         in_two_worlds(STRICT, |page, world| {
+            page.leave_listeners_unchecked();
             listen_in_the_world(page, world, "globalThis.event instanceof Event");
             page.in_isolated_world(world, |content| {
                 rule(
                     content,
                     "row 7: `event` is of the world that asks",
                     "return right;",
+                );
+            });
+        });
+    }
+
+    /// Row 2, a field that A3 has not reached (`etc/ci/kept_values_allowed.txt`): a wrapper of the page, by a getter
+    /// of the world. Step B3.
+    #[test]
+    #[should_panic(
+        expected = "the value of a native function is of world 0 and is handed to world 1"
+    )]
+    fn row_2_the_reason_of_a_rejection_is_not_the_pages_wrapper() {
+        in_two_worlds(STRICT, |page, world| {
+            keep_what_the_world_reads(
+                page,
+                world,
+                "document",
+                "ping",
+                "PromiseRejectionEvent.reason",
+            );
+            run(
+                page,
+                "const promise = Promise.resolve();
+                 const reason = document.body;
+                 document.dispatchEvent(new PromiseRejectionEvent('ping', { promise, reason }));",
+            );
+            page.in_isolated_world(world, |content| {
+                rule(
+                    content,
+                    "row 2: the reason of a rejection is not the page's wrapper",
+                    "return seen[0] === null;",
                 );
             });
         });
@@ -1019,7 +1140,9 @@ mod leaks {
     /// Row 9. The function `size` of a queuing strategy is made once for the `Window`, in the world that asks first.
     /// Step B3.
     #[test]
-    #[should_panic(expected = "row 9: `size` is a function of the world that asks")]
+    #[should_panic(
+        expected = "the value of a native function is of world 0 and is handed to world 1"
+    )]
     fn row_9_size_of_a_queuing_strategy_is_of_the_world_that_asks() {
         in_two_worlds(STRICT, |page, world| {
             page.check("return new CountQueuingStrategy({ highWaterMark: 1 }).size() === 1;");

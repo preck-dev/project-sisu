@@ -1,0 +1,59 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# The fields that keep a bare value of a script: `file | type.field`, for etc/ci/check_kept_values.py (issue #2752).
+# They were there before the type `KeptValue`. The list only shrinks: a new field uses the type. Only a merge of Servo
+# may add a line, for a field that it brings, if the merge is not the place to change it.
+components/script/dom/abort/abortsignal.rs | AbortSignal.abort_reason
+components/script/dom/bindings/frozenarray.rs | CachedFrozenArray.frozen_value
+components/script/dom/cookiestore/cookiechangeevent.rs | CookieChangeEvent.changed
+components/script/dom/cookiestore/cookiechangeevent.rs | CookieChangeEvent.deleted
+components/script/dom/event/popstateevent.rs | PopStateEvent.state
+components/script/dom/event/promiserejectionevent.rs | PromiseRejectionEvent.reason
+components/script/dom/file/filereader.rs | FileReaderResult.ArrayBuffer
+components/script/dom/indexeddb/idbcursor.rs | IDBCursor.cached_key
+components/script/dom/indexeddb/idbcursor.rs | IDBCursor.cached_primary_key
+components/script/dom/indexeddb/idbcursor.rs | IDBCursor.value
+components/script/dom/indexeddb/idbindex.rs | IDBIndex.cached_key_path
+components/script/dom/indexeddb/idbobjectstore.rs | IDBObjectStore.cached_key_path
+components/script/dom/indexeddb/idbrequest.rs | IDBRequest.result
+components/script/dom/node/customelementregistry.rs | CustomElementReaction.Callback
+components/script/dom/performance/performancemark.rs | PerformanceMark.detail
+components/script/dom/performance/performancemeasure.rs | PerformanceMeasure.detail
+components/script/dom/promise/promise.rs | WaitForAllFulfillmentHandler.result
+components/script/dom/serviceworker/extendablecookiechangeevent.rs | ExtendableCookieChangeEvent.changed
+components/script/dom/serviceworker/extendablecookiechangeevent.rs | ExtendableCookieChangeEvent.deleted
+components/script/dom/serviceworker/extendablemessageevent.rs | ExtendableMessageEvent.data
+components/script/dom/serviceworker/notification.rs | Notification.data
+components/script/dom/stream/byteteereadrequest.rs | ByteTeeReadRequestMicrotask.chunk
+components/script/dom/stream/defaultteereadrequest.rs | DefaultTeeReadRequestMicrotask.chunk
+components/script/dom/stream/readablestream.rs | PipeTo.abort_reason
+components/script/dom/stream/readablestream.rs | PipeTo.shutdown_error
+components/script/dom/stream/readablestream.rs | ReadableStream.stored_error
+components/script/dom/stream/readablestreamdefaultcontroller.rs | ValueWithSize.value
+components/script/dom/stream/transformstream.rs | CancelPromiseFulfillment.reason
+components/script/dom/stream/transformstream.rs | SourceCancelPromiseFulfillment.reason
+components/script/dom/stream/transformstream.rs | TransformBackPressureChangePromiseFulfillment.chunk
+components/script/dom/stream/writablestream.rs | PendingAbortRequest.reason
+components/script/dom/stream/writablestream.rs | WritableStream.stored_error
+components/script/dom/stream/writablestreamdefaultcontroller.rs | TransferBackPressurePromiseReaction.chunk
+components/script/dom/webxr/xrinputsource.rs | XRInputSource.profiles
+components/script/dom/webxr/xrinputsourceschangeevent.rs | XRInputSourcesChangeEvent.added
+components/script/dom/webxr/xrinputsourceschangeevent.rs | XRInputSourcesChangeEvent.removed
+components/script/dom/webxr/xrviewerpose.rs | XRViewerPose.views
+components/script/dom/window/history.rs | History.state
+components/script/dom/worklet/paintworkletglobalscope.rs | PaintDefinition.class_constructor
+components/script/dom/worklet/paintworkletglobalscope.rs | PaintDefinition.paint_function
+components/script/dom/worklet/paintworkletglobalscope.rs | PaintWorkletGlobalScope.paint_class_instances
+components/script/dom/xmlhttprequest/xmlhttprequest.rs | XMLHttpRequest.response_json
+components/script/event_loop/timers.rs | InternalTimerCallback.FunctionTimerCallback
+components/script/event_loop/timers.rs | RootedInternalTimerCallback.FunctionTimerCallback
+components/script/fetch/body.rs | FetchedData.JSException
+components/script/scripting/module_loading.rs | ImportRequest.payload
+components/script/scripting/script_execution.rs | ClassicScript.error_to_rethrow
+components/script/scripting/script_module.rs | ModuleTree.parse_error
+components/script/scripting/script_module.rs | ModuleTree.rethrow_error
+components/script/scripting/script_module.rs | RethrowError.0

@@ -208,7 +208,9 @@ The panic is the same one in both runs, `staging/sm/strict/strict-function-state
 | `e173b4ea` (1 January 2027, the start) | 45,125 of 53,792 | 1,578 |
 | `fc008940` (2 January 2027) | 45,840 | 875: 232 fail, 643 are ignored by the tester's settings |
 
-Not all of the gain is this issue's: other changes of the fork lie between the two. The causes, with counts, are on the issue: [at the start](https://github.com/preck-dev/project-sisu/issues/2654#issuecomment-8284397143) and [what is left](https://github.com/preck-dev/project-sisu/issues/2654#issuecomment-8303317697). The largest that pages can meet and that are not mended are `using` directly in a script, module or function body (79 tests) and `Intl.NumberFormat` (`formatRange`, accounting sign, compact notation, units and rounding).
+Not all of the gain is this issue's: other changes of the fork lie between the two. The causes, with counts, are on the issue: [at the start](https://github.com/preck-dev/project-sisu/issues/2654#issuecomment-8284397143) and [what is left](https://github.com/preck-dev/project-sisu/issues/2654#issuecomment-8303317697). The largest that pages can meet and that are not mended is `Intl.NumberFormat` (`formatRange`, accounting sign, compact notation, units and rounding).
+
+`using` directly in a function, module or static block was mended after this comparison (issue #2916, pin `d28677d4`): on the same commit of Test262 with `-O`, 45,839 to 45,918 passed, 79 won and none lost. Directly in a script it stays a `SyntaxError`, as the language has it.
 
 **Regular expressions: not built yet.** j8 uses `regress` as Boa does, and hands simple ASCII patterns to the crate `regex`, whose time grows only with the length of the text. The issue's condition for building that into our fork is at least 1 % of the time at one position, or a pattern that hangs today and would end. The first is not met; the second is, by patterns written by hand (below). The faster search is therefore a further change in the fork.
 

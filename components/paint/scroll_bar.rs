@@ -17,11 +17,14 @@
 //! Zoomed in with two fingers, a person first moves what of the page they look at and then
 //! scrolls. The bar shows both as one way (see [`ZoomedView`]).
 
+use std::time::{Duration, Instant};
+
 use embedder_traits::{MouseButton, ScrollBarStyle};
 use paint_api::display_list::{ScrollTree, ScrollType, SpatialTreeNodeInfo};
+use paint_api::page_scroll_distance;
 use servo_base::id::PipelineId;
 use webrender_api::units::{
-    DevicePoint, DeviceSize, LayoutPoint, LayoutRect, LayoutSize, LayoutTransform,
+    DevicePoint, DeviceSize, LayoutPoint, LayoutRect, LayoutSize, LayoutTransform, LayoutVector2D,
 };
 use webrender_api::{
     BorderRadius, ClipChainId, ClipMode, ColorF, CommonItemProperties, ComplexClipRegion,
@@ -38,6 +41,11 @@ const THUMB_HELD: u8 = 0x5e;
 const TRACK: u8 = 0x80;
 const TRACK_ALPHA: f32 = 0.2;
 
+/// How long a press on the track is held before it goes on (SB6).
+const HELD_DELAY: Duration = Duration::from_millis(250);
+/// How far apart the further steps of a held press are.
+const HELD_INTERVAL: Duration = Duration::from_millis(100);
+
 /// The sizes of a bar on a screen (rule table of the design).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BarSizes {
@@ -51,6 +59,9 @@ pub(crate) struct BarSizes {
     pub shortest_thumb: f32,
     /// The light line round the thumb.
     pub line: f32,
+    /// A dragged page is back where the drag began while the pointer is farther than this
+    /// beside the bar. Only on Windows, where people are used to it (SB4).
+    pub way_back: Option<f32>,
 }
 
 impl BarSizes {
@@ -64,6 +75,7 @@ impl BarSizes {
             edge: size(3.),
             shortest_thumb: size(32.),
             line: size(1.),
+            way_back: cfg!(target_os = "windows").then(|| size(120.)),
         }
     }
 }
@@ -131,6 +143,8 @@ pub(crate) struct Position {
     pub max: f32,
     /// How much of the page is seen at once.
     visible: f32,
+    /// The height, or the width, of the page's viewport, which two fingers do not change.
+    viewport: f32,
 }
 
 /// The root scroll node of a page, which is the page's own.
@@ -184,6 +198,7 @@ pub(crate) fn position(
         offset: scrolled + shift,
         max: range + most,
         visible: visible / zoomed.factor,
+        viewport: visible,
     })
 }
 
@@ -245,6 +260,17 @@ impl PageBars {
         None
     }
 
+    /// Whether this point is so far beside the bar along `axis` that a drag goes back.
+    fn far_beside(&self, axis: Axis, point: DevicePoint) -> bool {
+        let (across, edge) = match axis {
+            Axis::Vertical => (point.x, self.view.width),
+            Axis::Horizontal => (point.y, self.view.height),
+        };
+        self.sizes
+            .way_back
+            .is_some_and(|far| across < edge - self.sizes.zone - far || across > edge + far)
+    }
+
     /// How far the thumb can go.
     fn travel(&self, bar: Bar) -> f32 {
         (bar.track - bar.thumb - 2. * self.sizes.line).max(0.)
@@ -288,6 +314,12 @@ pub(crate) struct Drag {
     applied_pointer: f32,
     applied_offset: f32,
     ratio: f32,
+    /// Where the page was when the thumb was taken.
+    origin: f32,
+    /// The pointer is far beside the bar: the page is at `origin` meanwhile (SB4).
+    away: bool,
+    /// The last step put the page at `origin`.
+    went_back: bool,
     /// The button is up. The last place of the pointer is still to be applied.
     released: bool,
 }
@@ -296,11 +328,25 @@ impl Drag {
     /// The offset for where the pointer is. A page that something else moved, or that
     /// changed its length, does not jump: the drag goes on from where page and pointer
     /// were (SB5). Otherwise the thumb stays under the pointer, also beyond the ends (SB4).
+    ///
+    /// While the pointer is far beside the bar, the page is where the drag began; the drag
+    /// itself is kept, and goes on from it when the pointer is near again.
     fn offset(&mut self, position: Position, ratio: f32) -> f32 {
+        if self.away {
+            self.went_back = true;
+            return self.origin.clamp(0., position.max);
+        }
         // The sum of the page's scroll and the view's shift is not exact to the last digit.
-        if (position.offset - self.applied_offset).abs() > 0.05 || ratio != self.ratio {
+        // A page that went back was moved by the drag itself.
+        let moved = !std::mem::take(&mut self.went_back) &&
+            (position.offset - self.applied_offset).abs() > 0.05;
+        if moved || ratio != self.ratio {
             self.anchor_pointer = self.applied_pointer;
-            self.anchor_offset = position.offset;
+            self.anchor_offset = if moved {
+                position.offset
+            } else {
+                self.applied_offset
+            };
             self.ratio = ratio;
         }
         let offset = (self.anchor_offset + (self.pointer - self.anchor_pointer) * self.ratio)
@@ -311,12 +357,41 @@ impl Drag {
     }
 }
 
+/// A press on the track that is held (SB6).
+#[derive(Clone, Copy, Debug)]
+struct Track {
+    axis: Axis,
+    pipeline_id: PipelineId,
+    /// Where the pointer is now, along the bar.
+    pointer: f32,
+    /// Towards the end of the page: the side of the thumb that the press was on. The page
+    /// never turns round.
+    forward: bool,
+    /// When the next step is due. `None` until the first.
+    next: Option<Instant>,
+    /// The button is up. The first step is still taken.
+    released: bool,
+}
+
+/// What a press on the track asks for now.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct TrackStep {
+    /// Move the page along this axis as a Page Down or Page Up key does: by so much, and
+    /// as a key that is held (`true`) or pressed.
+    pub by: Option<(Axis, f32, bool)>,
+    /// Ask again after this long.
+    pub wait: Option<Duration>,
+}
+
 /// What the pointer does with the bars of one `WebView`.
 #[derive(Default)]
 pub(crate) struct BarPointer {
     /// The bar in whose zone the pointer is.
     hover: Option<Axis>,
     drag: Option<Drag>,
+    track: Option<Track>,
+    /// Whether Shift is held, as the keys that the `WebView` was given say.
+    pub(crate) shift: bool,
     /// The buttons that were pressed in a zone: their release is not the page's either.
     taken: Vec<MouseButton>,
     /// Whether the picture of the bars is no longer right.
@@ -344,7 +419,18 @@ impl BarPointer {
 
     /// Whether the pointer is the bar's and not the page's.
     pub(crate) fn has_the_pointer(&self) -> bool {
-        self.hover.is_some() || self.drag.is_some_and(|drag| !drag.released)
+        self.hover.is_some() || self.is_held()
+    }
+
+    /// Whether a press on a thumb or on a track is held.
+    fn is_held(&self) -> bool {
+        self.drag.is_some_and(|drag| !drag.released) ||
+            self.track.is_some_and(|track| !track.released)
+    }
+
+    /// Whether a thumb is held.
+    pub(crate) fn is_dragging(&self) -> bool {
+        self.drag.is_some_and(|drag| !drag.released)
     }
 
     fn entering(&mut self, axis: Axis) -> Taken {
@@ -367,6 +453,11 @@ impl BarPointer {
     ) -> Taken {
         if let Some(drag) = self.drag.as_mut().filter(|drag| !drag.released) {
             drag.pointer = drag.axis.along(point);
+            drag.away = bars.is_some_and(|bars| bars.far_beside(drag.axis, point));
+            return Taken::Yes;
+        }
+        if let Some(track) = self.track.as_mut().filter(|track| !track.released) {
+            track.pointer = track.axis.along(point);
             return Taken::Yes;
         }
         match bars.and_then(|bars| bars.zone_at(point)) {
@@ -395,8 +486,8 @@ impl BarPointer {
         if button == MouseButton::Primary {
             self.let_go();
         }
-        // A second button during a drag.
-        if self.drag.is_some_and(|drag| !drag.released) {
+        // A second button during a drag, or while the track is held.
+        if self.is_held() {
             self.taken.push(button);
             return Taken::Yes;
         }
@@ -406,33 +497,54 @@ impl BarPointer {
         };
         self.taken.push(button);
         let taken = self.entering(axis);
-        // A press on the track does nothing yet.
         if button == MouseButton::Primary &&
             let (Some(tree), Some(pipeline_id)) = (tree, pipeline_id) &&
             let Some(position) = position(tree, root_node(pipeline_id), zoomed, axis) &&
-            bars.on_thumb(axis, position, point)
+            let Some(bar) = bars.bar(axis)
         {
             let pointer = axis.along(point);
-            self.drag = Some(Drag {
-                axis,
-                pipeline_id,
-                pointer,
-                anchor_pointer: pointer,
-                anchor_offset: position.offset,
-                applied_pointer: pointer,
-                applied_offset: position.offset,
-                ratio: bars.ratio(axis, position),
-                released: false,
-            });
+            let on_thumb = bars.on_thumb(axis, position, point);
+            if on_thumb || self.shift {
+                // With Shift the thumb comes to the pointer at once: it is taken as if by
+                // its middle, and so its middle goes where the pointer is (SB6).
+                let anchor = if on_thumb {
+                    pointer
+                } else {
+                    bars.thumb_start(bar, position) + bar.thumb / 2.
+                };
+                self.drag = Some(Drag {
+                    axis,
+                    pipeline_id,
+                    pointer,
+                    anchor_pointer: anchor,
+                    anchor_offset: position.offset,
+                    applied_pointer: anchor,
+                    applied_offset: position.offset,
+                    ratio: bars.ratio(axis, position),
+                    origin: position.offset,
+                    away: false,
+                    went_back: false,
+                    released: false,
+                });
+            } else {
+                self.track = Some(Track {
+                    axis,
+                    pipeline_id,
+                    pointer,
+                    forward: pointer >= bars.thumb_start(bar, position),
+                    next: None,
+                    released: false,
+                });
+            }
             self.changed = true;
         }
         taken
     }
 
     fn let_go(&mut self) {
-        if self.drag.take().is_some() {
-            self.changed = true;
-        }
+        let drag = self.drag.take().is_some();
+        let track = self.track.take().is_some();
+        self.changed |= drag || track;
     }
 
     /// A button went up.
@@ -450,10 +562,16 @@ impl BarPointer {
             let Some(drag) = self.drag.as_mut()
         {
             drag.pointer = drag.axis.along(point);
+            drag.away = bars.is_some_and(|bars| bars.far_beside(drag.axis, point));
             drag.released = true;
             self.changed = true;
         }
-        if self.drag.is_none_or(|drag| drag.released) {
+        if button == MouseButton::Primary &&
+            let Some(track) = self.track.as_mut()
+        {
+            track.released = true;
+        }
+        if !self.is_held() {
             self.set_hover(bars.and_then(|bars| bars.zone_at(point)));
         }
         Taken::Yes
@@ -461,7 +579,7 @@ impl BarPointer {
 
     /// The pointer left the `WebView`. A drag goes on (SB4).
     pub(crate) fn left_view(&mut self) -> Taken {
-        if self.drag.is_some_and(|drag| !drag.released) {
+        if self.is_held() {
             return Taken::Yes;
         }
         self.set_hover(None);
@@ -470,7 +588,7 @@ impl BarPointer {
 
     /// The release of a press will not come: a drag ends where it is.
     pub(crate) fn cancel(&mut self) {
-        if self.drag.is_some_and(|drag| !drag.released) {
+        if self.is_held() {
             self.let_go();
         }
         self.set_hover(None);
@@ -478,7 +596,75 @@ impl BarPointer {
 
     /// Forget all: the `WebView` is hidden.
     pub(crate) fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            shift: self.shift,
+            ..Self::default()
+        };
+    }
+
+    /// What a press on the track asks for at `now`. The first step is due at once, the next
+    /// after [`HELD_DELAY`]; none where the thumb is under the pointer or the page has ended.
+    /// `on_the_way` is how far the page still glides: the thumb is taken as it will be then.
+    pub(crate) fn track_step(
+        &mut self,
+        bars: Option<PageBars>,
+        tree: Option<&ScrollTree>,
+        zoomed: ZoomedView,
+        pipeline_id: Option<PipelineId>,
+        on_the_way: LayoutVector2D,
+        now: Instant,
+    ) -> TrackStep {
+        let Some(mut track) = self.track else {
+            return TrackStep::default();
+        };
+        let first = track.next.is_none();
+        if !first && track.released {
+            self.track = None;
+            return TrackStep::default();
+        }
+        if track.next.is_some_and(|next| now < next) {
+            return TrackStep::default();
+        }
+        let found = bars
+            .zip(tree)
+            .filter(|_| pipeline_id == Some(track.pipeline_id))
+            .and_then(|(bars, tree)| {
+                let position = position(tree, root_node(track.pipeline_id), zoomed, track.axis)?;
+                Some((bars, bars.bar(track.axis)?, position))
+            });
+        let Some((bars, bar, mut position)) = found else {
+            self.let_go();
+            return TrackStep::default();
+        };
+        position.offset = (position.offset +
+            match track.axis {
+                Axis::Vertical => on_the_way.y,
+                Axis::Horizontal => on_the_way.x,
+            })
+        .clamp(0., position.max);
+        let start = bars.thumb_start(bar, position);
+        let more = if track.forward {
+            track.pointer >= start + bar.thumb && position.offset < position.max - 0.5
+        } else {
+            track.pointer < start && position.offset > 0.5
+        };
+        let step = page_scroll_distance(position.viewport);
+        let by = (first || more).then_some((
+            track.axis,
+            if track.forward { step } else { -step },
+            !first,
+        ));
+        if track.released {
+            self.track = None;
+            return TrackStep { by, wait: None };
+        }
+        let wait = if first { HELD_DELAY } else { HELD_INTERVAL };
+        track.next = Some(now + wait);
+        self.track = Some(track);
+        TrackStep {
+            by,
+            wait: Some(wait),
+        }
     }
 
     /// How far the drag moves the view now, along the drag's axis and in pixels of the
@@ -1003,6 +1189,195 @@ mod tests {
             );
             assert_eq!(pointer.released(bars, button, point), Taken::Yes);
         }
+    }
+
+    /// A press at this place along the bar of a page of 2,000 pixels that is at `offset`.
+    fn press_at(pointer: &mut BarPointer, page: PipelineId, offset: f32, y: f32) {
+        let tree = tree(page, (500., 2000.), offset);
+        pointer.pressed(
+            bars(&tree, page, 1.),
+            Some(&tree),
+            ZoomedView::NONE,
+            Some(page),
+            MouseButton::Primary,
+            DevicePoint::new(495., y),
+            false,
+        );
+    }
+
+    /// What the held track asks for, with the page at `offset` and `ahead` still to glide.
+    fn track(
+        pointer: &mut BarPointer,
+        page: PipelineId,
+        offset: f32,
+        ahead: f32,
+        now: Instant,
+    ) -> TrackStep {
+        let tree = tree(page, (500., 2000.), offset);
+        pointer.track_step(
+            bars(&tree, page, 1.),
+            Some(&tree),
+            ZoomedView::NONE,
+            Some(page),
+            LayoutVector2D::new(0., ahead),
+            now,
+        )
+    }
+
+    #[test]
+    fn a_held_track_goes_on_until_the_thumb_is_under_the_pointer() {
+        let page = pipeline();
+        let start = Instant::now();
+        let at = |milliseconds| start + Duration::from_millis(milliseconds);
+        let mut pointer = BarPointer::default();
+        press_at(&mut pointer, page, 0., 300.);
+        // The distance of Page Down in a viewport of 500 pixels, at once.
+        let first = track(&mut pointer, page, 0., 0., at(0));
+        assert_eq!(first.by, Some((Axis::Vertical, 348., false)));
+        assert_eq!(first.wait, Some(HELD_DELAY));
+        assert_eq!(
+            track(&mut pointer, page, 348., 0., at(249)),
+            TrackStep::default()
+        );
+        let second = track(&mut pointer, page, 348., 0., at(250));
+        assert_eq!(second.by, Some((Axis::Vertical, 348., true)));
+        assert_eq!(second.wait, Some(HELD_INTERVAL));
+        // At 696 the thumb of 125 pixels begins at 174 and ends at 299.
+        assert!(track(&mut pointer, page, 696., 0., at(350)).by.is_some());
+        // With what is still to glide the thumb is under the pointer.
+        assert_eq!(track(&mut pointer, page, 500., 544., at(450)).by, None);
+        assert_eq!(track(&mut pointer, page, 1044., 0., at(550)).by, None);
+        // The page does not turn round for a pointer on the other side of the thumb.
+        pointer.moved(None, DevicePoint::new(495., 5.), false);
+        assert_eq!(track(&mut pointer, page, 1044., 0., at(650)).by, None);
+        // A pointer that goes on is followed, up to the end of the page.
+        pointer.moved(None, DevicePoint::new(495., 499.), false);
+        assert!(track(&mut pointer, page, 1044., 0., at(750)).by.is_some());
+        assert_eq!(track(&mut pointer, page, 1500., 0., at(850)).by, None);
+        // Let go: no further step and nothing more to wait for.
+        pointer.released(None, MouseButton::Primary, DevicePoint::new(495., 499.));
+        assert_eq!(
+            track(&mut pointer, page, 1044., 0., at(950)),
+            TrackStep::default()
+        );
+    }
+
+    #[test]
+    fn a_press_that_is_let_go_at_once_takes_its_one_step() {
+        let page = pipeline();
+        let now = Instant::now();
+        let mut pointer = BarPointer::default();
+        press_at(&mut pointer, page, 1500., 10.);
+        pointer.released(None, MouseButton::Primary, DevicePoint::new(495., 10.));
+        let step = track(&mut pointer, page, 1500., 0., now);
+        assert_eq!(step.by, Some((Axis::Vertical, -348., false)));
+        assert_eq!(step.wait, None);
+        assert_eq!(
+            track(&mut pointer, page, 1152., 0., now + HELD_DELAY),
+            TrackStep::default()
+        );
+    }
+
+    /// Where the drag of a thumb that was taken at (495, `from`) of a page at `offset` puts
+    /// it for each of these places of the pointer. The page of 2,000 pixels becomes
+    /// `content` long after the first.
+    fn drags(
+        page: PipelineId,
+        way_back: Option<f32>,
+        offset: f32,
+        from: f32,
+        content: f32,
+        places: &[(f32, f32)],
+    ) -> Vec<f32> {
+        let mut pointer = BarPointer::default();
+        press_at(&mut pointer, page, offset, from);
+        let mut offset = offset;
+        places
+            .iter()
+            .enumerate()
+            .map(|(index, &(x, y))| {
+                let tree = tree(
+                    page,
+                    (500., if index == 0 { 2000. } else { content }),
+                    offset,
+                );
+                let mut bars = bars(&tree, page, 1.).unwrap();
+                bars.sizes.way_back = way_back;
+                pointer.moved(Some(bars), DevicePoint::new(x, y), false);
+                if let Some((_, by)) =
+                    pointer.drag_step(Some(bars), Some(&tree), ZoomedView::NONE, Some(page))
+                {
+                    offset += by;
+                }
+                offset
+            })
+            .collect()
+    }
+
+    fn near(seen: &[f32], expected: &[f32]) {
+        assert!(
+            seen.len() == expected.len() &&
+                seen.iter().zip(expected).all(|(a, b)| (a - b).abs() < 0.1),
+            "{seen:?} is not {expected:?}"
+        );
+    }
+
+    #[test]
+    fn far_beside_the_bar_the_page_is_back_where_the_drag_began() {
+        let page = pipeline();
+        let ratio = 1500. / 373.;
+        let page_at = 100. + 100. * ratio;
+        // 120 pixels beside the zone, which begins at 486, and beside the window.
+        let places = [
+            (495., 140.),
+            (365., 140.),
+            (366., 140.),
+            (621., 140.),
+            (620., 140.),
+        ];
+        near(
+            &drags(page, Some(120.), 100., 40., 2000., &places),
+            &[page_at, 100., page_at, 100., page_at],
+        );
+        near(&drags(page, None, 100., 40., 2000., &places), &[page_at; 5]);
+    }
+
+    #[test]
+    fn a_page_that_grows_while_it_is_back_goes_on_from_where_the_drag_was() {
+        let page = pipeline();
+        let ratio = 1500. / 373.;
+        let page_at = 100. + 100. * ratio;
+        near(
+            &drags(
+                page,
+                Some(120.),
+                100.,
+                40.,
+                4000.,
+                &[(495., 140.), (100., 140.), (495., 140.)],
+            ),
+            &[page_at, 100., page_at],
+        );
+    }
+
+    #[test]
+    fn with_shift_the_thumb_comes_to_the_pointer() {
+        let page = pipeline();
+        let tall = tree(page, (500., 2000.), 0.);
+        let bars = bars(&tall, page, 1.);
+        let mut pointer = BarPointer {
+            shift: true,
+            ..Default::default()
+        };
+        press_at(&mut pointer, page, 0., 300.);
+        assert!(pointer.is_dragging());
+        let (_, by) = pointer
+            .drag_step(bars, Some(&tall), ZoomedView::NONE, Some(page))
+            .unwrap();
+        // The middle of the thumb of 125 pixels is at 300, so it begins 236.5 down.
+        near(&[by], &[236.5 * 1500. / 373.]);
+        pointer.reset();
+        assert!(pointer.shift);
     }
 
     #[test]

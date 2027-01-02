@@ -122,8 +122,30 @@ That was with pages in the window's own process. Since #2623 they run on Windows
 their own by default, and there more background is left. Measured again on 1 and 2 January 2027
 with that default, on the same virtual screen and a busy host, 10 runs each in turns: four
 viewports 1,214 of 7,379 pictures, eight 249 of 7,731, Microsoft Edge 6 of 9,167. The same two
-programs with `--one-process`: 1,307 of 6,877 and 22 of 6,916. What the processes of their own
-add to the wait has not been traced.
+programs with `--one-process`: 1,307 of 6,877 and 22 of 6,916. A second series of 15 runs each was
+less good: four viewports 1,258 of 11,781, eight 622 of 11,539, Edge 19 of 13,634.
+
+The longer wait was in the page's process (traced, issue #2831). After each new picture the script
+thread is asked for the cursor under the pointer, and answers with a hit test. With a process for
+each site about 80 such requests waited after the busy script, each took 5 to 15 ms, and they were
+answered one after the other before the next list, up to about 850 ms in all. Now the requests are
+noted, and each page is answered once, after the list has been sent. Measured on 2 January 2027 on
+the same virtual screen, 15 runs each in turns, eight viewports: without the change 289 of 13,303
+pictures showed background, with it none of 12,543; with `--one-process` 3 of 12,480 and none of
+12,138; Edge 11 of 14,624.
+
+The same series also shows a cost. With the change the screen reader got fewer pictures: 836 a run
+against 887 with a process for each site, lower in all 15 runs, and 809 against 832 with
+`--one-process`. It also missed more: 31 a run against 11. Both added are 867 against 897 (Edge
+979). About 460 pictures with the change (157 without) were not read, so "none of 12,543" is of
+those read. The cause is not traced; it is left as a follow-up.
+
+The wheel's first picture and memory did not get worse (4 runs each in turns of four test pages,
+both programs, 5 notches with the page's script idle and 5 while it was busy). Notch to the first
+changed picture, median: 32.0 ms before and 31.8 ms after with the script idle. While it was busy,
+two pages answered in about 32 ms both times and the two whose listeners make the wheel wait for
+the script in 429 and 428 ms (`window`), 429 and 433 ms (`content`). Memory of both processes
+together, median: private 284 and 283 MB, working set 251 and 252 MB.
 
 ## What was measured (31 December 2026)
 

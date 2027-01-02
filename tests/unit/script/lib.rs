@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 #[cfg(test)]
+mod animation_event_times;
+#[cfg(test)]
 mod console;
 #[cfg(test)]
 mod encoding_detection;

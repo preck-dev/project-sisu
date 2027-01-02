@@ -19,6 +19,7 @@ const ARGUMENT: &str = "--content-process";
 pub fn run_if_asked() -> Option<ExitCode> {
     match token(std::env::args_os().skip(1))? {
         Ok(token) => {
+            crate::crash::install(crate::crash::Process::Child);
             servo::run_content_process(token, servo::ContentProcessParameters::default());
             Some(ExitCode::SUCCESS)
         },

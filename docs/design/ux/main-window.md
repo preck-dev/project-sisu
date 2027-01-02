@@ -321,7 +321,7 @@ The design is not redrawn here. Where something in it would harm privacy or acce
 4. **Icons of sites** are the sites' own, from visits only, never fetched for a list or from a service.
 5. **The label of the filter button** is shorter than today's; its name must hold the words that are seen, so that speech input can press it (WCAG 2.2, success criterion 2.5.3).
 6. **Buttons with an icon alone** (pause, cancel, show in folder, the three dots, the cross) keep a name in words and a tooltip.
-7. **Unbuilt commands** are left out of the menu (MN4), and "Clear this site's cookies and data" stays out until the engine can do it (SD2).
+7. **Unbuilt commands** are left out of the menu (MN4). "Clear this site's cookies and data" is a button of the panel (#2876) and no command.
 8. **The mark "Camera in use" and "Stop"** appear only when the engine says that the camera is in use, which it does not yet (TB10).
 9. **The word "On" or "Off" stays beside each switch** (sketches 3 and 7 draw none), so that colour and position are not the only sign ([SP5](site-button.md#52-the-rules), [EE7](settings.md#41-the-rules); #548, #552).
 10. **"Deleting them signs you out of every site."** (sketch 7) is untrue where a site is kept. The sentence says that the sites a person keeps stay signed in (#548).

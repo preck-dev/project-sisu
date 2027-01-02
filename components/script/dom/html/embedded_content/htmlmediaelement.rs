@@ -452,6 +452,7 @@ impl HTMLMediaElement {
                 document.webview_id(),
                 document.window().paint_api().clone(),
                 document.window().get_player_context(),
+                document.window().webview_hidden_flag(),
             ))),
             audio_renderer: Default::default(),
             event_handler: Default::default(),
@@ -2047,7 +2048,7 @@ impl HTMLMediaElement {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#potentially-playing>
-    fn is_potentially_playing(&self) -> bool {
+    pub(crate) fn is_potentially_playing(&self) -> bool {
         // > A media element is said to be potentially playing when
         // > its paused attribute is false, the element has not ended playback,
         // > playback has not stopped due to errors,

@@ -89,7 +89,6 @@ use crate::settings::page::{
 use crate::settings::profile::Context as SettingsContext;
 use crate::settings::window::{self as settings_window, Loaded};
 use crate::sidebar::{Scrolls, Stands, scrolled_by};
-use crate::site::site_key;
 use crate::site_state::{PageSite, Pressed, Seen, SiteState};
 use crate::sites::Tile;
 use crate::start_page::{self, Choice, Choices, StartPage, Stop};
@@ -164,6 +163,8 @@ mod row_menu_tests;
 mod scrolled_places_tests;
 mod select;
 mod settings_page;
+#[cfg(test)]
+mod shown_site_tests;
 mod sidebar;
 mod site_panel;
 mod sites;
@@ -1095,6 +1096,9 @@ struct App {
     takes_keyboard: bool,
     /// Set by the command "New window" until the window has been opened (`app/windows.rs`).
     wants_window: Option<WindowKind>,
+    /// A site whose data this window cleared: the other windows of its kind load its pages
+    /// again.
+    cleared_site: Option<String>,
     /// What the tab's menu or a drag asked for, until `app/windows.rs` has done it.
     tab_move: Option<moved::Request>,
     /// The windows that a tab of this one may move to: the number of each and the name of its
@@ -1215,6 +1219,11 @@ impl App {
         self.remember_tabs();
         // The connection of a page of ours is the one of a page that could not be loaded.
         self.site.set_failed(self.ours().is_some());
+        // A question about a site's data does not outlast its page: a load that failed or a
+        // crash leaves the panel on its first view (issue #2914).
+        if crate::site::site_key(&self.page_address()).is_none() {
+            self.site.drop_question();
+        }
         self.refresh_bookmarks();
         self.refresh_history();
         self.refresh_tiles();

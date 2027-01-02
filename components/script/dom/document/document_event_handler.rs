@@ -33,6 +33,7 @@ use net_traits::image_cache::{
     Image, ImageCacheResult, ImageOrMetadataAvailable, ImageResponse, PendingImageId,
 };
 use net_traits::request::{InsecureRequestsPolicy, InternalRequest, Referrer};
+use paint_api::{LINE_SCROLL_DISTANCE, page_scroll_distance};
 use rustc_hash::FxHashMap;
 use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::DocumentBinding::DocumentMethods;
@@ -3315,8 +3316,8 @@ impl DocumentEventHandler {
         }
 
         let calculate_delta = |cx: &mut JSContext| {
-            const LINE_HEIGHT: f32 = 76.0;
-            const LINE_WIDTH: f32 = 76.0;
+            const LINE_HEIGHT: f32 = LINE_SCROLL_DISTANCE;
+            const LINE_WIDTH: f32 = LINE_SCROLL_DISTANCE;
             // Farther than any page goes: the area's end stops it, wherever the node is on
             // its way now.
             const TO_THE_END: f32 = 1e9;
@@ -3325,10 +3326,10 @@ impl DocumentEventHandler {
                 KeyboardScroll::Home => Vector2D::new(0.0, -TO_THE_END),
                 KeyboardScroll::End => Vector2D::new(0.0, TO_THE_END),
                 KeyboardScroll::PageDown => {
-                    Vector2D::new(0.0, scrolling_box.size(cx).height - 2.0 * LINE_HEIGHT)
+                    Vector2D::new(0.0, page_scroll_distance(scrolling_box.size(cx).height))
                 },
                 KeyboardScroll::PageUp => {
-                    Vector2D::new(0.0, 2.0 * LINE_HEIGHT - scrolling_box.size(cx).height)
+                    Vector2D::new(0.0, -page_scroll_distance(scrolling_box.size(cx).height))
                 },
                 KeyboardScroll::Up => Vector2D::new(0.0, -LINE_HEIGHT),
                 KeyboardScroll::Down => Vector2D::new(0.0, LINE_HEIGHT),

@@ -6,7 +6,7 @@
 
 # Printing a page
 
-- **Status:** a plan. Step 1 is built (`WebView::save_as_pdf` gives a PDF with one empty sheet; no menu offers it yet), and step 10, the trial on Windows, is done ([what it showed](#what-the-trial-on-windows-showed))
+- **Status:** a plan. Steps 1 and 2 are built (`WebView::save_as_pdf` gives a PDF with one sheet that holds the page's text; no boxes or pictures yet, and no menu offers it), and step 10, the trial on Windows, is done ([what it showed](#what-the-trial-on-windows-showed))
 - **Date:** 1 January 2027, read on `dev` at `8db3d4e4b0`
 - **Issue:** [#555](https://github.com/preck-dev/project-sisu/issues/555)
 - **Builds on:** [the menu](ux/menu.md) (MN2 and MN4: "Print" is left out until it works), [the process broker](process-broker.md), [fonts through the first process](process-fonts.md)
@@ -115,6 +115,8 @@ The test for all of it is one page that records every event, size, scroll positi
 | Frames, canvas, WebGL, video | An empty box until step 15 |
 | Backgrounds | Drawn. Other browsers leave them out unless asked; then white text on a dark box must be darkened to be read, which is a second feature. A switch comes with the dialog |
 | Scrolled boxes | What they show at that moment |
+| Emoji and other glyphs that are bitmaps only | Left blank: krilla is built without its feature `raster-images` |
+| Arabic lam-alef | `pdftotext` (poppler) and MuPDF give the two letters in the wrong order |
 
 **What the file says about the person:** the page's title and language, and nothing else: no address, no time, no user name. Step 1 looks at what krilla writes by itself.
 
@@ -195,7 +197,7 @@ Each is one pull request. The sizes are estimates from reading: S is under 300 c
 | --- | --- | --- | --- |
 | 1 | **The way through.** `WebView::save_as_pdf`, the question and the answer, the broker's check, krilla in the tree. The PDF has one empty sheet of the right size and the page's title. Done when it works in one process and in several, and a second or unasked answer is refused | M | |
 | 2 | **Text.** A PDF painter as a `PaintTraversalHandler`: glyphs with their fonts and colours, the text behind them, underlines. Done when the text read back from the PDF is the page's, also for right-to-left text, ligatures, a variable font and a web font | M | 1 |
-| 3 | **Boxes.** Background colours, borders, round corners, clips, 2D transforms, opacity, outlines. Done when the PDF, drawn by hayro in the test, looks like the screenshot, within a set difference. So hayro (MIT or Apache 2.0) enters the lock file here, for tests only; step 11 puts it into the browser | M | 2 |
+| 3 | **Boxes.** Background colours, borders, round corners, clips, 2D transforms, opacity, outlines. Done when the PDF, drawn by hayro in the test, looks like the screenshot, within a set difference. hayro (MIT or Apache 2.0) is in the lock file since step 2, for tests only; step 11 puts it into the browser | M | 2 |
 | 4 | **Pictures.** Images, SVG, background images and gradients. JPEG files go in as they are. Pictures that a hidden page gave back are decoded first ([hidden pictures](hidden-pictures.md)) | M | 3 |
 | 5 | **The print layout** ([section 3](#3-the-print-layout)): `ReflowGoal::Print`, print styles, the paper's width, fitting, and what only print styles load. Done when the page that records everything reads the same afterwards | L | 1 |
 | 6 | **Cutting into sheets,** rules 1, 4 and 5 of [section 2](#2-breaking-into-pages). Done when no line is cut or lost on the pages of the test, among them two columns side by side | M | 2, 5 |
