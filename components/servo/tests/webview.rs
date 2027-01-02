@@ -3862,6 +3862,78 @@ fn test_many_discarded_pages_are_collected_while_a_page_is_in_use() {
     server.close();
 }
 
+fn servo_test_with_entries(entries: i64) -> ServoTest {
+    ServoTest::new_with_builder(move |builder| {
+        let mut preferences = Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        preferences.session_history_max_entries = entries;
+        builder.preferences(preferences)
+    })
+}
+
+/// Beyond the bound the oldest entry is forgotten, and its document is closed (issue #2638).
+#[test]
+fn test_the_oldest_entry_is_forgotten_with_its_document() {
+    let servo_test = servo_test_with_entries(3);
+    let slow = HeldServer::new();
+    let (server, url, _) = page_server();
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(Rc::new(WebViewDelegateImpl::default()))
+        .url(slow.url("/a"))
+        .build();
+    slow.wait_for_requests(&servo_test, "/a", 1);
+    slow.answer("/a", "<!DOCTYPE html><script>fetch('/held')</script>");
+    slow.wait_for_requests(&servo_test, "/held", 1);
+
+    for path in ["/b", "/c", "/d"] {
+        let page = url.join(path).unwrap();
+        webview.load(page.clone());
+        wait_for_page(&servo_test, &webview, &page);
+    }
+    slow.wait_for_close(&servo_test, "/held");
+    assert_eq!(
+        shown_and_history_length(&servo_test, &webview),
+        ("/d".into(), 3.0)
+    );
+
+    for path in ["/c", "/b"] {
+        webview.go_back(1);
+        wait_for_page(&servo_test, &webview, &url.join(path).unwrap());
+    }
+    assert!(!webview.can_go_back());
+    server.close();
+}
+
+/// A page's own entries count too: 50 are held unless the preference says otherwise.
+#[test]
+fn test_a_page_that_pushes_states_keeps_fifty_entries() {
+    let servo_test = ServoTest::new();
+    let (server, url, _) = page_server();
+    let first = url.join("/a").unwrap();
+    let webview = web_view_showing(&servo_test, &first);
+    run_script(
+        &servo_test,
+        &webview,
+        "for (let i = 1; i <= 60; i++) history.pushState(i, '', '/s' + i)",
+    );
+    spin_for(&servo_test, "the last state", || {
+        webview.url().is_some_and(|url| url.path() == "/s60")
+    });
+    spin_a_while(&servo_test);
+    assert_eq!(
+        shown_and_history_length(&servo_test, &webview),
+        ("/s60".into(), 50.0)
+    );
+
+    // The oldest entry that is left is that of the eleventh state.
+    webview.go_back(49);
+    spin_for(&servo_test, "the oldest entry", || {
+        webview.url().is_some_and(|url| url.path() == "/s11")
+    });
+    assert!(!webview.can_go_back());
+    server.close();
+}
+
 fn web_view_showing(servo_test: &ServoTest, url: &Url) -> WebView {
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .delegate(Rc::new(WebViewDelegateImpl::default()))

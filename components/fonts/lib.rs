@@ -26,9 +26,9 @@ pub use font_context::{
 };
 pub use font_store::FontTemplates;
 pub use fonts_traits::*;
-pub(crate) use glyph::*;
 pub use glyph::{GlyphInfo, ShapedText, ShapedTextSlice, ShapedTextSlicer, TrailingWhiteSpace};
 use icu_locale_core::subtags::Language;
+use malloc_size_of_derive::MallocSizeOf;
 #[cfg(target_os = "windows")]
 pub use platform::font::load_before_lockdown;
 pub use platform::font_list::fallback_font_families;
@@ -41,7 +41,7 @@ use unicode_properties::{EmojiStatus, UnicodeEmoji, emoji};
 
 /// Whether or not font fallback selection prefers the emoji or text representation
 /// of a character. If `None` then either presentation is acceptable.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, MallocSizeOf, PartialEq)]
 pub(crate) enum EmojiPresentationPreference {
     None,
     Text,

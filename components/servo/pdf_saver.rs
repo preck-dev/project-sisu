@@ -51,11 +51,21 @@ impl PdfSaver {
 /// copied out of the memory that it can still write to, then looked at, and no further than the
 /// beginning.
 pub(crate) fn the_pdf_of(bytes: &[u8]) -> Result<Vec<u8>, PdfError> {
-    let bytes = bytes.to_vec();
-    if !bytes.starts_with(b"%PDF-") {
+    let mut copy = room_for(bytes.len())?;
+    copy.extend_from_slice(bytes);
+    if !copy.starts_with(b"%PDF-") {
         return Err(PdfError::NotAPdf);
     }
-    Ok(bytes)
+    Ok(copy)
+}
+
+/// A buffer for `length` bytes. The stranger chooses the length, and an allocation that fails
+/// by itself would end this process.
+fn room_for(length: usize) -> Result<Vec<u8>, PdfError> {
+    let mut room = Vec::new();
+    room.try_reserve_exact(length)
+        .map_err(|_| PdfError::Failed)?;
+    Ok(room)
 }
 
 #[cfg(test)]
@@ -68,5 +78,11 @@ mod tests {
         assert_eq!(the_pdf_of(b"<html>"), Err(PdfError::NotAPdf));
         assert_eq!(the_pdf_of(b" %PDF-1.7"), Err(PdfError::NotAPdf));
         assert_eq!(the_pdf_of(b""), Err(PdfError::NotAPdf));
+    }
+
+    #[test]
+    fn without_the_memory_for_the_copy_the_answer_is_that_it_failed() {
+        assert_eq!(room_for(usize::MAX), Err(PdfError::Failed));
+        assert!(room_for(8).is_ok_and(|room| room.capacity() >= 8));
     }
 }

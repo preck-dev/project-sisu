@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<!-- Training page: a loop in WebAssembly (issue #2677). On Boa, Pulley interprets it, in an optimised build with
+     its tail loop, where each instruction calls the next one. If the compiler did not make these calls jumps, the
+     stack overflows long before the end: `build.py` opens the page with `#full` in the finished program, and the
+     build fails. -->
+<meta charset="utf-8">
+<title>wasm</title>
+<p id="out">running</p>
+<script id="own">
+  // The module, written out by hand. `run(rounds)` stores and loads memory, calls a function, and works on i32,
+  // i64, f64, a global, `select` and `br_table` in each round.
+  function signed(value) {  // LEB128, for `i32.const` and `i64.const`
+    const bytes = [];
+    for (;;) {
+      const low = Number(value & 127n);
+      value >>= 7n;
+      if ((value === 0n && !(low & 64)) || (value === -1n && low & 64)) return [...bytes, low];
+      bytes.push(low | 128);
+    }
+  }
+  const section = (id, count, bytes) => [id, ...unsigned(bytes.length + 1), count, ...bytes];
+  function unsigned(value) {
+    const bytes = [];
+    for (; value > 127; value >>>= 7) bytes.push((value & 127) | 128);
+    return [...bytes, value];
+  }
+  const body = (bytes) => [...unsigned(bytes.length), ...bytes];
+  const get = (i) => [0x20, i], set = (i) => [0x21, i], i32 = (n) => [0x41, ...signed(BigInt(n))];
+  const address = [...get(1), ...i32(1023), 0x71, ...i32(2), 0x74];  // (i & 1023) << 2
+  // Locals: 0 rounds, 1 i, 2 acc (i32), 3 big (i64), 4 float (f64). Global 0: sum (i32).
+  const mix = [0, ...get(0), ...get(1), 0x6a, ...i32(7), 0x77, 0x0b];  // rotl(a + b, 7)
+  const run = [
+    3, 2, 0x7f, 1, 0x7e, 1, 0x7c,
+    0x03, 0x40,  // loop
+    ...address, ...get(2), 0x36, 2, 0,  // memory[address] = acc
+    ...get(2), ...address, 0x28, 2, 0, 0x10, 0, ...get(1), 0x73, ...set(2),  // acc = mix(acc, load) ^ i
+    ...get(3), 0x42, ...signed(6364136223846793005n), 0x7e, ...get(2), 0xad, 0x7c, ...set(3),  // big
+    ...get(4), ...get(2), 0xb8, 0xa0, 0x9f, ...set(4),  // float = sqrt(float + acc)
+    ...get(2), 0x23, 0, ...get(1), ...i32(1), 0x71, 0x1b, 0x24, 0,  // sum = i & 1 ? acc : sum
+    0x23, 0, ...get(1), ...i32(4095), 0x71, 0x2d, 0, 0, 0x6a, 0x24, 0,  // sum += byte at i & 4095
+    0x02, 0x40, 0x02, 0x40, 0x02, 0x40,  // three blocks
+    ...get(1), ...i32(3), 0x70, 0x0e, 2, 0, 1, 2,  // br_table on i % 3
+    0x0b, ...get(2), ...i32(3), 0x6c, ...set(2),  // 0: acc *= 3
+    0x0b, ...get(2), 0x69, ...get(2), 0x6a, ...set(2),  // 0 and 1: acc += popcnt(acc)
+    0x0b,
+    ...get(1), ...i32(1), 0x6a, 0x22, 1, ...get(0), 0x49, 0x0d, 0,  // while (++i < rounds)
+    0x0b,
+    ...get(2), 0x23, 0, 0x73, ...get(3), 0xa7, 0x73, ...get(4), 0xbd, 0xa7, 0x73,
+    0x0b,
+  ];
+  const bytes = new Uint8Array([
+    0, 97, 115, 109, 1, 0, 0, 0,
+    ...section(1, 2, [0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 1, 0x7f, 1, 0x7f]),  // types
+    ...section(3, 2, [0, 1]),  // functions
+    ...section(5, 1, [0, 1]),  // one page of memory
+    ...section(6, 1, [0x7f, 1, ...i32(0), 0x0b]),  // the global
+    ...section(7, 1, [3, 114, 117, 110, 0, 1]),  // export "run"
+    ...section(10, 2, [...body(mix), ...body(run)]),
+  ]);
+  // The training runs the counting program, which is several times slower, so it takes fewer rounds. The results are
+  // V8's.
+  const full = location.hash === "#full";
+  const rounds = full ? 100000000 : 3000000, expected = full ? 1099297570 : 778590510;
+  let failed = 0, said;
+  try {
+    const result = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports.run(rounds);
+    if (result !== expected) failed = 1;
+    said = `${rounds} rounds gave ${result}`;
+  } catch (error) {
+    failed = 1;
+    said = String(error);
+  }
+  document.getElementById("out").textContent = said;
+  // `build.py` reads this line: servoshell prints the console, the window prints the title of the loaded page.
+  document.title = `training script: 1 parts ran, ${failed} failed ${said}`;
+  console.log(document.title);
+</script>

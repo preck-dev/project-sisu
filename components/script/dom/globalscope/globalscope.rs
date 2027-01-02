@@ -71,7 +71,6 @@ use servo_base::id::{
 };
 #[cfg(feature = "webgl")]
 use servo_canvas_traits::webgl::WebGLChan;
-use servo_config::pref;
 use servo_constellation_traits::{
     BlobData, BlobImpl, BroadcastChannelMsg, ConstellationInterest, FileBlob, MessagePortImpl,
     PortCompletions, PortMessageTask, PortTransferInfo, ScriptToConstellationChan,
@@ -79,6 +78,8 @@ use servo_constellation_traits::{
 };
 use servo_url::{ImmutableOrigin, MutableOrigin, ServoUrl};
 use storage_traits::StorageThreads;
+use storage_traits::client_storage::StorageKey;
+use storage_traits::client_storage::connection::ClientStorageConnection;
 use strum::VariantArray;
 use timers::{TimerEventRequest, TimerId};
 use uuid::Uuid;
@@ -278,6 +279,12 @@ pub(crate) struct GlobalScope {
     #[no_trace]
     storage_threads: StorageThreads,
 
+    /// This global's connection to the client storage thread, opened on first
+    /// use.
+    #[no_trace]
+    #[ignore_malloc_size_of = "Channels are hard"]
+    client_storage_connection: OnceCell<ClientStorageConnection>,
+
     /// <https://html.spec.whatwg.org/multipage/#concept-environment-creation-url>
     #[no_trace]
     creation_url: DomRefCell<ServoUrl>,
@@ -444,24 +451,14 @@ impl GlobalScope {
     }
 
     /// <https://storage.spec.whatwg.org/#obtain-a-storage-key>
-    pub(crate) fn obtain_storage_key(&self) -> Option<ImmutableOrigin> {
-        // Step 1: Let key be the result of running obtain a storage key for non-storage purposes
-        // with environment.
-        let key = self.obtain_storage_key_for_non_storage_purposes();
-
-        // Step 2: If key's origin is an opaque origin, then return failure.
-        if let ImmutableOrigin::Opaque(_) = key {
-            return None;
-        }
-
-        // Step 3: If the user has disabled storage, then return failure.
+    pub(crate) fn obtain_storage_key(&self) -> Option<StorageKey> {
         // Storage is off for a document that is embedded in another site.
-        if !pref!(dom_indexeddb_enabled) || self.is_embedded() {
+        if self.is_embedded() {
             return None;
         }
 
-        // Step 4: Return key.
-        Some(key)
+        // All the steps are in `StorageKey::new`.
+        StorageKey::new(self.obtain_storage_key_for_non_storage_purposes())
     }
 
     pub(crate) fn webview_id(&self) -> Option<WebViewId> {
@@ -530,6 +527,7 @@ impl GlobalScope {
             in_error_reporting_mode: Default::default(),
             resource_threads,
             storage_threads,
+            client_storage_connection: OnceCell::new(),
             creation_url: DomRefCell::new(creation_url),
             top_level_creation_url: DomRefCell::new(top_level_creation_url),
             permission_state_invocation_results: Default::default(),
@@ -3030,6 +3028,37 @@ impl GlobalScope {
     /// Get a reference to the [`StorageThreads`] for this [`GlobalScope`].
     pub(crate) fn storage_threads(&self) -> &StorageThreads {
         &self.storage_threads
+    }
+
+    /// Close this global's connection to the client storage thread, if it was
+    /// opened, so that the client storage thread can release what it keeps for
+    /// it right away. Requests already sent still get their responses.
+    pub(crate) fn close_client_storage_connection(&self) {
+        if let Some(connection) = self.client_storage_connection.get() {
+            connection.close();
+        }
+    }
+
+    /// Get this global's connection to the client storage thread, opening it
+    /// on first use. Returns `None` if this global can't obtain a storage key.
+    ///
+    /// The constellation checks this global's origin before handing the
+    /// connection over to the client storage thread. If it refuses, requests
+    /// on the connection fail.
+    pub(crate) fn client_storage_connection(&self) -> Option<&ClientStorageConnection> {
+        let storage_key = self.obtain_storage_key()?;
+        let connection = self.client_storage_connection.get_or_init(|| {
+            let (connection, client) =
+                ClientStorageConnection::new().expect("Could not create a storage connection");
+            let _ = self.script_to_constellation_chan().send(
+                ScriptToConstellationMessage::NewClientStorageConnection(
+                    storage_key.origin().clone(),
+                    client,
+                ),
+            );
+            connection
+        });
+        Some(connection)
     }
 
     /// A sender to the event loop of this global scope. This either sends to the Worker event loop

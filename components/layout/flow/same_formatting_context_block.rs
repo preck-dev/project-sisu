@@ -32,7 +32,7 @@ use crate::fragment_tree::{
 use crate::geom::{LogicalRect, LogicalSides1D, LogicalVec2};
 use crate::layout_box_base::LayoutBoxBase;
 use crate::positioned::PositioningContext;
-use crate::sizing::{InlineContentSizesResult, compute_ratio_dependent_block_size};
+use crate::sizing::{InlineContentSizesResult, LazySize, compute_ratio_dependent_block_size};
 use crate::style_ext::LayoutStyle;
 
 /// A block in block flow that does not establish a new formatting context.
@@ -345,20 +345,22 @@ impl SameFormattingContextBlock {
             content_block_size += collapsible_margins_in_children.end.solve();
         }
 
-        let block_size = block_sizes.resolve(
+        let block_size = LazySize::new(
+            &block_sizes,
             LogicalAxis::Block,
             automatic_block_size,
             Au::zero,
             block_stretch_size,
-            || content_block_size.into(),
             false, /* is_table */
-            || {
-                compute_ratio_dependent_block_size(
-                    preferred_aspect_ratio,
-                    containing_block_for_children.inline_size(),
-                )
-            },
-        );
+            compute_ratio_dependent_block_size(
+                preferred_aspect_ratio,
+                containing_block_for_children.inline_size(),
+            ),
+        )
+        .with_content_based_minimum(
+            true, /* it would not share the formatting context as a scroll container */
+        )
+        .resolve(|| content_block_size);
 
         // If the final block size is different than the intrinsic size of the contents,
         // then we can't actually collapse the end margins. This can happen due to min

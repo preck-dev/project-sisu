@@ -185,9 +185,6 @@ skip = [
     # duplicated by async-io
     "rustix",
 
-    # duplicated by sea-query
-    "heck",
-
     # duplicated by bindgen as build dependency
     # Remove when cexpr updates its nom version
     # and bindgen updates the cexpr version
@@ -261,6 +258,13 @@ skip = [
     # Duplicated by boa_macros (a derive helper, so no binary size increase)
     "synstructure",
 
+    # `rav1d` (AV1, components/media/decoders/av1, in no published build) is on older ones. It
+    # also brings `to_method`, whose licence is CC0-1.0, which is allowed above.
+    "strum",
+    "strum_macros",
+    "zerocopy",
+    "zerocopy-derive",
+
     # Duplicated by wasmtime and cranelift
     "gimli",
     "object",
@@ -293,6 +297,11 @@ skip = [
     "windows-interface",
     "windows-result",
     "windows-strings",
+
+    # duplicated by accesskit and Servo itself, but zbus 5 has a RUSTSEC that accesskit
+    # hasn't updated to zbus 6 yet
+    "zbus",
+    "zbus_macros",
 ]
 
 # github.com organizations to allow git sources for

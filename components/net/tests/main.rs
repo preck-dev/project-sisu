@@ -34,6 +34,7 @@ mod image_cache;
 mod network_partition;
 mod packed_bodies;
 mod preload;
+mod profile_saver;
 mod proxy;
 mod request_details;
 mod resource_thread;

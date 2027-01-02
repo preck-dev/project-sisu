@@ -144,6 +144,19 @@ class BuildType:
         raise Exception("BUG: do not compare BuildType with ==")
 
 
+def pulley_flags(build_type: BuildType, triple: str) -> list[str]:
+    """The compiler's flags for Pulley, which runs WebAssembly on Boa (issue #2677).
+
+    Its tail loop, where each instruction calls the next one, is about twice as fast as its other loop. Stable Rust
+    does not promise that these calls become jumps, and without that the stack overflows. So only optimised builds
+    for the systems of the releases have it, and `etc/pgo/build.py` checks the program that a release publishes.
+    """
+    optimised = build_type.is_release() or build_type.is_prod() or build_type.profile == "profiling"
+    processor, _, system = triple.partition("-")
+    released = processor in ("x86_64", "aarch64") and ("linux-gnu" in system or "windows" in system)
+    return ["--cfg=pulley_assume_llvm_makes_tail_calls"] if optimised and released else []
+
+
 @contextlib.contextmanager
 def cd(new_path: str) -> Generator:
     """Context manager for changing the current working directory"""

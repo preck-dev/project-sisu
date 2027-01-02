@@ -72,7 +72,15 @@ The `cargo test` steps of this crate in the two build workflows, one row for eac
 - `tests/windows_inherit.rs`: On Windows (issue #1066), a socket of the first process that may be inherited is in no content process, started with no lockdown, with a lockdown that leaves the start as it is, with the test token or with the lockdown of `--sandbox`;
   and a program that `start_program` starts while the ends of a content process's channels may be inherited holds none of them, where one that Rust starts at that moment holds all three.
   These tests run in the workflow `Windows lockdown` too.
-- `tests/windows_lockdown.rs`: Since issue #96 also, on Windows: the probe of the pieces of the Windows lockdown ([`design/process-lockdown-windows.md`](../../design/process-lockdown-windows.md)), which are a test tool;
+- `tests/windows_lockdown.rs`: Since issue #2828, the lockdown of a media process with Windows' decoder (an AppContainer
+  with `no-win32k`): a real child under it opens no file of the user's, connects neither to this computer nor to another,
+  starts no program, cannot commit 1.5 GiB and cannot load the window system, while it starts threads, passes shared
+  memory both ways and writes in its container's own folder and registry key; its job reports the 1 GiB. The container's
+  profile is gone once the launcher lets go of the child, and one that an ended first process left behind is removed at
+  the next start. Deleting a profile follows no junction in its folder: the file in the folder outside survives it.
+  The child sets a junction inside its own folder and is refused one to the user's folder.
+  No other kind of child is started under it.
+  Since issue #96 also, on Windows: the probe of the pieces of the Windows lockdown ([`design/process-lockdown-windows.md`](../../design/process-lockdown-windows.md)), which are a test tool;
   since issue #270 the ones that are turned on are what `--sandbox` uses, since issue #945 those of the shape.
   For each of 23 descriptions of pieces it starts a real child under them, once through the hook alone and once by the launcher;
   the last of the 23 names no pieces, and is the lockdown that the crate chooses when nobody names one, which is what `--sandbox` gets.
