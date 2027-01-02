@@ -211,12 +211,12 @@ impl SegmentBuffer {
             result = match segment {
                 Segment::Init(init) => self.init_segment(init, appended),
                 Segment::Frame(frame) => {
+                    // Two tracks of sound would go to one decoder.
+                    let sound = self.sound().is_some_and(|track| track.id == frame.track);
                     let added = self.list.add(&frame);
                     // What the frame replaced comes before it.
                     self.note_changes();
                     added.map(|number| {
-                        // Two tracks of sound would go to one decoder.
-                        let sound = self.sound().is_some_and(|track| track.id == frame.track);
                         if let Some(number) = number.filter(|_| sound) {
                             let (time, duration) = self.list.last_added();
                             self.updates.push(Update::Frame {
