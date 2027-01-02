@@ -35,10 +35,6 @@ const COLUMNS: &[(&str, &str)] = &[
 const ROWS: &[(&str, &str)] = &[
     ("no lockdown", ""),
     (
-        "the content lockdown",
-        preck_process::WindowsLockdown::TURNED_ON,
-    ),
-    (
         "token `restricted`, all but `no-win32k`",
         "restricted,job,job-ui,policies,no-new-code,system-fonts,no-child,strict-handles,desktop",
     ),

@@ -742,4 +742,4 @@ The follow-ups that are not code of #400 are the rows F21, F30, F33 to F35, F39 
 
 ## 8. A media process (#454)
 
-It has a page of its own: [a media process](process-broker/454-media-process.md). On Windows: [what the launcher starts there, the probe of its decoders and what is missing](process-broker/2764-media-process-windows.md) (#2764).
+It has a page of its own: [a media process](process-broker/454-media-process.md). On Windows: [what the launcher starts there, the probe of its decoders and what is missing](process-broker/2764-media-process-windows.md) (#2764), and [the graphics card for video](process-broker/2850-graphics-card-video.md) (#2850).

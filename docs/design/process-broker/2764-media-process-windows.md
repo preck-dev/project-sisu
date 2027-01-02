@@ -131,7 +131,7 @@ below is a **kind of process of its own**.
 |---|---|---|
 | AV1 | our Rust decoder ([#2698](https://github.com/preck-dev/project-sisu/issues/2698)) in the media process that the launcher starts today: token `lockdown`, every piece of the content lockdown, `no-new-code` | yes |
 | H.264, on the processor | Windows' decoder; the row "all, `appcontainer`": token `appcontainer` with `profile`, no capability, one container for each process; `job`, `job-ui`, `policies`, `no-new-code`, `no-win32k`, `system-fonts`, `no-child`, `strict-handles`, `desktop` | yes |
-| the card; VP9 and AV1 by Windows' decoders | the row "all but `no-win32k`, `appcontainer`": the same without `no-win32k` | **no: off**, never started in a published build ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)) |
+| the card; VP9 and AV1 by Windows' decoders | without `no-win32k`: for H.264 on the card an `lpac`; VP9 and AV1 need the plain `appcontainer` ([measured](2850-graphics-card-video.md)) | **no: off**, never started in a published build ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)) |
 
 One container for each process, because two processes in one AppContainer have the same identity.
 
@@ -142,8 +142,8 @@ Both AppContainer kinds, against a content process's lockdown:
 - **They are looser.** In the measurement of [5.1](../process-lockdown-windows.md#51-the-tokens) an AppContainer read a
   file of Windows and the user's registry, loaded libraries, and could listen on a port. It reads what every AppContainer
   may read. The registry is the one to weigh: a fault in a decoder could read what the user's programs keep there.
-- Its connection to a port of the same computer got no answer. That it reaches no other computer is what Microsoft says
-  of a container without the network capabilities; it was not tried.
+- Its connection to a port of the same computer got no answer, and one to another computer was refused
+  ([tried](2850-graphics-card-video.md#what-each-stops)).
 - **The program must be readable by every AppContainer.** A folder under `Program Files` is; one that the user unpacked
   somewhere may not be, and then the process does not start. It must not be started with a looser token instead.
 - **A profile** is an entry in the user's registry and a folder, made for each process and deleted with it. One is left
@@ -163,13 +163,8 @@ That is about what a browser's graphics process has, not what a page's process h
 - A refusal test for each thing that the process must not do: the user's files, a connection to this computer and to
   another one, a program started.
 - A limit on the memory of the process, as the compiler's job has one.
-- **These rows in the probe.** None was tried; the lockdown cannot make the first two today.
-
-| Row to add | Why | Result |
-|---|---|---|
-| an AppContainer on top of the restricted token | what Chromium does ([6.7](../process-lockdown-windows.md#67-an-appcontainer-later-and-on-top)); it would close the registry | not tried |
-| `lpac` with the COM capability | the `lpac` row above had no capability | not tried |
-| `microsoft-only` with the card, in the AppContainer | the card's user-mode driver is the vendor's; so far tried only on the token `low` | not tried |
+- **The rows that this page had not tried** (an AppContainer on the restricted token, `lpac` with capabilities,
+  `microsoft-only` with the card) are measured: [the graphics card for video](2850-graphics-card-video.md).
 
 ## What is missing before it can be on by default
 
