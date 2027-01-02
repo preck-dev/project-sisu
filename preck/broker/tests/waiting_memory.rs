@@ -601,11 +601,13 @@ fn flood_storage<T, A>(
     for _ in 0..STALLS {
         stalled
             .try_recv_timeout(Duration::from_secs(30))
+            .ok()
             .expect("an answer to the first process");
     }
     for _ in 0..MESSAGES_FOR_STORAGE {
         answers
             .try_recv_timeout(Duration::from_secs(30))
+            .ok()
             .expect("an answer to the process");
     }
     sender.join().expect("the sender");
@@ -626,7 +628,7 @@ fn what_one_process_sends_to_client_storage_does_not_pile_up() {
         }
     });
     thread::sleep(Duration::from_secs(1));
-    let (reply, answers) = GenericCallback::new_blocking().expect("a callback");
+    let (reply, answers) = channel().expect("a channel");
     let send = move || {
         GenericSend::send(
             &admitted,
