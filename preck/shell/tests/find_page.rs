@@ -210,13 +210,14 @@ fn a_word_is_found_three_times_stepped_through_and_the_zoom_of_the_site_is_kept_
         ),
         "functionfunction"
     );
-    // And for `backdrop-filter` (issue #2758).
+    // Not `backdrop-filter`, since the processor draws the pages here (issue #2758,
+    // `backdrop_on_card.rs`).
     assert_eq!(
         read(
             &engine,
             "String(CSS.supports('backdrop-filter', 'blur(2px)'))"
         ),
-        "true"
+        "false"
     );
 
     // 1. Ctrl+F: the bar opens. Typing finds the first of three matches, and it is selected.

@@ -1111,6 +1111,15 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test find_page
 
+      # `backdrop-filter` is on where the card draws the pages (issue #2758, docs/checks.md);
+      # Mesa's software renderer stands for the card. It needs no display.
+      - name: The blur behind bars where the card draws (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test backdrop_on_card
+
       # What the window asks of the desktop while a page holds a screen wake lock (issue #1152,
       # docs/checks.md), against a screen saver that stands in, on a message bus of the test's own
       # (`dbus-daemon`). It needs no display.
