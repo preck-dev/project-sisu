@@ -1487,6 +1487,19 @@ fn coarsen_time(time: CrossProcessInstant) -> CrossProcessInstant {
     time
 }
 
+/// Tells the process that writes a request's body, when dropped, that the request has ended
+/// (issue #2927).
+struct EndOfRequestBody(Option<IpcSender<BodyChunkRequest>>);
+
+impl Drop for EndOfRequestBody {
+    fn drop(&mut self) {
+        if let Some(requester) = self.0.take() {
+            // A process that is gone has nothing left to let go of.
+            let _ = requester.send(BodyChunkRequest::End);
+        }
+    }
+}
+
 /// Setup the callback mechanism to forward chunks from the request received to the `chunk_requester`.
 ///
 /// One piece is asked for at a time, and the next one only when the last one has been taken (and,
@@ -1513,7 +1526,9 @@ fn obtain_response_setup_router_callback(
 
     // The lock is not held while a message is sent.
     let requester = chunk_requester.lock().clone();
-    let sent = requester.map(|requester| requester.send(BodyChunkRequest::Connect(body_chan)));
+    let sent = requester
+        .as_ref()
+        .map(|requester| requester.send(BodyChunkRequest::Connect(body_chan)));
     if !matches!(sent, Some(Ok(()))) {
         log_request_body_stream_closed(
             "connect to the request body stream",
@@ -1524,8 +1539,9 @@ fn obtain_response_setup_router_callback(
         ));
     }
 
-    // The route lives until the process drops its sender, which a silent one does not do: it
-    // must not keep the copy of the body after the request has ended.
+    // The route lives until the process drops its sender, which `End` asks it to do. It may not:
+    // the route must not keep the copy of the body after the request has ended, and it keeps the
+    // request's stream for as long as it lives, so that the first process counts it.
     #[cfg(feature = "devtools")]
     let devtools_bytes = devtools_bytes.map(StdArc::downgrade);
 
@@ -1622,6 +1638,7 @@ fn obtain_response_setup_router_callback(
         Box::new(move |message| {
             let _end = unreadable_report.end_at_panic();
             let _over = &over;
+            let _held = &requester;
             info!("Received message");
             // Whatever it is, the process is not waited for until the next piece is asked for.
             let _ = watch.send(false);
@@ -3042,6 +3059,8 @@ async fn http_network_fetch(
     let mut answering_road = None;
     // Set when the server has answered and reads no more of the request body.
     let mut body_unread = false;
+    // Its end is not said before the answer has been read: the server may yet read on.
+    let mut unread_body = None;
     let body_limit = Duration::from_secs(pref!(network_request_body_timeout));
 
     // Step 7. Switch on request’s mode:
@@ -3116,10 +3135,14 @@ async fn http_network_fetch(
             // Once more for each password that the proxy asks for and the person gives, and
             // once for a request that a closed connection lost.
             let mut sent_again = false;
-            let (road, response_stream, msg) = loop {
+            let (road, response_stream, msg, ends_body) = loop {
                 // A process that stops writing the body ends the request: what is dropped then
                 // holds a connection and the part of the body that has come.
                 let stalled = CancellationToken::new();
+                // Dropped when this attempt is over, however it ends, and so before the next
+                // one asks for the body; kept for as long as the answer of an unread body is read.
+                let ends_body =
+                    EndOfRequestBody(body.as_ref().and_then(|body| body.lock().clone()));
                 let road = context.state.road();
                 let secure = url.is_secure_scheme();
                 let login = road.proxy.login(secure, url.host_str().unwrap_or_default());
@@ -3178,7 +3201,7 @@ async fn http_network_fetch(
                         if streamed.is_some_and(|streamed| streamed != Some(false)) {
                             return Response::network_error(NetworkError::ConnectionFailure);
                         }
-                        break (road, response_stream, msg);
+                        break (road, response_stream, msg, ends_body);
                     },
                     Err(error) => error,
                 };
@@ -3242,6 +3265,7 @@ async fn http_network_fetch(
                 }
             };
             answering_road = Some(road);
+            unread_body = body_unread.then_some(ends_body);
             (response_stream, msg)
         },
     };
@@ -3436,6 +3460,7 @@ async fn http_network_fetch(
         })
         .flatten();
     spawn_task(async move {
+        let _unread_body = unread_body;
         let body = response_body.clone();
         let (cut_off, unknown) = (aborted.clone(), end_unknown.clone());
         let reading = handle_response_stream(

@@ -250,3 +250,8 @@ not (
     (package(servo-url) & test(=test_file_urls_are_potentially_trustworthy))
 )
 '''
+
+# Starts and ends 900 requests and more, also in several processes (issue #2927).
+[[profile.default.overrides]]
+filter = 'package(servo) & binary(=multiprocess) & test(/^test_ended_request_bodies_are_not_counted_/)'
+slow-timeout = { period = "30s", terminate-after = 4 }

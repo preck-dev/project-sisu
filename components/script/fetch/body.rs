@@ -115,6 +115,28 @@ enum SendableBody {
     Unreadable,
 }
 
+/// The sender that [`BodyChunkRequest::Connect`] brought, shared by all who answer through it,
+/// so that [`BodyChunkRequest::End`] lets go of it for all of them (issue #2927).
+#[derive(Clone, Default)]
+struct Answers(Arc<Mutex<Option<IpcSender<BodyChunkResponse>>>>);
+
+impl Answers {
+    fn sender(&self) -> Option<IpcSender<BodyChunkResponse>> {
+        self.0.lock().clone()
+    }
+
+    fn take(&self) -> Option<IpcSender<BodyChunkResponse>> {
+        self.0.lock().take()
+    }
+
+    /// Nothing is sent once the sender is gone.
+    fn send(&self, response: BodyChunkResponse) {
+        if let Some(sender) = self.sender() {
+            let _ = sender.send(response);
+        }
+    }
+}
+
 /// What is left to send of a chunk that the page's stream gave and that is larger than one
 /// piece, and how much of it went. The stream is read again when it is gone.
 type Rest = Arc<Mutex<Option<(Vec<u8>, usize)>>>;
@@ -157,14 +179,14 @@ impl UnsentBody {
 #[derive(Clone)]
 struct TransmitBodyConnectHandler {
     body: SendableBody,
-    bytes_sender: Option<IpcSender<BodyChunkResponse>>,
+    answers: Answers,
 }
 
 impl TransmitBodyConnectHandler {
     fn new(body: SendableBody) -> TransmitBodyConnectHandler {
         TransmitBodyConnectHandler {
             body,
-            bytes_sender: None,
+            answers: Answers::default(),
         }
     }
 
@@ -182,6 +204,8 @@ impl TransmitBodyConnectHandler {
     fn re_extract(&mut self, chunk_request_receiver: IpcReceiver<BodyChunkRequest>) {
         let mut body_handler = self.clone();
         body_handler.reset_in_memory_done();
+        // The new stream has a sender and an end of its own.
+        body_handler.answers = Answers::default();
 
         ROUTER.add_typed_route(
             chunk_request_receiver,
@@ -197,6 +221,7 @@ impl TransmitBodyConnectHandler {
                         body_handler.re_extract(receiver);
                     },
                     BodyChunkRequest::Chunk => body_handler.transmit_source(),
+                    BodyChunkRequest::End => body_handler.end(),
                 }
             }),
         );
@@ -234,13 +259,13 @@ impl TransmitBodyConnectHandler {
                 data, sent, done, ..
             } => {
                 // None if the message that brought it was lost.
-                let Some(bytes_sender) = self.bytes_sender.as_ref() else {
+                let Some(bytes_sender) = self.answers.sender() else {
                     return;
                 };
                 let chunk = next_body_piece(data, sent);
                 // The memoized bytes are sent so we mark it as done again
                 *done = *sent == data.len();
-                send_body_chunk(bytes_sender, chunk);
+                send_body_chunk(&bytes_sender, chunk);
             },
             // There is nothing to send again. `net` waits for an answer, so say so.
             SendableBody::Stream { .. } | SendableBody::Unreadable => self.fail(),
@@ -249,7 +274,7 @@ impl TransmitBodyConnectHandler {
 
     /// End the request with a network error.
     fn fail(&mut self) {
-        if let Some(bytes_sender) = self.bytes_sender.take() {
+        if let Some(bytes_sender) = self.answers.take() {
             let _ = bytes_sender.send(BodyChunkResponse::Error);
         }
     }
@@ -257,7 +282,7 @@ impl TransmitBodyConnectHandler {
     /// Take the IPC sender sent by `net`, so we can send body chunks with it.
     /// Also the entry point to <https://fetch.spec.whatwg.org/#concept-request-transmit-body>
     fn start_reading(&mut self, sender: IpcSender<BodyChunkResponse>) {
-        self.bytes_sender = Some(sender);
+        *self.answers.0.lock() = Some(sender);
 
         // If we're using an actual ReadableStream, acquire a reader for it.
         if let SendableBody::Stream {
@@ -283,9 +308,14 @@ impl TransmitBodyConnectHandler {
         }
     }
 
-    /// Take and drop [`Self::bytes_sender`].
+    /// The request has ended.
+    fn end(&mut self) {
+        self.answers.take();
+    }
+
+    /// Say that the body is done, and let go of the sender.
     fn stop_reading(&mut self) {
-        if let Some(bytes_sender) = self.bytes_sender.take() {
+        if let Some(bytes_sender) = self.answers.take() {
             let _ = bytes_sender.send(BodyChunkResponse::Done);
         }
     }
@@ -293,7 +323,7 @@ impl TransmitBodyConnectHandler {
     /// Step 4 and following of <https://fetch.spec.whatwg.org/#concept-request-transmit-body>
     fn transmit_body_chunk(&mut self) {
         // None if the message that brought it was lost: `net` asks for a chunk right after it.
-        let Some(bytes_sender) = self.bytes_sender.clone() else {
+        let Some(bytes_sender) = self.answers.sender() else {
             return;
         };
 
@@ -329,6 +359,7 @@ impl TransmitBodyConnectHandler {
                 }
                 let stream = stream.clone();
                 let rest = rest.clone();
+                let answers = self.answers.clone();
                 task_source.queue(task!(setup_native_body_promise_handler: move |cx| {
                     let rooted_stream = stream.root();
                     let global = rooted_stream.global();
@@ -340,14 +371,14 @@ impl TransmitBodyConnectHandler {
                     // are a combination of the promise native handler here,
                     // and the corresponding IPC route in `component::net::http_loader`.
                     rooted!(&in(cx) let mut promise_handler = Some(TransmitBodyPromiseHandler {
-                        bytes_sender: bytes_sender.clone(),
+                        answers: answers.clone(),
                         stream: Dom::from_ref(&rooted_stream),
                         rest,
                     }));
 
                     rooted!(&in(cx) let mut rejection_handler =
                         Some(TransmitBodyPromiseRejectionHandler {
-                            bytes_sender,
+                            answers,
                             stream: Dom::from_ref(&rooted_stream),
                         })
                     );
@@ -384,6 +415,7 @@ pub(crate) fn in_memory_request_body(data: GenericSharedMemory) -> RequestBody {
             Some(BodyChunkRequest::Connect(sender)) => body_handler.start_reading(sender),
             Some(BodyChunkRequest::Extract(receiver)) => body_handler.re_extract(receiver),
             Some(BodyChunkRequest::Chunk) => body_handler.transmit_body_chunk(),
+            Some(BodyChunkRequest::End) => body_handler.end(),
             None => {},
         }),
     );
@@ -400,7 +432,8 @@ pub(crate) fn in_memory_request_body(data: GenericSharedMemory) -> RequestBody {
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 struct TransmitBodyPromiseHandler {
     #[no_trace]
-    bytes_sender: IpcSender<BodyChunkResponse>,
+    #[ignore_malloc_size_of = "A sender"]
+    answers: Answers,
     stream: Dom<ReadableStream>,
     #[no_trace]
     #[ignore_malloc_size_of = "At most one chunk of the page's stream"]
@@ -417,7 +450,7 @@ impl Callback for TransmitBodyPromiseHandler {
             Err(_) => {
                 // Step 5.5, the "otherwise" steps.
                 // TODO: terminate fetch.
-                let _ = self.bytes_sender.send(BodyChunkResponse::Error);
+                self.answers.send(BodyChunkResponse::Error);
                 return self.stream.stop_reading(cx);
             },
         };
@@ -427,7 +460,7 @@ impl Callback for TransmitBodyPromiseHandler {
             // TODO: queue a fetch task on request to process request end-of-body.
             // An aborted fetch cancels the body, and the pending read then says "done" too:
             // `net` must not take what it has for the whole body.
-            let _ = self.bytes_sender.send(if self.stream.is_cancelled() {
+            self.answers.send(if self.stream.is_cancelled() {
                 BodyChunkResponse::Error
             } else {
                 BodyChunkResponse::Done
@@ -439,7 +472,7 @@ impl Callback for TransmitBodyPromiseHandler {
             Ok(chunk) => chunk,
             Err(_) => {
                 // Step 5.5, the "otherwise" steps.
-                let _ = self.bytes_sender.send(BodyChunkResponse::Error);
+                self.answers.send(BodyChunkResponse::Error);
                 return self.stream.stop_reading(cx);
             },
         };
@@ -448,11 +481,16 @@ impl Callback for TransmitBodyPromiseHandler {
         // Send the chunk to the body transmitter in net::http_loader::obtain_response.
         // TODO: queue a fetch task on request to process request body for request.
         // A chunk larger than one piece goes out a piece at a time, as the network asks.
-        let sent = if chunk.is_empty() {
-            send_body_chunk(&self.bytes_sender, GenericSharedMemory::from_vec(chunk))
-        } else {
-            *self.rest.lock() = Some((chunk, 0));
-            send_rest(&self.rest, &self.bytes_sender) == Some(true)
+        // A request that has ended takes no more, as one whose channel is closed.
+        let sent = match self.answers.sender() {
+            None => false,
+            Some(bytes_sender) if chunk.is_empty() => {
+                send_body_chunk(&bytes_sender, GenericSharedMemory::from_vec(chunk))
+            },
+            Some(bytes_sender) => {
+                *self.rest.lock() = Some((chunk, 0));
+                send_rest(&self.rest, &bytes_sender) == Some(true)
+            },
         };
         if !sent {
             self.stream.stop_reading(cx);
@@ -466,7 +504,8 @@ impl Callback for TransmitBodyPromiseHandler {
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 struct TransmitBodyPromiseRejectionHandler {
     #[no_trace]
-    bytes_sender: IpcSender<BodyChunkResponse>,
+    #[ignore_malloc_size_of = "A sender"]
+    answers: Answers,
     stream: Dom<ReadableStream>,
 }
 
@@ -476,7 +515,7 @@ impl Callback for TransmitBodyPromiseRejectionHandler {
     /// <https://fetch.spec.whatwg.org/#concept-request-transmit-body>
     fn callback(&self, cx: &mut CurrentRealm, _v: HandleValue) {
         // Step 5.4, the "rejection" steps.
-        let _ = self.bytes_sender.send(BodyChunkResponse::Error);
+        self.answers.send(BodyChunkResponse::Error);
         self.stream.stop_reading(cx);
     }
 }
@@ -584,6 +623,7 @@ impl ExtractedBody {
                         body_handler.re_extract(receiver);
                     },
                     Some(BodyChunkRequest::Chunk) => body_handler.transmit_body_chunk(),
+                    Some(BodyChunkRequest::End) => body_handler.end(),
                     None => {},
                 }),
             );
