@@ -374,6 +374,9 @@ where
                     let origins = databases.into_iter().map(|database| database.origin);
                     let _ = sender.send(origins.collect());
                 },
+                ClientStorageThreadMessage::SitesInTabs(origins) => {
+                    self.quota.set_in_tabs(origins.into_iter());
+                },
                 ClientStorageThreadMessage::DeleteDatabasesOfSites {
                     sites,
                     evicting,
@@ -477,6 +480,7 @@ mod tests {
         ClientStorageThreadMessage, ConnectionEvent, DestroyReason, Event, Limits, Quota, Shed,
     };
     use crate::DataDirectory;
+    use crate::quota::Room;
 
     fn storage_key(url: &str) -> StorageKey {
         StorageKey::new(ServoUrl::parse(url).unwrap().origin()).unwrap()
@@ -609,7 +613,7 @@ mod tests {
 
         // The open one is closed.
         thread.quota.set_in_use(std::iter::empty());
-        assert!(thread.quota.grow(&e, 100));
+        assert_eq!(thread.quota.try_grow(&e, 100), Room::Wanted);
         assert_eq!(thread.quota.doomed(), ["a.test"]);
         let emptied = thread.delete_databases_of_sites(thread.quota.doomed(), true);
         assert_eq!(emptied, ["a.test"]);
@@ -623,6 +627,7 @@ mod tests {
         left.sort();
         assert_eq!(left, ["https://b.test", "https://e.test"]);
         assert!(thread.quota.doomed().is_empty());
+        assert_eq!(thread.quota.try_grow(&e, 100), Room::Made);
     }
 
     /// A thread with one database for each of `a.test` and `b.test`.
@@ -654,7 +659,7 @@ mod tests {
         let (mut thread, [a, b]) =
             thread_with_two_sites(SqliteEngine::without_files().unwrap(), 100);
         assert!(thread.quota.grow(&a, 100));
-        assert!(thread.quota.grow(&b, 100));
+        assert_eq!(thread.quota.try_grow(&b, 100), Room::Wanted);
         let chosen = thread.quota.doomed();
         assert_eq!(chosen, ["a.test"]);
         assert!(thread.engine.persist("https://a.test", true).unwrap());
@@ -688,7 +693,7 @@ mod tests {
             )
             .unwrap();
         assert!(thread.quota.grow(&a, 100));
-        assert!(thread.quota.grow(&b, 100));
+        assert_eq!(thread.quota.try_grow(&b, 100), Room::Wanted);
         assert_eq!(thread.quota.doomed(), ["a.test"]);
         assert!(
             thread
@@ -701,6 +706,42 @@ mod tests {
         thread.quota.record(&b, 0);
         assert!(!thread.quota.grow(&b, 100));
         assert!(thread.quota.doomed().is_empty());
+    }
+
+    /// The news of a tab comes to the thread that deletes, whatever the IndexedDB thread does.
+    #[test]
+    fn test_a_site_that_got_a_tab_after_it_was_chosen_stays() {
+        let (mut thread, [a, b]) =
+            thread_with_two_sites(SqliteEngine::without_files().unwrap(), 100);
+        assert!(thread.quota.grow(&a, 100));
+        assert_eq!(thread.quota.try_grow(&b, 100), Room::Wanted);
+        let chosen = thread.quota.doomed();
+        assert_eq!(chosen, ["a.test"]);
+
+        let quota = thread.quota.clone();
+        let client = ClientStorageThreadHandle::new(thread.sender.clone());
+        let running = std::thread::spawn(move || thread.start());
+        client
+            .send(ClientStorageThreadMessage::SitesInTabs(vec![
+                "https://a.test".to_owned(),
+            ]))
+            .unwrap();
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        client
+            .send(ClientStorageThreadMessage::DeleteDatabasesOfSites {
+                sites: chosen,
+                evicting: true,
+                sender,
+            })
+            .unwrap();
+        assert!(receiver.recv().unwrap().is_empty());
+        assert_eq!(quota.estimate("https://a.test").0, 100);
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        client
+            .send(ClientStorageThreadMessage::Exit(sender))
+            .unwrap();
+        receiver.recv().unwrap();
+        running.join().unwrap();
     }
 
     /// <https://github.com/servo/servo/issues/49656>

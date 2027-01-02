@@ -452,6 +452,7 @@ What a process makes there is counted as its own, and given back when it ends ([
 | `ObtainBottleMap` | **Yes** | the origin of the storage key (2); the answer is what grants a bottle (3). `Persisted`, `Persist` and `Estimate` go over a connection only since the merge of 2 January 2027 (check 69) |
 | `CreateDatabase`, `DeleteDatabase` | **Yes** | the bottle (3) |
 | `DatabaseOrigins`, `DeleteDatabasesOfSites` | **Yes** | refused from a content process (6): they name or delete the databases of other sites, and only the IndexedDB thread sends them |
+| `SitesInTabs` | **Yes** | refused from a content process (6): it says which sites are not deleted to make room, and only the constellation sends it |
 | `EndPrivateSession`, `NewConnection`, `Exit` | **Yes** | refused from a content process (6) |
 
 ### 5.5 The Cache API: `CacheStorageThreadMessage` (7), through the gate of `cache-storage`

@@ -267,8 +267,8 @@ pub fn check_indexed_db(
 ) -> Result<(), Refused> {
     match message {
         IndexedDBThreadMsg::EndPrivateSession => first_process_only("EndPrivateSession"),
-        // Which sites are in a tab: a process must not keep others, or let go of one.
-        IndexedDBThreadMsg::SitesInTabs(_) => first_process_only("SitesInTabs"),
+        // Has chosen sites deleted; only a thread of the first process chooses.
+        IndexedDBThreadMsg::MakeRoom(_) => first_process_only("MakeRoom"),
         IndexedDBThreadMsg::ClearDataForSites { .. } => first_process_only("ClearDataForSites"),
         IndexedDBThreadMsg::Sync(operation) => check_sync_operation(record, operation),
         IndexedDBThreadMsg::Async(origin, ..) => storage_of(record, "Async", origin),
@@ -361,7 +361,7 @@ pub fn answer_indexed_db_turned_away(message: IndexedDBThreadMsg, _: &str) -> Op
         },
         IndexedDBThreadMsg::EndPrivateSession |
         IndexedDBThreadMsg::ClearDataForSites { .. } |
-        IndexedDBThreadMsg::SitesInTabs(_) |
+        IndexedDBThreadMsg::MakeRoom(_) |
         IndexedDBThreadMsg::EngineTxnBatchComplete { .. } |
         IndexedDBThreadMsg::CollectMemoryReport(_) => None,
     }
@@ -437,6 +437,8 @@ pub fn check_client_storage(
         ClientStorageThreadMessage::DeleteDatabasesOfSites { .. } => {
             first_process_only("DeleteDatabasesOfSites")
         },
+        // Which sites are in a tab: a process must not keep others, or let go of one.
+        ClientStorageThreadMessage::SitesInTabs(_) => first_process_only("SitesInTabs"),
         ClientStorageThreadMessage::Exit(_) => first_process_only("Exit"),
         ClientStorageThreadMessage::EndPrivateSession => first_process_only("EndPrivateSession"),
     }

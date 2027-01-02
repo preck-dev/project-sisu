@@ -9,6 +9,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use log::{debug, error, trace, warn};
 use malloc_size_of::MallocSizeOf;
@@ -20,7 +21,7 @@ use profile_traits::mem::{
 use profile_traits::path;
 use rusqlite::Error as RusqliteError;
 use rustc_hash::{FxHashMap, FxHashSet};
-use servo_base::generic_channel::{GenericReceiver, GenericSender, ReceiveError};
+use servo_base::generic_channel::{GenericReceiver, GenericSender, ReceiveError, TryReceiveError};
 use servo_base::threadpool::ThreadPool;
 use servo_url::origin::ImmutableOrigin;
 use storage_traits::client_storage::{
@@ -68,6 +69,15 @@ impl IndexedDBThreadFactory for GenericSender<IndexedDBThreadMsg> {
 
         let manager_sender = chan.clone();
 
+        // A write that needs room waits on its own thread until this one has made it.
+        let writers_sender = chan.clone();
+        let writers_quota = Arc::downgrade(&quota);
+        quota.set_room_maker(move || {
+            writers_quota
+                .upgrade()
+                .is_some_and(|quota| ask_for_room(&writers_sender, &quota))
+        });
+
         thread::Builder::new()
             .name("IndexedDBManager".to_owned())
             .spawn(move || {
@@ -90,6 +100,28 @@ impl IndexedDBThreadFactory for GenericSender<IndexedDBThreadMsg> {
             .expect("Thread spawning failed");
 
         chan
+    }
+}
+
+/// Has the IndexedDB thread delete the sites that are chosen, and waits for it. `false` if it
+/// cannot: it has left, or it waits for writes to end itself.
+fn ask_for_room(indexeddb: &GenericSender<IndexedDBThreadMsg>, quota: &Quota) -> bool {
+    let Some((sender, receiver)) = servo_base::generic_channel::channel() else {
+        warn!("No room is made: no channel could be made");
+        return false;
+    };
+    if indexeddb
+        .send(IndexedDBThreadMsg::MakeRoom(sender))
+        .is_err()
+    {
+        return false;
+    }
+    loop {
+        match receiver.try_recv_timeout(Duration::from_millis(10)) {
+            Ok(()) => return true,
+            Err(TryReceiveError::Empty) if !quota.writes_awaited() => {},
+            Err(_) => return false,
+        }
     }
 }
 
@@ -1265,8 +1297,9 @@ impl IndexedDBManager {
                     self.connections.clear();
                     self.databases.clear();
                 },
-                IndexedDBThreadMsg::SitesInTabs(origins) => {
-                    self.quota.set_in_tabs(origins.into_iter());
+                IndexedDBThreadMsg::MakeRoom(sender) => {
+                    self.evict_doomed();
+                    let _ = sender.send(());
                 },
                 IndexedDBThreadMsg::ClearDataForSites {
                     sites,
@@ -1305,9 +1338,6 @@ impl IndexedDBManager {
                     db_name,
                     txn,
                 } => {
-                    // Before the transaction can commit, so that a page that hears of that
-                    // finds the limit of all sites kept.
-                    self.evict_doomed();
                     let should_notify = self
                         .get_database_mut(origin.clone(), db_name.clone())
                         .is_some_and(|db| {
@@ -1373,7 +1403,6 @@ impl IndexedDBManager {
                 },
             }
             self.note_sites_in_use();
-            self.evict_doomed();
         }
     }
 
@@ -1999,6 +2028,7 @@ impl IndexedDBManager {
         // it is deleted before it is opened.
         self.note_sites_in_use();
         self.evict_doomed();
+        let quota = self.quota.clone();
         let Some(queue) = self.connection_queues.get_mut(&key) else {
             return debug_assert!(false, "A connection queue should exist.");
         };
@@ -2026,8 +2056,8 @@ impl IndexedDBManager {
         let requested_version = *version;
 
         // Step 4: Let db be the database named name in origin, or null otherwise.
-        let db_version = match self.databases.entry(key.clone()) {
-            Entry::Vacant(e) => {
+        let db_version = match self.databases.get(&key) {
+            None => {
                 // Step 5: If version is undefined, let version be 1 if db is null, or db’s version otherwise.
                 // Note: done below with the zero as first tuple item.
 
@@ -2085,7 +2115,16 @@ impl IndexedDBManager {
                 let size = engine.size().unwrap_or(0);
                 if !created {
                     self.quota.record(&directory, size);
-                } else if !self.quota.admit(&directory, size) {
+                } else if !quota.admit(&directory, size, || {
+                    // This thread makes the room itself.
+                    evict_doomed(
+                        &mut self.databases,
+                        &quota,
+                        &self.client_storage,
+                        &self.web_storage,
+                    );
+                    true
+                }) {
                     // Closed before its directory is deleted.
                     drop(engine);
                     let _ = proxy_map
@@ -2128,11 +2167,11 @@ impl IndexedDBManager {
                     Some(requested_version.unwrap_or(db_version.max(1)))
                 };
 
-                e.insert(db);
+                self.databases.insert(key.clone(), db);
                 db_version
             },
-            Entry::Occupied(db) => {
-                let db_version = match db.get().version() {
+            Some(db) => {
+                let db_version = match db.version() {
                     Ok(version) => version,
                     Err(err) => {
                         let error = backend_error_from_sqlite_error(err);
@@ -2779,38 +2818,14 @@ impl IndexedDBManager {
         );
     }
 
-    /// Deletes the sites that a write has made room with. None of them was in use then.
+    /// Deletes the sites that are chosen to make room.
     fn evict_doomed(&mut self) {
-        let sites = self.quota.doomed();
-        if sites.is_empty() {
-            return;
-        }
-        // Closed before their files are deleted. Nothing waits for any of them.
-        self.databases.retain(|key, database| {
-            let evicted = sites.contains(&site_of(&key.origin.ascii_serialization()));
-            if evicted {
-                database.engine.wait_until_idle();
-            }
-            !evicted
-        });
-        let Some(emptied) = delete_databases_of_sites(&self.client_storage, sites.clone(), true)
-        else {
-            // Not asked again at the next message.
-            return self
-                .quota
-                .not_deleted(|_, site| sites.iter().any(|other| other == site));
-        };
-        if emptied.is_empty() {
-            return;
-        }
-        let Some((sender, receiver)) = servo_base::generic_channel::channel() else {
-            return warn!("localStorage is not deleted: no channel could be made");
-        };
-        let message =
-            WebStorageThreadMsg::ClearDataForSites(sender, WebStorageType::Local, emptied);
-        if self.web_storage.send(message).is_ok() {
-            let _ = receiver.recv();
-        }
+        evict_doomed(
+            &mut self.databases,
+            &self.quota,
+            &self.client_storage,
+            &self.web_storage,
+        );
     }
 
     /// The person clears the data of the `sites`. Every connection to it is closed as the
@@ -2862,7 +2877,10 @@ impl IndexedDBManager {
                 }
             }
             if let Some(database) = self.databases.remove(&key) {
+                // A write that it waits for must not wait for room from this thread.
+                self.quota.set_writes_awaited(true);
                 database.close_for_clearing(&key);
+                self.quota.set_writes_awaited(false);
             }
         }
 
@@ -2885,8 +2903,58 @@ impl IndexedDBManager {
     }
 }
 
+/// Deletes the sites that are chosen to make room. None of them was in use when it was chosen.
+fn evict_doomed(
+    databases: &mut HashMap<IndexedDBDescription, IndexedDBEnvironment<SqliteEngine>>,
+    quota: &Quota,
+    client_storage: &ClientStorageThreadHandle,
+    web_storage: &GenericSender<WebStorageThreadMsg>,
+) {
+    let sites = quota.doomed();
+    if sites.is_empty() {
+        return;
+    }
+    // Closed before their files are deleted. Nothing waits for any of them.
+    databases.retain(|key, database| {
+        let evicted = sites.contains(&site_of(&key.origin.ascii_serialization()));
+        if evicted {
+            database.engine.wait_until_idle();
+        }
+        !evicted
+    });
+    let Some(mut emptied) = delete_databases_of_sites(client_storage, sites.clone(), true) else {
+        // Not asked again.
+        return quota.not_deleted(|_, site| sites.iter().any(|other| other == site));
+    };
+    if emptied.is_empty() {
+        return;
+    }
+    // A tab can have come while the databases were deleted. Client storage hears of the tabs,
+    // in order with this question: once it has answered, what came before is in the quota.
+    let Some((sender, receiver)) = servo_base::generic_channel::channel() else {
+        return warn!("localStorage is not deleted: no channel could be made");
+    };
+    let message = ClientStorageThreadMessage::DatabaseOrigins { sender };
+    if client_storage.send(message).is_err() || receiver.recv().is_err() {
+        return warn!("localStorage is not deleted: client storage has left");
+    }
+    emptied.retain(|site| !quota.stays(site));
+    if emptied.is_empty() {
+        return;
+    }
+    let Some((sender, receiver)) = servo_base::generic_channel::channel() else {
+        return warn!("localStorage is not deleted: no channel could be made");
+    };
+    let message = WebStorageThreadMsg::ClearDataForSites(sender, WebStorageType::Local, emptied);
+    if web_storage.send(message).is_ok() {
+        let _ = receiver.recv();
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
 
     use profile_traits::generic_callback::GenericCallback;
@@ -2894,13 +2962,17 @@ mod tests {
     use servo_base::threadpool::ThreadPool;
     use servo_url::ImmutableOrigin;
     use servo_url::origin::Scheme;
+    use storage_traits::client_storage::{ClientStorageThreadHandle, ClientStorageThreadMessage};
     use storage_traits::indexeddb::{
-        AsyncOperation, AsyncReadWriteOperation, IndexedDBTxnMode, KeyPath,
+        AsyncOperation, AsyncReadWriteOperation, IndexedDBThreadMsg, IndexedDBTxnMode, KeyPath,
     };
+    use storage_traits::webstorage_thread::WebStorageThreadMsg;
     use url::Host;
+    use vedro::StoredDatabase;
 
-    use super::{IndexedDBDescription, IndexedDBEnvironment};
+    use super::{IndexedDBDescription, IndexedDBEnvironment, ask_for_room, evict_doomed};
     use crate::indexeddb::engines::SqliteEngine;
+    use crate::quota::{Limits, Quota, Room};
 
     fn test_origin() -> ImmutableOrigin {
         ImmutableOrigin::Tuple(
@@ -3036,5 +3108,78 @@ mod tests {
         env.abort_transaction(1);
 
         assert_eq!(env.key_generator_current_number("books"), Ok(Some(1)));
+    }
+
+    #[test]
+    fn a_write_does_not_wait_for_room_while_its_end_is_awaited() {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let quota = Quota::new(Limits::private());
+        quota.set_writes_awaited(true);
+        // Nothing answers.
+        assert!(!ask_for_room(&sender, &quota));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(IndexedDBThreadMsg::MakeRoom(_))
+        ));
+    }
+
+    /// A tab that comes while the databases are deleted: client storage has heard of it before
+    /// it answers the next question, and `localStorage` stays.
+    #[test]
+    fn local_storage_of_a_site_that_got_a_tab_meanwhile_is_not_deleted() {
+        // Which part of a name is the site is read from a resource.
+        use servo_default_resources as _;
+
+        let quota = Arc::new(Quota::new(Limits {
+            site: 100,
+            total: 100,
+        }));
+        quota.sync(&["a", "e"].map(|name| StoredDatabase {
+            bottle_id: 1,
+            name: "db".to_owned(),
+            origin: format!("https://{name}.test"),
+            path: PathBuf::from(format!("/none/{name}")),
+        }));
+        quota.record(Path::new("/none/a"), 100);
+        assert_eq!(quota.try_grow(Path::new("/none/e"), 100), Room::Wanted);
+
+        let (client, messages) = generic_channel::channel().unwrap();
+        let (web_storage, web_messages) = generic_channel::channel().unwrap();
+        let of_client = quota.clone();
+        let client_storage = std::thread::spawn(move || {
+            while let Ok(message) = messages.recv() {
+                match message {
+                    ClientStorageThreadMessage::DeleteDatabasesOfSites {
+                        sites, sender, ..
+                    } => {
+                        let _ = sender.send(sites);
+                    },
+                    ClientStorageThreadMessage::DatabaseOrigins { sender } => {
+                        of_client.set_in_tabs(["https://a.test".to_owned()].into_iter());
+                        let _ = sender.send(Vec::new());
+                    },
+                    _ => panic!("not sent by an eviction"),
+                }
+            }
+        });
+        let web = std::thread::spawn(move || {
+            let mut cleared = Vec::new();
+            while let Ok(message) = web_messages.recv() {
+                if let WebStorageThreadMsg::ClearDataForSites(sender, _, sites) = message {
+                    cleared.extend(sites);
+                    let _ = sender.send(());
+                }
+            }
+            cleared
+        });
+        evict_doomed(
+            &mut HashMap::new(),
+            &quota,
+            &ClientStorageThreadHandle::new(client),
+            &web_storage,
+        );
+        drop(web_storage);
+        assert!(web.join().unwrap().is_empty());
+        client_storage.join().unwrap();
     }
 }

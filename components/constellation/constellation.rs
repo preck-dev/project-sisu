@@ -6804,6 +6804,8 @@ where
         let resource_threads =
             std::mem::replace(&mut self.private_resource_threads, resource_threads);
         let storage_threads = std::mem::replace(&mut self.private_storage_threads, storage_threads);
+        // The new threads have heard of no tab.
+        self.origins_in_tabs[1].clear();
 
         // Requests under way, then storage, then caches and the rest of the network's state.
         if let Err(error) = resource_threads.send(net_traits::CoreResourceMsg::EndPrivateSession) {

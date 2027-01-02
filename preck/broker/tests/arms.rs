@@ -499,8 +499,8 @@ fn storage_arms_of_the_first_process() -> Vec<Arm> {
         ),
         named(
             "indexed-db",
-            "SitesInTabs",
-            Message::IndexedDb(IndexedDBThreadMsg::SitesInTabs(Vec::new())),
+            "MakeRoom",
+            Message::IndexedDb(IndexedDBThreadMsg::MakeRoom(channel().0)),
         ),
         named(
             "client-storage",
@@ -515,6 +515,11 @@ fn storage_arms_of_the_first_process() -> Vec<Arm> {
                 evicting: false,
                 sender: sender(),
             }),
+        ),
+        named(
+            "client-storage",
+            "SitesInTabs",
+            Message::Client(ClientStorageThreadMessage::SitesInTabs(Vec::new())),
         ),
         named(
             "client-storage",
@@ -700,8 +705,8 @@ fn check_6_every_arm_that_only_the_first_process_sends_is_refused() {
     record.grant_bottle(41);
 
     let storage = storage_arms_of_the_first_process();
-    // 5 of web storage, 5 of IndexedDB, 5 of client storage, 2 of the Cache API.
-    assert_eq!(storage.len(), 5 + 5 + 5 + 2);
+    // 5 of web storage, 5 of IndexedDB, 6 of client storage, 2 of the Cache API.
+    assert_eq!(storage.len(), 5 + 5 + 6 + 2);
     for (name, message) in &storage {
         let refused = message
             .check(&record)

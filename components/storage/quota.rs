@@ -13,6 +13,10 @@
 //! database open or a document in a tab stays, as does the writer's; if deleting the others is
 //! not enough, the write fails, as in Firefox.
 //!
+//! A write that needs room waits until the chosen sites are deleted, and counts all that is
+//! left again before it stands: a site that is to stay by then makes another one go, or the
+//! write fails.
+//!
 //! A site that is deleted loses its IndexedDB databases and its `localStorage`. Its caches
 //! stay: they are held in memory only, are gone when the browser ends and count toward no
 //! limit. Session storage belongs to a tab, and cookies are not what this standard stores.
@@ -35,7 +39,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use net_traits::pub_domains::registered_domain_name;
@@ -56,6 +61,23 @@ const PRIVATE_TOTAL: u64 = 500 * MIB;
 
 /// How long measuring a database waits for one who writes to it.
 const WAIT_TO_MEASURE: Duration = Duration::from_millis(100);
+
+/// How often one write has room made for it. Each time, a chosen site was kept after all.
+const ROUNDS_TO_MAKE_ROOM: usize = 8;
+
+/// What a write gets that may need other sites to be deleted.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Room {
+    /// It fits, and is noted.
+    Made,
+    /// It does not fit, and deleting does not help.
+    Refused,
+    /// The sites of [`Quota::doomed`] have to be deleted first.
+    Wanted,
+}
+
+/// Has the sites of [`Quota::doomed`] deleted, and waits for it. `false` if it cannot.
+type RoomMaker = Box<dyn Fn() -> bool + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Limits {
@@ -170,8 +192,8 @@ struct Ledger {
     persistent: HashSet<String>,
     /// Whether the persistent sites could not be listed. Nothing is deleted then.
     persistent_unknown: bool,
-    /// The sites that a write has made room with, and that are to be deleted. What they keep
-    /// no longer counts.
+    /// The sites that are to be deleted for a write that waits. What they keep counts until
+    /// they are gone.
     doomed: HashSet<String>,
 }
 
@@ -181,6 +203,10 @@ pub(crate) struct Quota {
     /// the disk is looked at or written for them.
     files: bool,
     ledger: Mutex<Ledger>,
+    /// Set by the IndexedDB thread, which has the databases open.
+    room_maker: OnceLock<RoomMaker>,
+    /// The IndexedDB thread waits for writes to end: none may wait for it.
+    writes_awaited: AtomicBool,
 }
 
 impl Quota {
@@ -189,6 +215,8 @@ impl Quota {
             limits,
             files: true,
             ledger: Default::default(),
+            room_maker: OnceLock::new(),
+            writes_awaited: AtomicBool::new(false),
         }
     }
 
@@ -218,6 +246,27 @@ impl Quota {
             Ok(limit) if limit > 0 => limit,
             _ => self.limits.total,
         }
+    }
+
+    /// Takes `room_maker` as what [`Quota::grow`] has sites deleted with.
+    pub fn set_room_maker(&self, room_maker: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.room_maker.set(Box::new(room_maker));
+    }
+
+    pub fn set_writes_awaited(&self, awaited: bool) {
+        self.writes_awaited.store(awaited, Ordering::SeqCst);
+    }
+
+    pub fn writes_awaited(&self) -> bool {
+        self.writes_awaited.load(Ordering::SeqCst)
+    }
+
+    /// Whether the site is one to keep for a tab or for being persistent.
+    pub fn stays(&self, site: &str) -> bool {
+        let ledger = self.ledger();
+        ledger.persistent_unknown ||
+            ledger.in_tabs.contains(site) ||
+            ledger.persistent.contains(site)
     }
 
     /// Takes `databases` as the ones that there are. What is known about one is kept.
@@ -347,12 +396,12 @@ impl Quota {
             in_tabs,
             persistent,
             persistent_unknown,
-            doomed,
+            ..
         } = ledger;
         let limit = self.total_limit();
         let mut total = entries
             .iter_mut()
-            .filter(|(other, entry)| other.as_path() != path && !doomed.contains(&entry.site))
+            .filter(|(other, _)| other.as_path() != path)
             .fold(size, |sum, (other, entry)| {
                 sum.saturating_add(entry.size(other))
             });
@@ -375,8 +424,7 @@ impl Quota {
                 in_use.contains(site) ||
                 in_tabs.contains(site) ||
                 stuck.contains(site) ||
-                persistent.contains(site) ||
-                doomed.contains(site)
+                persistent.contains(site)
             {
                 continue;
             }
@@ -410,41 +458,59 @@ impl Quota {
     }
 
     /// Whether the database in `path` may have `size` bytes, and takes note if it may. One that
-    /// does not grow always may.
+    /// does not grow always may. Sites that have to go for it are deleted before this returns.
     pub fn grow(&self, path: &Path, size: u64) -> bool {
+        self.admit(path, size, || {
+            self.room_maker.get().is_some_and(|make_room| make_room())
+        })
+    }
+
+    /// As [`Quota::grow`], with `make_room` to delete the sites of [`Quota::doomed`].
+    pub fn admit(&self, path: &Path, size: u64, mut make_room: impl FnMut() -> bool) -> bool {
+        for _ in 0..ROUNDS_TO_MAKE_ROOM {
+            match self.try_grow(path, size) {
+                Room::Made => return true,
+                Room::Refused => return false,
+                Room::Wanted => {
+                    if !make_room() {
+                        break;
+                    }
+                },
+            }
+        }
+        // Nothing goes for a write that is refused.
+        self.ledger().doomed.clear();
+        false
+    }
+
+    /// Takes note of `size` bytes in the database in `path` if they fit now, and chooses the
+    /// sites to delete if they would fit without those.
+    pub fn try_grow(&self, path: &Path, size: u64) -> Room {
         let mut ledger = self.ledger();
         let Some(entry) = ledger.entries.get_mut(path) else {
             // Deleted while it was written to.
-            return true;
+            return Room::Made;
         };
         if size <= entry.size(path) {
             entry.size = Some(size);
-            return true;
+            return Room::Made;
         }
-        self.admit_in(&mut ledger, path, size)
-    }
-
-    /// Whether the new database in `path`, of `size` bytes, has room. Takes note if it has.
-    pub fn admit(&self, path: &Path, size: u64) -> bool {
-        self.admit_in(&mut self.ledger(), path, size)
-    }
-
-    fn admit_in(&self, ledger: &mut Ledger, path: &Path, size: u64) -> bool {
-        let Some(site) = ledger.entries.get(path).map(|entry| entry.site.clone()) else {
-            return true;
-        };
-        let of_site = Self::used(ledger, &site, Some(path));
+        let site = entry.site.clone();
+        let of_site = Self::used(&mut ledger, &site, Some(path));
         if of_site.saturating_add(size) > self.site_limit() {
-            return false;
+            return Room::Refused;
         }
-        let Some(evicted) = self.sites_to_evict(ledger, path, &site, size) else {
-            return false;
+        let Some(evicted) = self.sites_to_evict(&mut ledger, path, &site, size) else {
+            return Room::Refused;
         };
-        ledger.doomed.extend(evicted);
+        if !evicted.is_empty() {
+            ledger.doomed.extend(evicted);
+            return Room::Wanted;
+        }
         if let Some(entry) = ledger.entries.get_mut(path) {
             entry.size = Some(size);
         }
-        true
+        Room::Made
     }
 
     /// Takes note of what a database has after it was written to, whatever the limits.
@@ -513,6 +579,14 @@ mod tests {
             origin: origin.to_owned(),
             path: PathBuf::from(path),
         }
+    }
+
+    /// Deletes what is chosen, as the storage threads do, among `databases`.
+    fn delete_chosen(quota: &Quota, databases: &mut Vec<StoredDatabase>) -> bool {
+        let chosen = quota.doomed();
+        databases.retain(|database| !chosen.contains(&site_of(&database.origin)));
+        quota.sync(databases);
+        true
     }
 
     #[test]
@@ -597,42 +671,93 @@ mod tests {
 
         // What the others keep does not change the answer, while one of them can go.
         let quota = full(0);
-        assert!(quota.grow(e, 100));
+        assert_eq!(quota.try_grow(e, 100), Room::Made);
         assert!(quota.doomed().is_empty());
         let quota = full(100);
-        assert!(quota.grow(e, 100));
+        assert_eq!(quota.try_grow(e, 100), Room::Wanted);
         assert_eq!(quota.doomed(), ["b.test"]);
-        // What is to be deleted no longer counts, and is forgotten once it is gone.
-        assert!(quota.grow(e, 100));
+        // Nothing is noted before it is gone, and it is forgotten once it is.
+        assert_eq!(quota.estimate("https://e.test").0, 0);
         quota.sync(&[databases[0].clone(), databases[2].clone()]);
         assert!(quota.doomed().is_empty());
+        assert_eq!(quota.try_grow(e, 100), Room::Made);
 
         // Open ones stay. Nothing is left to delete, so the write fails and nothing goes.
         let quota = full(100);
         quota.set_in_use(names(&["https://a.test", "https://b.test"]).into_iter());
-        assert!(!quota.grow(e, 100));
+        assert_eq!(quota.try_grow(e, 100), Room::Refused);
         assert!(quota.doomed().is_empty());
         assert_eq!(quota.estimate("https://e.test").0, 0);
-        assert!(quota.grow(e, 50));
+        assert_eq!(quota.try_grow(e, 50), Room::Made);
         // One is closed: it goes, though it was used last.
         quota.set_in_use(names(&["https://b.test"]).into_iter());
-        assert!(quota.grow(e, 100));
+        assert_eq!(quota.try_grow(e, 100), Room::Wanted);
         assert_eq!(quota.doomed(), ["a.test"]);
 
         // Persistent ones stay too.
         let quota = full(100);
         quota.set_persistent(Some(names(&["https://b.test"])));
-        assert!(quota.grow(e, 100));
+        assert_eq!(quota.try_grow(e, 100), Room::Wanted);
         assert_eq!(quota.doomed(), ["a.test"]);
         let quota = full(100);
         quota.set_persistent(None);
-        assert!(!quota.grow(e, 100));
+        assert_eq!(quota.try_grow(e, 100), Room::Refused);
 
         // One with a document in a tab stays, without an open database.
         let quota = full(100);
         quota.set_in_tabs(names(&["https://b.test"]).into_iter());
-        assert!(quota.grow(e, 100));
+        assert_eq!(quota.try_grow(e, 100), Room::Wanted);
         assert_eq!(quota.doomed(), ["a.test"]);
+    }
+
+    /// A chosen site that gets a tab before it is deleted: no write stands without its room.
+    #[test]
+    fn a_write_stands_only_when_its_room_is_made() {
+        let [a, b, e] = ["/none/a", "/none/b", "/none/e"].map(Path::new);
+        let all = vec![
+            database("https://a.test", "/none/a"),
+            database("https://b.test", "/none/b"),
+            database("https://e.test", "/none/e"),
+        ];
+        let full = || {
+            let quota = Quota::new(Limits {
+                site: 100,
+                total: 200,
+            });
+            quota.sync(&all);
+            quota.record(a, 100);
+            quota.record(b, 100);
+            quota
+        };
+        let kept = |quota: &Quota| {
+            ["a", "b", "e"].map(|name| quota.estimate(&format!("https://{name}.test")).0)
+        };
+        // The first time, `tabs` are there before anything is deleted.
+        let write = |quota: &Quota, tabs: &[&str]| {
+            let mut databases = all.clone();
+            let mut first = true;
+            quota.admit(e, 100, || {
+                if std::mem::take(&mut first) {
+                    assert_eq!(quota.doomed(), ["a.test"]);
+                    quota.set_in_tabs(tabs.iter().map(|&tab| tab.to_owned()));
+                }
+                delete_chosen(quota, &mut databases)
+            })
+        };
+
+        // Another one goes instead.
+        let quota = full();
+        assert!(write(&quota, &["https://a.test"]));
+        assert_eq!(kept(&quota), [100, 0, 100]);
+        // Or the write fails.
+        let quota = full();
+        assert!(!write(&quota, &["https://a.test", "https://b.test"]));
+        assert_eq!(kept(&quota), [100, 100, 0]);
+        // It fails too where nothing can be deleted, and nothing stays chosen.
+        let quota = full();
+        assert!(!quota.grow(e, 100));
+        assert!(quota.doomed().is_empty());
+        assert_eq!(kept(&quota), [100, 100, 0]);
     }
 
     #[test]
@@ -648,14 +773,13 @@ mod tests {
         let [a, e] = ["/none/a", "/none/e"].map(Path::new);
         let names = |name: &str| vec![name.to_owned()];
         quota.record(a, 100);
-        assert!(quota.grow(e, 100));
+        assert_eq!(quota.try_grow(e, 100), Room::Wanted);
         assert_eq!(quota.doomed(), ["a.test"]);
         quota.set_persistent(Some(names("https://a.test")));
         assert!(quota.doomed().is_empty());
 
         quota.set_persistent(Some(Vec::new()));
-        quota.record(e, 0);
-        assert!(quota.grow(e, 100));
+        assert_eq!(quota.try_grow(e, 100), Room::Wanted);
         assert_eq!(quota.doomed(), ["a.test"]);
         quota.set_in_tabs(names("https://a.test").into_iter());
         assert!(quota.doomed().is_empty());
@@ -680,7 +804,7 @@ mod tests {
         quota.sync(&databases);
         quota.record(&a, 100);
         quota.record(&b, 100);
-        assert!(quota.grow(&e, 50));
+        assert_eq!(quota.try_grow(&e, 50), Room::Wanted);
         assert_eq!(quota.doomed(), ["a.test"]);
         quota.not_deleted(|_, site| site == "a.test");
         assert!(quota.doomed().is_empty());
@@ -688,7 +812,7 @@ mod tests {
         quota.sync(&databases[1..]);
         assert_eq!(quota.estimate("https://a.test").0, 100);
         // It counts, so another one goes, and it is not chosen again.
-        assert!(quota.grow(&e, 100));
+        assert_eq!(quota.try_grow(&e, 100), Room::Wanted);
         assert_eq!(quota.doomed(), ["b.test"]);
         // Gone from the disk too.
         std::fs::remove_dir(&a).unwrap();
@@ -740,7 +864,7 @@ mod tests {
             .unwrap();
         quota.record(&old, 40);
         quota.record(&new, 40);
-        assert!(quota.grow(&third, 30));
+        assert_eq!(quota.try_grow(&third, 30), Room::Wanted);
         assert_eq!(quota.doomed(), ["a.test"]);
     }
 
@@ -779,7 +903,7 @@ mod tests {
             database("https://third.test", third.to_str().unwrap()),
         ]);
         quota.record(&new, 10);
-        assert!(quota.grow(&third, 20));
+        assert_eq!(quota.try_grow(&third, 20), Room::Wanted);
         assert_eq!(quota.doomed(), ["old.test"]);
     }
 }
