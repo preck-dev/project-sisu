@@ -277,6 +277,7 @@ class CommandBase(object):
     def __init__(self, context: Any) -> None:
         self.context = context
         self.enable_media = False
+        self.media_rust = False
         self.enable_code_coverage = False
         self.features = []
 
@@ -504,7 +505,7 @@ class CommandBase(object):
                     "--media-stack",
                     default=None,
                     group="Feature Selection",
-                    choices=["gstreamer", "dummy"],
+                    choices=["gstreamer", "dummy", "rust"],
                     help="Which media stack to use",
                 ),
                 CommandArgument(
@@ -579,6 +580,7 @@ class CommandBase(object):
                     self.configure_build_target(kwargs)
                     self.features = kwargs.get("features", None) or []
                     self.enable_media = self.is_media_enabled(kwargs["media_stack"])
+                    self.media_rust = (kwargs["media_stack"] or self.config["build"]["media-stack"]) == "rust"
 
                 if build_configuration or binary_selection:
                     self.enable_code_coverage = kwargs.pop("coverage", False)
@@ -724,7 +726,7 @@ class CommandBase(object):
         if not self.target.is_cross_build() and platform.is_linux and not platform.is_gstreamer_installed(self.target):
             return False
 
-        return media_stack != "dummy"
+        return media_stack not in ("dummy", "rust")
 
     def run_cargo_build_like_command(
         self,
@@ -843,6 +845,8 @@ class CommandBase(object):
                         " you are doing, consider removing `--no-default-features` from your invocation."
                     )
 
+            if self.media_rust:
+                features.append("media-rust")
             if self.config["build"]["debug-mozjs"] or debug_mozjs:
                 features.append("debugmozjs")
 

@@ -223,6 +223,7 @@ class MachCommands(CommandBase):
             "servo",
             "servo-metrics",
             "servo-media-gstreamer",
+            "servo-media-rust",
             "servo-net",
             "servo-net-traits",
             "servo-paint",

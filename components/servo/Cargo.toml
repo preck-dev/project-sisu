@@ -96,6 +96,9 @@ js_jit = ["spidermonkey", "script/js_jit", "preck-process?/engine-makes-machine-
 # The `dep:` prefixes here mean that these do nothing on Android and OHOS, where these
 # dependencies aren't declared.
 media-gstreamer = ["dep:servo-media-gstreamer", "dep:gstreamer"]
+# Sound through the backend that is written in Rust (docs/design/media-rust.md). With
+# `media-gstreamer` on too, that one is used.
+media-rust = ["dep:servo-media-rust"]
 
 # Allows multiprocess and ipc mode. If enabled this still needs the correct preference flags to use multi process mode.
 multiprocess = [
@@ -202,6 +205,7 @@ servo-constellation-traits = { workspace = true }
 servo-geometry = { workspace = true }
 servo-media = { workspace = true }
 servo-media-dummy = { workspace = true }
+servo-media-rust = { workspace = true, optional = true }
 servo-tracing = { workspace = true }
 servo-url = { workspace = true }
 servo-wakelock = { workspace = true }

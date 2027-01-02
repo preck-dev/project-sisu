@@ -262,6 +262,8 @@ With the option the engine starts `preck-shell` again with `--content-process` f
 | `servoshell` | `./mach build --media-stack dummy` | `./mach build` (GStreamer is Servo's default) |
 | `preck-shell` | `./mach build -p preck-shell` (GStreamer is off by default) | `./mach build -p preck-shell --features media-gstreamer` |
 
+The media back end that is written in Rust ([design/media-rust.md](design/media-rust.md)) is a third choice, without GStreamer: `./mach build --media-stack rust` for `servoshell`, and `./mach build -p preck-shell --features media-rust` for the window. It is being built: it decodes sound and has no output device yet, so nothing is heard.
+
 On Windows the same commands begin with `.\mach`, and each of them needs `--media-stack dummy` for a build without GStreamer, because `.\mach build` otherwise looks for an installed GStreamer and copies its 86 DLLs beside the program (`.\mach build --media-stack dummy -p preck-shell`, as the automated checks do). A build with it needs `.\mach bootstrap-gstreamer` first, which downloads GStreamer 1.22.8 from Servo's `servo-build-deps` releases and asks for administrator rights. On Linux `./mach bootstrap` installs the system's GStreamer packages (step 6 above), and nothing is copied beside the program. For a build of one package (`-p`), `mach` hands the features named with `--features` to Cargo as they are (it does not add the engine's own features there, because the package may not have them).
 
 A build with GStreamer does not play HLS or DASH addresses, and has no WebRTC: GStreamer is not let near the network ([media/gstreamer-plugins.md](media/gstreamer-plugins.md)).
