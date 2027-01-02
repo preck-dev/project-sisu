@@ -324,6 +324,8 @@ pub struct Preferences {
     pub dom_testutils_enabled: bool,
     /// <https://w3c.github.io/touch-events/#conditionally-exposing-legacy-touch-event-apis>
     pub dom_touch_events_legacy_apis_enabled: bool,
+    /// Set at the start if the computer has a touch screen (`docs/design/idle-and-touch.md`).
+    pub dom_touch_screen_present: bool,
     /// <https://html.spec.whatwg.org/multipage/#transient-activation-duration>
     pub dom_transient_activation_duration_ms: i64,
     // feature: Web Animations | #36950 | Web/API/Web_Animations_API
@@ -685,6 +687,7 @@ impl Preferences {
             // Additionally, enabling it in ohos for compatibility as well.
             dom_touch_events_legacy_apis_enabled: cfg!(target_os = "android") |
                 cfg!(target_env = "ohos"),
+            dom_touch_screen_present: false,
             dom_transient_activation_duration_ms: 5000,
             dom_web_animations_enabled: false,
             dom_webassembly_boa_enabled: true,
@@ -710,7 +713,7 @@ impl Preferences {
             dom_worklet_enabled: false,
             dom_worklet_testing_enabled: false,
             dom_worklet_timeout_ms: 10,
-            dom_visual_viewport_enabled: false,
+            dom_visual_viewport_enabled: true,
             accessibility_enabled: false,
             expensive_accessibility_test_assertions_enabled: false,
             fonts_default: String::new(),

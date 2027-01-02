@@ -80,6 +80,17 @@ impl HistoryEntryKey {
     }
 }
 
+/// What is kept of an entry of a document: by the constellation, so that it outlives the
+/// document, and told to the next document of the page (issue #2691).
+#[derive(Clone, Copy, Debug, Deserialize, MallocSizeOf, PartialEq, Serialize)]
+pub struct KeptEntryScroll {
+    pub entry_key: Option<HistoryEntryKey>,
+    /// Where the viewport was scrolled to, if that is known.
+    pub place: Option<(f32, f32)>,
+    /// Whether `history.scrollRestoration` of the entry is `manual`.
+    pub manual: bool,
+}
+
 /// A Script to Constellation channel.
 #[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
 pub struct ScriptToConstellationChan {
@@ -1030,6 +1041,8 @@ pub enum ScriptToConstellationMessage {
         ServoUrl,
         Option<HistoryEntryKey>,
     ),
+    /// Keep the scroll place and the scroll restoration mode of one of the document's entries.
+    KeepEntryScroll(KeptEntryScroll),
     /// HTMLIFrameElement Forward or Back traversal.
     TraverseHistory(SessionHistoryTraversalRequest),
     /// Inform the constellation of a pushed history state. The third field is the address that

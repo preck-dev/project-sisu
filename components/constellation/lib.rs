@@ -27,6 +27,7 @@ mod embedder;
 mod event_loop;
 mod frame_load;
 mod frame_request;
+mod kept_entry_scrolls;
 mod kept_history_states;
 mod keyboard_focus;
 mod left_page;

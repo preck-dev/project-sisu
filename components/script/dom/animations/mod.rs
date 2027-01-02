@@ -8,5 +8,6 @@ pub(crate) mod animationtimeline;
 pub(crate) mod cssanimation;
 pub(crate) mod csstransition;
 pub(crate) mod documenttimeline;
+pub(crate) mod eventorder;
 pub(crate) mod keyframeeffect;
 pub(crate) mod timing;

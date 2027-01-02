@@ -22,6 +22,8 @@ mod held_responses;
 #[cfg(test)]
 mod htmlareaelement;
 #[cfg(test)]
+mod idle_period;
+#[cfg(test)]
 mod media_players;
 #[cfg(test)]
 mod origin;

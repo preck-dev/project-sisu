@@ -417,6 +417,22 @@ mod client {
             }
         }
 
+        /// The element called `name` that is about to be pressed, asked for again for up to
+        /// thirty seconds: a button of a panel is there once the window knows what to offer,
+        /// which on a busy machine can be seconds after the panel opened (issue #2800).
+        fn find_to_press(&self, root: &Element, name: &str) -> Option<Element> {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                if let Some(found) = self.find_named(root, name) {
+                    return Some(found);
+                }
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
+
         /// Asks the text field called `name` what it holds, again and again for up to three
         /// seconds, until `holds` accepts the answer: the window answers a request made through
         /// UI Automation on its own thread, a moment after the request returns. Gives the
@@ -1022,7 +1038,7 @@ mod client {
                 },
                 "invoke" => {
                     let name = need(&mut args, "a name")?;
-                    let done = client.find_named(&window, &name).and_then(|element| {
+                    let done = client.find_to_press(&window, &name).and_then(|element| {
                         unsafe {
                             element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(
                                 UIA_InvokePatternId,
@@ -1043,7 +1059,7 @@ mod client {
                 // it with.
                 "select" => {
                     let name = need(&mut args, "a name")?;
-                    let done = client.find_named(&window, &name).and_then(|element| {
+                    let done = client.find_to_press(&window, &name).and_then(|element| {
                         unsafe {
                             element.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
                                 UIA_SelectionItemPatternId,
@@ -1063,7 +1079,7 @@ mod client {
                 "expand" | "collapse" => {
                     let wanted = command.clone();
                     let name = need(&mut args, "a name")?;
-                    let done = client.find_named(&window, &name).and_then(|element| {
+                    let done = client.find_to_press(&window, &name).and_then(|element| {
                         unsafe {
                             element.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(
                                 UIA_ExpandCollapsePatternId,

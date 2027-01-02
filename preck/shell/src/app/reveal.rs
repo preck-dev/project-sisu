@@ -16,7 +16,7 @@ use crate::scroll;
 /// where the part is and how far it has scrolled, and then scrolls the part so that the two, and
 /// what is between them, are in view. It scrolls no further than that, and not at all if they
 /// are in view already.
-pub(super) struct Reveal {
+pub(crate) struct Reveal {
     first: widget::Id,
     last: widget::Id,
     target: widget::Id,
@@ -26,7 +26,7 @@ pub(super) struct Reveal {
 }
 
 impl Reveal {
-    pub(super) fn new(first: widget::Id, last: widget::Id, target: widget::Id) -> Reveal {
+    pub(crate) fn new(first: widget::Id, last: widget::Id, target: widget::Id) -> Reveal {
         Reveal {
             first,
             last,

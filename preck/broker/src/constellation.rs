@@ -850,6 +850,10 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
             address_of_a_held_site(record, "ForwardDOMMessage", scope)
         },
 
+        // Numbers about an entry of the sender's own page. The constellation keeps none for an
+        // entry that the history does not have.
+        M::KeepEntryScroll(_) => Ok(()),
+
         // An address or an origin of a site that the process holds.
         M::NavigatedToFragment(url, _, _, _) => {
             if record.may_navigate_to_fragment_of(pipeline, url) {
@@ -998,6 +1002,7 @@ pub fn named(message: &ScriptToConstellationMessage) -> Vec<Named> {
         M::NavigatedToFragment(..) |
         M::TraverseHistory(_) |
         M::PushHistoryState(..) |
+        M::KeepEntryScroll(_) |
         M::ReplaceHistoryState(..) |
         M::JointSessionHistoryLength(_) |
         M::ScriptNewIFrame(_) |
@@ -1327,6 +1332,7 @@ pub fn worker_may_send(message: &ScriptToConstellationMessage) -> bool {
         M::NavigatedToFragment(..) |
         M::TraverseHistory(_) |
         M::PushHistoryState(..) |
+        M::KeepEntryScroll(_) |
         M::ReplaceHistoryState(..) |
         M::JointSessionHistoryLength(_) |
         M::ScriptNewIFrame(_) |

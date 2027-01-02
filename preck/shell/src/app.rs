@@ -130,6 +130,8 @@ mod history_page;
 mod kept_tests;
 #[cfg(test)]
 mod keyboard_tests;
+#[cfg(test)]
+mod large_list_tests;
 mod location;
 mod menu;
 mod motion;
@@ -154,7 +156,7 @@ mod question_tests;
 mod report;
 #[cfg(test)]
 mod restart_tests;
-mod reveal;
+pub(crate) mod reveal;
 #[cfg(test)]
 mod row_menu_tests;
 #[cfg(test)]

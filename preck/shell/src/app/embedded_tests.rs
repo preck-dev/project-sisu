@@ -274,13 +274,27 @@ fn one_run(folder: &Path) {
         )
     };
     assert_eq!(told(), (true, vec!["kept.example".to_owned()]));
+    // The panel is opened before the first page is there (issue #2800).
+    let _ = app.toggle_site_panel();
     // What the engine asks for reaches the panel.
     let deadline = Instant::now() + Duration::from_secs(60);
-    while !app.site.asked_another_site() {
+    while !app.site.asked_another_site() || app.tabs.active().page.url.is_none() {
         assert!(Instant::now() < deadline, "nothing said of another site");
         let _ = app.pump();
         std::thread::sleep(Duration::from_millis(20));
     }
+    // The first page is of the site the panel was opened on: it stays, and offers the button.
+    assert!(!app.panel_closed_by_page);
+    assert_eq!(
+        section(&app).and_then(|(_, button)| button).as_deref(),
+        Some(strings::EMBEDDED_ALLOW)
+    );
+    // A page of another site in place of the one it is about closes it (rule SP3). Here the
+    // panel is about a page of example.net, and the engine's own page takes its place.
+    show(&mut app, "https://example.net/");
+    let _ = app.pump();
+    assert!(!app.site.is_open());
+    assert!(app.panel_closed_by_page);
     // The panel.
     show(&mut app, "https://example.org/");
     let _ = app.panel_press(Control::Embedded);
