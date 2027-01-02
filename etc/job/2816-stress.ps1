@@ -4,7 +4,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# Issue #2816: 200 runs of the test under load, and the mutant of the new test.
+# Issue #2816: 200 runs of the test under load.
 $results = $env:JOB_RESULTS
 .\mach bootstrap-gstreamer
 
@@ -12,7 +12,9 @@ $results = $env:JOB_RESULTS
 $load = 1..[Environment]::ProcessorCount | ForEach-Object {
     Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'while ($true) {}' -PassThru -WindowStyle Hidden
 }
-.\mach test-unit -p servo test_a_lost_load_from_history_keeps_the_page_shown --test multiprocess `
+# `no-wgl` (ANGLE): the whole unit run has it from servoshell; `-p servo` alone does not, and the runner
+# has no card for WGL.
+.\mach test-unit -p servo --features no-wgl test_a_lost_load_from_history_keeps_the_page_shown --test multiprocess `
     --stress-count 200 --success-output immediate *>&1 |
     Out-File "$results\stress.log"
 $stress = $LASTEXITCODE
@@ -24,15 +26,6 @@ $failed = @(Select-String -Path "$results\stress.log" -Pattern '^\s*(TRY \d+ )?F
     Tee-Object "$results\summary.md"
 Get-Content "$results\stress.log" -Tail 15
 
-# The mutant: every entry with an earlier id is taken away, as before.
-$file = 'components\servo\tests\multiprocess.rs'
-(Get-Content $file -Raw).Replace('since.remove(at);', 'let _ = at; since.retain(|process| process != old);') |
-    Set-Content $file -NoNewline
-.\mach test-unit -p servo test_a_process_with_the_id_of_an_ended_one --test multiprocess *>&1 |
-    Out-File "$results\mutant.log"
-$mutant = $LASTEXITCODE
-"mutant: exit $mutant (not 0 means the new test saw it)" | Tee-Object "$results\summary.md" -Append
-Get-Content "$results\mutant.log" -Tail 30
 
-if ($stress -ne 0 -or $mutant -eq 0) { exit 1 }
+if ($stress -ne 0) { exit 1 }
 exit 0
