@@ -1,4 +1,9 @@
 <!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+   - This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
 <meta charset="utf-8">
 <title>A replaced flex item with a percentage size adds nothing to the min-content width of its container</title>
 <link rel="help" href="https://drafts.csswg.org/css-sizing-3/#replaced-percentage-min-contribution">
@@ -35,9 +40,10 @@
 </div>
 
 <!-- In a container of a definite width the automatic minimum is still there -->
-<div class="flex" style="width: 100px">
-  <svg class="test" data-expected-width="100" style="width: 100%"></svg>
-  <div style="flex: none; width: 50px"></div>
+<!-- An SVG element has no offsetWidth: the box after it shows how wide it is -->
+<div class="flex" style="position: relative; width: 100px">
+  <svg style="width: 100%"></svg>
+  <div class="test" data-offset-x="100" style="flex: none; width: 50px"></div>
 </div>
 
 <!-- A box that is not replaced keeps its content -->
