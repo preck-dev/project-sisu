@@ -378,6 +378,27 @@ pub fn scroll_range_for_scrolling_area_and_scrollport(
     )
 }
 
+/// How wide the site wants a scroll bar (`scrollbar-width`).
+/// <https://drafts.csswg.org/css-scrollbars-1/#scrollbar-width>
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, MallocSizeOf, PartialEq, Serialize)]
+pub enum ScrollbarWidth {
+    #[default]
+    Auto,
+    Thin,
+    /// No bar. The node scrolls as before.
+    None,
+}
+
+/// What a site says about the two bars of a scroll node. They differ where
+/// `::-webkit-scrollbar` hides only one of them.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, MallocSizeOf, PartialEq, Serialize)]
+pub struct ScrollbarWidths {
+    /// The upright bar.
+    pub vertical: ScrollbarWidth,
+    /// The bar that lies.
+    pub horizontal: ScrollbarWidth,
+}
+
 /// Data stored for nodes in the [ScrollTree] that actually scroll,
 /// as opposed to reference frames and sticky nodes which do not.
 #[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
@@ -404,6 +425,9 @@ pub struct ScrollableNodeInfo {
     /// from the y axis), so this field is only consulted to decide the axis
     /// lock policy at pan-start.
     pub touch_action: TouchAction,
+
+    /// What the site says about the bars of this node.
+    pub scrollbar_widths: ScrollbarWidths,
 
     /// The current offset of this scroll node.
     pub offset: LayoutVector2D,
@@ -1430,6 +1454,7 @@ impl PaintDisplayListInfo {
                 ),
                 scroll_sensitivity: viewport_scroll_sensitivity,
                 touch_action: TouchAction::Auto,
+                scrollbar_widths: Default::default(),
                 offset: LayoutVector2D::zero(),
                 offset_changed: Cell::new(false),
             }),

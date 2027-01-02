@@ -20,7 +20,7 @@
 use std::time::{Duration, Instant};
 
 use embedder_traits::{MouseButton, ScrollBarStyle};
-use paint_api::display_list::{ScrollTree, ScrollType, SpatialTreeNodeInfo};
+use paint_api::display_list::{ScrollTree, ScrollType, ScrollbarWidth, SpatialTreeNodeInfo};
 use paint_api::page_scroll_distance;
 use servo_base::id::PipelineId;
 use webrender_api::units::{
@@ -54,6 +54,9 @@ pub(crate) struct BarSizes {
     pub thumb_rest: f32,
     /// The width of the thumb under the pointer and held.
     pub thumb_wide: f32,
+    /// The same on a page that asks for a thin bar (`scrollbar-width: thin`). At rest and
+    /// its zone are as on every page.
+    pub thumb_wide_thin: f32,
     /// From the thumb to the edge of the `WebView`.
     pub edge: f32,
     pub shortest_thumb: f32,
@@ -72,6 +75,7 @@ impl BarSizes {
             zone: size(14.),
             thumb_rest: size(4.),
             thumb_wide: size(8.),
+            thumb_wide_thin: size(6.),
             edge: size(3.),
             shortest_thumb: size(32.),
             line: size(1.),
@@ -105,6 +109,8 @@ pub(crate) struct Bar {
     /// The length of the bar, from its end of the window to the corner or the other end.
     pub track: f32,
     pub thumb: f32,
+    /// The page asks for a thin bar.
+    pub thin: bool,
 }
 
 /// The bars that the page of a `WebView` has. Two that are equal are drawn by the same list.
@@ -145,6 +151,8 @@ pub(crate) struct Position {
     visible: f32,
     /// The height, or the width, of the page's viewport, which two fingers do not change.
     viewport: f32,
+    /// How wide the page wants the bar of this axis.
+    width: ScrollbarWidth,
 }
 
 /// The root scroll node of a page, which is the page's own.
@@ -167,8 +175,9 @@ pub(crate) fn position(
             _ => None,
         })?;
     let (min, max) = info.scroll_range();
-    let (sensitivity, min, max, offset, visible, shift, most) = match axis {
+    let (width, sensitivity, min, max, offset, visible, shift, most) = match axis {
         Axis::Vertical => (
+            info.scrollbar_widths.vertical,
             info.scroll_sensitivity.y,
             min.y,
             max.y,
@@ -178,6 +187,7 @@ pub(crate) fn position(
             zoomed.most.1,
         ),
         Axis::Horizontal => (
+            info.scrollbar_widths.horizontal,
             info.scroll_sensitivity.x,
             min.x,
             max.x,
@@ -199,6 +209,7 @@ pub(crate) fn position(
         max: range + most,
         visible: visible / zoomed.factor,
         viewport: visible,
+        width,
     })
 }
 
@@ -211,8 +222,12 @@ impl PageBars {
         scale: f32,
     ) -> Option<Self> {
         let sizes = BarSizes::at_scale(scale);
-        let vertical = position(tree, node, zoomed, Axis::Vertical);
-        let horizontal = position(tree, node, zoomed, Axis::Horizontal);
+        // A page that hides a bar has none there (`scrollbar-width`, `::-webkit-scrollbar`).
+        // It scrolls as before.
+        let wanted =
+            |axis| position(tree, node, zoomed, axis).filter(|it| it.width != ScrollbarWidth::None);
+        let vertical = wanted(Axis::Vertical);
+        let horizontal = wanted(Axis::Horizontal);
         let bar = |position: Position, length: f32, other: bool| {
             // Two bars leave the corner free (SB8).
             let track = length - if other { sizes.zone } else { 0. };
@@ -221,7 +236,8 @@ impl PageBars {
                 .round()
                 .max(sizes.shortest_thumb)
                 .min(track - 2. * sizes.line);
-            (thumb > 0.).then_some(Bar { track, thumb })
+            let thin = position.width == ScrollbarWidth::Thin;
+            (thumb > 0.).then_some(Bar { track, thumb, thin })
         };
         let bars = Self {
             sizes,
@@ -906,9 +922,14 @@ pub(crate) fn build(
             },
         );
         let line = sizes.line;
+        let wide = if bar.thin {
+            sizes.thumb_wide_thin
+        } else {
+            sizes.thumb_wide
+        };
         for (width, line_part, thumb_part) in [
             (sizes.thumb_rest, Part::RestLine, Part::RestThumb),
-            (sizes.thumb_wide, Part::WideLine, Part::WideThumb),
+            (wide, Part::WideLine, Part::WideThumb),
         ] {
             // The line first, and the thumb on it.
             let shapes = [
@@ -962,7 +983,9 @@ pub(crate) fn build(
 #[cfg(test)]
 mod tests {
     use embedder_traits::ScrollBarColours;
-    use paint_api::display_list::{AxesScrollSensitivity, ScrollableNodeInfo, TouchAction};
+    use paint_api::display_list::{
+        AxesScrollSensitivity, ScrollableNodeInfo, ScrollbarWidths, TouchAction,
+    };
     use servo_base::id::{PipelineNamespace, PipelineNamespaceId};
     use webrender_api::units::LayoutVector2D;
 
@@ -985,6 +1008,7 @@ mod tests {
                 clip_rect: LayoutRect::from_size(LayoutSize::new(500., 500.)),
                 scroll_sensitivity: AxesScrollSensitivity { x: all, y: all },
                 touch_action: TouchAction::Auto,
+                scrollbar_widths: Default::default(),
                 offset: LayoutVector2D::new(0., offset),
                 offset_changed: Default::default(),
             }),
@@ -1047,7 +1071,8 @@ mod tests {
             tall.vertical,
             Some(Bar {
                 track: 500.,
-                thumb: 125.
+                thumb: 125.,
+                thin: false
             })
         );
         assert_eq!(tall.horizontal, None);
@@ -1058,14 +1083,16 @@ mod tests {
             both.vertical,
             Some(Bar {
                 track: 486.,
-                thumb: 32.
+                thumb: 32.,
+                thin: false
             })
         );
         assert_eq!(
             both.horizontal,
             Some(Bar {
                 track: 486.,
-                thumb: 243.
+                thumb: 243.,
+                thin: false
             })
         );
         assert_eq!(
@@ -1086,6 +1113,53 @@ mod tests {
         };
         info.scroll_sensitivity.y = ScrollType::Script;
         assert_eq!(bars(&hidden, page, 1.), None);
+    }
+
+    /// A page of 1,000 by 2,000 pixels that says this about its two bars.
+    fn wanting(
+        page: PipelineId,
+        vertical: ScrollbarWidth,
+        horizontal: ScrollbarWidth,
+    ) -> ScrollTree {
+        let mut tree = tree(page, (1000., 2000.), 0.);
+        let SpatialTreeNodeInfo::Scroll(ref mut info) = tree.nodes[0].info else {
+            unreachable!()
+        };
+        info.scrollbar_widths = ScrollbarWidths {
+            vertical,
+            horizontal,
+        };
+        tree
+    }
+
+    #[test]
+    fn a_page_can_ask_for_a_thin_bar_or_none() {
+        use ScrollbarWidth::{Auto, None as Hidden, Thin};
+
+        let page = pipeline();
+        let of = |vertical, horizontal| bars(&wanting(page, vertical, horizontal), page, 1.);
+        let seen = |bar: Option<Bar>| bar.map(|bar| (bar.track, bar.thin));
+
+        let thin = of(Thin, Thin).unwrap();
+        assert_eq!(seen(thin.vertical), Some((486., true)));
+        assert_eq!(seen(thin.horizontal), Some((486., true)));
+        // The zone is that of every page.
+        assert_eq!(
+            thin.zone_at(DevicePoint::new(486., 100.)),
+            Some(Axis::Vertical)
+        );
+        assert_ne!(Some(thin), of(Auto, Auto));
+
+        // Without one bar the other has its whole edge.
+        let upright = of(Auto, Hidden).unwrap();
+        assert_eq!(seen(upright.vertical), Some((500., false)));
+        assert_eq!(upright.horizontal, None);
+        assert_eq!(upright.zone_at(DevicePoint::new(100., 495.)), None);
+        let lying = of(Hidden, Auto).unwrap();
+        assert_eq!(lying.vertical, None);
+        assert_eq!(seen(lying.horizontal), Some((500., false)));
+
+        assert_eq!(of(Hidden, Hidden), None);
     }
 
     #[test]

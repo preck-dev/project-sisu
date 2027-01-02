@@ -12,7 +12,7 @@ use euclid::{Point2D, Rect, SideOffsets2D, Size2D};
 use malloc_size_of_derive::MallocSizeOf;
 use paint_api::display_list::{
     AxesScrollSensitivity, PaintDisplayListInfo, ReferenceFrameNodeInfo, ScrollType,
-    ScrollableNodeInfo, SpatialTreeNodeInfo, StickyNodeInfo, TouchAction,
+    ScrollableNodeInfo, ScrollbarWidths, SpatialTreeNodeInfo, StickyNodeInfo, TouchAction,
 };
 use rustc_hash::FxHashSet;
 use servo_base::id::ScrollTreeNodeId;
@@ -51,12 +51,13 @@ use crate::display_list::{
 };
 use crate::fragment_tree::{
     BoxFragment, BoxFragmentWithStyle, ContainingBlockManager, CumulativeContentRectCalculation,
-    Fragment, FragmentFlags, FragmentTree, PositioningFragment,
+    Fragment, FragmentFlags, FragmentTree, PositioningFragment, Tag,
 };
 use crate::geom::{
     AuOrAuto, LengthPercentageOrAuto, PhysicalPoint, PhysicalRect, PhysicalSides, PhysicalSize,
     PhysicalVec,
 };
+use crate::scroll_bar_style::{HiddenBarsMap, scrollbar_widths};
 use crate::style_ext::{ComputedValuesExt, TransformExt};
 
 #[derive(Clone)]
@@ -202,6 +203,9 @@ pub(crate) struct StackingContextTree {
 
     /// The boxes that have a binding in this tree, and the boxes that scroll.
     pub moving: MovingBoxes,
+
+    /// The elements that hide a scroll bar with `::-webkit-scrollbar`.
+    hidden_scroll_bars: Arc<HiddenBarsMap>,
 }
 
 impl StackingContextTree {
@@ -214,6 +218,7 @@ impl StackingContextTree {
         pipeline_id: wr::PipelineId,
         top_layer_contents: TopLayerContents<'_>,
         first_reflow: bool,
+        hidden_scroll_bars: Arc<HiddenBarsMap>,
         debug: &DiagnosticsLogging,
     ) -> Self {
         let scrollable_overflow = fragment_tree.scrollable_overflow();
@@ -268,7 +273,15 @@ impl StackingContextTree {
             paint_info,
             clip_store: Default::default(),
             moving: MovingBoxes::new(boxes_to_bind),
+            hidden_scroll_bars,
         };
+
+        // What the root element says goes for the viewport.
+        if let Some(root_box_fragment) = fragment_tree.root_box_fragment() {
+            let widths = stacking_context_tree
+                .scrollbar_widths(root_box_fragment.base.tag, &root_box_fragment.style());
+            stacking_context_tree.set_scrollbar_widths(root_scroll_node_id, widths);
+        }
 
         let mut root_stacking_context = StackingContext::root(root_scroll_node_id);
         if let Some(root_box_fragment) = fragment_tree.root_box_fragment() {
@@ -321,6 +334,23 @@ impl StackingContextTree {
         )
     }
 
+    /// What the element of this box says about its scroll bars.
+    fn scrollbar_widths(&self, tag: Option<Tag>, style: &ComputedValues) -> ScrollbarWidths {
+        let hidden = tag
+            .filter(|tag| tag.pseudo_element_chain.primary.is_none())
+            .and_then(|tag| self.hidden_scroll_bars.lock().get(&tag.node).copied())
+            .unwrap_or_default();
+        scrollbar_widths(style, hidden)
+    }
+
+    fn set_scrollbar_widths(&mut self, node: ScrollTreeNodeId, widths: ScrollbarWidths) {
+        if let SpatialTreeNodeInfo::Scroll(ref mut info) =
+            self.paint_info.scroll_tree.get_node_mut(node).info
+        {
+            info.scrollbar_widths = widths;
+        }
+    }
+
     fn define_scroll_frame(
         &mut self,
         parent_scroll_node_id: ScrollTreeNodeId,
@@ -338,6 +368,7 @@ impl StackingContextTree {
                 clip_rect,
                 scroll_sensitivity,
                 touch_action,
+                scrollbar_widths: Default::default(),
                 offset: LayoutVector2D::zero(),
                 offset_changed: Cell::new(false),
             }),
@@ -1436,6 +1467,8 @@ impl BoxFragmentWithStyle<'_> {
             sensitivity,
             touch_action,
         );
+        let widths = stacking_context_tree.scrollbar_widths(self.base.tag, style);
+        stacking_context_tree.set_scrollbar_widths(scroll_tree_node_id, widths);
         stacking_context_tree.moving.scroll_containers.push((
             self.box_fragment.clone(),
             scroll_tree_node_id.index,

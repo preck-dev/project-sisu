@@ -714,3 +714,113 @@ fn a_page_that_opens_later_has_the_bar_as_the_system_wishes() {
     page.wait_for_pixel(490, 60, YELLOW);
     page.wait_for_pixel(487, 300, NAVY);
 }
+
+/// Give the root element these classes.
+fn set_classes(page: &Page, classes: &str) {
+    page.run(&format!("document.documentElement.className = '{classes}'"));
+}
+
+const SITE_STYLES: &str = "<style>
+  html.none { scrollbar-width: none }
+  html.thin { scrollbar-width: thin }
+  html.colour { scrollbar-color: red blue }
+  html.hide::-webkit-scrollbar { display: none }
+  html.flat::-webkit-scrollbar { width: 0 }
+  html.low::-webkit-scrollbar { height: 0 }
+  body.hide::-webkit-scrollbar { display: none }
+</style>";
+
+#[test]
+fn a_site_can_hide_the_bar_and_have_it_back() {
+    let page = Page::open(SITE_STYLES);
+    page.wait_for_pixel(495, 60, GREY);
+    // Each case changes what the one before showed. Where only a pseudo-element changes, no
+    // style of an element does.
+    for (classes, shown) in [
+        ("none", false),
+        ("", true),
+        ("hide", false),
+        ("", true),
+        ("flat", false),
+        // The height is that of the lower bar.
+        ("low", true),
+        ("hide", false),
+        // `scrollbar-width` and `scrollbar-color` win over the older pseudo-element.
+        ("hide thin", true),
+        ("hide", false),
+        ("hide colour", true),
+        ("hide", false),
+    ] {
+        set_classes(&page, classes);
+        page.wait_for_pixel(495, 60, if shown { GREY } else { WHITE });
+    }
+
+    // What `<body>` says does not go for the page.
+    set_classes(&page, "");
+    page.wait_for_pixel(495, 60, GREY);
+    page.run("document.body.className = 'hide'");
+    page.settle();
+    assert_eq!(page.pixel(495, 60), GREY);
+
+    // A style sheet that comes, and goes, with no change to any element's own style.
+    page.run(
+        "const sheet = document.createElement('style'); sheet.id = 'late'; \
+         sheet.textContent = '::-webkit-scrollbar { display: none }'; \
+         document.head.append(sheet)",
+    );
+    page.wait_for_pixel(495, 60, WHITE);
+    page.run("document.getElementById('late').remove()");
+    page.wait_for_pixel(495, 60, GREY);
+}
+
+#[test]
+fn a_page_without_a_bar_keeps_the_pointer_and_scrolls() {
+    let page = Page::open("<style>html { scrollbar-width: none }</style>");
+    page.settle();
+    assert_eq!(page.pixel(495, 60), WHITE);
+    page.press(495., 60.);
+    page.release(495., 60.);
+    page.settle();
+    let told = page.run("told.filter((it) => it.startsWith('mousedown')).join()");
+    assert_eq!(told, JSValue::String("mousedown 495 60".into()));
+    page.wheel(200., 200.);
+    page.stays_at("scrollY", 200.);
+    page.run("scrollTo(0, 700)");
+    page.stays_at("scrollY", 700.);
+}
+
+#[test]
+fn a_thin_bar_is_narrower_under_the_pointer() {
+    let page = Page::open("<style>html { scrollbar-width: thin }</style>");
+    // At rest it is as on every page.
+    page.wait_for_pixel(495, 60, GREY);
+    assert_eq!(page.pixel(492, 60), WHITE);
+    page.move_to(495., 60.);
+    // 6 pixels from x = 491, and the light line beside them.
+    page.wait_for_pixel(492, 60, GREY);
+    assert_eq!(page.pixel(490, 60), WHITE);
+}
+
+#[test]
+fn a_width_or_height_of_nothing_hides_one_bar() {
+    let page = Page::open(&format!(
+        "{SITE_STYLES}<div style='width: 1000px; height: 1px'></div>"
+    ));
+    page.wait_for_pixel(495, 60, GREY);
+    page.wait_for_pixel(60, 495, GREY);
+    set_classes(&page, "flat");
+    page.wait_for_pixel(495, 60, WHITE);
+    page.wait_for_pixel(60, 495, GREY);
+    set_classes(&page, "low");
+    page.wait_for_pixel(60, 495, WHITE);
+    page.wait_for_pixel(495, 60, GREY);
+}
+
+#[test]
+fn a_site_is_told_that_scrollbar_width_is_known() {
+    let page = Page::open("<style>html { scrollbar-width: thin }</style>");
+    let computed = page.run("getComputedStyle(document.documentElement).scrollbarWidth");
+    assert_eq!(computed, JSValue::String("thin".into()));
+    let supported = page.run("CSS.supports('selector(::-webkit-scrollbar)')");
+    assert_eq!(supported, JSValue::Boolean(true));
+}

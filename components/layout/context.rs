@@ -33,6 +33,7 @@ use webrender_api::ImageKey;
 use webrender_api::units::{DeviceIntSize, DeviceSize};
 
 use crate::display_list::moving::StyleChanges;
+use crate::scroll_bar_style::HiddenBarsMap;
 
 pub(crate) type CachedImageOrError = Result<CachedImage, ResolveImageError>;
 
@@ -69,6 +70,15 @@ pub(crate) struct LayoutContext<'a> {
 
     /// The device dimensions on which this layout is running, in device pixels.
     pub device_size: Size2D<f32, DevicePixel>,
+
+    /// The elements that hide a scroll bar with `::-webkit-scrollbar`.
+    pub hidden_scroll_bars: Arc<HiddenBarsMap>,
+    /// Whether there were any when this restyle began.
+    pub any_hidden_scroll_bars: bool,
+    /// Whether a style sheet of the document names `::-webkit-scrollbar`.
+    pub document_names_webkit_scrollbar: bool,
+    /// Set by the style traversal when an element hides other bars than before.
+    pub hidden_scroll_bars_changed: AtomicBool,
 
     /// Set by the style traversal when it styles a query container for the inline size.
     pub met_size_container: AtomicBool,

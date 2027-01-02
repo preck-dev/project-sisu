@@ -21,6 +21,7 @@ use crate::context::LayoutContext;
 use crate::counters::may_show_counters;
 use crate::dom::{DOMLayoutData, NodeExt, forget_marker_style};
 use crate::layout_root::LayoutRoot;
+use crate::scroll_bar_style::note_hidden_bars;
 
 pub struct RecalcStyle<'a> {
     context: &'a LayoutContext<'a>,
@@ -91,6 +92,18 @@ where
         if LayoutDamage::from(element_data.damage).intersects(LayoutDamage::DescendantHasBoxDamage)
         {
             self.context.met_box_damage.store(true, Ordering::Relaxed);
+        }
+        if let Some(style) = element_data.styles.get_primary() &&
+            note_hidden_bars(
+                self.context,
+                dangerous_style_element,
+                style,
+                dangerous_style_element.as_node().parent_element().is_none(),
+            )
+        {
+            self.context
+                .hidden_scroll_bars_changed
+                .store(true, Ordering::Relaxed);
         }
         if may_show_counters(&element_data.styles) {
             self.context.met_counter_use.store(true, Ordering::Relaxed);

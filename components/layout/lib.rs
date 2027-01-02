@@ -34,6 +34,7 @@ mod query;
 mod quotes;
 mod relative_selectors;
 mod replaced;
+mod scroll_bar_style;
 mod selection;
 mod sizing;
 mod style_ext;

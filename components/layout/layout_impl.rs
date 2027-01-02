@@ -118,6 +118,7 @@ use crate::query::{
     process_resolved_style_request, process_scroll_container_query,
     process_styles_of_detached_tree_query,
 };
+use crate::scroll_bar_style::{HiddenBarsMap, document_names_webkit_scrollbar};
 use crate::selection::PositionInInlineFormattingContext;
 use crate::traversal::{RecalcStyle, compute_damage_and_rebuild_box_tree};
 use crate::{BoxTree, FragmentTree, container_queries, relative_selectors};
@@ -221,6 +222,9 @@ pub struct LayoutThread {
     has_size_containers: Cell<bool>,
     /// Whether the document has ever had an element that may show a counter.
     has_counter_uses: Cell<bool>,
+
+    /// The elements that hide a scroll bar with `::-webkit-scrollbar`, as styling saw them.
+    hidden_scroll_bars: Arc<HiddenBarsMap>,
 
     /// Whether the last reflow stopped at its limit of passes for query containers.
     container_queries_pending: Cell<bool>,
@@ -1167,6 +1171,7 @@ impl LayoutThread {
             kept_blocks: Default::default(),
             has_size_containers: Cell::new(false),
             has_counter_uses: Cell::new(false),
+            hidden_scroll_bars: Default::default(),
             container_queries_pending: Cell::new(false),
             reflow_number: Cell::new(0),
             last_display_list_hash: Default::default(),
@@ -1795,6 +1800,10 @@ impl LayoutThread {
             parallelism_job_count_minimum: pref!(layout_parallelism_job_count_minimum) as usize,
             parallelism_job_size_minimum: pref!(layout_parallelism_job_size_minimum) as usize,
             device_size: reflow_request.viewport_details.device_size.cast_unit(),
+            hidden_scroll_bars: self.hidden_scroll_bars.clone(),
+            any_hidden_scroll_bars: !self.hidden_scroll_bars.lock().is_empty(),
+            document_names_webkit_scrollbar: document_names_webkit_scrollbar(&self.stylist),
+            hidden_scroll_bars_changed: AtomicBool::new(false),
             met_size_container: AtomicBool::new(false),
             met_counter_use: AtomicBool::new(false),
             met_box_damage: AtomicBool::new(false),
@@ -1858,6 +1867,15 @@ impl LayoutThread {
             if layout_context.met_counter_use.load(Ordering::Relaxed) {
                 self.has_counter_uses.set(true);
             }
+        }
+
+        // No damage tells of a bar that is hidden or shown again.
+        if layout_context
+            .hidden_scroll_bars_changed
+            .load(Ordering::Relaxed)
+        {
+            self.need_new_stacking_context_tree.set(true);
+            self.need_new_display_list.set(true);
         }
 
         *layout_context.style_changes.lock() = self.animated.begin_restyle();
@@ -2098,6 +2116,7 @@ impl LayoutThread {
             self.id.into(),
             TopLayerContents::new(&self.top_layer.borrow()),
             !self.have_ever_generated_display_list.get(),
+            self.hidden_scroll_bars.clone(),
             &self.debug,
         );
 

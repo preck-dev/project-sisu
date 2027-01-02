@@ -132,6 +132,9 @@ pub fn set(preferences: Preferences) {
     // `counter-reset`, `counter-increment` and `counter-set`, which numbered lists need.
     stylo_static_prefs::set_pref!("layout.css.counters.enabled", true);
     stylo_static_prefs::set_pref!("layout.css.display-grid-lanes.enabled", true);
+    // `scrollbar-width`, which the scroll bars obey, and `scrollbar-color`, which is computed
+    // and not drawn yet (issue #2985).
+    stylo_static_prefs::set_pref!("layout.css.scrollbar-styling.enabled", true);
 
     *PREFERENCES.write().unwrap() = preferences;
 
