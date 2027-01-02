@@ -42,11 +42,12 @@ fn obtain_bottle_map(
     handle: &ClientStorageThreadHandle,
     storage_type: StorageType,
     webview: Option<WebViewId>,
-    storage_identifier: StorageIdentifier,
     origin: servo_url::ImmutableOrigin,
+    storage_identifier: StorageIdentifier,
 ) -> StorageProxyMap {
+    let storage_key = StorageKey::new(origin).unwrap();
     handle
-        .obtain_a_storage_bottle_map(storage_type, webview, storage_identifier, origin)
+        .obtain_a_storage_bottle_map(storage_type, webview, storage_key, storage_identifier)
         .recv()
         .unwrap()
         .unwrap()
@@ -87,8 +88,8 @@ fn test_workflow() {
         .obtain_a_storage_bottle_map(
             StorageType::Local,
             Some(WebViewId::new(servo_base::id::TEST_PAINTER_ID)),
+            StorageKey::new(url.origin()).unwrap(),
             StorageIdentifier::IndexedDB,
-            url.origin(),
         )
         .recv()
         .unwrap()
@@ -125,8 +126,8 @@ fn test_workflow() {
         .obtain_a_storage_bottle_map(
             StorageType::Local,
             Some(WebViewId::new(servo_base::id::TEST_PAINTER_ID)),
+            StorageKey::new(url.origin()).unwrap(),
             StorageIdentifier::IndexedDB,
-            url.origin(),
         )
         .recv()
         .unwrap()
@@ -156,15 +157,15 @@ fn test_repeated_local_obtain_reuses_same_logical_rows() {
         &handle,
         StorageType::Local,
         webview,
-        StorageIdentifier::IndexedDB,
         origin.clone(),
+        StorageIdentifier::IndexedDB,
     );
     let second = obtain_bottle_map(
         &handle,
         StorageType::Local,
         webview,
-        StorageIdentifier::IndexedDB,
         origin.clone(),
+        StorageIdentifier::IndexedDB,
     );
 
     assert_eq!(first.bottle_id, second.bottle_id);
@@ -214,15 +215,15 @@ fn test_repeated_session_obtain_reuses_same_logical_rows() {
         &handle,
         StorageType::Session,
         webview,
-        StorageIdentifier::SessionStorage,
         origin.clone(),
+        StorageIdentifier::SessionStorage,
     );
     let second = obtain_bottle_map(
         &handle,
         StorageType::Session,
         webview,
-        StorageIdentifier::SessionStorage,
         origin.clone(),
+        StorageIdentifier::SessionStorage,
     );
 
     assert_eq!(first.bottle_id, second.bottle_id);
@@ -270,29 +271,34 @@ fn test_local_persistence_and_estimate() {
         &handle,
         StorageType::Local,
         Some(webview),
-        StorageIdentifier::IndexedDB,
         origin.clone(),
+        StorageIdentifier::IndexedDB,
     );
 
-    let (cb, rx) = GenericCallback::new_blocking().unwrap();
-    handle.persisted(origin.clone(), cb).unwrap();
-    assert!(!rx.recv().unwrap().unwrap());
+    let connection = connect(&handle, origin);
+    let persisted = |expected: bool| {
+        let response = storage_manager_request(&connection, StorageManagerRequest::Persisted);
+        assert!(matches!(
+            response.recv().unwrap(),
+            Ok(StorageManagerResponse::Persisted(Ok(value))) if value == expected
+        ));
+    };
+    let persist = |permission_granted: bool, expected: bool| {
+        let response = storage_manager_request(
+            &connection,
+            StorageManagerRequest::Persist { permission_granted },
+        );
+        assert!(matches!(
+            response.recv().unwrap(),
+            Ok(StorageManagerResponse::Persist(Ok(value))) if value == expected
+        ));
+    };
 
-    let (cb, rx) = GenericCallback::new_blocking().unwrap();
-    handle.persist(origin.clone(), false, cb).unwrap();
-    assert!(!rx.recv().unwrap().unwrap());
-
-    let (cb, rx) = GenericCallback::new_blocking().unwrap();
-    handle.persisted(origin.clone(), cb).unwrap();
-    assert!(!rx.recv().unwrap().unwrap());
-
-    let (cb, rx) = GenericCallback::new_blocking().unwrap();
-    handle.persist(origin.clone(), true, cb).unwrap();
-    assert!(rx.recv().unwrap().unwrap());
-
-    let (cb, rx) = GenericCallback::new_blocking().unwrap();
-    handle.persisted(origin.clone(), cb).unwrap();
-    assert!(rx.recv().unwrap().unwrap());
+    persisted(false);
+    persist(false, false);
+    persisted(false);
+    persist(true, true);
+    persisted(true);
 
     let (path, _created) = handle
         .create_database(storage_proxy_map.bottle_id, "estimate".to_string())
@@ -308,35 +314,12 @@ fn test_local_persistence_and_estimate() {
         .unwrap();
     drop(database);
 
-    let (cb, rx) = GenericCallback::new_blocking().unwrap();
-    handle.estimate(origin, cb).unwrap();
-    let (usage, quota) = rx.recv().unwrap().unwrap();
+    let response = storage_manager_request(&connection, StorageManagerRequest::Estimate);
+    let Ok(StorageManagerResponse::Estimate(Ok((usage, quota)))) = response.recv().unwrap() else {
+        panic!("Estimate should succeed");
+    };
     assert!(usage >= payload.len() as u64);
     assert!(quota > usage);
-}
-
-#[test]
-fn test_storage_manager_operations_fail_for_opaque_origins() {
-    install_test_namespace();
-    let storage_directory = DataDirectory::temporary_with_fallback(None);
-    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(
-        &storage_directory,
-        servo_base::generic_channel::channel().expect("a channel"),
-    );
-
-    let origin = ServoUrl::parse("data:text/plain,hello").unwrap().origin();
-
-    let (cb, rx) = GenericCallback::new_blocking().unwrap();
-    handle.persisted(origin.clone(), cb).unwrap();
-    assert!(rx.recv().unwrap().is_err());
-
-    let (cb, rx) = GenericCallback::new_blocking().unwrap();
-    handle.persist(origin.clone(), true, cb).unwrap();
-    assert!(rx.recv().unwrap().is_err());
-
-    let (cb, rx) = GenericCallback::new_blocking().unwrap();
-    handle.estimate(origin, cb).unwrap();
-    assert!(rx.recv().unwrap().is_err());
 }
 
 fn start_thread(storage_directory: &DataDirectory) -> ClientStorageThreadHandle {
@@ -561,8 +544,8 @@ fn test_database_of_private_pages_stays_in_memory_until_it_is_deleted() {
     let bottle = engine
         .obtain_a_storage_bottle_map(
             Shed::Local,
-            StorageIdentifier::IndexedDB,
             "https://example.com",
+            StorageIdentifier::IndexedDB,
         )
         .unwrap();
     let (directory, _) = engine.create_database(bottle, "db".to_owned()).unwrap();
@@ -643,7 +626,7 @@ fn test_only_indexeddb_databases_are_listed_and_unused_shelves_go() {
     let mut engine = SqliteEngine::new(storage_directory.path().to_owned()).unwrap();
     let mut bottle = |identifier, origin: &str| {
         engine
-            .obtain_a_storage_bottle_map(Shed::Local, identifier, origin)
+            .obtain_a_storage_bottle_map(Shed::Local, origin, identifier)
             .unwrap()
     };
     let indexeddb = bottle(StorageIdentifier::IndexedDB, "https://idb.example");
@@ -692,8 +675,8 @@ fn test_a_directory_that_stayed_is_deleted_later() {
     let bottle = engine
         .obtain_a_storage_bottle_map(
             Shed::Local,
-            StorageIdentifier::IndexedDB,
             "https://idb.example",
+            StorageIdentifier::IndexedDB,
         )
         .unwrap();
     let (path, _) = engine.create_database(bottle, "a".to_owned()).unwrap();

@@ -57,6 +57,7 @@ fn a_font_that_is_not_the_first_face_of_its_file_is_made_from_that_face() {
         variation_settings: vec![],
         synthesis_weight: FontSynthesis::Auto,
         synthesis_style: FontSynthesisStyle::Auto,
+        synthesis_small_caps: FontSynthesis::Auto,
         optical_sizing: FontOpticalSizing::Auto,
     };
     let family = SingleFontFamily::FamilyName(FamilyName {

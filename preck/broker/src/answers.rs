@@ -499,6 +499,7 @@ impl Outbox {
     ///
     /// `lone`: without room for its `regions` the job is dropped alone and the queue goes on,
     /// which is `true` here: the caller has nothing to close.
+    #[expect(clippy::fn_params_excessive_bools)]
     fn enqueue(
         &self,
         job: AnswerJob,

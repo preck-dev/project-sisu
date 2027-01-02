@@ -51,7 +51,9 @@ static UNREADABLE_LISTENERS: LazyLock<Mutex<FxHashMap<u64, (UnreadableHandler, P
 ///
 /// It is a number, because the request is serialized again on its way from the gate to the
 /// network. The content process writes every field of a request; the gate writes this one over.
-#[derive(Clone, Copy, Debug, Default, Deserialize, MallocSizeOf, PartialEq, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, MallocSizeOf, PartialEq, Serialize,
+)]
 pub struct UnreadableReport(Option<u64>);
 
 impl UnreadableReport {
@@ -1692,6 +1694,24 @@ pub fn convert_header_names_to_sorted_lowercase_set(
 /// the same thread reads it: a message that does not fit into the pipe's buffer (about 64 KiB)
 /// would wait for ever for its own reader.
 const INLINE_CHUNK_LIMIT: usize = 32 * 1024;
+
+/// The most that one [`BodyChunkResponse::Chunk`] of a streamed body (one without a source) may
+/// hold. The network refuses a larger one, so the writer cuts what the page gives it into pieces
+/// (issue #2845).
+pub const BODY_PIECE_LIMIT: usize = 256 * 1024;
+
+/// The next piece of a streamed body, of `data` after the `sent` bytes that went before: at most
+/// [`BODY_PIECE_LIMIT`] bytes, and in one process at most what [`next_body_chunk`] gives.
+pub fn next_body_piece(data: &[u8], sent: &mut usize) -> GenericSharedMemory {
+    let limit = if use_ipc() {
+        BODY_PIECE_LIMIT
+    } else {
+        INLINE_CHUNK_LIMIT
+    };
+    let start = *sent;
+    *sent = data.len().min(start + limit);
+    GenericSharedMemory::from_bytes(&data[start..*sent])
+}
 
 /// The next chunk of a body whose bytes are all at hand, after the `sent` bytes that went before.
 /// Call it once for each [`BodyChunkRequest::Chunk`], so that one chunk at most waits to be read.

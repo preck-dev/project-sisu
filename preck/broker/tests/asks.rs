@@ -266,10 +266,13 @@ fn first_process(
         thread::spawn(move || {
             while let Ok(message) = idb_port.recv() {
                 match message {
-                    IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(callback, origin)) => {
+                    IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(
+                        callback,
+                        storage_key,
+                    )) => {
                         push(
                             &reached,
-                            format!("indexed-db: GetDatabases {}", origin.ascii_serialization()),
+                            format!("indexed-db: GetDatabases {}", storage_key.serialize()),
                         );
                         let _ = callback.send(Ok(Vec::new()));
                     },
@@ -288,12 +291,16 @@ fn first_process(
         thread::spawn(move || {
             while let Ok(message) = client_storage_port.recv() {
                 match message {
-                    ClientStorageThreadMessage::ObtainBottleMap { origin, sender, .. } => {
+                    ClientStorageThreadMessage::ObtainBottleMap {
+                        storage_key,
+                        sender,
+                        ..
+                    } => {
                         push(
                             &reached,
                             format!(
                                 "client-storage: ObtainBottleMap {}",
-                                origin.ascii_serialization()
+                                storage_key.serialize()
                             ),
                         );
                         let _ = sender.send(Ok(StorageProxyMap {
@@ -323,13 +330,17 @@ fn first_process(
         thread::spawn(move || {
             while let Ok(message) = cache_port.recv() {
                 match message {
-                    CacheStorageThreadMessage::CacheNames { origin, callback } => {
+                    CacheStorageThreadMessage::CacheNames {
+                        storage_key,
+                        callback,
+                    } => {
                         push(
                             &reached,
-                            format!("cache-storage: CacheNames {}", origin.ascii_serialization()),
+                            format!("cache-storage: CacheNames {}", storage_key.serialize()),
                         );
-                        let _ = callback
-                            .send(CacheStorageThreadResponse::CacheNames(vec!["c".to_owned()]));
+                        let _ = callback.send(CacheStorageThreadResponse::CacheNames(vec![
+                            "c".encode_utf16().collect(),
+                        ]));
                     },
                     other => push(&reached, format!("cache-storage: {other:?}")),
                 }
@@ -531,14 +542,14 @@ fn a_content_process_that_asks_for_what_it_does_not_hold_is_refused_and_it_is_lo
             r#"a database in the bottle it was given: Ok(("database", true))"#,
             "the bottle of another origin, through the handle that it was given: closed",
             "a database in a bottle that it was not given: closed",
-            r#"Cache names of its own origin: CacheNames(["c"])"#,
+            "Cache names of its own origin: CacheNames([[99]])",
             "Cache names of another origin: closed",
             "the clipboard, without a user action: refused (true)",
             "the clipboard as a page of its own site, without a user action: refused (true)",
             r#"last, cookies of its own site: Some("cookie-of-www.own.example")"#,
             r#"last, localStorage of its own origin: Some("value-of-http://www.own.example")"#,
             "last, IndexedDB of its own origin: Ok([])",
-            r#"last, Cache names of its own origin: CacheNames(["c"])"#,
+            "last, Cache names of its own origin: CacheNames([[99]])",
         ]
     );
 

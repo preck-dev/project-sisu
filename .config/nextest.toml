@@ -126,6 +126,12 @@ slow-timeout = { period = "15s", terminate-after = 4 }
 filter = 'test(check_1617_) | test(test_a_large_data_address)'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
+# A server reads nothing for 12 seconds, then up to 200 MiB pass through a debug build: 20 to 60
+# seconds on a busy machine (issue #2845). Each wait of the test ends itself after 120 seconds.
+[[profile.default.overrides]]
+filter = 'test(/a_streamed_body_waits_for_a_slow_server/) | test(test_what_the_connection_holds_of_streamed_bodies_counts)'
+slow-timeout = { period = "30s", terminate-after = 6 }
+
 # Makes a page again in a new content process after a crash: over 15 seconds on a busy Linux runner,
 # and once over the 20 of the default.
 [[profile.default.overrides]]
@@ -137,6 +143,14 @@ slow-timeout = { period = "20s", terminate-after = 4 }
 # `_notice_crashed_` tests of the form resubmission crash a page too.
 [[profile.default.overrides]]
 filter = 'package(servo) & binary(=engine) & (test(/^engine::crash::/) | test(/^engine::form_resubmission::.*_notice_crashed_/))'
+slow-timeout = { period = "30s", terminate-after = 4 }
+
+# Crashes itself and writes the trace with names: more than 15 seconds on a Linux runner, and
+# sometimes more than the 20 of the default (issue #2887). Reading the names is slow there because
+# the test program holds the whole engine and the crates that read its debug information
+# (`backtrace`, `addr2line`, `gimli`, `object`) are built without optimisation in the dev profile.
+[[profile.default.overrides]]
+filter = 'package(servoshell) & test(=crash_handler::tests::a_crash_writes_the_stack_from_a_signal_stack)'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
 # The broker's tests in the Linux unit test part (issue #2232): nextest runs the test programs side by
@@ -187,7 +201,7 @@ slow-timeout = { period = "40s", terminate-after = 4 }
 
 [[profile.ci.overrides]]
 platform = 'cfg(windows)'
-filter = '(package(servo) & binary(=multiprocess) & (test(test_link_upgrade) | test(/^test_removed_history_states_are_deleted_/))) | (package(servo) & binary(=engine) & (test(/^engine::(crash|webgl_copy)::/) | test(/^engine::form_resubmission::.*_notice_crashed_/)))'
+filter = '(package(servo) & binary(=multiprocess) & (test(test_link_upgrade) | test(/^test_removed_history_states_are_deleted_/))) | (package(servo) & binary(=engine) & (test(/^engine::(crash|webgl_copy)::/) | test(/^engine::form_resubmission::.*_notice_crashed_/))) | (package(servoshell) & test(=crash_handler::tests::a_crash_writes_the_stack_from_a_signal_stack))'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
 [[profile.ci.overrides]]
@@ -199,6 +213,11 @@ slow-timeout = { period = "60s", terminate-after = 4 }
 platform = 'cfg(windows)'
 filter = 'test(check_1617_)'
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+[[profile.ci.overrides]]
+platform = 'cfg(windows)'
+filter = 'test(/a_streamed_body_waits_for_a_slow_server/) | test(test_what_the_connection_holds_of_streamed_bodies_counts)'
+slow-timeout = { period = "30s", terminate-after = 6 }
 
 [[profile.ci.overrides]]
 platform = 'cfg(windows)'

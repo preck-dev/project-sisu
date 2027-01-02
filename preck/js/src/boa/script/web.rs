@@ -13,7 +13,7 @@
 //! | `js::jsapi` | `JSONWriteCallback`; `ESClass`; `JSType`; `RegExpFlags` and the `RegExpFlag_` constants; `JSFunction`; `JS_GetFunctionArity`; `JS_DeprecatedStringHasLatin1Chars` | `script_bindings/str.rs`, `console.rs`, `webdriver_handlers.rs`, `htmlinputelement.rs` |
 //! | `js::rust` | `ToNumber` | `console.rs` |
 //! | `js::gc` | `HandleObject::null()`; `RootedGuard::take` for a slot of an `Option` | `script_bindings/str.rs`, `console.rs`; `fetch/body.rs` |
-//! | `js::rust::wrappers2` | JSON: `ToJSON`, `JS_Stringify`. Strings: `JS_GetTwoByteStringCharsAndLength`. Values: `JS_ValueToSource`, `GetBuiltinClass`, `JS_TypeOfValue`, `IsArgumentsObject`. Objects: `JS_GetElement`, `JS_CallFunctionName`, `MapEntries`, `MapSize`. Functions: `JS_ValueToFunction`, `JS_GetFunctionId`, `JS_GetFunctionDisplayId`. Regular expressions: `NewUCRegExpObject`, `CheckRegExpSyntax`, `ObjectIsRegExp`, `ExecuteRegExpNoStatics` | the same files |
+//! | `js::rust::wrappers2` | JSON: `ToJSON`, `JS_Stringify`. Strings: `JS_GetTwoByteStringCharsAndLength`, `JS_NewUCStringCopyN`. Values: `JS_ValueToSource`, `GetBuiltinClass`, `JS_TypeOfValue`, `IsArgumentsObject`. Objects: `JS_GetElement`, `JS_CallFunctionName`, `MapEntries`, `MapSize`. Functions: `JS_ValueToFunction`, `JS_GetFunctionId`, `JS_GetFunctionDisplayId`. Regular expressions: `NewUCRegExpObject`, `CheckRegExpSyntax`, `ObjectIsRegExp`, `ExecuteRegExpNoStatics` | the same files |
 //!
 //! # Where SpiderMonkey's behaviour is not matched exactly
 //!
@@ -715,6 +715,26 @@ pub mod wrappers2 {
         // SAFETY: the caller promises a writable `length`.
         unsafe { *length = count };
         units
+    }
+
+    /// A new string of these UTF-16 code units, as they are: a lone surrogate stays one.
+    ///
+    /// The string is not rooted: the caller puts it in a rooting slot before anything else can allocate.
+    ///
+    /// # Safety
+    /// `s` must point to `n` readable code units (it is not read if `n` is 0).
+    pub unsafe fn JS_NewUCStringCopyN(
+        _cx: &mut JSContext,
+        s: *const u16,
+        n: usize,
+    ) -> *mut JSString {
+        let units = if n == 0 {
+            &[]
+        } else {
+            // SAFETY: the caller promises `n` readable code units.
+            unsafe { std::slice::from_raw_parts(s, n) }
+        };
+        string_to_raw(JsString::from(units))
     }
 
     /// The text that makes the value again when it is evaluated, as far as that can be written

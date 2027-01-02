@@ -2075,6 +2075,12 @@ impl Engine {
         ] {
             servo.set_preference(name, PrefValue::Bool(true));
         }
+        // Bars and dialogues blur what is behind them (issue #2758), where the card draws the
+        // pages: on the processor, scrolling under a blurred bar is much slower.
+        servo.set_preference(
+            "layout_css_backdrop_filter_enabled",
+            PrefValue::Bool(context.context.draws_on_card()),
+        );
 
         let core = Rc::new(Core {
             servo,

@@ -35,6 +35,26 @@ fn test_hsts_entry_is_expired_when_it_has_reached_its_max_age() {
     assert!(entry.is_expired());
 }
 
+/// What every host of a cleared site asked for goes, and nothing of another site. The list that
+/// comes with the browser still holds.
+#[test]
+fn test_clearing_sites_forgets_what_their_hosts_asked_for() {
+    let mut list = HstsList::default();
+    for host in ["a.test", "www.a.test", "nota.test", "google.com"] {
+        let entry = HstsEntry::new(host.to_owned(), IncludeSubdomains::NotIncluded, None);
+        list.push(entry.unwrap());
+    }
+    list.clear_sites(&["a.test".to_owned(), "google.com".to_owned()]);
+    for (host, is_secure) in [
+        ("a.test", false),
+        ("www.a.test", false),
+        ("nota.test", true),
+        ("accounts.google.com", true),
+    ] {
+        assert_eq!(list.is_host_secure(host), is_secure, "{host}");
+    }
+}
+
 #[test]
 fn test_hsts_entry_with_the_largest_max_age_is_not_expired() {
     let entry = HstsEntry::new(
