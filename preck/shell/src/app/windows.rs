@@ -249,7 +249,25 @@ impl Windows {
         self.tell_of_others(at);
         let task = scoped(id, self.open[at].1.update(message));
         let others = self.follow(Some(id));
+        self.reload_cleared();
         Task::batch([task, others, self.open_asked(), self.move_asked()])
+    }
+
+    /// Has the other windows of a window's kind load the pages again of a site whose data it
+    /// cleared (rules SD5 and SD7).
+    fn reload_cleared(&mut self) {
+        let Some((id, private, site)) = self
+            .open
+            .iter_mut()
+            .find_map(|(id, app)| Some((*id, app.kind.is_private(), app.cleared_site.take()?)))
+        else {
+            return;
+        };
+        for (other, app) in &self.open {
+            if *other != id && app.kind.is_private() == private {
+                app.reload_cleared(&site);
+            }
+        }
     }
 
     /// Hands a message to every window, the front one first.

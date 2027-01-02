@@ -1092,6 +1092,9 @@ struct App {
     takes_keyboard: bool,
     /// Set by the command "New window" until the window has been opened (`app/windows.rs`).
     wants_window: Option<WindowKind>,
+    /// A site whose data this window cleared: the other windows of its kind load its pages
+    /// again.
+    cleared_site: Option<String>,
     /// What the tab's menu or a drag asked for, until `app/windows.rs` has done it.
     tab_move: Option<moved::Request>,
     /// The windows that a tab of this one may move to: the number of each and the name of its

@@ -16,8 +16,7 @@
 //! What this build leaves out, because the thing it would lead to does not exist yet (rule SK5:
 //! a control that cannot be used is left out, not greyed): the line that names the protection
 //! mode and its button (#129), the permissions a site may have been given (#76), step 2 of "Site
-//! not working?" (#77), "Clear this site's cookies and data" (the engine cannot yet clear every
-//! kind of storage, rule SD2), "Settings for all sites" and "Open settings" (#79).
+//! not working?" (#77) and "Open settings" (#79).
 
 use crate::counter::{BlockedList, kind_word};
 use crate::permission::location::{System, Trouble};
@@ -70,6 +69,12 @@ pub enum Control {
     /// "Settings for all sites", the last line of the panel (rule SD8): opens Settings at
     /// "Privacy and protection".
     Settings,
+    /// "Clear this site's cookies and data" (rule SD1): asks first.
+    ClearData,
+    /// "Cancel" in that question (rule SD3).
+    ClearCancel,
+    /// "Clear" in that question.
+    ClearConfirm,
 }
 
 impl Control {
@@ -92,6 +97,9 @@ impl Control {
             Control::Embedded => "panel-embedded".to_owned(),
             Control::NewTabs => "panel-new-tabs".to_owned(),
             Control::Settings => "panel-settings".to_owned(),
+            Control::ClearData => "panel-clear-data".to_owned(),
+            Control::ClearCancel => "panel-clear-cancel".to_owned(),
+            Control::ClearConfirm => "panel-clear-confirm".to_owned(),
         }
     }
 }
@@ -107,13 +115,15 @@ pub struct Embedded {
     pub private: bool,
 }
 
-/// Which of the panel's two views is shown (rule SL1).
+/// Which of the panel's views is shown (rules SL1 and SD3).
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum View {
     #[default]
     Main,
     /// The list of what was blocked, inside the same panel.
     List,
+    /// The question before the site's cookies and data are cleared.
+    Clear,
 }
 
 /// One row of a section.
@@ -226,6 +236,11 @@ impl Panel {
         {
             return Panel::list_view(facts, heading, under_heading, list);
         }
+        if facts.view == View::Clear &&
+            let (Some(site), Some(_)) = (&site, blocking)
+        {
+            return Panel::clear_view(&site.name);
+        }
 
         let mut sections = vec![Section {
             name: strings::SECTION_CONNECTION.to_owned(),
@@ -243,6 +258,7 @@ impl Panel {
                 ],
             });
             sections.push(Panel::not_working_section(blocking));
+            sections.push(Panel::site_data_section());
             sections.push(Panel::settings_section());
         }
         Panel {
@@ -536,6 +552,83 @@ impl Panel {
             name: strings::SECTION_NOT_WORKING.to_owned(),
             description: None,
             rows,
+        }
+    }
+
+    /// The one button about what the site has stored (rule SD1). It is there also when the site
+    /// has stored nothing that the engine lists: the engine does not list cached files.
+    fn site_data_section() -> Section {
+        Section {
+            name: strings::SECTION_SITE_DATA.to_owned(),
+            description: None,
+            rows: vec![Row::Button {
+                control: Control::ClearData,
+                beside: None,
+                label: strings::CLEAR_SITE_DATA.to_owned(),
+                name: strings::CLEAR_SITE_DATA.to_owned(),
+                description: None,
+                expanded: None,
+            }],
+        }
+    }
+
+    /// The same panel with what a private window adds under that button (rule SD7).
+    pub fn with_private_site_data(mut self, private: bool) -> Panel {
+        if private &&
+            self.view == View::Main &&
+            let Some(section) = self
+                .sections
+                .iter_mut()
+                .find(|section| section.name == strings::SECTION_SITE_DATA)
+        {
+            section.description = Some(strings::CLEAR_PRIVATE.to_owned());
+            section
+                .rows
+                .push(Row::Text(strings::CLEAR_PRIVATE.to_owned()));
+            if let Some(Row::Button { description, .. }) = section.rows.first_mut() {
+                *description = Some(strings::CLEAR_PRIVATE.to_owned());
+            }
+        }
+        self
+    }
+
+    /// The question before the site's data is cleared, which replaces the panel's contents
+    /// (rules SD3 and SA10). The keyboard starts on "Cancel", whose description is the whole
+    /// question, so that it is heard there.
+    fn clear_view(site: &str) -> Panel {
+        let heading = strings::clear_question(site);
+        let explanation = strings::clear_explanation(site);
+        let button = |control, words: &str, description: String| Row::Button {
+            control,
+            beside: None,
+            label: words.to_owned(),
+            name: words.to_owned(),
+            description: Some(description),
+            expanded: None,
+        };
+        let rows = vec![
+            Row::Text(explanation.clone()),
+            button(
+                Control::ClearCancel,
+                strings::CLEAR_CANCEL,
+                format!("{heading} {explanation}"),
+            ),
+            button(
+                Control::ClearConfirm,
+                strings::CLEAR_CONFIRM,
+                explanation.clone(),
+            ),
+        ];
+        Panel {
+            view: View::Clear,
+            heading,
+            under_heading: Vec::new(),
+            description: explanation,
+            sections: vec![Section {
+                name: strings::SECTION_SITE_DATA.to_owned(),
+                description: None,
+                rows,
+            }],
         }
     }
 

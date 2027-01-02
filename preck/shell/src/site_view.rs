@@ -224,6 +224,8 @@ fn rows<'a, M: Clone + 'a>(
     let mut rows = column![].spacing(look::LINE_GAP).width(Fill);
     // The sentence under the switch's label is drawn in the switch's row.
     let mut drawn = None;
+    // "Cancel" of the question about the site's data, until "Clear" comes to stand beside it.
+    let mut cancel = None;
     for (index, row_of) in section.rows.iter().enumerate() {
         let element: Element<'a, M> = match row_of {
             Row::Text(line) if drawn == Some(line.as_str()) => continue,
@@ -285,6 +287,17 @@ fn rows<'a, M: Clone + 'a>(
                             .spacing(look::GAP)
                             .align_y(iced::Center)
                             .into()
+                    },
+                    _ if *which == Control::ClearCancel => {
+                        cancel = Some(button);
+                        continue;
+                    },
+                    _ if *which == Control::ClearConfirm => {
+                        let mut both = row![Space::new().width(Fill)].spacing(look::GAP);
+                        if let Some(cancel) = cancel.take() {
+                            both = both.push(cancel);
+                        }
+                        both.push(button).into()
                     },
                     _ => button,
                 }

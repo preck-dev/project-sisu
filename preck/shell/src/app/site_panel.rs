@@ -162,6 +162,10 @@ impl App {
         let focus = match control {
             Control::Show | Control::UpdateList => Focus::Panel(Control::Back),
             Control::Back => Focus::Panel(Control::Show),
+            // The question starts on "Cancel", and both its answers lead back to the button it
+            // came from (rules SD3 and SD5).
+            Control::ClearData => Focus::Panel(Control::ClearCancel),
+            Control::ClearCancel | Control::ClearConfirm => Focus::Panel(Control::ClearData),
             other => Focus::Panel(other),
         };
         let moved = self.set_focus(focus);
@@ -176,12 +180,35 @@ impl App {
                 }
                 Task::none()
             },
+            Pressed::Clear(site) => {
+                self.clear_site(site);
+                Task::none()
+            },
             Pressed::Copy(text) => {
                 self.tabs.active_mut().notice = Some(strings::LIST_COPIED.to_owned());
                 self.copy(text)
             },
         };
         Task::batch([moved, task])
+    }
+
+    /// Clears the cookies and data of `site` for the windows of this kind, and loads its open
+    /// pages again (rules SD5 and SD7). The other windows follow ([`App::reload_cleared`]).
+    fn clear_site(&mut self, site: String) {
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        engine.clear_site(&site, self.kind);
+        engine.reload_site(&site);
+        self.tabs.active_mut().notice = Some(strings::site_cleared(&site));
+        self.cleared_site = Some(site);
+    }
+
+    /// Another window of the same kind cleared `site`: its pages here are loaded again.
+    pub(super) fn reload_cleared(&self, site: &str) {
+        if let Some(engine) = &self.engine {
+            engine.reload_site(site);
+        }
     }
 
     /// The panel of the site button, with the rows of what the site may do (section 8).

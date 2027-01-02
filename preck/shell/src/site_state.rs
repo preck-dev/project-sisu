@@ -23,6 +23,8 @@ use crate::counter::{BlockedList, Counter, Document};
 use crate::panel::{Control, Facts, Panel, View};
 use crate::site::{Connection, Tls, site_key};
 use crate::site_button::{self, Blocking, Button, Waiting};
+#[cfg(test)]
+use crate::strings;
 use crate::switch::{self, Blocker, Profile, Settings, Shared, Tab};
 use crate::window_kind::WindowKind;
 
@@ -63,6 +65,9 @@ pub enum Pressed {
     /// Step 2 of "Site not working?" was pressed: the report page opens (rule NR1 of
     /// `docs/design/ux/broken-site.md`).
     Report,
+    /// "Clear" was pressed in the question: the cookies and data of this site go, and its open
+    /// pages are loaded again (rules SD4 and SD5).
+    Clear(String),
 }
 
 /// What the panel shows now: which view, which sites of the list are open, and the list as it
@@ -72,6 +77,8 @@ pub struct Open {
     pub view: View,
     pub open: Vec<usize>,
     pub list: Option<BlockedList>,
+    /// The site that the question about its data names, fixed when it is shown (rule SD4).
+    pub asked: Option<String>,
 }
 
 /// What the site button knows of one tab's page: the count and the list of what was blocked, the
@@ -387,6 +394,7 @@ impl SiteState {
             view: View::Main,
             open: Vec::new(),
             list: None,
+            asked: None,
         });
     }
 
@@ -398,7 +406,7 @@ impl SiteState {
     pub fn panel(&self, address: &str) -> Option<Panel> {
         let open = self.page.panel.as_ref()?;
         let waiting = self.waiting(address);
-        Some(Panel::new(&Facts {
+        let panel = Panel::new(&Facts {
             address,
             connection: self.connection(address),
             blocking: self.blocking(address),
@@ -407,10 +415,11 @@ impl SiteState {
             view: open.view,
             list: open.list.as_ref(),
             open: &open.open,
-        }))
+        });
+        Some(panel.with_private_site_data(self.window.is_private()))
     }
 
-    /// Escape in the panel: from the list to the first view, and from the first view out of the
+    /// Escape in the panel: from the list or the question about the site's data to the first view, and from the first view out of the
     /// panel (section 9.1). Returns the control that gets the keyboard back, if the panel
     /// stayed open.
     pub fn escape(&mut self) -> Option<Control> {
@@ -420,6 +429,12 @@ impl SiteState {
                 open.list = None;
                 open.open.clear();
                 Some(Control::Show)
+            },
+            // Escape is "Cancel" (rule SD3).
+            Some(open) if open.view == View::Clear => {
+                open.view = View::Main;
+                open.asked = None;
+                Some(Control::ClearData)
             },
             _ => {
                 self.page.panel = None;
@@ -489,6 +504,36 @@ impl SiteState {
             },
             Control::Reload => Pressed::Reload,
             Control::StepTwo => Pressed::Report,
+            Control::ClearData => {
+                if let Some(open) = self.page.panel.as_mut() {
+                    open.view = View::Clear;
+                    open.asked = site_key(address);
+                }
+                Pressed::Nothing
+            },
+            Control::ClearCancel => {
+                if let Some(open) = self.page.panel.as_mut() {
+                    open.view = View::Main;
+                    open.asked = None;
+                }
+                Pressed::Nothing
+            },
+            Control::ClearConfirm => {
+                let Some(open) = self.page.panel.as_mut() else {
+                    return Pressed::Nothing;
+                };
+                let asked = open.asked.take();
+                open.view = View::Main;
+                match asked {
+                    Some(site) if site_key(address).as_ref() == Some(&site) => Pressed::Clear(site),
+                    // The tab moved to another site since the question was shown: nothing is
+                    // cleared (rule SD4).
+                    _ => {
+                        self.page.panel = None;
+                        Pressed::Nothing
+                    },
+                }
+            },
             Control::Show | Control::UpdateList => {
                 let list = self.page.counter.list();
                 if let Some(open) = self.page.panel.as_mut() {
@@ -694,6 +739,68 @@ mod tests {
         state.set_blocker(Blocker::Unavailable);
         assert!(!state.blocks_anything());
         assert!(!SiteState::new(Blocker::Off, None).blocks_anything());
+    }
+
+    #[test]
+    fn clearing_asks_first_and_names_the_site_of_the_page() {
+        let mut state = state();
+        state.open_panel();
+        assert_eq!(state.press(Control::ClearData, PAGE), Pressed::Nothing);
+        let question = state.panel(PAGE).expect("a panel");
+        assert_eq!(question.heading, "Clear cookies and data for example.org?");
+        assert_eq!(
+            question.description,
+            "You will be signed out of example.org, and what it has stored on this computer \
+             will be removed. Open pages of example.org will be reloaded."
+        );
+        assert_eq!(
+            question.controls(),
+            [Control::ClearCancel, Control::ClearConfirm]
+        );
+        // "Cancel" and Escape go back and clear nothing.
+        assert_eq!(state.press(Control::ClearCancel, PAGE), Pressed::Nothing);
+        assert_eq!(state.panel(PAGE).expect("a panel").view, View::Main);
+        state.press(Control::ClearData, PAGE);
+        assert_eq!(state.escape(), Some(Control::ClearData));
+        assert_eq!(state.panel(PAGE).expect("a panel").view, View::Main);
+        // A "Clear" with no question open does nothing.
+        assert_eq!(state.press(Control::ClearConfirm, PAGE), Pressed::Nothing);
+        state.open_panel();
+        state.press(Control::ClearData, PAGE);
+        // Another host of the same site is the same site (rule SD1).
+        assert_eq!(
+            state.press(Control::ClearConfirm, "https://shop.example.org/"),
+            Pressed::Clear("example.org".to_owned())
+        );
+        assert_eq!(state.panel(PAGE).expect("a panel").view, View::Main);
+    }
+
+    #[test]
+    fn nothing_is_cleared_once_the_tab_shows_another_site() {
+        let mut state = state();
+        state.open_panel();
+        state.press(Control::ClearData, PAGE);
+        assert_eq!(
+            state.press(Control::ClearConfirm, "https://other.example.net/"),
+            Pressed::Nothing
+        );
+        assert!(!state.is_open());
+    }
+
+    #[test]
+    fn a_private_window_says_how_long_a_site_is_kept() {
+        let mut state = state();
+        state.open_panel();
+        let said = |state: &SiteState| {
+            state
+                .panel(PAGE)
+                .expect("a panel")
+                .every_word()
+                .contains(&strings::CLEAR_PRIVATE.to_owned())
+        };
+        assert!(!said(&state));
+        state.set_window(WindowKind::Private);
+        assert!(said(&state));
     }
 
     #[test]

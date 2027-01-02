@@ -395,6 +395,12 @@ required-features = ["window"]
 name = "clear_page"
 required-features = ["window"]
 
+# The page test of clearing one site's cookies and data (issue #2876): two sites on the loopback
+# addresses, the panel's question, the reload of the site's tabs, and a second run.
+[[test]]
+name = "clear_site_page"
+required-features = ["window"]
+
 # The page test of what websites keep from one run to the next (issue #1126), and of clearing it.
 [[test]]
 name = "kept_page"

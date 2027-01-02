@@ -1133,6 +1133,16 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test kept_page
 
+      # The page test of clearing one site's cookies and data (issue #2876, docs/checks.md): of
+      # two sites on the loopback addresses, one is cleared from the panel's question and the
+      # other keeps its cookie and its value, also in a second run. It needs no display.
+      - name: Clearing one site's cookies and data (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test clear_site_page
+
       # The page test of the setting that asks websites for less motion (issue #852,
       # docs/checks.md): what a page and its frames are told, with the setting on and off and
       # changed while they are open. It needs no display.

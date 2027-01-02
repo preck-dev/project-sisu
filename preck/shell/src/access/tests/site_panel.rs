@@ -159,6 +159,41 @@ fn the_list_of_what_was_blocked_is_a_list_of_buttons_and_items() {
 }
 
 #[test]
+fn the_question_before_clearing_is_read_at_cancel() {
+    // Rules SD3 and SA10.
+    let mut state = state();
+    state.panel = Some(Panel::new(&Facts {
+        address: "https://www.example.org/",
+        connection: Connection::Encrypted,
+        blocking: Some(Blocking::On),
+        count: 0,
+        waiting: None,
+        view: View::Clear,
+        list: None,
+        open: &[],
+    }));
+    state.focus = Focus::Panel(Control::ClearCancel);
+    let update = build(&state, &layout());
+    assert_eq!(update.focus, control_node(Control::ClearCancel));
+    node_named(
+        &update,
+        Role::Heading,
+        "Clear cookies and data for example.org?",
+    );
+    let cancel = node_named(&update, Role::Button, "Cancel");
+    assert_eq!(
+        cancel.description(),
+        Some(
+            "Clear cookies and data for example.org? You will be signed out of example.org, \
+             and what it has stored on this computer will be removed. Open pages of \
+             example.org will be reloaded."
+        )
+    );
+    node_named(&update, Role::Button, "Clear");
+    read(&state, &layout());
+}
+
+#[test]
 fn a_control_of_the_panel_and_its_node_stand_for_each_other() {
     for control in [
         Control::Switch,
@@ -173,6 +208,9 @@ fn a_control_of_the_panel_and_its_node_stand_for_each_other() {
         Control::Embedded,
         Control::NewTabs,
         Control::Settings,
+        Control::ClearData,
+        Control::ClearCancel,
+        Control::ClearConfirm,
     ] {
         assert_eq!(control_of(control_node(control)), Some(control));
         assert_eq!(

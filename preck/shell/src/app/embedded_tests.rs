@@ -340,3 +340,19 @@ fn the_engine_is_told_of_embedded_sites() {
         .expect("run");
     assert!(status.success());
 }
+
+/// The question about the site's data starts on "Cancel", and the keyboard comes back to the
+/// button it came from (rules SD3 and SD5 of `docs/design/ux/site-button.md`).
+#[test]
+fn the_keyboard_goes_to_cancel_and_back_from_the_question_about_the_sites_data() {
+    let mut app = window(WindowKind::Ordinary);
+    show(&mut app, "https://www.example.org/");
+    let _ = app.toggle_site_panel();
+    for answer in [Control::ClearCancel, Control::ClearConfirm] {
+        let _ = app.panel_press(Control::ClearData);
+        assert_eq!(app.access_state().focus, Focus::Panel(Control::ClearCancel));
+        let _ = app.panel_press(answer);
+        assert_eq!(app.access_state().focus, Focus::Panel(Control::ClearData));
+        assert!(app.site.is_open());
+    }
+}
