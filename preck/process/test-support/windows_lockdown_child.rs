@@ -58,6 +58,7 @@ mod windows {
         CloseHandle, ERROR_NO_TOKEN, GetHandleInformation, GetLastError, INVALID_HANDLE_VALUE,
         SetLastError, WAIT_FAILED,
     };
+    use windows_sys::Win32::Security::Isolation::GetAppContainerRegistryLocation;
     use windows_sys::Win32::Security::{
         GetTokenInformation, RevertToSelf, TOKEN_IMPERSONATE, TOKEN_QUERY, TokenPrivileges,
     };
@@ -73,8 +74,8 @@ mod windows {
         CreateNamedPipeW, CreatePipe, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
     };
     use windows_sys::Win32::System::Registry::{
-        HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, RegCloseKey,
-        RegCreateKeyExW, RegDeleteKeyW, RegOpenKeyExW,
+        HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, RegCloseKey,
+        RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW,
     };
     use windows_sys::Win32::System::Threading::{
         CreateEventW, EVENT_MODIFY_STATE, GetCurrentThread, GetCurrentThreadId, OpenEventW,
@@ -88,9 +89,10 @@ mod windows {
         A_MESSAGE_FROM_THE_USERS_DESKTOP, A_MESSAGE_TO_THE_FIRST_PROCESS, A_TOKEN, Answer,
         CHANNELS_AT_STEP_TWO, CHANNELS_TIMED, DONE, ENTERED_AS_THE_ENGINE_DOES, FROM_THE_CHILD,
         FROM_THE_FIRST_PROCESS, FromChild, HOLD, NO_TOKEN, Probe, Report,
-        STEP_TWO_WITHOUT_THE_STARTING_TOKEN, THE_DESKTOP, THE_PRIVILEGES_OF_THE_STARTING_TOKEN,
-        THE_TOKEN_AT_STEP_TWO, THE_TOKEN_AT_THE_BEGINNING, THE_TOKEN_IS_PUT_BACK,
-        THE_TOKEN_IS_TAKEN_OFF, THE_USERS_DESKTOP, Targets, WAITING, many_bytes,
+        STEP_TWO_WITHOUT_THE_STARTING_TOKEN, THE_DESKTOP, THE_FOLDER_OF_THE_CONTAINER,
+        THE_PRIVILEGES_OF_THE_STARTING_TOKEN, THE_TOKEN_AT_STEP_TWO, THE_TOKEN_AT_THE_BEGINNING,
+        THE_TOKEN_IS_PUT_BACK, THE_TOKEN_IS_TAKEN_OFF, THE_USERS_DESKTOP, Targets, WAITING,
+        many_bytes,
     };
 
     /// The pieces of the lockdown of a media process with Windows' decoder, as a child is told
@@ -402,6 +404,12 @@ mod windows {
         }
         if engines.is_some() {
             found.push((ENTERED_AS_THE_ENGINE_DOES.to_owned(), "yes".to_owned()));
+        }
+        if let Some(folder) = folder_of_the_container() {
+            found.push((
+                THE_FOLDER_OF_THE_CONTAINER.to_owned(),
+                folder.display().to_string(),
+            ));
         }
         let bootstrap = match entered {
             Ok(bootstrap) => bootstrap,
@@ -843,6 +851,20 @@ mod windows {
         tried("read the user's registry", &registry_read);
         tried("write the user's registry", &|| registry_write(pid));
 
+        // What an AppContainer with a profile has for itself (issue #2828).
+        if let Some(folder) = folder_of_the_container() {
+            tried("write a file in the container's own folder", &|| {
+                let file = folder.join(format!("preck-probe-{pid}.tmp"));
+                let written = std::fs::write(&file, b"written by the probe");
+                let _ = std::fs::remove_file(&file);
+                written
+            });
+            tried(
+                "write the container's own registry key",
+                &write_the_containers_key,
+            );
+        }
+
         // The network.
         tried("connect to a port of this computer", &|| {
             let address = SocketAddr::from((Ipv4Addr::LOCALHOST, targets.port));
@@ -1113,6 +1135,38 @@ mod windows {
                 return Err(io::Error::from_raw_os_error(result as i32));
             }
             RegCloseKey(key);
+        }
+        Ok(())
+    }
+
+    /// The folder for local data of a child in an AppContainer with a profile.
+    fn folder_of_the_container() -> Option<PathBuf> {
+        std::env::var(WindowsLockdown::VARIABLE)
+            .is_ok_and(|pieces| pieces.split(',').any(|piece| piece == "profile"))
+            .then(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+            .flatten()
+    }
+
+    /// Writes a value in the registry key that Windows keeps for this process's AppContainer,
+    /// and takes it out again.
+    fn write_the_containers_key() -> io::Result<()> {
+        let name = wide("PreckProbe");
+        let mut key = ptr::null_mut();
+        // SAFETY: `key` is where the handle is written, and it is closed here. The name ends
+        // in a zero, and the value is four bytes that are passed with their length.
+        #[allow(unsafe_code)]
+        unsafe {
+            let result = GetAppContainerRegistryLocation(KEY_WRITE, &mut key);
+            if result != 0 {
+                return Err(io::Error::from_raw_os_error(result));
+            }
+            let value = 1_u32.to_le_bytes();
+            let result = RegSetValueExW(key, name.as_ptr(), 0, REG_DWORD, value.as_ptr(), 4);
+            RegDeleteValueW(key, name.as_ptr());
+            RegCloseKey(key);
+            if result != 0 {
+                return Err(io::Error::from_raw_os_error(result as i32));
+            }
         }
         Ok(())
     }

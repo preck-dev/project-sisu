@@ -147,8 +147,12 @@ Both AppContainer kinds, against a content process's lockdown:
   refused by Windows (10013) in the test of the decoder's lockdown.
 - **The program must be readable by every AppContainer.** A folder under `Program Files` is; one that the user unpacked
   somewhere may not be, and then the process does not start. It must not be started with a looser token instead.
-- **A profile** is an entry in the user's registry and a folder, made for each process and deleted with it. One is left
-  behind where the first process ends without letting go of the child.
+- **A profile** is an entry in the user's registry and a folder, made for each process and deleted with it. The process
+  **may write in that folder and in a registry key of its own**, as Windows gives every AppContainer with a profile: a
+  fault in a decoder could fill the disk there, or leave data. Where the first process ends without letting go of the
+  child (a crash), the profile and what was written in it stay until the next start of such a process, which removes
+  the profiles of first processes that no longer run. A profile whose number has since gone to another running program
+  stays until that one has ended.
 
 The kind that is off reaches more, because it has no `no-win32k`:
 
@@ -165,12 +169,14 @@ That is about what a browser's graphics process has, not what a page's process h
 nothing, the lockdown that it takes by itself knows these pieces when the first process names them. Nothing in the
 browser starts such a process yet.
 
-- The job lets it commit 1 GiB at most, and the first process is told to hold it to 256 threads. Whether that limit also
-  counts shared memory (`CreateFileMapping`) was not tried.
+- The job lets it commit 1 GiB at most, which the first process and the child ask Windows about like every other piece,
+  and the first process is told to hold it to 256 threads. Whether that limit also counts shared memory
+  (`CreateFileMapping`) was not tried.
 - `the_decoders_process_opens_nothing_makes_no_connection_and_starts_nothing`
   (`preck/process/tests/windows_lockdown.rs`) tries on a real child: the user's files, a connection to this computer
   and one to another (refused by Windows, and not merely unanswered), a program, more memory than the limit, and the
-  library of the window system.
+  library of the window system. It also writes a file in the container's own folder and a value in its registry key:
+  both work.
 
 **Rows that the probe still lacks.** None was tried; the lockdown cannot make the first two today.
 
@@ -214,6 +220,8 @@ browser starts such a process yet.
 9. A test of the whole path, and the smoke test under the lockdown with a clip.
 10. For H.264 by Windows' decoder: the decoder itself, and starting the AppContainer kind above. The card, VP9 and
     AV1 by Windows are not needed for it ([#2850](https://github.com/preck-dev/project-sisu/issues/2850)).
+11. For the same: **shared memory against the 1 GiB, measured** (a section of 1.5 GiB made and mapped in the child).
+    If the limit does not count it, something else has to hold it, or that is accepted in writing.
 
 ## The audit
 

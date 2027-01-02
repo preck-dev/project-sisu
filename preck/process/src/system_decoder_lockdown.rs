@@ -11,8 +11,10 @@
 //! capability, one for each process, with every other piece that a content process has,
 //! `no-win32k` among them, and the ban on new machine code. **It is looser than the lockdown of a
 //! content process**: such a process reads what every AppContainer may read, the user's registry
-//! among it, and can listen on a port. It opens no file of the user's, makes no connection and
-//! starts nothing. The job holds its memory, and the first process its threads.
+//! among it, can listen on a port, and writes in the folder and the registry key of its own
+//! container. It opens no file of the user's and starts nothing. In the test its connection to
+//! another computer is refused and one to this computer gets no answer. The job holds its
+//! memory, and the first process its threads.
 //!
 //! The program must be readable by every AppContainer, as one under `Program Files` is. Where it
 //! is not, the process does not start; it is not started under a looser token instead.
@@ -30,7 +32,9 @@ use crate::windows_lockdown::{JobBudget, WindowsLockdown};
 pub(crate) const PIECES: &str = "appcontainer,job,job-ui,policies,no-new-code,no-win32k,\
                                  system-fonts,no-child,strict-handles,profile,desktop";
 
-const DEFAULT_MEMORY: u64 = 1 << 30;
+/// The most memory that the process commits, in bytes. The first process and the child ask
+/// Windows whether the job holds it to this.
+const MEMORY: u64 = 1 << 30;
 
 /// As many as a media process has on Linux.
 const THREADS: u64 = 256;
@@ -39,34 +43,18 @@ const THREADS: u64 = 256;
 /// child ([`Launcher::lockdown`](crate::Launcher::lockdown)); no other kind of child is started
 /// under it. The child needs nothing: [`lockdown_for_this_system`](crate::lockdown_for_this_system)
 /// knows these pieces when the first process names them.
-#[derive(Clone, Copy, Debug)]
-pub struct SystemDecoderLockdown {
-    max_memory: u64,
-}
-
-impl Default for SystemDecoderLockdown {
-    fn default() -> SystemDecoderLockdown {
-        SystemDecoderLockdown::new()
-    }
-}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SystemDecoderLockdown;
 
 impl SystemDecoderLockdown {
     pub fn new() -> SystemDecoderLockdown {
-        SystemDecoderLockdown {
-            max_memory: DEFAULT_MEMORY,
-        }
-    }
-
-    /// The most memory that the process commits, in bytes.
-    pub fn max_memory(mut self, bytes: u64) -> SystemDecoderLockdown {
-        self.max_memory = bytes;
-        self
+        SystemDecoderLockdown
     }
 
     fn inner(&self) -> io::Result<WindowsLockdown> {
         Ok(
             WindowsLockdown::from_description(PIECES)?.with_budget(JobBudget {
-                memory: self.max_memory,
+                memory: MEMORY,
                 cpu_seconds: None,
             }),
         )

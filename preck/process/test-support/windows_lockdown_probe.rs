@@ -48,6 +48,10 @@ pub const THE_TOKEN_IS_PUT_BACK: &str = "the start: the starting token is put ba
 /// from the first process's enters by its own instead, which nothing else would show.
 pub const ENTERED_AS_THE_ENGINE_DOES: &str = "the start: entered by the crate's lockdown";
 
+/// Said by a child in an AppContainer with a profile: the folder for local data that Windows
+/// gives it, which is its container's own.
+pub const THE_FOLDER_OF_THE_CONTAINER: &str = "about: the folder of the container";
+
 /// What a child that the launcher started says of the channels that it had made when step 2
 /// of the start was done (issue #272): how many it had made itself, each a pipe with a name
 /// that it opened by that name, and how many it had asked the first process for. A child makes
