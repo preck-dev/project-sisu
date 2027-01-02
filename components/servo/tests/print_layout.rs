@@ -146,6 +146,7 @@ fn test_a_page_reads_the_same_after_it_was_laid_out_for_paper() {
     let servo_test = ServoTest::new_with_builder(|builder| {
         let mut preferences = Preferences::default();
         preferences.network_proxy_mode = "none".into();
+        preferences.dom_intersection_observer_enabled = true;
         builder.preferences(preferences)
     });
 
