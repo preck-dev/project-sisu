@@ -941,7 +941,7 @@ mod tests {
         assert_eq!(panel.under_heading, ["You are on www.example.org"]);
         let names: Vec<&str> = panel.sections.iter().map(|s| s.name.as_str()).collect();
         // Rule SP4: who (the heading), the connection, blocking, what the site may do, "Site
-        // not working?". The data and the settings are not in this build.
+        // not working?", the site's data and the settings.
         assert_eq!(
             names,
             [
@@ -949,6 +949,7 @@ mod tests {
                 "Blocking",
                 "What this site may do",
                 "Site not working?",
+                "Site data",
                 "Settings"
             ]
         );
@@ -959,6 +960,7 @@ mod tests {
                 Control::Show,
                 Control::StepOne,
                 Control::StepTwo,
+                Control::ClearData,
                 Control::Settings
             ]
         );
@@ -1100,7 +1102,12 @@ mod tests {
         // "Tell us about it" is the only other control (step 2, rule SP11).
         assert_eq!(
             panel.controls(),
-            [Control::Switch, Control::StepTwo, Control::Settings]
+            [
+                Control::Switch,
+                Control::StepTwo,
+                Control::ClearData,
+                Control::Settings
+            ]
         );
         let words = texts(&panel);
         assert!(words.contains(&"Nothing is blocked on this site.".to_owned()));
@@ -1127,7 +1134,7 @@ mod tests {
             ));
             assert_eq!(
                 panel.controls(),
-                [Control::StepTwo, Control::Settings],
+                [Control::StepTwo, Control::ClearData, Control::Settings],
                 "{blocking:?}"
             );
             let words = texts(&panel);
