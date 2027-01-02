@@ -134,6 +134,12 @@ the same virtual screen, 15 runs each in turns, eight viewports: without the cha
 pictures showed background, with it none of 12,543; with `--one-process` 3 of 12,480 and none of
 12,138; Edge 11 of 14,624.
 
+The same series also shows a cost. With the change the screen reader got fewer pictures: 836 a run
+against 887 with a process for each site, lower in all 15 runs, and 809 against 832 with
+`--one-process`. It also missed more: 31 a run against 11. Both added are 867 against 897 (Edge
+979). About 460 pictures with the change (157 without) were not read, so "none of 12,543" is of
+those read. The cause is not traced; it is left as a follow-up.
+
 ## What was measured (31 December 2026)
 
 ### By replay: notch to the page moved in `Paint`
