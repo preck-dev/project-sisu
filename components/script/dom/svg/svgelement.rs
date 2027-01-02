@@ -121,6 +121,11 @@ impl VirtualMethods for SVGElement {
             &local_name!("fill") |
                 &local_name!("fill-opacity") |
                 &local_name!("fill-rule") |
+                &local_name!("font-family") |
+                &local_name!("font-size") |
+                &local_name!("font-style") |
+                &local_name!("font-weight") |
+                &local_name!("letter-spacing") |
                 &local_name!("stroke") |
                 &local_name!("stroke-width") |
                 &local_name!("stroke-linecap") |
@@ -284,6 +289,36 @@ impl<'dom> LayoutDom<'dom, SVGElement> {
             &parser_context,
             "fill",
             longhands::fill::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "font-family",
+            longhands::font_family::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "font-size",
+            longhands::font_size::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "font-style",
+            longhands::font_style::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "font-weight",
+            longhands::font_weight::parse_declared,
+            push,
+        );
+        self.parse_svg_attribute(
+            &parser_context,
+            "letter-spacing",
+            longhands::letter_spacing::parse_declared,
             push,
         );
         self.parse_svg_attribute(

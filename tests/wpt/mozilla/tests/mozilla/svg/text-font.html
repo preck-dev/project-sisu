@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html class="reftest-wait">
+<meta charset="utf-8">
+<title>The text of an inline SVG is drawn with the font of the page's style</title>
+<link rel="match" href="text-font-ref.html">
+<meta name="fuzzy" content="0-2;0-200">
+<style>
+  /* An "X" of Ahem is a square of the font size. Lato is what the text has if the weight or the
+     style does not reach the picture. */
+  @font-face { font-family: ByWeight; font-weight: 400; src: url(/fonts/Lato-Medium.ttf); }
+  @font-face { font-family: ByWeight; font-weight: 700; src: url(/fonts/Ahem.ttf); }
+  @font-face { font-family: ByStyle; font-style: normal; src: url(/fonts/Lato-Medium.ttf); }
+  @font-face { font-family: ByStyle; font-style: italic; src: url(/fonts/Ahem.ttf); }
+  @font-face { font-family: AtOnce; src: url(/fonts/Ahem.ttf); }
+  body { margin: 0 }
+  svg { display: block; width: 200px; height: 30px; fill: green }
+  .sheet { font-family: AtOnce; font-size: 20px }
+</style>
+
+<!-- The shorthand in a style sheet, and text in a `<tspan>` with a size of its own. -->
+<svg><text x="10" y="20" class="sheet">X<tspan style="font-size: 10px">X</tspan></text></svg>
+<!-- `letter-spacing`. -->
+<svg><text x="10" y="20" class="sheet" style="letter-spacing: 10px">XX</text></svg>
+<!-- `font-weight` and `font-style`. -->
+<svg><text x="10" y="20" style="font-family: ByWeight; font-size: 20px; font-weight: bold">XX</text></svg>
+<svg><text x="10" y="20" style="font-family: ByStyle; font-size: 20px; font-style: italic">XX</text></svg>
+<!-- The attributes count below the style sheets. -->
+<svg><text x="10" y="20" class="sheet" font-family="monospace" font-size="8" letter-spacing="7">XX</text></svg>
+<!-- Without a style sheet they count, and are inherited. -->
+<svg><g font-family="AtOnce" font-size="20" letter-spacing="10"><text x="10" y="20">XX</text></g></svg>
+<!-- The `font` shorthand in a `style` attribute. -->
+<svg><text x="10" y="20" font-size="8" style="font: 20px AtOnce">XX</text></svg>
+<!-- Inherited from outside of the `<svg>`, and a copy that `<use>` shows. -->
+<div style="font: 20px AtOnce">
+  <svg><text x="10" y="20">XX</text></svg>
+  <svg><defs><text id="used" y="20">XX</text></defs><use href="#used" x="10"/></svg>
+</div>
+<!-- A font that the page adds after the text was drawn. -->
+<svg><text x="10" y="20" style="font: 20px Late, ByWeight">XX</text></svg>
+
+<script>
+  const frames = () => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  window.onload = async () => {
+    await document.fonts.ready;
+    // The pictures have to be on the screen before the change.
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const late = new FontFace("Late", "url(/fonts/Ahem.ttf)");
+    document.fonts.add(late);
+    await late.load();
+    await frames();
+    document.documentElement.classList.remove("reftest-wait");
+  };
+</script>
+</html>

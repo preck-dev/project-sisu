@@ -36,7 +36,8 @@ use style::attr::AttrValue;
 use style::color::AbsoluteColor;
 use style::properties::{ComputedValues, PropertyDeclarationBlock};
 use style::servo_arc::Arc as ServoArc;
-use style::values::computed::{Color, SVGPaint, SVGWidth, Visibility};
+use style::values::computed::font::{FontFamily, GenericFontFamily, SingleFontFamily};
+use style::values::computed::{Color, FontStyle, FontWeight, SVGPaint, SVGWidth, Visibility};
 use style::values::generics::svg::{SVGLength, SVGPaintFallback, SVGPaintKind};
 use style_traits::ToCss;
 
@@ -50,10 +51,15 @@ use crate::dom::svg::text_shadow::TextShadowFilter;
 use crate::dom::svg::used_copies::is_reached_by_url;
 
 /// The properties that are written into the picture.
-const PROPERTIES: [&str; 7] = [
+const PROPERTIES: [&str; 12] = [
     "color",
     "display",
     "fill",
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-weight",
+    "letter-spacing",
     "opacity",
     "stroke",
     "stroke-width",
@@ -61,7 +67,21 @@ const PROPERTIES: [&str; 7] = [
 ];
 
 /// Those of [`PROPERTIES`] that an element inherits.
-const INHERITED: [&str; 5] = ["color", "fill", "stroke", "stroke-width", "visibility"];
+const INHERITED: [&str; 10] = [
+    "color",
+    "fill",
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-weight",
+    "letter-spacing",
+    "stroke",
+    "stroke-width",
+    "visibility",
+];
+
+/// Those of [`PROPERTIES`] that the `font` shorthand sets.
+const OF_FONT_SHORTHAND: [&str; 4] = ["font-family", "font-size", "font-style", "font-weight"];
 
 /// Where an element is in the picture.
 #[derive(Clone, Copy, PartialEq)]
@@ -94,6 +114,16 @@ pub(crate) struct PictureStyle {
     elements: Vec<ElementStyle>,
     /// What is shown of each `<foreignObject>` that can be.
     foreign_objects: Vec<ForeignObjectFill>,
+    /// Whether the tree has a `<text>`, which is what fonts are for.
+    pub(crate) has_text: bool,
+}
+
+/// Whether one of the nodes is a `<text>`.
+fn has_text(nodes: &[DomRoot<Node>]) -> bool {
+    nodes.iter().any(|node| {
+        node.downcast::<Element>()
+            .is_some_and(|element| &**element.local_name() == "text")
+    })
 }
 
 impl PictureStyle {
@@ -135,6 +165,7 @@ impl PictureStyle {
         Self {
             elements,
             foreign_objects,
+            has_text: has_text(nodes),
         }
     }
 
@@ -172,6 +203,7 @@ impl PictureStyle {
         Self {
             elements,
             foreign_objects: Vec::new(),
+            has_text: has_text(nodes),
         }
     }
 
@@ -338,8 +370,23 @@ fn values<'a>(
     style: &'a ComputedValues,
     parent: Option<&ComputedValues>,
     place: Place,
-) -> [PropertyValue<'a>; 7] {
+) -> [PropertyValue<'a>; 12] {
     let svg = style.get_inherited_svg();
+    let font = style.get_font();
+    let parent_font = parent.map(|parent| parent.get_font());
+    // Without a parent the family and the size are always written: the picture's own defaults
+    // differ from those of a page.
+    let font_family_needed =
+        parent_font.is_none_or(|parent| font.font_family != parent.font_family);
+    let font_size = font.font_size.computed_size();
+    let font_size_needed =
+        parent_font.is_none_or(|parent| font_size != parent.font_size.computed_size());
+    let font_style_needed =
+        font.font_style != parent_font.map_or(FontStyle::normal(), |parent| parent.font_style);
+    let font_weight_needed =
+        font.font_weight != parent_font.map_or(FontWeight::normal(), |parent| parent.font_weight);
+    let letter_spacing = letter_spacing_in_px(style);
+    let letter_spacing_needed = letter_spacing != parent.map_or(0.0, letter_spacing_in_px);
     let parent_svg = parent.map(|parent| parent.get_inherited_svg());
     let color = &style.get_inherited_text().color;
     let visibility = style.get_inherited_box().visibility;
@@ -387,6 +434,39 @@ fn values<'a>(
             fill_needed,
         ),
         (
+            "font-family",
+            Box::new(|| font_family_to_svg(&font.font_family)),
+            font_family_needed,
+        ),
+        (
+            "font-size",
+            Box::new(move || font_size.px().to_string()),
+            font_size_needed,
+        ),
+        (
+            "font-style",
+            Box::new(|| {
+                // The parser of the picture knows no angle.
+                match font.font_style {
+                    style if style == FontStyle::normal() => "normal",
+                    style if style == FontStyle::ITALIC => "italic",
+                    _ => "oblique",
+                }
+                .to_owned()
+            }),
+            font_style_needed,
+        ),
+        (
+            "font-weight",
+            Box::new(|| font.font_weight.value().to_string()),
+            font_weight_needed,
+        ),
+        (
+            "letter-spacing",
+            Box::new(move || letter_spacing.to_string()),
+            letter_spacing_needed,
+        ),
+        (
             "opacity",
             Box::new(move || opacity.to_string()),
             opacity != 1.0,
@@ -407,6 +487,52 @@ fn values<'a>(
             visibility_needed,
         ),
     ]
+}
+
+/// The used `letter-spacing` in CSS pixels. A percentage is of the font size.
+fn letter_spacing_in_px(style: &ComputedValues) -> f32 {
+    let font_size = style.get_font().font_size.computed_size().into();
+    style
+        .get_inherited_text()
+        .letter_spacing
+        .0
+        .to_used_value(font_size)
+        .to_f32_px()
+}
+
+/// The list of families as the parser of the picture reads it. It knows no escapes, and only five
+/// of the generic families. A list without one of these gets `serif`, so that text is not lost if
+/// the page has none of the named fonts.
+fn font_family_to_svg(family: &FontFamily) -> String {
+    let mut has_generic = false;
+    let mut families: Vec<String> = family
+        .families
+        .list
+        .iter()
+        .filter_map(|family| match family {
+            SingleFontFamily::FamilyName(family) => {
+                let name: &str = &family.name;
+                let quote = if name.contains('"') { '\'' } else { '"' };
+                Some(format!("{quote}{name}{quote}"))
+            },
+            SingleFontFamily::Generic(generic) => {
+                let generic = match generic {
+                    GenericFontFamily::Serif => "serif",
+                    GenericFontFamily::SansSerif | GenericFontFamily::SystemUi => "sans-serif",
+                    GenericFontFamily::Monospace => "monospace",
+                    GenericFontFamily::Cursive => "cursive",
+                    GenericFontFamily::Fantasy => "fantasy",
+                    _ => return None,
+                };
+                has_generic = true;
+                Some(generic.to_owned())
+            },
+        })
+        .collect();
+    if !has_generic {
+        families.push("serif".to_owned());
+    }
+    families.join(",")
 }
 
 /// The red, green, blue and alpha of a color in sRGB.
@@ -494,15 +620,24 @@ fn split_inline_style(style: &str) -> (String, Vec<&'static str>) {
         let declaration = parser.slice_from(start);
         let name = name.ok();
         let is_custom = name.as_ref().is_some_and(|name| name.starts_with("--"));
+        // The picture's parser would set the longhands anew from `font`, over what is written here.
+        let is_font = name
+            .as_ref()
+            .is_some_and(|name| name.eq_ignore_ascii_case("font"));
         let property = name.and_then(|name| {
             PROPERTIES
                 .into_iter()
                 .find(|property| name.eq_ignore_ascii_case(property))
         });
+        let mut add = |property| {
+            if !names.contains(&property) {
+                names.push(property);
+            }
+        };
         match property {
             None if is_custom => {},
-            Some(property) if names.contains(&property) => {},
-            Some(property) => names.push(property),
+            None if is_font => OF_FONT_SHORTHAND.into_iter().for_each(add),
+            Some(property) => add(property),
             None => {
                 others.push_str(declaration.trim());
                 others.push(';');
