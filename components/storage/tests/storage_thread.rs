@@ -533,3 +533,74 @@ fn test_cache_storage_does_not_wait_for_the_handle_in_a_message() {
     shutdown_storage_group(&threads);
     shutdown_storage_group(&public_threads);
 }
+
+/// #2903: a request that client storage refuses is answered with the error and leaves the queue of
+/// its database, so the next request for the same name is answered too.
+#[test]
+fn test_indexeddb_goes_on_after_client_storage_refuses_a_request() {
+    let (_directory, threads, public_threads) = private_threads();
+    let map = bottle(&threads, StorageIdentifier::IndexedDB);
+    let no_bottle = StorageProxyMap {
+        bottle_id: -1,
+        handle: map.handle.clone(),
+    };
+
+    let open = |map: &StorageProxyMap| {
+        let (callback, answers) = idb_callback();
+        GenericSend::send(
+            &threads,
+            IndexedDBThreadMsg::Sync(SyncOperation::OpenDatabase(
+                callback,
+                storage_key(),
+                "db".to_string(),
+                Some(1),
+                Uuid::new_v4(),
+                map.clone(),
+            )),
+        )
+        .unwrap();
+        answers.recv_timeout(ANSWER).expect("an answer to open")
+    };
+    let delete = |map: &StorageProxyMap| {
+        let (callback, answers) = idb_callback();
+        GenericSend::send(
+            &threads,
+            IndexedDBThreadMsg::Sync(SyncOperation::DeleteDatabase(
+                callback,
+                storage_key(),
+                "db".to_string(),
+                Uuid::new_v4(),
+                map.clone(),
+            )),
+        )
+        .unwrap();
+        answers.recv_timeout(ANSWER).expect("an answer to delete")
+    };
+
+    let answer = open(&no_bottle);
+    assert!(
+        matches!(answer, ConnectionMsg::DatabaseError { .. }),
+        "{answer:?}"
+    );
+    let transaction = match open(&map) {
+        ConnectionMsg::Upgrade { transaction, .. } => transaction,
+        other => panic!("{other:?}"),
+    };
+    GenericSend::send(
+        &threads,
+        IndexedDBThreadMsg::Sync(SyncOperation::UpgradeTransactionFinished {
+            origin: origin(),
+            db_name: "db".to_string(),
+            txn: transaction,
+            committed: true,
+        }),
+    )
+    .unwrap();
+
+    // The database is open.
+    assert!(delete(&no_bottle).is_err());
+    assert_eq!(delete(&map).unwrap(), 1);
+
+    shutdown_storage_group(&threads);
+    shutdown_storage_group(&public_threads);
+}

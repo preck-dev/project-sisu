@@ -2020,6 +2020,7 @@ impl IndexedDBManager {
                     }) {
                         debug!("Script exit during indexeddb database open {:?}", e);
                     }
+                    *processed = true;
                     return;
                 };
                 let (path, created) = match response {
@@ -2032,6 +2033,7 @@ impl IndexedDBManager {
                         }) {
                             debug!("Script exit during indexeddb database open {:?}", e);
                         }
+                        *processed = true;
                         return;
                     },
                 };
@@ -2335,6 +2337,7 @@ impl IndexedDBManager {
                 {
                     debug!("Script went away during pending database delete.");
                 }
+                *processed = true;
                 return;
             };
             if let Err(err) = response {
@@ -2346,6 +2349,7 @@ impl IndexedDBManager {
                 {
                     debug!("Script went away during pending database delete.");
                 }
+                *processed = true;
                 return;
             }
             version
