@@ -182,8 +182,9 @@ fn the_bar_is_drawn_can_be_dragged_and_needs_no_new_scene() {
     page.press(495., 60.);
     page.wait_for_pixel(490, 60, HELD);
     // 100 pixels of the pointer are 100 * 1500 / 373 of the page.
+    // The thumb of 125 pixels now begins at 101.
     page.move_to(495., 160.);
-    page.wait_for_pixel(490, 240, HELD);
+    page.wait_for_pixel(490, 200, HELD);
     page.wait_for_pixel(490, 60, [230, 230, 230]);
     // Outside the window, and beyond the end.
     page.move_to(900., 2000.);
@@ -192,13 +193,14 @@ fn the_bar_is_drawn_can_be_dragged_and_needs_no_new_scene() {
     page.wait_for_pixel(490, 60, HELD);
     page.move_to(495., 160.);
     page.release(495., 160.);
-    page.wait_for_pixel(490, 240, GREY);
+    page.wait_for_pixel(490, 200, GREY);
     page.move_to(200., 200.);
-    page.wait_for_pixel(495, 240, GREY);
-    page.wait_for_pixel(490, 240, WHITE);
+    page.wait_for_pixel(495, 200, GREY);
+    page.wait_for_pixel(490, 200, WHITE);
 
+    // 200 pixels of the page move the thumb from 101 to 151.
     page.wheel(495., 300.);
-    page.wait_for_pixel(495, 190, WHITE);
+    page.wait_for_pixel(495, 120, WHITE);
     page.wait(Duration::from_millis(500));
     assert_eq!(
         page.webview.scenes_built_for_testing(),
