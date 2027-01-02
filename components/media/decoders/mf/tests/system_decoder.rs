@@ -388,6 +388,9 @@ mod windows {
 
         // Told to stop, a decoder gives nothing more, says so, and can be used again.
         assert_eq!(stops.stopped, [(1, true); 3]);
+        // One sample can hold many pictures, and one call then gives all of them: this is why
+        // the caller can stop the decoder.
+        assert_eq!(stops.joined, sound_pictures);
         assert_eq!(stops.pictures_after, sound_pictures);
         assert!(
             stops.samples_after.abs_diff(frames * 1024) <= 2048,
