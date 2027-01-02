@@ -633,6 +633,7 @@ impl IndependentFormattingContext {
                 positioning_context,
                 containing_block_for_children,
                 containing_block,
+                lazy_block_size,
             ),
             IndependentFormattingContextContents::Table(table) => table.layout(
                 layout_context,

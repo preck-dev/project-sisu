@@ -253,7 +253,8 @@ impl taffy::LayoutPartialTree for TaffyContainerContext<'_> {
                             preferred_aspect_ratio,
                             Au::from_f32_px(inline_size),
                         ),
-                    ),
+                    )
+                    .with_content_based_minimum(independent_context.has_content_based_minimum()),
                     Some(height) => Au::from_f32_px(height).into(),
                 };
 
@@ -472,6 +473,7 @@ impl TaffyContainer {
         positioning_context: &mut PositioningContext,
         content_box_size_override: &ContainingBlock,
         containing_block: &IndefiniteContainingBlock,
+        lazy_block_size: &LazySize,
     ) -> IndependentFormattingContextLayoutResult {
         let mut container_ctx = TaffyContainerContext {
             layout_context,
@@ -510,7 +512,7 @@ impl TaffyContainer {
             height: containing_block.block_size().map(Au::to_f32_px),
         };
 
-        let layout_input = taffy::LayoutInput {
+        let mut layout_input = taffy::LayoutInput {
             run_mode: taffy::RunMode::PerformLayout,
             sizing_mode: taffy::SizingMode::InherentSize,
             axis: taffy::RequestedAxis::Vertical,
@@ -527,6 +529,33 @@ impl TaffyContainer {
                 height: AvailableSpace::MaxContent,
             },
         };
+
+        // A block size from the preferred aspect ratio that taller content can enlarge: find
+        // the size of the content first, then lay out at the size that results.
+        let mut natural_content_block_size = None;
+        if lazy_block_size.content_can_enlarge() {
+            let measured = taffy::compute_grid_layout(
+                &mut container_ctx,
+                DUMMY_NODE_ID,
+                taffy::LayoutInput {
+                    run_mode: taffy::RunMode::ComputeSize,
+                    // Without the sizing properties, Taffy would apply the ratio itself.
+                    sizing_mode: taffy::SizingMode::ContentSize,
+                    known_dimensions: taffy::Size {
+                        height: None,
+                        ..layout_input.known_dimensions
+                    },
+                    ..layout_input
+                },
+            );
+            let content_block_size =
+                Au::from_f32_px(measured.size.height) - pbm.padding_border_sums.block;
+            natural_content_block_size = Some(content_block_size);
+            layout_input.known_dimensions.height = Some(
+                (lazy_block_size.resolve(|| content_block_size) + pbm.padding_border_sums.block)
+                    .to_f32_px(),
+            );
+        }
 
         let output = match container_ctx.style.get_display().inside() {
             DisplayInside::Grid => {
@@ -744,7 +773,7 @@ impl TaffyContainer {
 
         IndependentFormattingContextLayoutResult {
             fragments: FragmentChildren(fragments_and_rects),
-            content_block_size: container_content_size.block,
+            content_block_size: natural_content_block_size.unwrap_or(container_content_size.block),
             content_inline_size_for_table: None,
             baselines: Baselines {
                 first: output.baselines.first.map(|baseline| {

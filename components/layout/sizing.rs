@@ -36,6 +36,9 @@ pub(crate) enum IntrinsicSizingMode {
     /// and ignores the relevant sizing properties of the element.
     /// <https://drafts.csswg.org/css-sizing-3/#intrinsic>
     Size,
+    /// Like [`IntrinsicSizingMode::Size`], but of the content alone: a preferred aspect ratio
+    /// does not give the size.
+    Content,
 }
 
 #[derive(Clone, Copy, Debug, Default, MallocSizeOf)]
@@ -858,6 +861,22 @@ struct LazySizeData<'a> {
     content_based_minimum: bool,
 }
 
+impl LazySizeData<'_> {
+    /// The size is taken from the ratio if it is `auto`, or an intrinsic keyword, which
+    /// behaves as `auto` in the block axis. Only an `auto` minimum is the content's.
+    fn ratio_size_the_content_can_enlarge(&self) -> Option<Au> {
+        self.ratio_dependent_block_size.filter(|_| {
+            self.content_based_minimum &&
+                matches!(self.automatic_size, Size::FitContent) &&
+                matches!(
+                    self.sizes.preferred,
+                    Size::Initial | Size::MinContent | Size::MaxContent | Size::FitContent
+                ) &&
+                self.sizes.min.is_initial()
+        })
+    }
+}
+
 /// Represents a size that can't be fully resolved until the intrinsic size
 /// is known. This is useful in the block axis, since the intrinsic size
 /// depends on layout, but the other inputs are known beforehand.
@@ -901,6 +920,14 @@ impl<'a> LazySize<'a> {
         self
     }
 
+    /// Whether the size comes from the preferred aspect ratio and taller content can still
+    /// enlarge it. Such a size is not final before the content has been laid out.
+    pub(crate) fn content_can_enlarge(&self) -> bool {
+        self.data
+            .as_ref()
+            .is_some_and(|data| data.ratio_size_the_content_can_enlarge().is_some())
+    }
+
     /// Creates a [`LazySize`] that will resolve to the intrinsic size.
     /// Should be equivalent to [`LazySize::new()`] with default parameters,
     /// but avoiding the trouble of getting a reference to a [`Sizes::default()`]
@@ -937,19 +964,7 @@ impl<'a> LazySize<'a> {
             };
             let content_size = LazyCell::new(get_content_size);
             let size = resolve(&|| *content_size);
-            // The size is taken from the ratio if it is `auto`, or an intrinsic keyword, which
-            // behaves as `auto` in the block axis. Only an `auto` minimum is
-            // the content's.
-            let ratio_size = data.ratio_dependent_block_size.filter(|_| {
-                data.content_based_minimum &&
-                    matches!(data.automatic_size, Size::FitContent) &&
-                    matches!(
-                        data.sizes.preferred,
-                        Size::Initial | Size::MinContent | Size::MaxContent | Size::FitContent
-                    ) &&
-                    data.sizes.min.is_initial()
-            });
-            let Some(ratio_size) = ratio_size else {
+            let Some(ratio_size) = data.ratio_size_the_content_can_enlarge() else {
                 return size;
             };
             let max = data.sizes.max.resolve_for_max(
