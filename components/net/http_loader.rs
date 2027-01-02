@@ -3007,6 +3007,8 @@ async fn http_network_fetch(
     let mut answering_road = None;
     // Set when the server has answered and reads no more of the request body.
     let mut body_unread = false;
+    // Its end is not said before the answer has been read: the server may yet read on.
+    let mut unread_body = None;
     let body_limit = Duration::from_secs(pref!(network_request_body_timeout));
 
     // Step 7. Switch on request’s mode:
@@ -3080,13 +3082,13 @@ async fn http_network_fetch(
             // Once more for each password that the proxy asks for and the person gives, and
             // once for a request that a closed connection lost.
             let mut sent_again = false;
-            let (road, response_stream, msg) = loop {
+            let (road, response_stream, msg, ends_body) = loop {
                 // A process that stops writing the body ends the request: what is dropped then
                 // holds a connection and the part of the body that has come.
                 let stalled = CancellationToken::new();
                 // Dropped when this attempt is over, however it ends, and so before the next
-                // one asks for the body.
-                let _ends_body =
+                // one asks for the body; kept for as long as the answer of an unread body is read.
+                let ends_body =
                     EndOfRequestBody(body.as_ref().and_then(|body| body.lock().clone()));
                 let road = context.state.road();
                 let secure = url.is_secure_scheme();
@@ -3146,7 +3148,7 @@ async fn http_network_fetch(
                         if streamed.is_some_and(|streamed| streamed != Some(false)) {
                             return Response::network_error(NetworkError::ConnectionFailure);
                         }
-                        break (road, response_stream, msg);
+                        break (road, response_stream, msg, ends_body);
                     },
                     Err(error) => error,
                 };
@@ -3210,6 +3212,7 @@ async fn http_network_fetch(
                 }
             };
             answering_road = Some(road);
+            unread_body = body_unread.then_some(ends_body);
             (response_stream, msg)
         },
     };
@@ -3404,6 +3407,7 @@ async fn http_network_fetch(
         })
         .flatten();
     spawn_task(async move {
+        let _unread_body = unread_body;
         let body = response_body.clone();
         let (cut_off, unknown) = (aborted.clone(), end_unknown.clone());
         let reading = handle_response_stream(
