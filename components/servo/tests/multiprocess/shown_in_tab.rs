@@ -301,7 +301,7 @@ fn test_records_are_told_what_a_tab_shows() {
     let lost_process = process_of(lost);
     trail.begin();
     step("its process is lost");
-    kill(*process);
+    kill(process);
     let next = || {
         trail.read();
         trail.pages(|told| told.step == Step::MadeActive)
