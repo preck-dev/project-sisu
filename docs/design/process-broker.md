@@ -337,8 +337,8 @@ A rule is a `match` with an arm for each message, and an arm that is made `Ok(()
 | Arm made `Ok(())` | The test that fails |
 | --- | --- |
 | IndexedDB `Async`; the origin of `OpenDatabase`; the origin of `DeleteDatabase`; web storage `Clear`; cache `Keys`; client `Estimate` | `check_2_every_arm_that_carries_an_origin_…` (and `check_2_storage_of_…` for web storage `Clear`) |
-| the bottle of IndexedDB `OpenDatabase`; the bottle of `AbortPendingUpgrades`; the bottle of client `DeleteDatabase` | `check_3_every_arm_that_names_a_bottle_…` (and `check_3_a_bottle_…` for `OpenDatabase`) |
-| IndexedDB `CollectMemoryReport`; IndexedDB `SyncOperation::Exit`; web storage `CollectMemoryReport`; cache `Exit`; client `Exit`; the network's `Exit`; the network's `EmbedderSetCookieForUrl` | `check_6_every_arm_that_only_the_first_process_sends_…` (and `check_6_what_only_…` for client `Exit`) |
+| the bottle of IndexedDB `OpenDatabase`; the bottle of `AbortPendingUpgrades` | `check_3_every_arm_that_names_a_bottle_…` (and `check_3_a_bottle_…` for `OpenDatabase`) |
+| IndexedDB `CollectMemoryReport`; IndexedDB `SyncOperation::Exit`; web storage `CollectMemoryReport`; cache `Exit`; client `Exit`, `CreateDatabase`, `DeleteDatabase`; the network's `Exit`; the network's `EmbedderSetCookieForUrl` | `check_6_every_arm_that_only_the_first_process_sends_…` (and `check_6_what_only_…` for client `Exit`) |
 
 Eight of these are the arms that the second review found no test for (a mutation of each survived the first round of tests) (`Async`, the origin of `OpenDatabase`, `CollectMemoryReport` of IndexedDB, cache `Keys`, client `Estimate`, the bottle of client `DeleteDatabase`, `EmbedderSetCookieForUrl`, the network's `Exit`).
 
@@ -450,7 +450,7 @@ What a process makes there is counted as its own, and given back when it ends ([
 | Message | Checked | By |
 | --- | --- | --- |
 | `ObtainBottleMap` | **Yes** | the origin of the storage key (2); the answer is what grants a bottle (3). `Persisted`, `Persist` and `Estimate` go over a connection only since the merge of 2 January 2027 (check 69) |
-| `CreateDatabase`, `DeleteDatabase` | **Yes** | the bottle (3) |
+| `CreateDatabase`, `DeleteDatabase` | **Yes** | refused from a content process (6): only the storage threads of the first process send them |
 | `DatabaseOrigins`, `DeleteDatabasesOfSites` | **Yes** | refused from a content process (6): they name or delete the databases of other sites, and only the IndexedDB thread sends them |
 | `SitesInTabs` | **Yes** | refused from a content process (6): it says which sites are not deleted to make room, and only the constellation sends it |
 | `EndPrivateSession`, `NewConnection`, `Exit` | **Yes** | refused from a content process (6) |

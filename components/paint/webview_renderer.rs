@@ -174,6 +174,8 @@ pub(crate) struct WebViewRenderer {
     pinch_zoom_property_binding_key: PropertyBindingKey<LayoutTransform>,
     /// What the pointer does with the scroll bars of the page.
     pub(crate) bar_pointer: BarPointer,
+    /// The page of which layout was last told that its thumb is held.
+    told_bar_held: Option<PipelineId>,
     /// The bars that the display list of `Paint` has now.
     pub(crate) drawn_bars: Cell<Option<PageBars>>,
     pub(crate) bar_keys: BarKeys,
@@ -237,6 +239,7 @@ impl WebViewRenderer {
             webrender_document,
             pinch_zoom_property_binding_key,
             bar_pointer: Default::default(),
+            told_bar_held: None,
             drawn_bars: Default::default(),
             bar_keys,
             fullscreen: false,
@@ -296,6 +299,7 @@ impl WebViewRenderer {
     pub(crate) fn cancel_press(&mut self) {
         self.pressed_buttons.clear();
         self.bar_pointer.cancel();
+        self.tell_of_held_scroll_bar();
     }
 
     /// Set whether this [`WebViewRenderer`] is in the hidden state or not. Return `true` if the
@@ -306,6 +310,7 @@ impl WebViewRenderer {
             return false;
         }
         self.bar_pointer.reset();
+        self.tell_of_held_scroll_bar();
         // The release of a press goes to the web view that is shown then, not to this one.
         if new_value {
             self.cancel_press();
@@ -752,6 +757,25 @@ impl WebViewRenderer {
         }
     }
 
+    /// Tell layout when a thumb is taken or let go, if that is news to it: while one is held,
+    /// its lists hold the whole page.
+    fn tell_of_held_scroll_bar(&mut self) {
+        let held = self.bar_pointer.held_page();
+        let told = std::mem::replace(&mut self.told_bar_held, held);
+        if told == held {
+            return;
+        }
+        for (pipeline_id, held) in [(told, false), (held, true)] {
+            if let Some(pipeline_id) = pipeline_id &&
+                let Err(error) = self.embedder_to_constellation_sender.send(
+                    EmbedderToConstellationMessage::SetScrollBarHeld(pipeline_id, held),
+                )
+            {
+                warn!("Sending the state of a scroll bar failed ({error:?}).");
+            }
+        }
+    }
+
     /// Tell the page that the pointer has left it for a scroll bar: its `:hover` ends, and
     /// the pointer is an arrow, at once and not only when script has heard of it.
     fn pointer_leaves_for_scroll_bar(&self) {
@@ -773,10 +797,12 @@ impl WebViewRenderer {
             .root_pipeline_id
             .and_then(|id| self.pipelines.get(&id))
             .map(|details| &details.scroll_tree);
-        let Some((axis, by)) =
-            self.bar_pointer
-                .drag_step(bars, tree, zoomed, self.root_pipeline_id)
-        else {
+        let step = self
+            .bar_pointer
+            .drag_step(bars, tree, zoomed, self.root_pipeline_id);
+        // A drag also ends when its bar or its page is gone.
+        self.tell_of_held_scroll_bar();
+        let Some((axis, by)) = step else {
             return (PinchZoomResult::DidNotPinchZoom, Vec::new());
         };
         let by = match axis {
@@ -936,7 +962,9 @@ impl WebViewRenderer {
             return self.on_touch_event(render_api, repaint_reason, touch_event, event_and_id.id);
         }
 
-        match self.take_for_scroll_bar(&event_and_id.event) {
+        let taken = self.take_for_scroll_bar(&event_and_id.event);
+        self.tell_of_held_scroll_bar();
+        match taken {
             Taken::No => {},
             taken => {
                 if taken == Taken::YesAndLeaves {

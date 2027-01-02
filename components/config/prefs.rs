@@ -504,6 +504,10 @@ pub struct Preferences {
     /// with the whole page once it is at rest. "always": in every list, for tests. Anything
     /// else, such as "off": never.
     pub layout_display_list_interest_area: String,
+    /// While the thumb of the page's scroll bar is held no list is cut (issue #2938), as long
+    /// as the items of the page's last whole list took no more than this many bytes. A larger
+    /// page is cut as at any other time. Below zero: always cut.
+    pub layout_display_list_held_bar_max_bytes: i64,
     /// Whether pages are told that the person wants less motion: `prefers-reduced-motion` then
     /// answers `reduce`. A change reaches the pages that are open.
     pub layout_prefers_reduced_motion: bool,
@@ -831,6 +835,7 @@ impl Preferences {
             layout_css_webkit_text_fill_color_enabled: true,
             layout_css_writing_mode_enabled: false,
             layout_display_list_interest_area: String::new(),
+            layout_display_list_held_bar_max_bytes: 64 * 1024 * 1024,
             layout_prefers_reduced_motion: false,
             layout_scroll_glide_enabled: true,
             layout_style_sharing_cache_enabled: true,

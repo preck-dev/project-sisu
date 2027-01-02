@@ -96,3 +96,71 @@ What it would take off the time with background was not measured.
 
 Not measured: a released build (the measured one had SpiderMonkey, LTO off and 16 codegen units), a
 real screen, other screen rates, a touch screen, memory, and pages longer than 20,000 rows.
+
+# No cut list while the bar is held: before and after (2 January 2027)
+
+Issue #2938 does what is proposed above: while the thumb is held, no list is cut.
+
+**Result.** On the page of 20,000 rows that a script changes, the time with background falls from
+2.0 s to 0.38 s (one process: 0.29 s); Edge has 1.76 s. With 40,000 rows it falls from 2.2 s to
+0.73 s (0.52 s). The price is that new lists arrive less often while the bar is held, and more
+memory.
+
+## How it was measured
+
+As above, with these differences:
+
+- `preck-shell` built with `--release` as it is set now (fat LTO, 1 codegen unit), with
+  SpiderMonkey, as released builds are, and with temporary log lines for the size and time of each
+  list. **Before** is the change with the bound switched off, **after** is the change.
+- Pages of 20,000, 40,000 and 100,000 rows. Five runs of each for 20,000, three for the others, in
+  turns.
+- Memory is the peak working set, added up over our processes. Edge's was not measured.
+
+## The bound
+
+A whole list holds about 1.7 KB of items for each of these rows: 33 MB for 20,000, 66 MB for
+40,000, 166 MB for 100,000. The preference `layout_display_list_held_bar_max_bytes` is 64 MiB: a
+page whose last whole list had more is cut as at any other time. So 20,000 and 40,000 rows are
+listed whole while the bar is held, and 100,000 rows are not.
+
+The size is that of the last whole list that was built. A page that never had one counts as small,
+so the first time its bar is held a whole list is built, whatever its size.
+
+## Figures
+
+Median, the range in brackets. Time with background, in ms, while a script changes the page:
+
+| Rows | Processes | Before | After | Edge |
+| ---: | --- | ---: | ---: | ---: |
+| 20,000 | several | 2040 (2018–2049) | 376 (316–426) | 1756 (1681–1890) |
+| 20,000 | one | 2029 (1972–2117) | 288 (222–333) | |
+| 40,000 | several | 2164 (2137–2172) | 732 (700–772) | 1991 (1982–2039) |
+| 40,000 | one | 2144 (2125–2218) | 523 (459–553) | |
+| 100,000 (over the bound) | one | 2467 (2360–2597) | 2412 (2369–2505) | 2036 (2029–2108) |
+
+At rest (20,000 rows) ours shows no background before and after; Edge shows it for 1456 ms.
+
+With 100,000 rows and several processes no picture had white in it, before or after. The script ran
+only 9 to 11 times in the whole run, and what was on the screen was not looked at, so these runs are
+not taken to say that the drag was drawn well.
+
+**How often a change of the page reaches the screen** while the bar is held (median time between
+lists during the drag, one process): 78 ms before and 178 ms after with 20,000 rows, 140 and 334 ms
+with 40,000, 316 and 340 ms with 100,000. The times with several processes were not logged.
+
+**Peak working set**, MiB:
+
+| Rows | Processes | Before | After |
+| ---: | --- | ---: | ---: |
+| 20,000 | several | 530 | 644 |
+| 20,000 | one | 406 | 557 |
+| 40,000 | several | 752 | 1038 |
+| 40,000 | one | 631 | 890 |
+| 100,000 | several | 2508 | 2606 |
+
+With 100,000 rows and one process the peak was not steady: before, 1281 MiB in three runs and
+1718 MiB in a fourth; after, 1718 MiB in all four. Why was not looked into. A page at rest has a
+whole list too (`drag-rest`, 20,000 rows: 545 MiB before, 547 after).
+
+Not measured: a real screen, other screen rates, a touch screen, Boa.
