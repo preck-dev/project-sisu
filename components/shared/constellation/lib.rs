@@ -24,6 +24,7 @@ use embedder_traits::{
     EmbedderControlId, EmbedderControlResponse, InputEventAndId, InputEventId,
     JavaScriptEvaluationId, MediaSessionActionType, NewWebViewDetails, PaintHitTestResult,
     PermissionFeature, Theme, TraversalId, UrlRequest, ViewportDetails, WebDriverCommandMsg,
+    route_for_processes,
 };
 pub use from_script_message::*;
 use malloc_size_of_derive::MallocSizeOf;
@@ -34,7 +35,7 @@ use profile_traits::mem::{MemoryReportResult, ReportsChan};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use servo_base::cross_process_instant::CrossProcessInstant;
-use servo_base::generic_channel::GenericCallback;
+use servo_base::generic_channel::{self, GenericCallback, RoutedReceiver};
 use servo_base::id::{
     ContainerTimingID, LCPCandidateID, MessagePortId, PipelineId, ScriptEventLoopId, WebViewId,
 };
@@ -331,4 +332,16 @@ pub struct ScrollStateUpdate {
     pub glide: u32,
     /// Whether this only says that the node stands: nothing scrolled, so no event is due.
     pub answer_only: bool,
+}
+
+/// The channel on which service worker managers speak to the constellation. With several
+/// processes, a manager waits while the constellation is behind (#719).
+pub fn service_worker_manager_channel(
+    several_processes: bool,
+) -> Option<(
+    GenericSender<ServiceWorkerManagerMsg>,
+    RoutedReceiver<ServiceWorkerManagerMsg>,
+)> {
+    let (sender, receiver) = generic_channel::channel()?;
+    Some((sender, route_for_processes(receiver, several_processes)))
 }
