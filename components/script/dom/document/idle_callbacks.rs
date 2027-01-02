@@ -14,7 +14,7 @@ use js::context::JSContext;
 use script_bindings::callback::TracedCallback;
 use script_bindings::cell::DomRefCell;
 
-use crate::dom::bindings::callback::ExceptionHandling;
+use crate::dom::bindings::callback::{ExceptionHandling, RootedCallback};
 use crate::dom::bindings::codegen::Bindings::WindowBinding::IdleRequestCallback;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::window::idledeadline::IdleDeadline;
@@ -22,6 +22,7 @@ use crate::event_loop::idle_period::next_period_allowed;
 use crate::event_loop::timers::{OneshotTimerCallback, OneshotTimerHandle};
 
 #[derive(JSTraceable, MallocSizeOf)]
+#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 pub(crate) struct IdleCallback {
     handle: u32,
     callback: TracedCallback<IdleRequestCallback>,
@@ -46,7 +47,7 @@ impl IdleCallbacks {
     pub(crate) fn request(
         &self,
         global: &GlobalScope,
-        callback: TracedCallback<IdleRequestCallback>,
+        callback: RootedCallback<IdleRequestCallback>,
         timeout: u32,
     ) -> u32 {
         let handle = self.last_handle.get() + 1;
@@ -60,7 +61,7 @@ impl IdleCallbacks {
         });
         self.requested.borrow_mut().push_back(IdleCallback {
             handle,
-            callback,
+            callback: callback.to_traced(),
             timeout,
         });
         handle

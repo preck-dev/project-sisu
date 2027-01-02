@@ -2209,7 +2209,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
     ) -> u32 {
         self.Document().idle_callbacks().request(
             self.upcast(),
-            callback.to_traced(),
+            callback,
             options.timeout.unwrap_or(0),
         )
     }

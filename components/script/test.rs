@@ -15,7 +15,7 @@ pub mod gathering {
 pub mod idle_period {
     pub use crate::event_loop::idle_period::{
         Busy, Conditions, FRAME, HIDDEN_PERIOD_INTERVAL, LONGEST_IDLE_PERIOD, SCROLL_QUIET,
-        idle_deadline, next_period_allowed,
+        end_of_period, idle_deadline, next_period_allowed,
     };
 }
 

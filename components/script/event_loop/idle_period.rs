@@ -56,15 +56,31 @@ pub fn idle_deadline(conditions: &Conditions) -> Result<Instant, Busy> {
         });
     }
 
-    let mut deadline = now + LONGEST_IDLE_PERIOD;
-    if let Some(timer) = conditions.next_timer {
+    Ok(end_of_period(
+        now + LONGEST_IDLE_PERIOD,
+        now,
+        conditions.next_timer,
+        conditions.last_frame_while_animating,
+    ))
+}
+
+/// `end`, or sooner: at the next timer, and while animations run at the first frame after `from`.
+/// A callback may ask for either, which ends the period that it runs in sooner.
+pub fn end_of_period(
+    end: Instant,
+    from: Instant,
+    next_timer: Option<Instant>,
+    last_frame_while_animating: Option<Instant>,
+) -> Instant {
+    let mut deadline = end;
+    if let Some(timer) = next_timer {
         deadline = deadline.min(timer);
     }
-    if let Some(frame) = conditions.last_frame_while_animating {
-        let into_frame = now.saturating_duration_since(frame).as_nanos() % FRAME.as_nanos();
-        deadline = deadline.min(now + (FRAME - Duration::from_nanos(into_frame as u64)));
+    if let Some(frame) = last_frame_while_animating {
+        let into_frame = from.saturating_duration_since(frame).as_nanos() % FRAME.as_nanos();
+        deadline = deadline.min(from + (FRAME - Duration::from_nanos(into_frame as u64)));
     }
-    Ok(deadline)
+    deadline
 }
 
 /// The earliest time at which a page may have its next idle period.

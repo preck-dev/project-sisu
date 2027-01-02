@@ -16,7 +16,8 @@ By <https://w3c.github.io/requestidlecallback/>. The choices that the standard l
   handled. Between two callbacks the event loop looks again, so a picture goes first.
 - **The end of an idle period** is the earliest of: 50 ms from its start, the next timer of the
   event loop, and, while animations run, the next frame at 60 a second. A callback that asks for
-  the next one gets it in the next period.
+  the next one gets it in the next period. A timer or an animation frame that a running callback
+  asks for ends the period sooner, and `timeRemaining()` says so.
 - **Scrolling:** no callback starts until 200 ms after the last sign of it (a wheel or touch
   event, a key that scrolls, or a scroll reported by the compositor). A callback that already
   runs is not stopped; the compositor goes on scrolling beside it.

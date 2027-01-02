@@ -174,7 +174,7 @@ use crate::event_loop::document_collection::DocumentCollection;
 use crate::event_loop::document_loader::DocumentLoader;
 use crate::event_loop::gathering;
 use crate::event_loop::held_responses::{HELD_TASK_LIMIT, HeldResponses};
-use crate::event_loop::idle_period::{Busy, Conditions, idle_deadline};
+use crate::event_loop::idle_period::{Busy, Conditions, end_of_period, idle_deadline};
 use crate::event_loop::last_handler_limit::LastHandlerLimit;
 use crate::event_loop::picture_due::{INPUT_INTERVAL, picture_is_due};
 use crate::event_loop::script_mutation_observers::ScriptMutationObservers;
@@ -1725,6 +1725,17 @@ impl ScriptThread {
             &self.timer_scheduler.borrow(),
             fully_active,
             wake_at,
+        )
+    }
+
+    /// The end of the idle period `end` as it stands now, for a callback that began at `began`.
+    pub(crate) fn idle_period_end_as_of_now(&self, end: Instant, began: Instant) -> Instant {
+        end_of_period(
+            end,
+            began,
+            self.timer_scheduler.borrow().next_deadline(),
+            self.has_running_animations()
+                .then(|| self.last_render_opportunity_time.get().unwrap_or(began)),
         )
     }
 

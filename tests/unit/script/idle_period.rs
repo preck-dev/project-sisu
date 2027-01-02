@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use script::test::idle_period::{
     Busy, Conditions, FRAME, HIDDEN_PERIOD_INTERVAL, LONGEST_IDLE_PERIOD, SCROLL_QUIET,
-    idle_deadline, next_period_allowed,
+    end_of_period, idle_deadline, next_period_allowed,
 };
 
 const MS: Duration = Duration::from_millis(1);
@@ -70,6 +70,24 @@ fn animations_end_the_period_at_the_next_frame() {
     // A frame that was not drawn does not make the period longer.
     conditions.now = frame + FRAME + 10 * MS;
     assert_eq!(idle_deadline(&conditions), Ok(frame + 2 * FRAME));
+}
+
+#[test]
+fn what_a_callback_asks_for_ends_its_period_sooner() {
+    let began = Instant::now();
+    let end = began + LONGEST_IDLE_PERIOD;
+    assert_eq!(end_of_period(end, began, None, None), end);
+    assert_eq!(
+        end_of_period(end, began, Some(began + 10 * MS), None),
+        began + 10 * MS
+    );
+    // The first frame after the callback began, also once that frame is past.
+    assert_eq!(end_of_period(end, began, None, Some(began)), began + FRAME);
+    // A later timer does not make the period longer.
+    assert_eq!(
+        end_of_period(began + MS, began, Some(end), None),
+        began + MS
+    );
 }
 
 #[test]
