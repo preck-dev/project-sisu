@@ -677,7 +677,8 @@ pub async fn main_fetch(
     // its cookies and the blob URLs that it may read. A blank frame's page is noted on another
     // channel than its requests come on.
     wait_for_the_note(request.pipeline_id).await;
-    fetch_params.network_partition = Some(network_partition(request));
+    let partition_before_upgrades = network_partition(request);
+    fetch_params.network_partition = Some(partition_before_upgrades.clone());
     let scheme_before_upgrades = request.current_url().scheme().to_owned();
 
     // Servo internal: return a crash error when a crash error page is needed
@@ -808,7 +809,7 @@ pub async fn main_fetch(
         .state
         .hsts_list
         .read()
-        .apply_hsts_rules(request.current_url_mut());
+        .apply_hsts_rules(request.current_url_mut(), &partition_before_upgrades);
 
     // Steps 5, 6 and 10 upgrade the address in place, without a redirect. A navigation goes by its
     // address, and a site has a scheme: the page shares with the other pages at `https:`.
@@ -899,6 +900,7 @@ pub async fn main_fetch(
 
                 let origin = request.origin.clone();
                 let url = request.current_url();
+                let partition = fetch_params.network_partition();
 
                 // Substep 2. Let corsWithPreflightResponse be the result of running override fetch
                 // given "http-fetch", fetchParams, and true.
@@ -910,7 +912,7 @@ pub async fn main_fetch(
                         .state
                         .cors_cache
                         .write()
-                        .clear_entries_for_origin_and_url(&origin, &url);
+                        .clear_entries_for_origin_and_url(&origin, &url, &partition);
                 }
                 // Substep 4. Return corsWithPreflightResponse.
                 cors_with_preflight_response

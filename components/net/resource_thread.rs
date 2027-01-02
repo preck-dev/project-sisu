@@ -899,6 +899,9 @@ impl ResourceChannelManager {
                     .cookie_jar
                     .write()
                     .clear_storage(request.as_ref());
+                if request.is_none() {
+                    http_state.forget_preflights_and_connections();
+                }
                 if let Some(sender) = sender {
                     let _ = sender.send(());
                 }
@@ -1031,6 +1034,7 @@ impl ResourceChannelManager {
             },
             CoreResourceMsg::EmbedderClearCookies(operation_id) => {
                 http_state.cookie_jar.write().clear_storage(None);
+                http_state.forget_preflights_and_connections();
                 http_state
                     .embedder_proxy
                     .send(NetToEmbedderMsg::EmbedderCookieOperationResponse(
@@ -1091,6 +1095,7 @@ impl ResourceChannelManager {
             },
             CoreResourceMsg::ClearCache(sender) => {
                 http_state.http_cache.clear();
+                http_state.forget_preflights_and_connections();
                 if let Some(sender) = sender {
                     sender.send_or_ignore(());
                 }
