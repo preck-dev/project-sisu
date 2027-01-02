@@ -1194,9 +1194,7 @@ fn a_page_of_the_process_asks(
 /// may have forgotten that it went, and would give the request no time limit. All such requests
 /// of one process count for one page, which is no page of the engine.
 ///
-/// So does every request that names no page (#2738): the network takes that for one of the browser
-/// itself, and would answer it out of what the browser's own requests left in the cache. Under
-/// that page it shares with no page and not with the browser.
+/// So does every request that names no page (#2738).
 fn count_for_a_page_that_is_known(record: &ProcessRecord, message: &mut CoreResourceMsg) {
     let (CoreResourceMsg::Fetch(builder, _) | CoreResourceMsg::FetchRedirect(builder, ..)) =
         message

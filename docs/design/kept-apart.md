@@ -106,7 +106,7 @@ pub struct NetworkPartition {
 | A document in a frame, for anything | the top of `Above` | none if it is not embedded, else its own site |
 | A worker | as the page in whose name it asks | the same |
 | The browser itself, no page named | a partition of its own, shared with no page | none |
-| A content process that names no page (no honest one does) | an opaque site of that process: the broker has it ask for [a stand-in](process-broker/1325-the-page-of-a-request.md) | its own site |
+| A content process that names no page | an opaque site of that process ([the stand-in](process-broker/1325-the-page-of-a-request.md)) | its own site |
 | A page that was never noted | an opaque site, so shared with nobody | none |
 
 - **The cache and the preflights use the whole key. Connections and TLS sessions use `top` and whether there is an `inner`.** Two embedded sites in one page cannot ask the cache about each other; a connection for each of them too would cost many handshakes. Chromium cuts at the same place.
