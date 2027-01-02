@@ -26,8 +26,13 @@ use embedder_traits::{
 };
 use net_traits::ResourceThreads;
 use pixels::PixelFormat;
-use preck_broker::{ProcessRecord, admit_service_worker_manager, admit_with, gate};
-use servo_base::generic_channel::{GenericSharedMemory, channel, refuse_reader_threads};
+use preck_broker::{
+    ProcessRecord, admit_service_worker_manager, admit_storage_threads, admit_with, gate,
+};
+use servo_base::generic_channel::{
+    GenericCallback, GenericReceiver, GenericSend, GenericSharedMemory, channel,
+    refuse_reader_threads,
+};
 use servo_base::id::{
     CursorId, Index, PainterId, PipelineId, PipelineNamespace, PipelineNamespaceId,
     ServiceWorkerRegistrationId, WebViewId,
@@ -37,7 +42,10 @@ use servo_constellation_traits::{ServiceWorkerManagerMsg, service_worker_manager
 // The list of public suffixes is read through the resource reader, as in the engine.
 use servo_default_resources as _;
 use servo_url::ServoUrl;
+use storage::{DataDirectory, new_private_storage_threads, new_storage_threads};
 use storage_traits::StorageThreads;
+use storage_traits::cache_storage::CacheStorageThreadMessage;
+use storage_traits::client_storage::{ClientStorageThreadMessage, StorageProxyMap};
 use webrender_api::IdNamespace;
 
 #[path = "support/descriptor_limit.rs"]
@@ -543,6 +551,147 @@ fn a_manager_channel_that_cannot_be_read_is_not_made() {
         "a channel that nothing reads was handed out"
     );
     assert!(service_worker_manager_channel(true).is_some());
+}
+
+/// Requests of the first process to a storage thread, whose answers nothing reads until the end:
+/// the thread waits in one of them and so is behind.
+const STALLS: usize = 2048;
+const MESSAGES_FOR_STORAGE: usize = 64;
+
+/// The storage threads of a browser, and what a process that holds the site of `url` is given of
+/// them.
+fn storage_of_a_process(url: &ServoUrl) -> (Arc<ProcessRecord>, StorageThreads, StorageThreads) {
+    several_processes();
+    let record = ProcessRecord::quiet("storage");
+    record.hold_url(url);
+    record.grant_bottle(1);
+    // The private threads, which keep everything in memory and so need the directory no longer.
+    let directory = DataDirectory::temporary_with_fallback(None);
+    let (threads, _public) = new_storage_threads(profile::mem::Profiler::create(), &directory);
+    let admitted = admit_storage_threads(&record, &threads);
+    (record, threads, admitted)
+}
+
+/// Large messages stay with the sender while the thread is behind, and all are answered after.
+fn flood_storage<T, A>(
+    record: &ProcessRecord,
+    stalled: GenericReceiver<T>,
+    send: impl Fn() -> bool + Send + 'static,
+    answers: GenericReceiver<A>,
+) where
+    T: for<'de> serde::Deserialize<'de> + serde::Serialize,
+    A: for<'de> serde::Deserialize<'de> + serde::Serialize,
+{
+    let sent = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&sent);
+    let sender = thread::spawn(move || {
+        for _ in 0..MESSAGES_FOR_STORAGE {
+            if !send() {
+                break;
+            }
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    thread::sleep(Duration::from_secs(3));
+    let ahead = sent.load(Ordering::SeqCst);
+    assert!(
+        ahead <= MOST_AHEAD,
+        "{ahead} messages of 1 MiB left the sender while the storage thread was behind"
+    );
+    for _ in 0..STALLS {
+        stalled
+            .try_recv_timeout(Duration::from_secs(30))
+            .expect("an answer to the first process");
+    }
+    for _ in 0..MESSAGES_FOR_STORAGE {
+        answers
+            .try_recv_timeout(Duration::from_secs(30))
+            .expect("an answer to the process");
+    }
+    sender.join().expect("the sender");
+    assert_eq!(record.refused(), 0);
+}
+
+#[test]
+fn what_one_process_sends_to_client_storage_does_not_pile_up() {
+    let url = ServoUrl::parse("https://www.own.example/").expect("an address");
+    let (record, threads, admitted) = storage_of_a_process(&url);
+    let (stall, stalled) = GenericCallback::new_blocking().expect("a callback");
+    let origin = url.origin();
+    thread::spawn(move || {
+        for _ in 0..STALLS {
+            threads
+                .persisted(origin.clone(), stall.clone())
+                .expect("the control channel takes it");
+        }
+    });
+    thread::sleep(Duration::from_secs(1));
+    let (reply, answers) = GenericCallback::new_blocking().expect("a callback");
+    let send = move || {
+        GenericSend::send(
+            &admitted,
+            ClientStorageThreadMessage::CreateDatabase {
+                bottle_id: 1,
+                name: "x".repeat(EACH),
+                sender: reply.clone(),
+            },
+        )
+        .is_ok()
+    };
+    flood_storage(&record, stalled, send, answers);
+}
+
+#[test]
+fn what_one_process_sends_to_cache_storage_does_not_pile_up() {
+    let url = ServoUrl::parse("https://www.own.example/").expect("an address");
+    let (record, threads, admitted) = storage_of_a_process(&url);
+    let (stall, stalled) = GenericCallback::new_blocking().expect("a callback");
+    let origin = url.origin();
+    thread::spawn(move || {
+        for _ in 0..STALLS {
+            GenericSend::send(
+                &threads,
+                CacheStorageThreadMessage::CacheNames {
+                    origin: origin.clone(),
+                    callback: stall.clone(),
+                },
+            )
+            .expect("the control channel takes it");
+        }
+    });
+    thread::sleep(Duration::from_secs(1));
+    let (reply, answers) = GenericCallback::new_blocking().expect("a callback");
+    let proxy = StorageProxyMap {
+        bottle_id: 1,
+        handle: admitted.client_storage_handle(),
+    };
+    let origin = url.origin();
+    let send = move || {
+        GenericSend::send(
+            &admitted,
+            CacheStorageThreadMessage::HasCache {
+                cache_name: "x".repeat(EACH),
+                callback: reply.clone(),
+                proxy: proxy.clone(),
+                origin: origin.clone(),
+            },
+        )
+        .is_ok()
+    };
+    flood_storage(&record, stalled, send, answers);
+}
+
+#[test]
+fn storage_threads_whose_channel_for_processes_cannot_be_read_are_not_started() {
+    several_processes();
+    refuse_reader_threads(true);
+    let refused = new_private_storage_threads(profile::mem::Profiler::create(), 1);
+    refuse_reader_threads(false);
+    assert!(
+        refused.is_none(),
+        "threads that no gate can reach were started"
+    );
+    assert!(new_private_storage_threads(profile::mem::Profiler::create(), 2).is_some());
 }
 
 #[test]

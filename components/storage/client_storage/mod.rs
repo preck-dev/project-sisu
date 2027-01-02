@@ -63,22 +63,39 @@ impl ClientStorageThreadFactory for ClientStorageThreadHandle {
         storage_directory: &DataDirectory,
         channel: ClientStorageChannel,
     ) -> ClientStorageThreadHandle {
-        let storage_directory = storage_directory.subdirectory("client-storage-v1");
-        std::fs::create_dir_all(&storage_directory)
-            .expect("Failed to create ClientStorage storage directory");
-        spawn_client_storage_thread(channel, move || {
-            SqliteEngine::new(storage_directory.clone()).unwrap_or_else(|error| {
-                warn!("Failed to initialize ClientStorage engine into storage dir: {error:?}");
-                SqliteEngine::memory(storage_directory).unwrap()
-            })
-        })
+        start_client_storage_thread(storage_directory, channel, crossbeam_channel::never())
     }
 
     fn in_memory(channel: ClientStorageChannel) -> ClientStorageThreadHandle {
-        spawn_client_storage_thread(channel, || {
-            SqliteEngine::without_files().expect("Failed to initialize ClientStorage in memory")
-        })
+        start_client_storage_thread_in_memory(channel, crossbeam_channel::never())
     }
+}
+
+/// A thread that also reads `processes`, what the gates of content processes pass on (#719).
+pub(crate) fn start_client_storage_thread(
+    storage_directory: &DataDirectory,
+    channel: ClientStorageChannel,
+    processes: RoutedReceiver<ClientStorageThreadMessage>,
+) -> ClientStorageThreadHandle {
+    let storage_directory = storage_directory.subdirectory("client-storage-v1");
+    std::fs::create_dir_all(&storage_directory)
+        .expect("Failed to create ClientStorage storage directory");
+    spawn_client_storage_thread(channel, processes, move || {
+        SqliteEngine::new(storage_directory.clone()).unwrap_or_else(|error| {
+            warn!("Failed to initialize ClientStorage engine into storage dir: {error:?}");
+            SqliteEngine::memory(storage_directory).unwrap()
+        })
+    })
+}
+
+/// As [`start_client_storage_thread`], for private pages.
+pub(crate) fn start_client_storage_thread_in_memory(
+    channel: ClientStorageChannel,
+    processes: RoutedReceiver<ClientStorageThreadMessage>,
+) -> ClientStorageThreadHandle {
+    spawn_client_storage_thread(channel, processes, || {
+        SqliteEngine::without_files().expect("Failed to initialize ClientStorage in memory")
+    })
 }
 
 /// The channel to a client storage thread, made before the thread is started.
@@ -89,13 +106,16 @@ type ClientStorageChannel = (
 
 fn spawn_client_storage_thread(
     (generic_sender, generic_receiver): ClientStorageChannel,
+    processes: RoutedReceiver<ClientStorageThreadMessage>,
     engine: impl FnOnce() -> SqliteEngine + Send + 'static,
 ) -> ClientStorageThreadHandle {
     let sender_clone = generic_sender.clone();
     thread::Builder::new()
         .name("ClientStorageThread".to_owned())
         .spawn(move || {
-            ClientStorageThread::new(sender_clone, generic_receiver, engine()).start();
+            let mut thread = ClientStorageThread::new(sender_clone, generic_receiver, engine());
+            thread.processes = processes;
+            thread.start();
         })
         .expect("Thread spawning failed");
 
@@ -104,6 +124,9 @@ fn spawn_client_storage_thread(
 
 struct ClientStorageThread<E: RegistryEngine> {
     receiver: RoutedReceiver<ClientStorageThreadMessage>,
+    /// What the gates of content processes pass on: the same messages as on `receiver`, on a
+    /// channel of their own that has an end (#719).
+    processes: RoutedReceiver<ClientStorageThreadMessage>,
     sender: GenericSender<ClientStorageThreadMessage>,
     engine: E,
     acceptor: Acceptor<ClientStorageProtocol>,
@@ -124,6 +147,8 @@ enum Event {
     Control(Option<ClientStorageThreadMessage>),
     /// A message whose descriptors the system could not give to this process (issue #2399).
     Unreadable(String),
+    /// No gate can pass anything on any more.
+    NoProcesses,
     Connection(ConnectionEvent),
 }
 
@@ -175,6 +200,7 @@ where
         ClientStorageThread {
             sender,
             receiver: receiver.route_preserving_errors(),
+            processes: crossbeam_channel::never(),
             engine,
             acceptor: Acceptor::new(event_sender),
             client_storage_connections: HashMap::new(),
@@ -187,6 +213,7 @@ where
     fn next_event(&self) -> Event {
         let mut select = Select::new();
         let control = select.recv(&self.receiver);
+        let processes = select.recv(&self.processes);
         select.recv(&self.events);
         let operation = select.select();
         if operation.index() == control {
@@ -194,6 +221,12 @@ where
                 Ok(Ok(message)) => Event::Control(Some(message)),
                 Ok(Err(error)) => Event::Unreadable(format!("{error:?}")),
                 Err(_) => Event::Control(None),
+            }
+        } else if operation.index() == processes {
+            match operation.recv(&self.processes) {
+                Ok(Ok(message)) => Event::Control(Some(message)),
+                Ok(Err(error)) => Event::Unreadable(format!("{error:?}")),
+                Err(_) => Event::NoProcesses,
             }
         } else {
             Event::Connection(
@@ -209,6 +242,10 @@ where
             let message = match self.next_event() {
                 Event::Control(Some(message)) => message,
                 Event::Control(None) => break,
+                Event::NoProcesses => {
+                    self.processes = crossbeam_channel::never();
+                    continue;
+                },
                 Event::Unreadable(error) => {
                     warn!("A client storage message cannot be read: {error}");
                     continue;

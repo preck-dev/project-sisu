@@ -20,6 +20,7 @@ it counts as not started, and the browser goes on.
 |---|---|
 | The constellation: messages of script, media processes, hang alerts | `route_for_processes`, 16 messages (`WAITING_FOR_THE_CONSTELLATION`) and 16 MiB, shared memory counted (`WAITING_BYTES_FOR_THE_CONSTELLATION`); one larger message waits alone |
 | The constellation: what service worker managers say, of private and other windows | `service_worker_manager_channel`, as the first row |
+| The threads of client storage and of cache storage | each has a second channel, which only the processes' gates send into, read as the first row. The constellation sends into the other channel, so it never waits behind a process. If the second cannot be read, the storage threads are not started: a private session then counts as not started |
 | The constellation: requests for pipeline numbers | the queue behind the namespace gates holds 16 (`queue_for_processes`) |
 | The window (embedder) | the gate waits when the window is behind by 512 of its messages (`UNTAKEN_PER_GATE`) or 4 MiB of them, shared memory counted and 128 KiB more for each region of it (`UNTAKEN_BYTES_PER_GATE`, `REGION_WEIGHT_PER_GATE`): a region holds a descriptor, so about 32 pictures wait, however small |
 
@@ -97,8 +98,6 @@ a gate with a thread of its own, not in a route on the router's thread.
 
 - a total for the window's messages under 2 MiB (up to 4 MiB for each process), and for what the
   gates hold in their hands;
-- client storage and cache storage: the constellation sends into the same channels and must not
-  wait behind a process;
 - a total over all processes for what waits for painting, and painting's channel of a service
   worker manager (`admit_paint_relay`, F21);
 - the constellation's queue of redirected page loads (`redirect_receiver`, #941), which has no
@@ -116,7 +115,9 @@ rounds every 16 ms within 5 s; at most about 32 pictures of 1 byte wait; measuri
 descriptor (`measure_descriptors.rs`); what is read late after a long wait is not counted; a document
 announced first is read first; and the gate goes on when the queue is dropped. Of 4,096 messages of a
 service worker manager, through its gate, at most 16 wait for the constellation, and all arrive; a channel whose reading
-thread cannot be started is not made. Messages of 8 MiB, as data and as shared memory, wait for the
+thread cannot be started is not made. With the thread of client storage or of cache storage behind,
+at most 24 of 64 messages of 1 MiB leave a process's sender, and all are answered when it goes on.
+Messages of 8 MiB, as data and as shared memory, wait for the
 constellation by their bytes, and four processes with messages of 24 MiB have two waiting for the
 window. `paint_waiting.rs`: with painting taking nothing, of 100 pictures of 1 MiB and a bound of 32 MiB
 only some wait, the deletion of one still arrives, and later pictures are taken again; small

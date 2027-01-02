@@ -1700,7 +1700,8 @@ pub const WAITING_BYTES_FOR_THE_CONSTELLATION: usize = 16 << 20;
 /// With several processes, a sender waits while the constellation is behind, so that what a
 /// content process sends does not pile up in the first process (#719). The constellation never
 /// sends into such a channel itself. In a single process the queue stays without an end: a script
-/// thread and the constellation could otherwise each wait for the other to read.
+/// thread and the constellation could otherwise each wait for the other to read. The threads of
+/// client and cache storage read what their content processes send in the same way.
 /// `None` if the thread that reads the channel cannot be started.
 pub fn route_for_processes<T>(
     receiver: GenericReceiver<T>,

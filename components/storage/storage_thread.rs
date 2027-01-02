@@ -9,10 +9,13 @@ use std::sync::Arc;
 #[cfg(feature = "storage-sql-conformance")]
 use std::thread::{self, JoinHandle};
 
+use embedder_traits::route_for_processes;
 #[cfg(feature = "storage-sql-conformance")]
 use log::{info, warn};
 use profile_traits::mem::ProfilerChan as MemProfilerChan;
-use servo_base::generic_channel::{self, GenericSender};
+use serde::{Deserialize, Serialize};
+use servo_base::generic_channel::{self, GenericSender, RoutedReceiver};
+use servo_config::opts;
 use storage_traits::StorageThreads;
 use storage_traits::cache_storage::CacheStorageThreadHandle;
 use storage_traits::client_storage::ClientStorageThreadHandle;
@@ -21,10 +24,9 @@ use storage_traits::webstorage_thread::WebStorageThreadMsg;
 #[cfg(feature = "storage-sql-conformance")]
 use vedro_sql::{Provider, conformance};
 
-use crate::{
-    CacheStorageThreadFactory, ClientStorageThreadFactory, DataDirectory, IndexedDBThreadFactory,
-    WebStorageThreadFactory,
-};
+use crate::cache_storage::start_cache_storage_thread;
+use crate::client_storage::{start_client_storage_thread, start_client_storage_thread_in_memory};
+use crate::{DataDirectory, IndexedDBThreadFactory, WebStorageThreadFactory};
 
 enum StorageThreadType<'a> {
     /// Ordinary pages, whose storage is kept in this directory.
@@ -53,13 +55,17 @@ fn new_storage_thread_group(
     let idb_channel = generic_channel::channel()?;
     let web_storage_channel = generic_channel::channel()?;
     let cache_storage_channel = generic_channel::channel()?;
+    let (client_storage_gates, client_storage_processes) = channel_for_processes()?;
+    let (cache_storage_gates, cache_storage_processes) = channel_for_processes()?;
     let label = storage_thread_type.label();
     // IndexedDB keeps its databases where client storage says.
     let client_storage: ClientStorageThreadHandle = match storage_thread_type {
         StorageThreadType::Public(directory) => {
-            ClientStorageThreadFactory::new(directory, client_storage_channel)
+            start_client_storage_thread(directory, client_storage_channel, client_storage_processes)
         },
-        StorageThreadType::Private => ClientStorageThreadFactory::in_memory(client_storage_channel),
+        StorageThreadType::Private => {
+            start_client_storage_thread_in_memory(client_storage_channel, client_storage_processes)
+        },
     };
     let idb: GenericSender<IndexedDBThreadMsg> = IndexedDBThreadFactory::new(
         mem_profiler_chan.clone(),
@@ -78,14 +84,32 @@ fn new_storage_thread_group(
         web_storage_channel,
     );
     let cache_storage: CacheStorageThreadHandle =
-        CacheStorageThreadFactory::new(cache_storage_channel);
+        start_cache_storage_thread(cache_storage_channel, cache_storage_processes);
 
-    Some(StorageThreads::new(
-        client_storage.into(),
-        idb,
-        web_storage,
-        cache_storage.into(),
-    ))
+    Some(
+        StorageThreads::new(
+            client_storage.into(),
+            idb,
+            web_storage,
+            cache_storage.into(),
+        )
+        .with_channels_for_processes(client_storage_gates, cache_storage_gates),
+    )
+}
+
+/// The second channel of a storage thread, for what the gates of content processes pass on: its
+/// sender and what the thread reads. A gate waits while the thread is behind, so that what a
+/// process sends does not pile up in this process (#719). Neither in a single process, which has
+/// no gates. `None` if the channel, or the thread that reads it, cannot be made.
+fn channel_for_processes<T>() -> Option<(Option<GenericSender<T>>, RoutedReceiver<T>)>
+where
+    T: for<'de> Deserialize<'de> + Serialize + Send + 'static,
+{
+    if !opts::get().multiprocess {
+        return Some((None, crossbeam_channel::never()));
+    }
+    let (sender, receiver) = generic_channel::channel()?;
+    Some((Some(sender), route_for_processes(receiver, true)?))
 }
 
 /// The storage threads of a later private session, with nothing stored. `session` tells their

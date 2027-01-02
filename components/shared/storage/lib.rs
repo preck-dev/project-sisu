@@ -26,6 +26,12 @@ pub struct StorageThreads {
     idb_thread: GenericSender<IndexedDBThreadMsg>,
     web_storage_thread: GenericSender<WebStorageThreadMsg>,
     cache_storage_thread: GenericSender<CacheStorageThreadMessage>,
+    /// The second channels of two of the threads, for what the gates of content processes pass
+    /// on (#719). Only the first process has them: they are never sent to another.
+    #[serde(skip)]
+    client_storage_for_processes: Option<GenericSender<ClientStorageThreadMessage>>,
+    #[serde(skip)]
+    cache_storage_for_processes: Option<GenericSender<CacheStorageThreadMessage>>,
 }
 
 impl StorageThreads {
@@ -40,7 +46,39 @@ impl StorageThreads {
             idb_thread,
             web_storage_thread,
             cache_storage_thread,
+            client_storage_for_processes: None,
+            cache_storage_for_processes: None,
         }
+    }
+
+    /// Give the gates of content processes their own way to the threads of client and cache
+    /// storage, on channels that those threads read no faster than they work. The constellation
+    /// sends into the other channels and so never waits behind a process (#719).
+    pub fn with_channels_for_processes(
+        mut self,
+        client_storage: Option<GenericSender<ClientStorageThreadMessage>>,
+        cache_storage: Option<GenericSender<CacheStorageThreadMessage>>,
+    ) -> StorageThreads {
+        self.client_storage_for_processes = client_storage;
+        self.cache_storage_for_processes = cache_storage;
+        self
+    }
+
+    /// Where a gate passes on what its process says to client storage. In one process there are
+    /// no gates and no second channel.
+    pub fn client_storage_for_processes(&self) -> GenericSender<ClientStorageThreadMessage> {
+        self.client_storage_for_processes
+            .as_ref()
+            .unwrap_or(&self.client_storage_thread)
+            .clone()
+    }
+
+    /// As [`client_storage_for_processes`](Self::client_storage_for_processes), for cache storage.
+    pub fn cache_storage_for_processes(&self) -> GenericSender<CacheStorageThreadMessage> {
+        self.cache_storage_for_processes
+            .as_ref()
+            .unwrap_or(&self.cache_storage_thread)
+            .clone()
     }
 
     pub fn persisted(
