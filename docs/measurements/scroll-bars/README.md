@@ -18,8 +18,10 @@ instead of a cut one brings our time down to about 0.3 to 0.4 s.
 - A Windows 11 virtual machine with a GTX 1070 and a virtual screen (60 Hz, 100 % scaling). It
   does not replace a person at a computer.
 - `preck-shell` built from `dev` at 7096104836f, with two temporary log lines: where `Paint` had
-  scrolled the page to, and where the page stood in each display list that it installed. Edge as
-  installed, with an empty profile.
+  scrolled the page to, and where the page stood in each display list that it installed. It was
+  built with SpiderMonkey, not `dev`'s default engine (Boa), with LTO off and 16 codegen units. A
+  released build (fat LTO, 1 codegen unit) was not measured. Edge as installed, with an empty
+  profile.
 - A page of 20,000 rows of 24 px, each with a solid 300 px stripe at its left, so that white in the
   stripe is page that was not drawn. "Changes" is a script that changes one small box in one of the
   first rows in each `requestAnimationFrame`.
@@ -59,6 +61,14 @@ Our lists did not follow that fast. With several processes a new one was install
 already 19,000 px from the place it was built for (16,000 px with one process), and had left that
 place 92 ms (83 ms) before.
 
+**The cost of one update is the other half of the cause.** The drag is not what makes the lists
+slow. Before it, with the page still at the top and its lists cut to 4 viewports before and after,
+they already arrived only every 67 ms (one process: 61 ms; median of the last 40 gaps before the
+first scroll in each of five runs, taken together). The page's script, which runs once for each
+frame, shows the same: by the end of the drag it had run 121 to 144 times in our browser and 440 to
+461 times in Edge. So each update of this 20,000-row page takes that long, even with a cut list.
+Which part of it costs the time, layout or the list, was not measured.
+
 ## What to do
 
 **The one to try first in the issue is not enough by itself.** It is that, while the bar is held, a
@@ -79,5 +89,10 @@ lists" rows say about it:
   held. On a longer page it is slower still. A page at rest has such a whole list already.
 - The build of this measurement listed the whole page for every scroll, not only for a held bar.
 
-Not measured: a real screen, other screen rates, a touch screen, memory, and pages longer than
-20,000 rows.
+**A second way, beside the proposal: make one update of a long page cheaper.** New lists would then
+follow the drag more closely, and the page's own changes would reach the screen more often, with a
+drag and without one. The first step would be to measure whether layout or the list takes the time.
+What it would take off the time with background was not measured.
+
+Not measured: a released build (the measured one had SpiderMonkey, LTO off and 16 codegen units), a
+real screen, other screen rates, a touch screen, memory, and pages longer than 20,000 rows.
