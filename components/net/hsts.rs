@@ -112,6 +112,11 @@ impl MallocSizeOf for HstsPreloadList {
 static PRELOAD_LIST_ENTRIES: LazyLock<HstsPreloadList> =
     LazyLock::new(HstsPreloadList::from_servo_preload);
 
+/// Whether the host is on the preloaded list, whatever was learned from response headers.
+pub(crate) fn is_host_preloaded(host: &str) -> bool {
+    PRELOAD_LIST_ENTRIES.is_host_secure(host)
+}
+
 pub fn hsts_preload_size_of(ops: &mut MallocSizeOfOps) -> usize {
     PRELOAD_LIST_ENTRIES.size_of(ops)
 }
