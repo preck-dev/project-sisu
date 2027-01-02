@@ -261,6 +261,13 @@ skip = [
     # Duplicated by boa_macros (a derive helper, so no binary size increase)
     "synstructure",
 
+    # `rav1d` (AV1, components/media/decoders/av1, in no published build) is on older ones. It
+    # also brings `to_method`, whose licence is CC0-1.0, which is allowed above.
+    "strum",
+    "strum_macros",
+    "zerocopy",
+    "zerocopy-derive",
+
     # Duplicated by wasmtime and cranelift
     "gimli",
     "object",

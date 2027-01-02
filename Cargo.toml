@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "components/media/decoders/av1",
     "components/media/examples",
     "components/media/segments",
     "components/svg",
@@ -71,7 +72,7 @@ buf-read-ext = "0.4"
 byte-slice-cast = "1.2.3"
 bytemuck = "1"
 byteorder = "1.5"
-bytes = { version = "1.0", features = ["serde"] }
+bytes = { version = "1.9", features = ["serde"] }
 cbc = { version = "0.2", features = ["alloc", "zeroize"] }
 cc = "1.2"
 cfg-if = "1.0.4"
@@ -254,6 +255,7 @@ quickcheck = "1"
 quote = "1"
 rand = "0.10"
 raw-window-handle = "0.6"
+rav1d = "1.1.0"
 rayon = "1"
 read-fonts = "0.46"
 realfft = "3.5.0"

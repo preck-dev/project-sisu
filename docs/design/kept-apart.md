@@ -216,7 +216,21 @@ The window keeps three things of sites between runs ([data-folder.md](ux/data-fo
 - The list of embedded `localStorage` is a file of its own, `localstorage-embedded.json`. An older version stops with an error at a name in `localstorage.json` that is no address (`SiteDataManager::site_data`). It leaves the folders of embedded sites lying until the data is deleted at close or the newer version is back.
 - An older version takes the value `partitioned` for `blocked`: only `allowed` allows (`settings/window.rs`, `embedded`).
 
-**Clearing.** To clear a site means: what it keeps as its own, what it keeps below others, **and** what others keep below it. Chromium clears the last, not the middle one; a person who clears a site means both. "Cookies and site data" clears all partitions. That and "Cached files" also forget the preflights and the HTTP clients, with their idle connections and TLS sessions (built, #2738: `HttpState::forget_preflights_and_connections`); the HSTS list in memory stays until the browser closes. The list of sites with data (`SiteDataManager::site_data`) names a pair under both its sites.
+**Clearing.** To clear a site means: what it keeps as its own, what it keeps below others, **and** what others keep below it. Chromium clears the last, not the middle one; a person who clears a site means both. "Cookies and site data" clears all partitions. That and "Cached files" also forget the preflights and the HTTP clients, with their idle connections and TLS sessions (built, #2738: `HttpState::forget_preflights_and_connections`); the HSTS list in memory stays until the browser closes. "Cookies and site data" also forgets the passwords of HTTP sign-ins, and "Cached files" leaves them (built, #2869). The list of sites with data (`SiteDataManager::site_data`) names a pair under both its sites.
+
+**What the network forgets of one site** (built, #2869: `SiteDataManager::clear_site_data` with cookies, `HttpState::forget_sites`; ordinary and private windows each for themselves). A site is named without its scheme, so `http` and `https` go together.
+
+| | Goes | Stays |
+| --- | --- | --- |
+| HTTP cache, in memory and on disk; preflights | every partition with the site as `top` or as `inner`, and in all others, the browser's own too, what came from the site's addresses: its server could know the browser again by a mark in such an answer (an `ETag`), as by a cookie, and its cookies go everywhere too | what other sites' pages asked of other sites |
+| Connections and TLS sessions | the two clients with the site as `top`: its pages, and all that they embed. And every other client that was used for a server of the site (`Clients::asked`), whoever asked. The pool cannot drop one host, so the other servers of such a client see one new connection and handshake | the clients that were never used for a server of the site |
+| Passwords of HTTP sign-ins (`AuthCache`) | those for every server of the site, at any port | those for the servers of other sites |
+| HSTS | what the site's own hosts asked for | the list that comes with the browser, which says nothing about the person, and what other sites asked for |
+
+- **Why HSTS goes for the site:** its pages can ask their own subdomains by `http:` and see which of them are remembered, and so read a mark that outlives the cookies. And nothing else would end it: the list is written to `hsts_list.json` while the browser runs and at close. After everything is cleared, the window deletes that file, and the engine does not write it again before close, which is why the list may stay in memory until then.
+- **Why not all of it:** it protects the person. Without its entry, the next visit by an `http:` address can be read and changed on the way until the site has asked again. That price is paid for the site that the person cleared, and for no other.
+- **An open page goes on,** with new connections, and can keep things again. So can an answer that was asked for before and comes after. To reload such pages is for the window ([SD5](ux/site-button.md#57-the-sites-data)).
+- The window has no button for one site yet (#2876). It is to call `clear_site_data`.
 
 ## The steps
 

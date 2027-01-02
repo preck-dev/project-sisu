@@ -173,6 +173,11 @@ fn test_the_hsts_list_is_written_after_a_change() {
     let (public, _private) = threads_of(directory.path());
     visit_a_host_that_asks_for_https(&public);
     wait_for(&directory, HSTS, |file| file.contains("localhost"));
+
+    // Clearing the site takes the host out of the file before it is answered.
+    ResourceThreads::new(public).clear_cookies_for_sites(&["localhost"]);
+    let written = read(&directory, HSTS);
+    assert!(!written.contains("localhost"), "{written}");
 }
 
 /// After all cookies are cleared, an embedder may remove the file of the list, which the

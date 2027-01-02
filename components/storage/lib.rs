@@ -7,6 +7,7 @@ pub mod client_storage;
 mod connection;
 mod data_directory;
 mod indexeddb;
+mod quota;
 pub(crate) mod shared;
 mod storage_thread;
 mod webstorage;

@@ -9,12 +9,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use log::error;
 use malloc_size_of_derive::MallocSizeOf;
+use net_traits::pub_domains::is_address_of_sites;
 use rusqlite::Row;
 use sea_query::{
     ColumnDef, Expr, ExprTrait, Iden, OnConflict, Order, Query, SqliteQueryBuilder, Table,
 };
 use sea_query_rusqlite::RusqliteBinder;
 use servo_config::pref;
+use servo_url::ServoUrl;
 use tokio::sync::{Mutex as TokioMutex, RwLock as TokioRwLock};
 
 use crate::http_cache::{CacheEntry, CacheKey, CachedResource};
@@ -348,6 +350,57 @@ impl DiskCache {
         }
         inner.entries.clear();
         inner.size = 0;
+    }
+
+    /// Deletes what is kept for the sites that are named `names`, and what their servers answered
+    /// to any other, by the rules that `HttpCache::clear_sites` has for the keys in memory.
+    /// Should only be called in sync context and will panic.
+    #[servo_tracing::instrument(skip(self))]
+    pub(crate) fn clear_sites(&self, names: &[String]) {
+        /// SQLite bounds the values that one statement can have.
+        const KEYS_AT_ONCE: usize = 500;
+
+        // A key has its two sites, the second of which can be empty, and the address
+        // ([`CacheKey::on_disk`]).
+        let is_of_sites = |key: &str| {
+            let mut parts = key.splitn(3, ' ');
+            let is_their_own = parts
+                .by_ref()
+                .take(2)
+                .filter_map(|site| site.split_once("://"))
+                .any(|(_, host)| names.iter().any(|name| name == host));
+            is_their_own ||
+                parts
+                    .next()
+                    .and_then(|url| ServoUrl::parse(url).ok())
+                    .is_some_and(|url| is_address_of_sites(&url, names))
+        };
+        let mut guard = self.inner.blocking_lock();
+        let inner = &mut *guard;
+        let mut keys = Vec::new();
+        inner.entries.retain(|metadata| {
+            let goes = is_of_sites(&metadata.key);
+            if goes {
+                keys.push(metadata.key.clone());
+            }
+            !goes
+        });
+        for keys in keys.chunks(KEYS_AT_ONCE) {
+            let (query, params) = Query::delete()
+                .from_table(DiskCacheTable::Table)
+                .and_where(Expr::col(DiskCacheTable::Key).is_in(keys.iter().map(String::as_str)))
+                .build_rusqlite(SqliteQueryBuilder);
+            if inner
+                .db
+                .execute(query.as_str(), &*params.as_params())
+                .is_err()
+            {
+                error!("Could not delete the answers of a site from the disk cache");
+            }
+        }
+        if let Some(size) = self.get_disk_cache_total_size(&inner.db) {
+            inner.size = size;
+        }
     }
 
     /// The keys in the database, as [`CacheKey::on_disk`] gives them.
