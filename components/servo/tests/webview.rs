@@ -6632,8 +6632,10 @@ fn test_a_new_body_does_not_make_a_stopped_page_load_again() {
     slow.wait_for_requests(&servo_test, "/b", 1);
     slow.answer_headers("/b", start.len() + 100);
     slow.send_part("/b", &start);
-    spin_for(&servo_test, "the title of the held page", || {
-        webview.page_title().as_deref() == Some("held")
+    // The page says its title itself, so that may arrive before the engine has said that the
+    // page has taken the place of the one shown (issue #2867). The new address comes after it.
+    spin_for(&servo_test, "the held page", || {
+        webview.url() == Some(slow.url("/b")) && webview.page_title().as_deref() == Some("held")
     });
     assert_eq!(webview.load_status(), LoadStatus::Started);
 
