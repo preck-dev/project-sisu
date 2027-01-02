@@ -118,12 +118,14 @@ fn check_39_what_an_answer_carries_is_counted_until_it_is_taken() {
     assert_eq!(answers.open_channels(), 2);
 
     read_regions(&unread, 1);
-    wait_until("its regions to be given back", || answers.in_flight() == 1);
-    assert_eq!(answers.in_flight_bytes(), 0);
+    // The counts of the process and of all processes are given back one after the other.
+    wait_until("its regions to be given back", || {
+        answers.in_flight() == 1 && answers.in_flight_bytes() == 0
+    });
     assert!(matches!(unread_other.recv(), Ok(Sent::Channel(_))));
     assert!(matches!(unread_other.recv(), Ok(Sent::Bytes(_))));
     wait_until("all to be given back", || {
-        answers.in_flight() == 0 && answers.open_channels() == 0
+        answers.in_flight() == 0 && answers.open_channels() == 0 && budget.in_flight() == 0
     });
     assert_eq!(budget.in_flight(), 0);
     assert_eq!(answers.most_in_flight(), 4);
