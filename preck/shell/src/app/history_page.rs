@@ -55,8 +55,8 @@ impl App {
             if request.has(Data::History) {
                 engine.forget_closed_tabs();
             }
-            if request.has(Data::Cookies) {
-                engine.clear_cookies_and_site_data();
+            if request.has(Data::Cookies) && engine.clear_cookies_and_site_data().is_none() {
+                self.history.cookies_not_saved();
             }
             if request.has(Data::Cache) {
                 engine.clear_cache();

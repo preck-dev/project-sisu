@@ -806,10 +806,13 @@ impl ResourceChannelManager {
         receiver
     }
 
-    /// For a message that clears: what is left is on the disk before its sender hears of it.
-    fn save_after_clearing(&self, all_cookies: bool) {
-        if let Some(saver) = &self.saver {
-            saver.save_after_clearing(all_cookies);
+    /// For a message that clears: `answer` is told whether what is left is on the disk, so that
+    /// its sender does not hear of the clearing before. This thread does not wait for that.
+    fn save_after_clearing(&self, all_cookies: bool, answer: impl FnOnce(bool) + Send + 'static) {
+        match &self.saver {
+            Some(saver) => saver.save_after_clearing(all_cookies, Box::new(answer)),
+            // Private pages keep nothing on the disk.
+            None => answer(true),
         }
     }
 
@@ -943,23 +946,26 @@ impl ResourceChannelManager {
             },
             CoreResourceMsg::DeleteCookiesForSites(sites, sender) => {
                 http_state.forget_sites(&sites);
-                self.save_after_clearing(false);
-                let _ = sender.send(());
+                self.save_after_clearing(false, move |saved| {
+                    let _ = sender.send(saved);
+                });
             },
             CoreResourceMsg::DeleteSessionCookies(sender) => {
                 http_state.cookie_jar.write().clear_session_cookies();
-                self.save_after_clearing(false);
-                let _ = sender.send(());
+                self.save_after_clearing(false, move |saved| {
+                    let _ = sender.send(saved);
+                });
             },
             CoreResourceMsg::DeleteCookies(request, sender) => {
                 match &request {
                     Some(url) => http_state.cookie_jar.write().clear_storage(Some(url)),
                     None => http_state.clear_cookies(),
                 }
-                self.save_after_clearing(request.is_none());
-                if let Some(sender) = sender {
-                    let _ = sender.send(());
-                }
+                self.save_after_clearing(request.is_none(), move |saved| {
+                    if let Some(sender) = sender {
+                        let _ = sender.send(saved);
+                    }
+                });
                 return true;
             },
             CoreResourceMsg::DeleteCookie(request, name) => {
@@ -1089,21 +1095,21 @@ impl ResourceChannelManager {
             },
             CoreResourceMsg::EmbedderClearCookies(operation_id) => {
                 http_state.clear_cookies();
-                self.save_after_clearing(true);
-                http_state
-                    .embedder_proxy
-                    .send(NetToEmbedderMsg::EmbedderCookieOperationResponse(
+                let embedder = http_state.embedder_proxy.clone();
+                self.save_after_clearing(true, move |_| {
+                    embedder.send(NetToEmbedderMsg::EmbedderCookieOperationResponse(
                         operation_id,
                     ));
+                });
             },
             CoreResourceMsg::EmbedderClearSessionCookies(operation_id) => {
                 http_state.cookie_jar.write().clear_session_cookies();
-                self.save_after_clearing(false);
-                http_state
-                    .embedder_proxy
-                    .send(NetToEmbedderMsg::EmbedderCookieOperationResponse(
+                let embedder = http_state.embedder_proxy.clone();
+                self.save_after_clearing(false, move |_| {
+                    embedder.send(NetToEmbedderMsg::EmbedderCookieOperationResponse(
                         operation_id,
                     ));
+                });
             },
             CoreResourceMsg::NewCookieListener(cookie_store_id, callback, url) => {
                 http_state
