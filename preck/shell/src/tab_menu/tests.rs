@@ -145,3 +145,13 @@ fn gr3_shift_f10_and_the_menu_key_open_it_and_nothing_else_does() {
         assert!(!opens(other), "{other:?}");
     }
 }
+
+#[test]
+fn the_entry_that_pins_stands_above_close() {
+    let (tabs, ids, _) = four();
+    let menu = TabMenu::new(&tabs, ids[0]).expect("a tab").with_pin();
+    assert_eq!(
+        labels(&menu).last(),
+        Some(&vec!["Pin to the new tab page", "Close tab"])
+    );
+}

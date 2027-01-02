@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::CoreResourceMsg;
 use crate::blob_url_store::{BlobBuf, BlobURLStoreError};
 use crate::policy_container::BlobUrlPolicy;
-use crate::third_party::BlobPartition;
+use crate::third_party::Partition;
 
 /// A token modulating access to a file for a blob URL.
 #[derive(Clone, Debug)]
@@ -126,7 +126,7 @@ pub enum FileManagerThreadMsg {
     ),
 
     /// Add an entry as promoted memory-based blob
-    PromoteMemory(Uuid, BlobBuf, bool, ImmutableOrigin, BlobPartition),
+    PromoteMemory(Uuid, BlobBuf, bool, ImmutableOrigin, Partition),
 
     /// Add a sliced entry pointing to the parent FileID, and send back the associated FileID
     /// as part of a valid Blob URL
@@ -137,7 +137,7 @@ pub enum FileManagerThreadMsg {
         String,
         GenericSender<Result<Uuid, BlobURLStoreError>>,
         ImmutableOrigin,
-        BlobPartition,
+        Partition,
     ),
 
     /// Decrease reference count and send back the acknowledgement
@@ -156,7 +156,7 @@ pub enum FileManagerThreadMsg {
         Uuid,
         GenericSender<Result<(), BlobURLStoreError>>,
         ImmutableOrigin,
-        BlobPartition,
+        Partition,
     ),
 
     /// Revoke Blob URL and send back the acknowledgement
@@ -164,7 +164,7 @@ pub enum FileManagerThreadMsg {
         Uuid,
         ImmutableOrigin,
         GenericSender<Result<(), BlobURLStoreError>>,
-        BlobPartition,
+        Partition,
     ),
 
     GetTokenForFile(Uuid, GenericSender<GetTokenForFileReply>),
@@ -172,7 +172,7 @@ pub enum FileManagerThreadMsg {
 
     /// Which pages the `blob:` URL of an entry of this origin is open to, none for no entry. The
     /// first process asks, for a tab that is sent to the URL; a content process is refused.
-    PartitionsOfBlob(Uuid, ImmutableOrigin, GenericSender<Vec<BlobPartition>>),
+    PartitionsOfBlob(Uuid, ImmutableOrigin, GenericSender<Vec<Partition>>),
 }
 
 #[derive(Debug, Deserialize, Serialize)]

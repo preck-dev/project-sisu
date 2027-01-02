@@ -124,6 +124,7 @@ impl MediaLockdown {
         ]
         .iter()
         .chain(linux::MACHINE_INFORMATION)
+        .chain(linux::TIME_ZONE_SETTING)
         .chain(linux::TIME_ZONE_DATABASES)
         .map(PathBuf::from)
         .collect();

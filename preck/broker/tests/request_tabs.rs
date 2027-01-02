@@ -71,7 +71,8 @@ fn leave(record: &ProcessRecord, page: PipelineId) {
 }
 
 fn request(tab: Option<WebViewId>, page: Option<PipelineId>, mode: RequestMode) -> RequestBuilder {
-    RequestBuilder::new(
+    let is_navigation = mode == RequestMode::Navigate;
+    let builder = RequestBuilder::new(
         tab,
         UrlWithBlobClaim::for_url(url(OWN)).expect("not a blob address"),
         Referrer::NoReferrer,
@@ -79,7 +80,23 @@ fn request(tab: Option<WebViewId>, page: Option<PipelineId>, mode: RequestMode) 
     .origin(url(OWN).origin())
     .mode(mode)
     .pipeline_id(page)
-    .redirect_mode(RedirectMode::Manual)
+    .redirect_mode(RedirectMode::Manual);
+    if is_navigation {
+        // What a navigation's client says of its page, each test of it sets itself.
+        return builder;
+    }
+    // A page's other requests have a client, and one with none goes on for no tab (check 45).
+    builder.client(RequestClient {
+        preloaded_resources: Default::default(),
+        policy_container: Default::default(),
+        origin: Origin::Origin(url(OWN).origin()),
+        is_nested_browsing_context: false,
+        insecure_requests_policy: InsecureRequestsPolicy::DoNotUpgrade,
+        upgrade_insecure_navigations_set: Default::default(),
+        has_trustworthy_ancestor_origin: false,
+        network_partition_key: None,
+        top_level_url: None,
+    })
 }
 
 fn callback() -> (

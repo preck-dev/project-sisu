@@ -45,6 +45,7 @@ impl App {
         // Whatever the range: neither list of closed tabs keeps the time of a visit.
         if request.has(Data::History) {
             self.tabs.forget_closed(|_| true);
+            self.clear_sites();
         }
         if let Some(engine) = &self.engine {
             if request.has(Data::History) {
@@ -165,6 +166,9 @@ impl App {
 
     /// Writes the history if it changed, and says so if it could not be written.
     pub(super) fn save_history(&mut self) {
+        if self.history.is_changed() {
+            self.sites_follow_history();
+        }
         if let Err(error) = history::write_changes(&mut self.history, self.history_store.as_ref()) {
             note!("preck-shell: the history could not be written: {error}");
             self.tabs.active_mut().notice = Some(strings::history::NOT_KEPT.to_owned());

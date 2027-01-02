@@ -92,7 +92,7 @@ impl Data {
     /// leaves the files (rule CL2).
     pub fn note(self, range: Range) -> Option<&'static str> {
         match self {
-            Data::History => None,
+            Data::History => Some(words::PINNED_SITES_STAY),
             Data::Downloads => Some(words::FILES_STAY),
             Data::Cookies | Data::Cache | Data::Answers => {
                 (range != Range::Everything).then_some(words::WHATEVER_THE_TIME)
@@ -200,7 +200,10 @@ mod tests {
             assert!(data.note(Range::LastHour).is_some(), "{data:?}");
             assert!(data.note(Range::Everything).is_none(), "{data:?}");
         }
-        assert!(Data::History.note(Range::LastHour).is_none());
+        assert_eq!(
+            Data::History.note(Range::Everything),
+            Some(words::PINNED_SITES_STAY)
+        );
         assert!(Data::Downloads.note(Range::Everything).is_some());
     }
 }

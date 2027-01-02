@@ -142,3 +142,43 @@ fn every_item_of_the_page_of_settings_has_a_place_on_the_screen() {
         Some(100.0 + 30.0 * keyboard as f64)
     );
 }
+
+/// "Details" of a search engine offers the one of Expand and Collapse that changes it (issue
+/// #2689).
+#[test]
+fn details_of_an_engine_offers_to_expand_or_to_collapse() {
+    use crate::settings::describe::describe;
+    use crate::settings::page::{Facts, OpenAt, Page, Stop};
+    use crate::settings::profile::Profile;
+    use crate::settings::tree::Cat;
+    use crate::settings::window;
+    let context = window::context();
+    let mut page = Page::open(
+        context.clone(),
+        window::keymap(),
+        Profile::new(&context),
+        Facts::default(),
+        OpenAt::Menu,
+    );
+    page.show_category(Cat::Search);
+    page.click(Stop::Details("brave"));
+    let mut state = settings_state();
+    state.settings = Some(SettingsTree {
+        items: describe(&page),
+        keyboard: None,
+    });
+    let update = build(&state, &Layout::default());
+    let offers = |name: &str| {
+        let (_, node) = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(name))
+            .expect(name);
+        (
+            node.supports_action(Action::Expand),
+            node.supports_action(Action::Collapse),
+        )
+    };
+    assert_eq!(offers("Details of Brave Search"), (false, true));
+    assert_eq!(offers("Details of Mojeek"), (true, false));
+}

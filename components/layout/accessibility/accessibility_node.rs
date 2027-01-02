@@ -464,6 +464,14 @@ impl AccessibilityNode {
             local_name!("br") => {
                 local_damage.insert(self.set_properties_from_br_element(element, aria_role));
             },
+            local_name!("input") => {
+                let role = match element.attribute(&ns!(), &local_name!("type")) {
+                    Some(kind) => role_of_input_type(kind),
+                    None => None,
+                };
+                local_damage
+                    .insert(self.set_role(aria_role, role.unwrap_or(Role::GenericContainer)));
+            },
             _ => local_damage.insert(self.set_role(
                 aria_role,
                 html_element_role.unwrap_or(Role::GenericContainer),
@@ -1458,6 +1466,22 @@ static HTML_ELEMENT_ROLE_MAPPINGS: LazyLock<FxHashMap<LocalName, Role>> = LazyLo
     .into_iter()
     .collect()
 });
+
+/// The roles of the fields for a colour, a date or a time, by the `type` of the `<input>`
+/// (<https://w3c.github.io/html-aam/#el-input-date>). Other kinds of field have none yet.
+fn role_of_input_type(kind: &str) -> Option<Role> {
+    [
+        ("color", Role::ColorWell),
+        ("date", Role::DateInput),
+        ("datetime-local", Role::DateTimeInput),
+        ("month", Role::MonthInput),
+        ("time", Role::TimeInput),
+        ("week", Role::WeekInput),
+    ]
+    .into_iter()
+    .find(|(name, _)| kind.eq_ignore_ascii_case(name))
+    .map(|(_, role)| role)
+}
 
 /// <https://w3c.github.io/aria/#namefromcontent>
 static NAME_FROM_CONTENTS_ROLES: LazyLock<FxHashSet<Role>> =
