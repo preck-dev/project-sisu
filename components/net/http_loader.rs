@@ -74,7 +74,7 @@ use rustc_hash::FxHashMap;
 use servo_arc::Arc as ServoArc;
 use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_base::generic_channel::GenericSharedMemory;
-use servo_base::id::{HistoryStateId, PipelineId};
+use servo_base::id::{HistoryStateId, PipelineId, WebViewId};
 use servo_config::pref;
 use servo_url::origin::Scheme;
 use servo_url::{ImmutableOrigin, ServoUrl};
@@ -629,41 +629,108 @@ enum BodyChunk {
 
 /// The pieces of streamed bodies that one process may have waiting in this one, over all of its
 /// requests: at most this many, of [`BODY_PIECE_LIMIT`] bytes each (64 MiB). A piece counts from
-/// when it is asked for until the connection takes it. A request beyond that asks when another
-/// one's piece is gone (issue #2845).
+/// when it is asked for until the connection lets go of its bytes. A request beyond that asks when
+/// another one's piece is gone (issue #2845).
 const BODY_PIECES_OF_A_PROCESS: usize = 256;
+
+/// The share of one tab in the room of its process, so that the other tabs are not held up by it.
+const BODY_PIECES_OF_A_TAB: usize = BODY_PIECES_OF_A_PROCESS / 2;
 
 /// The most of a streamed body that is copied for the developer tools.
 #[cfg(feature = "devtools")]
 const STREAMED_BODY_COPY_LIMIT: usize = 16 * 1024 * 1024;
 
-/// The room of each process (see [`UnreadableReport`]) for pieces of streamed bodies. Requests
-/// hold their process's room, and it goes with the last of them.
-static BODY_ROOM: LazyLock<Mutex<FxHashMap<UnreadableReport, Weak<Semaphore>>>> =
-    LazyLock::new(Default::default);
+/// Semaphores that requests share by a key. Who takes from one holds it, and it goes with the
+/// last of them.
+type Rooms<K> = LazyLock<Mutex<FxHashMap<K, Weak<Semaphore>>>>;
 
-fn body_room(process: UnreadableReport) -> StdArc<Semaphore> {
-    let mut rooms = BODY_ROOM.lock();
-    if let Some(room) = rooms.get(&process).and_then(Weak::upgrade) {
+/// The room of each process (see [`UnreadableReport`]) for pieces of streamed bodies.
+static PROCESS_ROOMS: Rooms<UnreadableReport> = LazyLock::new(Default::default);
+
+/// The share of each tab of a process. What has no tab shares one.
+static TAB_ROOMS: Rooms<(UnreadableReport, Option<WebViewId>)> = LazyLock::new(Default::default);
+
+fn shared_room<K: Clone + Eq + std::hash::Hash>(
+    rooms: &Rooms<K>,
+    key: K,
+    pieces: usize,
+) -> StdArc<Semaphore> {
+    let mut rooms = rooms.lock();
+    if let Some(room) = rooms.get(&key).and_then(Weak::upgrade) {
         return room;
     }
     rooms.retain(|_, room| room.strong_count() > 0);
-    let room = StdArc::new(Semaphore::new(BODY_PIECES_OF_A_PROCESS));
-    rooms.insert(process, StdArc::downgrade(&room));
+    let room = StdArc::new(Semaphore::new(pieces));
+    rooms.insert(key, StdArc::downgrade(&room));
     room
 }
 
-/// Goes along with a piece of a body until the piece is taken or thrown away. Dropping it gives
-/// the piece's room back, and the next piece is asked for.
+/// Where the pieces of one request find their room.
+#[derive(Clone)]
+struct BodyRoom {
+    tab: StdArc<Semaphore>,
+    process: StdArc<Semaphore>,
+}
+
+/// The room of one piece.
+struct Place {
+    _tab: OwnedSemaphorePermit,
+    _process: OwnedSemaphorePermit,
+}
+
+impl BodyRoom {
+    fn of(process: UnreadableReport, tab: Option<WebViewId>) -> BodyRoom {
+        BodyRoom {
+            tab: shared_room(&TAB_ROOMS, (process, tab), BODY_PIECES_OF_A_TAB),
+            process: shared_room(&PROCESS_ROOMS, process, BODY_PIECES_OF_A_PROCESS),
+        }
+    }
+
+    /// The tab's share first: who waits for it holds nothing of the process's room.
+    async fn place(&self) -> Option<Place> {
+        let tab = self.tab.clone().acquire_owned().await.ok()?;
+        let process = self.process.clone().acquire_owned().await.ok()?;
+        Some(Place {
+            _tab: tab,
+            _process: process,
+        })
+    }
+}
+
+/// Goes along with a piece of a body until the connection takes the piece or it is thrown away.
+/// Dropping it gives the piece's room back, and the next piece is asked for.
 struct Ticket {
-    _room: Option<OwnedSemaphorePermit>,
+    room: Option<Place>,
     /// Closed without a word by the drop; [`Asked`] says otherwise for a body that is done.
     _gone: oneshot::Sender<()>,
 }
 
+/// The bytes of a piece that the connection has taken and not let go of.
+struct Held {
+    bytes: Bytes,
+    _room: Place,
+}
+
+impl AsRef<[u8]> for Held {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl Ticket {
+    /// The connection takes the piece: the next one is asked for, and the room stays taken for
+    /// as long as the connection holds the bytes.
+    fn taken(self, bytes: Bytes) -> Bytes {
+        match self.room {
+            Some(room) => Bytes::from_owner(Held { bytes, _room: room }),
+            None => bytes,
+        }
+    }
+}
+
 /// A piece that was asked for and has not come.
 struct Asked {
-    room: Option<OwnedSemaphorePermit>,
+    room: Option<Place>,
     gone: oneshot::Sender<()>,
 }
 
@@ -768,9 +835,9 @@ fn streamed_body(
                 // The server may have answered already: the fetch's end does not reach hyper.
                 () = stalled.cancelled() => {},
                 frame = receiver.recv() => match frame {
-                    // The ticket is dropped here: hyper has room for the piece, so the next
-                    // one is asked for.
-                    Some((bytes, _)) => {
+                    // Hyper has room for the piece, so the next one is asked for.
+                    Some((bytes, ticket)) => {
+                        let bytes = ticket.taken(bytes);
                         return Some((Ok(Frame::data(bytes)), Some((receiver, cancelled))));
                     },
                     None if whole.load(Ordering::SeqCst) => return None,
@@ -835,6 +902,7 @@ async fn obtain_response(
     };
 
     let unreadable_report = fetch_params.request.unreadable_report;
+    let tab = fetch_params.request.target_webview_id;
     let method = &fetch_params.request.method;
     let source_is_null = fetch_params
         .request
@@ -899,7 +967,7 @@ async fn obtain_response(
         #[cfg(not(feature = "devtools"))]
         let copy = None;
         // A body with a source is collected whole, so a limit on what waits would bound nothing.
-        let room = source_is_null.then(|| body_room(unreadable_report));
+        let room = source_is_null.then(|| BodyRoom::of(unreadable_report, tab));
         obtain_response_setup_router_callback(
             copy,
             chunk_requester,
@@ -1233,13 +1301,13 @@ fn coarsen_time(time: CrossProcessInstant) -> CrossProcessInstant {
 /// Setup the callback mechanism to forward chunks from the request received to the `chunk_requester`.
 ///
 /// One piece is asked for at a time, and the next one only when the last one has been taken (and,
-/// with a `room`, when the process has room for one more).
+/// with a `room`, when the tab and its process have room for one more).
 fn obtain_response_setup_router_callback(
     devtools_bytes: Option<&StdArc<Mutex<Vec<u8>>>>,
     chunk_requester: StdArc<Mutex<Option<IpcSender<BodyChunkRequest>>>>,
     unreadable_report: UnreadableReport,
     sink: BodySink,
-    room: Option<StdArc<Semaphore>>,
+    room: Option<BodyRoom>,
     fetch_terminated: UnboundedSender<bool>,
     stalled: CancellationToken,
 ) -> Result<(), NetworkError> {
@@ -1249,21 +1317,17 @@ fn obtain_response_setup_router_callback(
         request_body_stream_closed_error("make a channel for the request body")
     })?;
 
-    {
-        let mut lock = chunk_requester.lock();
-        if let Some(chunk_requester) = lock.as_mut() {
-            if let Err(error) = chunk_requester.send(BodyChunkRequest::Connect(body_chan)) {
-                log_request_body_stream_closed("connect to the request body stream", Some(&error));
-                return Err(request_body_stream_closed_error(
-                    "connect to the request body stream",
-                ));
-            }
-        } else {
-            log_request_body_stream_closed("connect to the request body stream", None);
-            return Err(request_body_stream_closed_error(
-                "connect to the request body stream",
-            ));
-        }
+    // The lock is not held while a message is sent.
+    let requester = chunk_requester.lock().clone();
+    let sent = requester.map(|requester| requester.send(BodyChunkRequest::Connect(body_chan)));
+    if !matches!(sent, Some(Ok(()))) {
+        log_request_body_stream_closed(
+            "connect to the request body stream",
+            sent.as_ref().and_then(|sent| sent.as_ref().err()),
+        );
+        return Err(request_body_stream_closed_error(
+            "connect to the request body stream",
+        ));
     }
 
     // The route lives until the process drops its sender, which a silent one does not do: it
@@ -1280,7 +1344,8 @@ fn obtain_response_setup_router_callback(
     let asked: StdArc<Mutex<Option<Asked>>> = Default::default();
     // Cancelled when no more is to be asked for, also when the route itself is dropped.
     let over = CancellationToken::new();
-    // The stall limit passed while a piece was asked for: its answer may still come, late.
+    // The stall limit passed, or the fetch ended, while a piece was asked for: its answer may
+    // still come, late.
     let late = StdArc::new(AtomicBool::new(false));
 
     // https://fetch.spec.whatwg.org/#concept-request-transmit-body
@@ -1296,10 +1361,10 @@ fn obtain_response_setup_router_callback(
         spawn_task(async move {
             let ask = async {
                 loop {
-                    let permit = match &room {
-                        Some(room) => match room.clone().acquire_owned().await {
-                            Ok(permit) => Some(permit),
-                            Err(_) => return,
+                    let place = match &room {
+                        Some(room) => match room.place().await {
+                            Some(place) => Some(place),
+                            None => return,
                         },
                         None => None,
                     };
@@ -1309,12 +1374,10 @@ fn obtain_response_setup_router_callback(
                         return;
                     }
                     let (gone, goes) = oneshot::channel();
-                    *asked.lock() = Some(Asked { room: permit, gone });
+                    *asked.lock() = Some(Asked { room: place, gone });
                     let _ = watch.send(true);
-                    let sent = chunk_requester
-                        .lock()
-                        .as_mut()
-                        .map(|requester| requester.send(BodyChunkRequest::Chunk));
+                    let requester = chunk_requester.lock().clone();
+                    let sent = requester.map(|requester| requester.send(BodyChunkRequest::Chunk));
                     if !matches!(sent, Some(Ok(()))) {
                         log_request_body_stream_closed(
                             "request a request body chunk",
@@ -1339,13 +1402,17 @@ fn obtain_response_setup_router_callback(
                 biased;
                 () = over.cancelled() => {},
                 () = stalled.cancelled() => {},
+                // The fetch has ended, and with it the wait for the body.
+                () = fetch_terminated.closed() => {},
                 () = ask => {},
             }
             // Gives back the room of a piece that will not come. Under the lock, so that the
             // router cannot find the piece no longer asked for before it can see that its
             // answer is late.
             let mut waited_for = asked.lock();
-            if waited_for.take().is_some() && stalled.is_cancelled() {
+            if waited_for.take().is_some() &&
+                (stalled.is_cancelled() || fetch_terminated.is_closed())
+            {
                 late.store(true, Ordering::SeqCst);
             }
         });
@@ -1386,7 +1453,7 @@ fn obtain_response_setup_router_callback(
             // piece of a streamed body only if it is no larger than one may be.
             let refuse = |why: &str| {
                 warn!("{why}");
-                // The one answer that a page owes after the stall limit is no fault of its own.
+                // The one answer that a page still owes then is no fault of its own.
                 if !late.swap(false, Ordering::SeqCst) {
                     unreadable_report.tell(why);
                 }
@@ -1459,13 +1526,7 @@ fn obtain_response_setup_router_callback(
             // Step 5.1.2.2, transmit chunk over the network,
             // currently implemented by sending the bytes to the fetch worker.
             if let Some(sink) = sink.lock().as_ref() {
-                sink.transmit_bytes(
-                    bytes,
-                    Ticket {
-                        _room: room,
-                        _gone: gone,
-                    },
-                );
+                sink.transmit_bytes(bytes, Ticket { room, _gone: gone });
             }
         }),
     );
@@ -4238,14 +4299,22 @@ mod tests {
         UnboundedReceiver<bool>,
     );
 
+    /// A room of a process, for a tab that has no share to run out of.
+    fn of_process(room: &StdArc<Semaphore>) -> BodyRoom {
+        BodyRoom {
+            tab: StdArc::new(Semaphore::new(Semaphore::MAX_PERMITS)),
+            process: room.clone(),
+        }
+    }
+
     /// A streamed body of a process whose room is `room`, and what its writer holds.
     fn streamed(room: &StdArc<Semaphore>, report: UnreadableReport) -> Writer {
-        streamed_until(room, report, CancellationToken::new())
+        streamed_until(of_process(room), report, CancellationToken::new())
     }
 
     /// [`streamed`], with the token that the stall limit cancels.
     fn streamed_until(
-        room: &StdArc<Semaphore>,
+        room: BodyRoom,
         report: UnreadableReport,
         stalled: CancellationToken,
     ) -> Writer {
@@ -4258,7 +4327,7 @@ mod tests {
             StdArc::new(Mutex::new(Some(requester))),
             report,
             BodySink::Chunked(sink, StdArc::default()),
-            Some(room.clone()),
+            Some(room),
             fetch_terminated,
             stalled,
         )
@@ -4409,7 +4478,7 @@ mod tests {
         let room = StdArc::new(Semaphore::new(1));
         let stalled = CancellationToken::new();
         let (asked, process, _sent, mut terminated) =
-            streamed_until(&room, listener.report(), stalled.clone());
+            streamed_until(of_process(&room), listener.report(), stalled.clone());
         assert!(asks(&asked));
         stalled.cancel();
         // The asking has ended.
@@ -4436,14 +4505,126 @@ mod tests {
     }
 
     #[test]
-    fn test_each_process_has_its_own_room() {
+    fn test_each_process_and_each_tab_has_its_own_room() {
         let listener = UnreadableListener::new(|_| {}, || {});
-        let one = body_room(listener.report());
-        assert!(StdArc::ptr_eq(&one, &body_room(listener.report())));
-        assert!(!StdArc::ptr_eq(
-            &one,
-            &body_room(UnreadableReport::default())
-        ));
-        assert_eq!(one.available_permits(), BODY_PIECES_OF_A_PROCESS);
+        let (here, nowhere) = (listener.report(), UnreadableReport::default());
+        let tab = Some(servo_base::id::TEST_WEBVIEW_ID);
+        let one = BodyRoom::of(here, tab);
+        let same = BodyRoom::of(here, tab);
+        assert!(StdArc::ptr_eq(&one.process, &same.process));
+        assert!(StdArc::ptr_eq(&one.tab, &same.tab));
+        let other_tab = BodyRoom::of(here, None);
+        assert!(StdArc::ptr_eq(&one.process, &other_tab.process));
+        assert!(!StdArc::ptr_eq(&one.tab, &other_tab.tab));
+        let other_process = BodyRoom::of(nowhere, tab);
+        assert!(!StdArc::ptr_eq(&one.process, &other_process.process));
+        assert!(!StdArc::ptr_eq(&one.tab, &other_process.tab));
+        assert_eq!(one.process.available_permits(), BODY_PIECES_OF_A_PROCESS);
+        assert_eq!(one.tab.available_permits(), BODY_PIECES_OF_A_TAB);
+    }
+
+    /// A tab that has its share of the room asked for holds up no other tab of its process.
+    #[test]
+    fn test_a_tab_takes_only_its_share_of_the_room() {
+        let listener = UnreadableListener::new(|_| {}, || {});
+        let report = listener.report();
+        let first = BodyRoom::of(report, Some(servo_base::id::TEST_WEBVIEW_ID));
+        // All of the share but one piece is taken already.
+        let rest = BODY_PIECES_OF_A_TAB as u32 - 1;
+        let _tab = first.tab.clone().try_acquire_many_owned(rest).unwrap();
+        let _process = first.process.clone().try_acquire_many_owned(rest).unwrap();
+
+        // A body that says nothing takes the last one.
+        let silent = streamed_until(first.clone(), report, CancellationToken::new());
+        assert!(asks(&silent.0));
+        let more = streamed_until(first, report, CancellationToken::new());
+        assert!(asks_nothing(&more.0));
+        let other = BodyRoom::of(report, None);
+        let second = streamed_until(other, report, CancellationToken::new());
+        assert!(asks(&second.0));
+    }
+
+    /// The room of a piece is taken for as long as the connection holds its bytes, and the next
+    /// piece is asked for as soon as the connection has taken it (issue #2845).
+    #[test]
+    fn test_a_piece_keeps_its_room_while_the_connection_holds_it() {
+        let room = StdArc::new(Semaphore::new(2));
+        let (asked, process, sent, _terminated) = streamed(&room, UnreadableReport::default());
+        assert!(asks(&asked));
+        piece(&process, 1);
+        let cancelled = StdArc::new(tokio::sync::Notify::new());
+        let mut body = streamed_body(
+            sent,
+            StdArc::default(),
+            cancelled.clone().notified_owned(),
+            CancellationToken::new(),
+            StdArc::default(),
+        );
+        let frame = crate::async_runtime::spawn_blocking_task(body.frame())
+            .expect("a frame")
+            .expect("no error");
+        let bytes = frame.into_data().expect("data");
+        assert_eq!(&bytes[..], [7]);
+        // The next one is asked for, and has its own room.
+        assert!(asks(&asked));
+        assert_eq!(room.available_permits(), 0);
+        drop(bytes);
+        assert!(comes_true(|| room.available_permits() == 1));
+    }
+
+    /// A fetch that has ended waits for no piece: the room is free, and the answer that the page
+    /// still owes is not counted against its process.
+    #[test]
+    fn test_a_fetch_that_ends_gives_the_room_back() {
+        let told = StdArc::new(AtomicUsize::new(0));
+        let listener = UnreadableListener::new(
+            {
+                let told = told.clone();
+                move |_| {
+                    told.fetch_add(1, Ordering::SeqCst);
+                }
+            },
+            || {},
+        );
+        let room = StdArc::new(Semaphore::new(1));
+        let (asked, process, _sent, terminated) = streamed(&room, listener.report());
+        assert!(asks(&asked));
+        drop(terminated);
+        assert!(comes_true(|| room.available_permits() == 1));
+        piece(&process, 1);
+        piece(&process, 1);
+        assert!(comes_true(|| told.load(Ordering::SeqCst) > 0));
+        assert_eq!(told.load(Ordering::SeqCst), 1);
+    }
+
+    /// The developer tools are given no more of a streamed body than their limit.
+    #[cfg(feature = "devtools")]
+    #[test]
+    fn test_the_copy_of_a_streamed_body_has_a_limit() {
+        start_runtime();
+        let (requester, asked) = ipc::channel().unwrap();
+        let (sink, mut sent) = unbounded_channel();
+        let (fetch_terminated, _terminated) = unbounded_channel();
+        let copy = StdArc::new(Mutex::new(vec![]));
+        obtain_response_setup_router_callback(
+            Some(&copy),
+            StdArc::new(Mutex::new(Some(requester))),
+            UnreadableReport::default(),
+            BodySink::Chunked(sink, StdArc::default()),
+            None,
+            fetch_terminated,
+            CancellationToken::new(),
+        )
+        .unwrap();
+        let Ok(BodyChunkRequest::Connect(process)) = asked.recv() else {
+            panic!("the network did not connect to the body");
+        };
+        for _ in 0..=STREAMED_BODY_COPY_LIMIT / BODY_PIECE_LIMIT {
+            assert!(asks(&asked));
+            piece(&process, BODY_PIECE_LIMIT);
+            // Taken, and with that gone: the next one is asked for.
+            assert!(sent.blocking_recv().is_some());
+        }
+        assert_eq!(copy.lock().len(), STREAMED_BODY_COPY_LIMIT);
     }
 }

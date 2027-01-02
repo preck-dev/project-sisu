@@ -280,15 +280,31 @@ pub struct SlowUploadServer {
     pub url: ServoUrl,
     pub uploads: crossbeam_channel::Receiver<Upload>,
     released: tokio::sync::watch::Sender<bool>,
+    deaf: tokio::sync::watch::Sender<bool>,
 }
 
 impl SlowUploadServer {
     pub fn release(&self) {
+        let _ = self.deaf.send(false);
         let _ = self.released.send(true);
+    }
+
+    /// Read nothing more from any connection, until [`release`](Self::release).
+    pub fn stop_reading(&self) {
+        let _ = self.deaf.send(true);
     }
 
     /// HTTP/2 over TLS with the certificate of the tests, or HTTP/1.1 without TLS.
     pub fn new(http2: bool) -> SlowUploadServer {
+        Self::start(http2, None)
+    }
+
+    /// HTTP/2 with windows so large that only a connection that is not read holds its client up.
+    pub fn with_wide_windows() -> SlowUploadServer {
+        Self::start(true, Some((1 << 31) - 1))
+    }
+
+    fn start(http2: bool, window: Option<u32>) -> SlowUploadServer {
         let acceptor = http2.then(|| {
             #[cfg(feature = "aws-lc-rs")]
             let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -307,6 +323,7 @@ impl SlowUploadServer {
         let scheme = if http2 { "https" } else { "http" };
         let (released, release) = tokio::sync::watch::channel(false);
         let (got, uploads) = unbounded();
+        let (deaf, hearing) = tokio::sync::watch::channel(false);
         std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -317,6 +334,7 @@ impl SlowUploadServer {
                 while let Ok((stream, _)) = listener.accept().await {
                     let service = slow_upload_service(release.clone(), got.clone());
                     let acceptor = acceptor.clone();
+                    let stream = Deafened::new(stream, hearing.clone());
                     tokio::spawn(async move {
                         let Some(acceptor) = acceptor else {
                             let _ = http1::Builder::new()
@@ -327,11 +345,16 @@ impl SlowUploadServer {
                         let Ok(stream) = acceptor.accept(stream).await else {
                             return;
                         };
-                        let _ = hyper::server::conn::http2::Builder::new(
+                        let mut server = hyper::server::conn::http2::Builder::new(
                             hyper_util::rt::TokioExecutor::new(),
-                        )
-                        .serve_connection(TokioIo::new(stream), service)
-                        .await;
+                        );
+                        if let Some(window) = window {
+                            server
+                                .initial_stream_window_size(window)
+                                .initial_connection_window_size(window)
+                                .max_concurrent_streams(1000);
+                        }
+                        let _ = server.serve_connection(TokioIo::new(stream), service).await;
                     });
                 }
             });
@@ -340,7 +363,68 @@ impl SlowUploadServer {
             url: ServoUrl::parse(&format!("{scheme}://localhost:{port}/")).expect("an address"),
             uploads,
             released,
+            deaf,
         }
+    }
+}
+
+/// A connection that is not read while its server is deaf.
+struct Deafened {
+    stream: tokio::net::TcpStream,
+    deaf: tokio::sync::watch::Receiver<bool>,
+    hears: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>,
+}
+
+impl Deafened {
+    fn new(stream: tokio::net::TcpStream, deaf: tokio::sync::watch::Receiver<bool>) -> Deafened {
+        let hears = Box::pin(hearing_again(deaf.clone()));
+        Deafened {
+            stream,
+            deaf,
+            hears,
+        }
+    }
+}
+
+async fn hearing_again(mut deaf: tokio::sync::watch::Receiver<bool>) {
+    let _ = deaf.wait_for(|deaf| !*deaf).await;
+}
+
+impl tokio::io::AsyncRead for Deafened {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+        buffer: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        while *self.deaf.borrow() {
+            std::task::ready!(self.hears.as_mut().poll(context));
+            self.hears = Box::pin(hearing_again(self.deaf.clone()));
+        }
+        std::pin::Pin::new(&mut self.stream).poll_read(context, buffer)
+    }
+}
+
+impl tokio::io::AsyncWrite for Deafened {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+        buffer: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.stream).poll_write(context, buffer)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.stream).poll_flush(context)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.stream).poll_shutdown(context)
     }
 }
 
