@@ -62,9 +62,10 @@ if (name === 'cross') {
 const INSECURE: &str = "ask('insecure', document);</script>";
 
 /// What the pages said, sorted.
-fn answers(servo_test: &ServoTest, url: Url, count: usize) -> Vec<String> {
+fn answers(servo_test: &ServoTest, private: bool, url: Url, count: usize) -> Vec<String> {
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .delegate(Rc::new(WebViewDelegateImpl::default()))
+        .private(private)
         .url(url)
         .build();
     let start = Instant::now();
@@ -84,7 +85,7 @@ fn answers(servo_test: &ServoTest, url: Url, count: usize) -> Vec<String> {
     }
 }
 
-fn check(third_party_blocked: bool, excepted: &[&str], expected: &[&str]) {
+fn check(third_party_blocked: bool, excepted: &[&str], private: bool, expected: &[&str]) {
     let servo_test = ServoTest::new_with_builder(|builder| {
         let mut preferences = servo::Preferences::default();
         preferences.network_proxy_mode = "none".into();
@@ -120,12 +121,15 @@ fn check(third_party_blocked: bool, excepted: &[&str], expected: &[&str]) {
     let mut url = url.url().into_url();
     url.set_host(Some("localhost")).unwrap();
 
-    assert_eq!(answers(&servo_test, url.clone(), expected.len()), expected);
+    assert_eq!(
+        answers(&servo_test, private, url.clone(), expected.len()),
+        expected
+    );
 
     url.set_host(Some("insecure.test")).unwrap();
     url.set_path("/insecure");
     assert_eq!(
-        answers(&servo_test, url, 1),
+        answers(&servo_test, private, url, 1),
         ["insecure false NotAllowedError"]
     );
 }
@@ -135,6 +139,7 @@ fn test_storage_access_is_what_the_cookies_are() {
     check(
         true,
         &[],
+        false,
         &[
             "back false NotAllowedError",
             "cross false NotAllowedError",
@@ -151,6 +156,7 @@ fn test_storage_access_where_third_party_cookies_are_allowed() {
     check(
         false,
         &[],
+        false,
         &[
             "back true resolved",
             "cross true resolved",
@@ -167,9 +173,28 @@ fn test_storage_access_follows_the_exceptions_of_the_person() {
     check(
         true,
         &["localhost"],
+        false,
         &[
             "back true resolved",
             "cross true resolved",
+            "made InvalidStateError InvalidStateError",
+            "same true resolved",
+            "sandboxed false NotAllowedError",
+            "top true resolved",
+        ],
+    );
+}
+
+/// A private window: neither the setting nor an exception lets an embedded frame through.
+#[test]
+fn test_storage_access_of_embedded_frames_in_a_private_window() {
+    check(
+        false,
+        &["localhost"],
+        true,
+        &[
+            "back false NotAllowedError",
+            "cross false NotAllowedError",
             "made InvalidStateError InvalidStateError",
             "same true resolved",
             "sandboxed false NotAllowedError",
