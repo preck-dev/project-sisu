@@ -1,4 +1,11 @@
 <!doctype html>
+<!--
+  Copyright (c) Preck.Dev
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
 <meta charset="utf-8">
 <title>CSS Flexbox: automatic minimum size of a replaced item with a scrollable computed overflow</title>
 <link rel="help" href="https://drafts.csswg.org/css-flexbox/#min-size-auto">
@@ -89,6 +96,21 @@
   </table>
   <div class="sibling"></div>
 </div>
+<script>
+// An svg element has no offsetWidth, so that check-layout-th.js cannot measure it.
+onload = () => {
+  for (const item of document.querySelectorAll(".test")) {
+    test(() => {
+      const box = item.getBoundingClientRect();
+      for (const side of ["width", "height"]) {
+        const expected = item.getAttribute("data-expected-" + side);
+        if (expected !== null)
+          assert_equals(box[side], Number(expected), side);
+      }
+    }, item.parentNode.className + ": " + item.outerHTML.split(">")[0] + ">");
+  }
+};
+</script>
 <script>
 // An svg element has no offsetWidth, so that check-layout-th.js cannot measure it.
 onload = () => {
