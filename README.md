@@ -131,7 +131,7 @@ The exit code is 0 when every check passed. Lines on the standard error say that
 target/debug/preck-shell https://example.org/
 ```
 
-Type an address and press Enter, click links, and go back, forward and reload with the buttons or with Alt+Left, Alt+Right and F5. Ctrl+T opens a tab, and Ctrl+, opens the settings. Text that is not an address is searched for with Qwant, or another engine chosen in Settings, when you press Enter; nothing is sent while you type. The window is built without GStreamer, so `<audio>` and `<video>` play nothing in it. [docs/shell.md](docs/shell.md#using-it) says what the window does, and its sections say what is not there.
+Type an address and press Enter, click links, and go back, forward and reload with the buttons or with Alt+Left, Alt+Right and F5. Ctrl+T opens a tab, and Ctrl+, opens the settings. Text that is not an address is searched for with Brave Search, or another engine chosen in Settings, when you press Enter; nothing is sent while you type. The window is built without GStreamer, so `<audio>` and `<video>` play nothing in it. [docs/shell.md](docs/shell.md#using-it) says what the window does, and its sections say what is not there.
 
 **Next:** [docs/headless.md](docs/headless.md) has every command and option, and says how to drive the engine from a WebDriver client of your own. Read its [security note](docs/headless.md#control-it-over-webdriver) first: the WebDriver server has no password, which is why it listens on `127.0.0.1` only by default. [docs/shell.md](docs/shell.md#building-and-running) has the commands for Windows and the window's self-check.
 
@@ -143,7 +143,7 @@ Everything in this table is on `dev`, and each row links to where it is document
 | --- | --- |
 | Build the engine and its test shell from source on Linux | [docs/building.md](docs/building.md#linux) |
 | Open a page in a window of our own, with an address bar, Back, Forward and Reload, and follow links with the mouse | [docs/shell.md](docs/shell.md#using-it) |
-| Search the web with Qwant or another engine chosen in Settings: type words in the address field and press Enter. While you type, a panel under the field says what Enter will do and offers open tabs, bookmarks and history from your computer; nothing is sent while you type | [docs/shell.md](docs/shell.md#using-it), [docs/design/ux/address-field.md](docs/design/ux/address-field.md#46-as-built) |
+| Search the web with Brave Search or another engine chosen in Settings: type words in the address field and press Enter. While you type, a panel under the field says what Enter will do and offers open tabs, bookmarks and history from your computer; nothing is sent while you type | [docs/shell.md](docs/shell.md#using-it), [docs/design/ux/address-field.md](docs/design/ux/address-field.md#46-as-built) |
 | Reach new tabs, bookmarks, history, downloads, zoom, find and settings from one menu. On Windows and Linux the tabs are in the title bar | [docs/design/ux/menu.md](docs/design/ux/menu.md), [title-bar.md](docs/design/ux/title-bar.md) |
 | Open several pages in tabs, with the keys that Firefox and Chrome share, and have the tabs come back at the next start if you choose that | [docs/design/ux/tabs.md](docs/design/ux/tabs.md) |
 | Keep bookmarks, history, settings and the sign-ins that sites remember from one start to the next, in a folder of your own account that Settings shows and opens | [docs/shell.md, Where the window keeps things](docs/shell.md#where-the-window-keeps-things-issue-1126) |
@@ -180,7 +180,7 @@ None of this exists yet, unless the row says otherwise. The phases are the [road
 
 | Planned | When |
 | --- | --- |
-| Our own interface, written from scratch in Iced. The window on `dev` has tabs, bookmarks, history, downloads, settings, find and zoom, and part of a [new design](docs/design/ux/main-window.md), and searches from the address field with Qwant or another engine chosen in Settings; suggestions from Qwant, and a page's colour picker, are not there yet | Phases 1 and 2 ([roadmap, Architecture](ROADMAP.md#architecture)) |
+| Our own interface, written from scratch in Iced. The window on `dev` has tabs, bookmarks, history, downloads, settings, find and zoom, and part of a [new design](docs/design/ux/main-window.md), and searches from the address field with Brave Search or another engine chosen in Settings; suggestions from a search engine, and a page's colour picker, are not there yet | Phases 1 and 2 ([roadmap, Architecture](ROADMAP.md#architecture)) |
 | JavaScript on Boa and WebAssembly on Wasmtime, in place of SpiderMonkey. Under way ([how it is built](#how-it-is-built)) | Phase 1 ([roadmap, JavaScript](ROADMAP.md#javascript)) |
 | Built-in blocking of ads and trackers, with Brave's [adblock-rust](https://github.com/brave/adblock-rust). The blocker is in the window; the lists, the job that makes the lists file and a release check are not built ([docs/design/blocker-lists.md](docs/design/blocker-lists.md)) | Phase 2 ([roadmap, Built-in ad blocking](ROADMAP.md#built-in-ad-blocking)) |
 | A sandbox: content processes with almost no permissions, locked down on Windows first. A test lockdown on Linux and the token of the Windows design are on `dev`, behind `--sandbox`. The media process that audio and video need under a lockdown, and the security audit are not ([docs/design/process-lockdown-windows.md](docs/design/process-lockdown-windows.md), [docs/design/process-broker/454-media-process.md](docs/design/process-broker/454-media-process.md)) | Phase 2 ([roadmap, Sandboxing](ROADMAP.md#sandboxing)) |
@@ -188,7 +188,7 @@ None of this exists yet, unless the row says otherwise. The phases are the [road
 | Extensions, and protected video | Phase 4 ([roadmap, Features](ROADMAP.md#features)) |
 | Calls and screen sharing | Phase 5, proposed ([roadmap, Features](ROADMAP.md#calls-and-screen-sharing-phase-5-proposed)) |
 | The headless version for AI agents: the Chrome DevTools Protocol, a Model Context Protocol server, page text as Markdown | Later slices of the headless program ([docs/headless.md, What is not there yet](docs/headless.md#what-is-not-there-yet)) |
-| The [first-run screen](docs/design/first-run.md) with the privacy notice and the terms, [crash reports](docs/design/ux/crash-reports.md) that are sent only if the person agrees, and checks for updates ([the updater](docs/design/updater.md)). Each is specified. The first-run screen is built and switched off until its texts are approved (the window's welcome page stands in for it); the other two are not built | The first-run screen comes before the first public release ([roadmap, Privacy commitments](ROADMAP.md#privacy-commitments)). Automatic updates are not yet placed in a phase ([roadmap, Phases](ROADMAP.md#phases)) |
+| The [first-run screen](docs/design/first-run.md) with the privacy notice and the terms, [crash reports](docs/design/ux/crash-reports.md) that are sent only if the person agrees, and checks for updates ([the updater](docs/design/updater.md)). Each is specified. The first-run screen is built; its steps with the notice and the terms are switched off until their texts are approved (the window's welcome page stands in for them), and a first start only asks for the search engine. The other two are not built | The first-run screen comes before the first public release ([roadmap, Privacy commitments](ROADMAP.md#privacy-commitments)). Automatic updates are not yet placed in a phase ([roadmap, Phases](ROADMAP.md#phases)) |
 | Screen reader support on Windows. A route has been tried by a program, not yet by a person. It does not gate the first public release | Not yet placed in a phase ([docs/design/accessibility-route.md](docs/design/accessibility-route.md)) |
 
 ## Principles
@@ -197,7 +197,7 @@ None of this exists yet, unless the row says otherwise. The phases are the [road
 
 - **Honest identification.** The browser names itself to websites and never poses as Chrome or Firefox.
 - **No telemetry by default.** Crash reports are sent only if the person opts in.
-- **No commercial pressure.** No advertising and no paid features. The default search engine is Qwant, and a search arrangement with it is not ruled out.
+- **No commercial pressure.** No advertising and no paid features. The default search engine is Brave Search, and a search arrangement with it is not ruled out.
 - **Two protection modes,** User-friendly or Privacy first, chosen at installation.
 - **Protected video is off until the person agrees,** and calls hide the person's IP addresses by default, once those features exist.
 - **The first release** is in English only, and shows its terms and a privacy notice before first use. Screen-reader support does not gate it.
@@ -220,7 +220,7 @@ The main ones. [docs/limitations.md](docs/limitations.md) has each in full.
 - **It is not a browser yet.** No colour picker of a page (file fields, its message boxes, the list of a `<select>` and the menu of the right mouse button work), and Tab does not go through a page's links.
 - **What you do is kept unencrypted on your computer,** in a folder of your account that Settings shows. Whoever can read your files can read it.
 - **Nothing is blocked by default:** no blocker lists are shipped.
-- **No updates and no crash reports,** and the first-run screen is switched off. Watch the releases yourself.
+- **No updates and no crash reports,** and the first-run screen's privacy notice and terms are switched off. Watch the releases yourself.
 - **There is no sandbox that holds, and there has been no security audit.** On Windows the window runs pages in content processes by default, which is no protection by itself; on Linux it runs the engine in one process. The test lockdowns are for testing.
 - **Barely tried by people.** The downloads are unsigned test builds for Windows and Linux without audio or video. One person has tried the window on a real Windows computer, and nobody has followed the Windows build steps by hand. The Linux download has been tried by programs in containers, not by a person; the build from source is tested by hand on Debian 13 only.
 - **JavaScript runs on SpiderMonkey (C++),** and will be slower on Boa, which has no JIT compiler.

@@ -29,6 +29,7 @@ use stylo_atoms::Atom;
 use crate::dom::animation::{Animation, CssSource};
 use crate::dom::animationeffect::AnimationEffect;
 use crate::dom::animationplaybackevent::AnimationPlaybackEvent;
+use crate::dom::animations::eventorder::CompositeOrder;
 use crate::dom::bindings::codegen::Bindings::AnimationBinding::AnimationPlayState;
 use crate::dom::bindings::codegen::Bindings::AnimationEffectBinding::{
     FillMode, OptionalEffectTiming,
@@ -70,6 +71,30 @@ struct PendingEvent {
     name: Atom,
     current_time: Option<f64>,
     timeline_time: Option<f64>,
+    /// When it is due, in seconds of the document's timeline. `None` if that is not known.
+    scheduled_time: Option<f64>,
+    order: CompositeOrder,
+}
+
+/// An event of an `Animation` object that is about to be sent.
+pub(crate) struct DuePlaybackEvent {
+    pub(crate) animation: DomRoot<Animation>,
+    name: Atom,
+    current_time: Option<f64>,
+    timeline_time: Option<f64>,
+    pub(crate) scheduled_time: Option<f64>,
+    pub(crate) order: CompositeOrder,
+}
+
+/// A CSS object whose animation the style has dropped.
+#[derive(JSTraceable, MallocSizeOf)]
+#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
+struct Canceled {
+    animation: Dom<Animation>,
+    /// The place that it had, which the style no longer knows.
+    order: CompositeOrder,
+    /// When, in seconds of the document's timeline.
+    time: f64,
 }
 
 #[derive(Default, JSTraceable, MallocSizeOf)]
@@ -80,7 +105,7 @@ pub(crate) struct ScriptAnimations {
     /// The objects made for CSS animations and transitions.
     css: DomRefCell<Vec<Dom<Animation>>>,
     /// CSS objects whose animation the style dropped, to be told at the next update.
-    canceled: DomRefCell<Vec<Dom<Animation>>>,
+    canceled: DomRefCell<Vec<Canceled>>,
     targets: DomRefCell<Vec<Target>>,
     events: DomRefCell<Vec<PendingEvent>>,
     /// Whether the values of the targets have to be calculated again before the next layout.
@@ -180,12 +205,16 @@ impl ScriptAnimations {
         name: Atom,
         current_time: Option<f64>,
         timeline_time: Option<f64>,
+        scheduled_time: Option<f64>,
+        order: CompositeOrder,
     ) {
         self.events.borrow_mut().push(PendingEvent {
             animation: Dom::from_ref(animation),
             name,
             current_time,
             timeline_time,
+            scheduled_time,
+            order,
         });
     }
 
@@ -195,8 +224,10 @@ impl ScriptAnimations {
         node: &Node,
         pseudo_element: Option<PseudoElement>,
         name: &Atom,
-        is_transition: bool,
+        order: CompositeOrder,
+        time: f64,
     ) {
+        let is_transition = matches!(order, CompositeOrder::Transition { .. });
         self.css.borrow_mut().retain(|animation| {
             let matches = animation.css().is_some_and(|source| {
                 *source.node == *node &&
@@ -205,7 +236,11 @@ impl ScriptAnimations {
                     source.is_transition == is_transition
             });
             if matches {
-                self.canceled.borrow_mut().push(Dom::from_ref(animation));
+                self.canceled.borrow_mut().push(Canceled {
+                    animation: Dom::from_ref(animation),
+                    order: order.clone(),
+                    time,
+                });
             }
             !matches
         });
@@ -225,19 +260,27 @@ impl ScriptAnimations {
             animation.run_pending_task(cx);
             animation.update_finished_state(cx, false, true);
         }
-        let canceled: Vec<DomRoot<Animation>> = self
-            .canceled
-            .borrow_mut()
-            .drain(..)
-            .map(|animation| DomRoot::from_ref(&*animation))
-            .collect();
-        for animation in canceled {
-            animation.css_was_canceled(cx);
-        }
+        self.tell_canceled(cx);
         self.remove_replaced(document);
         if !self.tracked.borrow().is_empty() || !self.targets.borrow().is_empty() {
             self.stale.set(true);
             self.apply(cx, document);
+        }
+    }
+
+    /// Tells the CSS objects that the style has dropped.
+    pub(crate) fn tell_canceled(&self, cx: &mut JSContext) {
+        let canceled: Vec<(DomRoot<Animation>, CompositeOrder, f64)> = self
+            .canceled
+            .borrow_mut()
+            .drain(..)
+            .map(|canceled| {
+                let animation = DomRoot::from_ref(&*canceled.animation);
+                (animation, canceled.order, canceled.time)
+            })
+            .collect();
+        for (animation, order, time) in canceled {
+            animation.css_was_canceled(cx, order, time);
         }
     }
 
@@ -321,7 +364,7 @@ impl ScriptAnimations {
         // The elements come in no order, and the events are told in that of the animations.
         replaced.sort_by_key(|animation| animation.sequence());
         for animation in &replaced {
-            animation.queue_event(Atom::from("remove"), animation.current_time());
+            animation.queue_event_now(Atom::from("remove"), animation.current_time());
         }
         if !replaced.is_empty() {
             self.tracked
@@ -362,28 +405,40 @@ impl ScriptAnimations {
             .retain(|target| !left.contains(&(&*target.element as *const Element)));
     }
 
-    pub(crate) fn send_events(&self, cx: &mut JSContext, document: &Document) {
-        let events: Vec<_> = std::mem::take(&mut *self.events.borrow_mut())
+    /// Empties the queue of the events of the `Animation` objects.
+    pub(crate) fn take_events(&self) -> Vec<DuePlaybackEvent> {
+        std::mem::take(&mut *self.events.borrow_mut())
             .into_iter()
-            .map(|event| {
-                (
-                    DomRoot::from_ref(&*event.animation),
-                    event.name,
-                    event.current_time,
-                    event.timeline_time,
-                )
+            .map(|event| DuePlaybackEvent {
+                animation: DomRoot::from_ref(&*event.animation),
+                name: event.name,
+                current_time: event.current_time,
+                timeline_time: event.timeline_time,
+                scheduled_time: event.scheduled_time,
+                order: event.order,
             })
-            .collect();
-        for (animation, name, current_time, timeline_time) in events {
-            let init = AnimationPlaybackEventInit {
-                parent: EventInit::default(),
-                currentTime: current_time.and_then(Finite::new),
-                timelineTime: timeline_time.and_then(Finite::new),
-            };
-            AnimationPlaybackEvent::new(cx, document.window(), None, name, &init)
-                .upcast::<Event>()
-                .fire(cx, animation.upcast());
-        }
+            .collect()
+    }
+
+    /// Sends one event to its `Animation` object.
+    pub(crate) fn send_event(
+        &self,
+        cx: &mut JSContext,
+        document: &Document,
+        event: DuePlaybackEvent,
+    ) {
+        let init = AnimationPlaybackEventInit {
+            parent: EventInit::default(),
+            currentTime: event.current_time.and_then(Finite::new),
+            timelineTime: event.timeline_time.and_then(Finite::new),
+        };
+        AnimationPlaybackEvent::new(cx, document.window(), None, event.name, &init)
+            .upcast::<Event>()
+            .fire(cx, event.animation.upcast());
+    }
+
+    /// Called after the events of one rendering update have been sent.
+    pub(crate) fn events_were_sent(&self, cx: &mut JSContext, document: &Document) {
         // Forget the animations that no longer run and give no values.
         self.tracked
             .borrow_mut()

@@ -13,24 +13,31 @@ use iced::advanced::{Layout, Widget, layout, mouse, renderer};
 use iced::widget::{Space, Stack, button, column, container, row, scrollable, text};
 use iced::{Background, Border, Center, Element, Fill, Length, Padding, Rectangle, Size, Theme};
 
+pub use crate::first_run::Target as Press;
 use crate::first_run::{self, Screen, Stop, View};
 use crate::look::{self, Role};
 use crate::paint::Paint;
+use crate::search_engine_row::{EngineRow, engine_row};
+use crate::search_engines::{self, ENGINES, Engine};
 use crate::settings::tree::Mode;
 use crate::strings::{first_run as words, legal};
 use crate::{animate, fonts};
-
-#[derive(Clone, Copy, Debug)]
-pub enum Press {
-    Stop(Stop),
-    Mode(Mode),
-}
 
 /// The room of a ring on each side of a stop.
 const RING: f32 = look::RING_WIDTH + look::RING_GAP;
 
 pub fn scroll_id() -> widget::Id {
     widget::Id::new("first-run")
+}
+
+/// The row of the engine at this place in the list, to be scrolled to.
+pub fn engine_id(at: usize) -> widget::Id {
+    widget::Id::from(format!("first-run-engine-{at}"))
+}
+
+/// "How we decide" and what it opens, to be scrolled to.
+pub fn how_id() -> widget::Id {
+    widget::Id::new("first-run-how")
 }
 
 fn words_of<'a>(words: impl text::IntoFragment<'a>, size: f32) -> text::Text<'a> {
@@ -229,6 +236,63 @@ fn part<'a>(
     .into()
 }
 
+/// One of the search engines: the row of the settings, on one line, or, in a narrow window, with
+/// the badge and "Details" under the sentence. Nothing may leave to a website from here, so the
+/// details have no button to the policy.
+fn engine<'a>(
+    paint: Paint,
+    screen: &Screen,
+    at: usize,
+    engine: &'static Engine,
+    narrow: bool,
+) -> Element<'a, Press> {
+    let chosen = screen.engine == at;
+    let row = engine_row(
+        paint,
+        engine,
+        EngineRow {
+            chosen,
+            open: screen.open == Some(at),
+            ring: screen.focus == Stop::Engines && chosen,
+            ring_details: screen.focus == Stop::Details(at),
+            ring_policy: false,
+            stacked: narrow,
+            choose: Press::Engine(at),
+            details: Press::Stop(Stop::Details(at)),
+            policy: None,
+            ids: None,
+        },
+    );
+    container(row)
+        .id(engine_id(at))
+        // On one line the room of the ring is enough, so that all engines are seen at once.
+        .padding([
+            if narrow {
+                look::FIRST_RUN_BOX_PAD - RING
+            } else {
+                0.0
+            },
+            look::FIRST_RUN_BOX_SIDE - RING,
+        ])
+        .into()
+}
+
+/// "How we decide", and once it is pressed the three questions and what follows from them, as in
+/// Settings.
+fn how_we_decide<'a>(paint: Paint, screen: &Screen) -> Element<'a, Press> {
+    let mut body = column![small(paint, screen, Stop::How, search_engines::HOW_HEADING)]
+        .spacing(look::FIRST_RUN_PART_GAP);
+    if screen.how {
+        for line in search_engines::QUESTIONS
+            .into_iter()
+            .chain([search_engines::HOW_LEVELS, search_engines::HOW_SOURCE])
+        {
+            body = body.push(plain(words_of(line, look::SMALL_TEXT)));
+        }
+    }
+    container(body).id(how_id()).into()
+}
+
 /// One of the two modes: a circle, filled when chosen, the name and what it does.
 fn choice<'a>(paint: Paint, screen: &Screen, mode: Mode, https_only: bool) -> Element<'a, Press> {
     let chosen = screen.mode == Some(mode);
@@ -315,13 +379,12 @@ fn table<'a>(paint: Paint, https_only: bool) -> Element<'a, Press> {
     body.into()
 }
 
-pub fn view<'a>(paint: Paint, screen: &Screen, https_only: bool) -> Element<'a, Press> {
-    let step = match screen.view {
-        View::Terms1 => Some(words::STEP_1),
-        View::Protection => Some(words::STEP_2),
-        _ => None,
-    };
-    let mut body = column![heading(paint, screen, step)].spacing(look::FIRST_RUN_GAP - RING);
+/// The screen in a window `width` wide.
+pub fn view<'a>(paint: Paint, screen: &Screen, https_only: bool, width: f32) -> Element<'a, Press> {
+    // Below the width of the column the row of an engine does not fit on one line.
+    let narrow = width < look::PAGE_COLUMN;
+    let mut body =
+        column![heading(paint, screen, screen.step())].spacing(look::FIRST_RUN_GAP - RING);
     let buttons = match screen.view {
         View::Terms1 => {
             body = body
@@ -381,8 +444,38 @@ pub fn view<'a>(paint: Paint, screen: &Screen, https_only: bool) -> Element<'a, 
             row![
                 large(paint, screen, Stop::Quit, words::QUIT),
                 large(paint, screen, Stop::Back, words::BACK),
-                large(paint, screen, Stop::Start, words::START),
+                large(paint, screen, Stop::Start, screen.start_words()),
             ]
+        },
+        View::Search => {
+            let mut list = column![];
+            for (at, one) in ENGINES.iter().enumerate() {
+                if at > 0 {
+                    list = list.push(line(paint));
+                }
+                list = list.push(engine(paint, screen, at, one, narrow));
+            }
+            body = body
+                .push(plain(words_of(
+                    format!("{} {}", first_run::default_note(), words::SEARCH_NOTE),
+                    look::TEXT,
+                )))
+                .push(plain(words_of(
+                    search_engines::SHORT_SOURCE,
+                    look::SMALL_TEXT,
+                )))
+                .push(plain(container(list).width(Fill).style(paint.panel())))
+                .push(how_we_decide(paint, screen));
+            let start = large(paint, screen, Stop::Start, screen.start_words());
+            if screen.due.legal {
+                row![
+                    large(paint, screen, Stop::Quit, words::QUIT),
+                    large(paint, screen, Stop::Back, words::BACK),
+                    start,
+                ]
+            } else {
+                row![start]
+            }
         },
         View::Comparison => {
             body = body.push(ring(
@@ -435,3 +528,6 @@ pub fn view<'a>(paint: Paint, screen: &Screen, https_only: bool) -> Element<'a, 
     .style(paint.ground())
     .into()
 }
+
+#[cfg(test)]
+mod tests;

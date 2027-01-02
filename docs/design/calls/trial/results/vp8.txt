@@ -1,0 +1,16 @@
+== Linux, AMD EPYC 7763
+vp8-decoder reads vp8-encoder.vp8.ivf
+round 1: 240 pictures of 1280 x 720; for one: mean 2.64 ms, 95 % within 3.04 ms, longest 6.79 ms; at 30 a second 7.9 % of a core
+round 2: 240 pictures of 1280 x 720; for one: mean 2.62 ms, 95 % within 3.00 ms, longest 6.59 ms; at 30 a second 7.8 % of a core
+round 3: 240 pictures of 1280 x 720; for one: mean 2.62 ms, 95 % within 3.03 ms, longest 7.13 ms; at 30 a second 7.9 % of a core
+streams/vp8-encoder.vp8.ivf: the same 331776000 bytes as from ffmpeg's decoder
+vp8-decoder reads libvpx-1-thread.ivf
+round 1: 240 pictures of 1280 x 720; for one: mean 2.52 ms, 95 % within 3.75 ms, longest 11.59 ms; at 30 a second 7.6 % of a core
+round 2: 240 pictures of 1280 x 720; for one: mean 2.48 ms, 95 % within 3.72 ms, longest 11.58 ms; at 30 a second 7.5 % of a core
+round 3: 240 pictures of 1280 x 720; for one: mean 2.48 ms, 95 % within 3.80 ms, longest 11.89 ms; at 30 a second 7.4 % of a core
+streams/libvpx-1-thread.ivf: the same 331776000 bytes as from ffmpeg's decoder
+== Windows, AMD EPYC 7763
+vp8-decoder reads vp8-encoder.vp8.ivf
+round 1: 240 pictures of 1280 x 720; for one: mean 2.76 ms, 95 % within 3.18 ms, longest 9.56 ms; at 30 a second 8.3 % of a core
+round 2: 240 pictures of 1280 x 720; for one: mean 2.75 ms, 95 % within 3.15 ms, longest 7.66 ms; at 30 a second 8.2 % of a core
+round 3: 240 pictures of 1280 x 720; for one: mean 2.75 ms, 95 % within 3.14 ms, longest 8.15 ms; at 30 a second 8.3 % of a core

@@ -523,6 +523,16 @@ impl NavigatorMethods<crate::DomTypeHolder> for Navigator {
         self.gpu.or_init(|| GPU::new(cx, &self.global()))
     }
 
+    /// <https://w3c.github.io/pointerevents/#dom-navigator-maxtouchpoints>
+    fn MaxTouchPoints(&self) -> i32 {
+        // One number for every touch screen: `docs/design/idle-and-touch.md`.
+        if pref!(dom_touch_screen_present) {
+            5
+        } else {
+            0
+        }
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#dom-navigator-hardwareconcurrency>
     fn HardwareConcurrency(&self) -> u64 {
         hardware_concurrency()

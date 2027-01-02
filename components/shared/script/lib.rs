@@ -52,9 +52,9 @@ use servo_bluetooth_traits::BluetoothRequest;
 use servo_canvas_traits::webgl::WebGLPipeline;
 use servo_config::prefs::PrefValue;
 use servo_constellation_traits::{
-    HistoryEntryKey, KeyboardScroll, LoadData, NavigationHistoryBehavior, PaintMetricEvent,
-    RemoteFocusOperation, ScriptToConstellationSender, ScrollStateUpdate, ServiceWorkerState,
-    StructuredSerializedData, TargetSnapshotParams, WindowSizeType,
+    HistoryEntryKey, KeptEntryScroll, KeyboardScroll, LoadData, NavigationHistoryBehavior,
+    PaintMetricEvent, RemoteFocusOperation, ScriptToConstellationSender, ScrollStateUpdate,
+    ServiceWorkerState, StructuredSerializedData, TargetSnapshotParams, WindowSizeType,
 };
 use servo_url::{ImmutableOrigin, ServoUrl};
 use storage_traits::StorageThreads;
@@ -112,6 +112,9 @@ pub struct NewPipelineInfo {
     pub frame_name: Option<String>,
     /// The state of the history entry, for a page that history loads again.
     pub history_state: Option<RestoredHistoryState>,
+    /// Whether the entry that history loads the document for has `history.scrollRestoration`
+    /// set to `manual`.
+    pub manual_scroll_restoration: bool,
     /// A redirect to another site, which the document follows in place of fetching
     /// `load_data.url`: the network answered the navigation of another process with it (issue
     /// #941).
@@ -345,6 +348,8 @@ pub enum ScriptThreadMessage {
         ServoUrl,
         Option<RestoredHistoryState>,
     ),
+    /// What is kept of the entries of a document that is loaded again, for it to keep.
+    RestoreEntryScrolls(PipelineId, Vec<KeptEntryScroll>),
     /// Focus a `Document` as part of the focusing steps which focuses all parent `Document`s of a
     /// newly focused `<iframe>`. Note that this is not used for the `Document` and `Element` that
     /// is gaining focus as that is handled locally in the originating `ScriptThread`.

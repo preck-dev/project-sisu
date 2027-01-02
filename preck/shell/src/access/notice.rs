@@ -22,7 +22,7 @@ pub fn ours_button_node(index: usize) -> NodeId {
 /// The number of the button of the line that a node stands for, if it is one.
 pub fn line_button_of(node: NodeId) -> Option<usize> {
     let index = node.0.checked_sub(LINE_BUTTON)?;
-    (index < OURS_BUTTON - LINE_BUTTON)
+    (index < 100_000)
         .then(|| usize::try_from(index).ok())
         .flatten()
 }
@@ -30,7 +30,7 @@ pub fn line_button_of(node: NodeId) -> Option<usize> {
 /// The number of the button of the page of ours that a node stands for, if it is one.
 pub fn ours_button_of(node: NodeId) -> Option<usize> {
     let index = node.0.checked_sub(OURS_BUTTON)?;
-    (index < OURS_TEXT - OURS_BUTTON)
+    (index < LIST_SPAN)
         .then(|| usize::try_from(index).ok())
         .flatten()
 }

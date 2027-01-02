@@ -29,7 +29,7 @@ What is different from the trial, or was found while building:
 
 **Tests:** `object/late_names/tests.rs` in the fork; the questions of the table below as a page, with a frame and a worker (`tests/boa/window-proxy/late-interfaces.html`); `a_new_window_has_made_only_the_interfaces_that_it_needs` in `tests/unit/script/glue.rs`: the window of an empty page makes 12 interfaces.
 
-**Figures.** Two programs with a recorded profile, before and after, in turns, five rounds, on a busy build machine (load 26 as they ended); the median, and the least and the most in brackets. **The two programs differ by more than this change:** "before" has the fork at `d0f8ea41`, "after" at `501b67b14`, the topic before its merge, which also holds the fork's pull requests 242 and 243 (`Error.isError`, `Array.fromAsync`). So a small difference in the two tables below need not come from late interfaces. The pin holds three more changes of the fork, which neither program has.
+**Figures.** Two programs with a recorded profile, before and after, in turns, five rounds, on a busy build machine (load 26 as they ended); the median, and the least and the most in brackets. **The two programs differ by more than this change:** "before" has the fork at `d0f8ea41`, "after" at `501b67b14`, the topic before its merge, which also holds the fork's pull requests 242 and 243 (`Error.isError`, `Array.fromAsync`). So a small difference in the two tables below need not come from late interfaces. The pin is `00ff4609` now; it holds seven more pull requests of the fork (245 to 247 and 249 to 252), which neither program has.
 
 | | Before | After |
 | --- | --- | --- |

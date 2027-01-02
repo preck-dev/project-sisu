@@ -120,7 +120,7 @@ const FIXED_COMMANDS: [Command; 4] = [
 ];
 
 /// What this copy of the browser is (rule EE10). The search engines are those of
-/// [`search_engines::ENGINES`], and Qwant is the default (decision 2 of the UX direction).
+/// [`search_engines::ENGINES`], and Brave Search is the default (decision 2 of the UX direction).
 pub fn context() -> Context {
     Context {
         build: Build::only(SHOWN),

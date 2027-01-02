@@ -62,7 +62,7 @@ The direction and the specifications say in words how the interface is meant to 
 *The field while a person types. It follows [the address field](address-field.md), section 4, and [the direction](../ux-direction.md#54-the-address-field), section 5.4.*
 
 1. The field has the keyboard, shown by the ring, and holds what was typed. The site button goes on describing the page that is on screen (rule SB8).
-2. The Enter line says what Enter will do with the text, and names the engine. Qwant is the default (decision 2).
+2. The Enter line says what Enter will do with the text, and names the engine. The drawing names Qwant, the default when it was made; since 1 January 2027 the default is Brave Search (decision 2).
 3. Up to seven rows from the computer: open tabs, bookmarks, then history (rules G1, G5 and G6). Building the list sends nothing (G2).
 4. Every row says its kind in words at its right-hand end (G9).
 
@@ -250,7 +250,7 @@ Where a sketch had to choose because no specification said, or two said differen
 
 | Sketch | What it does | Why |
 | --- | --- | --- |
-| 2 | Names Qwant in the Enter line | The address field's drawing says "Example Search", a stand-in; its section 6 and decision 2 name Qwant. |
+| 2 | Names Qwant in the Enter line | The address field's drawing says "Example Search", a stand-in; its section 6 and the first answer to decision 2 name Qwant. |
 | 5 | Shows the site button as a page, and a greyed star | The direction's drawing of the new tab page has neither; rule SB5 of the site button and rule BK4 of bookmarks came later and say so. |
 | 6 | Draws the menu complete, with four entries whose commands are not built | The menu's specification leaves an entry out until its command is built (MN4); the sketch shows the finished menu. |
 | 7 | Puts the heading "Protection mode" above the two modes | Section 3.3 of the settings names the group so; its drawing in section 5.2 leaves the heading out. |
