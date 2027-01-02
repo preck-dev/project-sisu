@@ -36,6 +36,7 @@ use rustls::{CipherSuite, ClientConfig, NamedGroup, ProtocolVersion};
 use rustls_pki_types::{CertificateDer, ServerName, TrustAnchor, UnixTime};
 use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_config::pref;
+use servo_url::ServoUrl;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use tokio::sync::Notify;
@@ -1245,6 +1246,9 @@ struct Clients {
     /// Keeps no connection: what it sends goes over a new one. For the repeat of a request that a
     /// closed connection lost (issue #2786).
     fresh: ServoClient,
+    /// The sites of the servers that they were used for, which may know them again by a
+    /// connection or a TLS session.
+    asked: HashSet<Site>,
 }
 
 /// What connects under one proxy configuration: the configuration, the HTTP clients that were made
@@ -1332,13 +1336,14 @@ impl Road {
         }
     }
 
-    /// The client for requests of `partition`, with connections and TLS sessions of its own; with
-    /// `new_connection` the one that keeps no connection. Past [`MOST_CLIENTS`] the partition that
-    /// was used longest ago goes, and its idle connections with it. A request that is under way
-    /// holds its own client.
+    /// The client for a request of `partition` to `url`, with connections and TLS sessions of its
+    /// own; with `new_connection` the one that keeps no connection. Past [`MOST_CLIENTS`] the
+    /// partition that was used longest ago goes, and its idle connections with it. A request that
+    /// is under way holds its own client.
     pub(crate) fn client_for(
         &self,
         partition: &NetworkPartition,
+        url: &ServoUrl,
         new_connection: bool,
     ) -> ServoClient {
         let choose = |clients: &Clients| {
@@ -1356,13 +1361,14 @@ impl Road {
         // Dropped after the lock.
         let _gone;
         let mut clients = self.clients.lock();
-        let found = match clients.iter().position(|(other, _)| *other == key) {
+        let mut found = match clients.iter().position(|(other, _)| *other == key) {
             Some(at) => clients.remove(at).1,
             None => {
                 _gone = (clients.len() >= MOST_CLIENTS).then(|| clients.remove(0));
                 self.new_clients()
             },
         };
+        found.asked.insert(Site::from_origin(&url.origin()));
         let client = choose(&found);
         clients.push((key, found));
         client
@@ -1389,6 +1395,7 @@ impl Road {
             // don't want to grow without bound.
             usual: client(6),
             fresh: client(0),
+            asked: HashSet::new(),
         }
     }
 
@@ -1397,6 +1404,21 @@ impl Road {
     pub(crate) fn forget_clients(&self) {
         // Dropped after the lock.
         let _gone = std::mem::take(&mut *self.clients.lock());
+    }
+
+    /// [`Self::forget_clients`], only for those with one of the sites that are named `names` in
+    /// the address field, and those that were used for a server of such a site, whoever asked. The
+    /// pool cannot drop one host, so the other servers of such a client see a new connection too.
+    pub(crate) fn forget_clients_of_sites(&self, names: &[String]) {
+        let gone: Vec<_> = self
+            .clients
+            .lock()
+            .extract_if(.., |((top, _), clients)| {
+                top.is_named(names) || clients.asked.iter().any(|site| site.is_named(names))
+            })
+            .collect();
+        // Their connections close here, after the lock.
+        drop(gone);
     }
 
     /// How many clients are kept.

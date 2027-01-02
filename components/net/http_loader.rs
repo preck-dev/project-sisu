@@ -209,6 +209,18 @@ impl HttpState {
         self.road().forget_clients();
     }
 
+    /// What the network keeps for the sites that are named `names`, when the person clears them:
+    /// their answers in the cache, preflights, idle connections, TLS sessions, what their hosts
+    /// asked for by HSTS, and the passwords of their HTTP sign-ins (`docs/design/kept-apart.md`,
+    /// "Clearing").
+    pub(crate) fn forget_sites(&self, names: &[String]) {
+        self.http_cache.clear_sites(names);
+        self.cors_cache.write().clear_sites(names);
+        self.road().forget_clients_of_sites(names);
+        self.hsts_list.write().clear_sites(names);
+        self.auth_cache.write().clear_sites(names);
+    }
+
     pub(crate) fn memory_reports(&self, suffix: &str, ops: &mut MallocSizeOfOps) -> Vec<Report> {
         vec![
             Report {
@@ -1122,7 +1134,7 @@ async fn obtain_response(
         &partition,
         context.cancellation_listener.clone(),
     );
-    let client = road.client_for(&partition, new_connection);
+    let client = road.client_for(&partition, url, new_connection);
     let response = connections::track(client.request(request), captured, asker.clone());
     let client_future = ASKER
         .scope(asker, response)
