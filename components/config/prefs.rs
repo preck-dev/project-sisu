@@ -123,6 +123,7 @@ pub fn set(preferences: Preferences) {
         preferences.layout_css_writing_mode_enabled
     );
     stylo_static_prefs::set_pref!("layout.css.baseline-metric.modern.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.display-grid-lanes.enabled", true);
 
     *PREFERENCES.write().unwrap() = preferences;
 
@@ -186,6 +187,8 @@ pub const CONTENT_PROCESS_NAMES: &[&str] = &[
     // (`net_traits::third_party::excepts`).
     "network_cookies_third_party_blocked",
     "shell_background_color_rgba",
+    // Script makes the storage keys: without this a page would keep its storage when it is off.
+    "storage_enabled",
     "thread_pool_canvas_workers",
     "thread_pool_fallback_workers",
     "thread_pool_workers_max",
@@ -590,13 +593,22 @@ pub struct Preferences {
     /// `session_history_max_length` steps in the past will be discarded. Navigating forward
     /// or backward to that entry will cause the entire page to be reloaded.
     pub session_history_max_length: i64,
+    /// The number of entries that the session history of a `WebView` holds, the current one
+    /// counted. Beyond it the oldest entry is forgotten, with the document that only it named
+    /// (issue #2638). 50 is the bound of other browsers.
+    pub session_history_max_entries: i64,
     /// The number of left pages that the histories of all `WebView`s together keep alive. Beyond
     /// it, the one that was left longest ago is discarded, and loaded again if it is gone back to.
-    /// 8 is what stays inside the memory limit of the process split with ten tabs
-    /// (`docs/measurements/process-split.md`): a page kept there costs about 17 MiB.
+    /// A kept page holds its document and the script engine of its thread, with those of its
+    /// frames and workers: about 17 MiB for a small page on Linux
+    /// (`docs/measurements/process-split.md`), but about 170 MB for a page of a large site on
+    /// Windows, so that 8 of them took more than a gigabyte (issue #2638). The larger figure is
+    /// an estimate from one run with two sites in one tab and one process.
     pub session_history_max_kept_pages: i64,
     /// The background color of shell's viewport. This will be used by OpenGL's `glClearColor`.
     pub shell_background_color_rgba: [f64; 4],
+    /// <https://storage.spec.whatwg.org/#obtain-a-storage-key>
+    pub storage_enabled: bool,
     pub webgl_testing_context_creation_error: bool,
     /// Maximum number of workers for the main thread pool
     pub thread_pool_workers_max: u64,
@@ -837,8 +849,10 @@ impl Preferences {
             network_max_content_length: 5 * 1024 * 1024,
             perf_thread_boost_enabled: true,
             session_history_max_length: 20,
-            session_history_max_kept_pages: 8,
+            session_history_max_entries: 50,
+            session_history_max_kept_pages: 3,
             shell_background_color_rgba: [1.0, 1.0, 1.0, 1.0],
+            storage_enabled: true,
             log_filter: String::new(),
             thread_pool_workers_max: 4,
             thread_pool_async_runtime_workers_max: 6,
@@ -1240,6 +1254,7 @@ mod content_process_tests {
             "media_testing_enabled",
             "devtools_server_enabled",
             "shell_background_color_rgba",
+            "storage_enabled",
             "user_agent",
             "viewport_meta_enabled",
             "thread_pool_workers_max",

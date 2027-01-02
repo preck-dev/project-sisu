@@ -14,6 +14,8 @@
     any(not(feature = "spidermonkey"), feature = "generator-tests"),
     allow(unused_imports, dead_code, unused_variables, unused_mut)
 )]
+// The WebIDL dictates the type of arguments for web content, which we can't change
+#![expect(clippy::fn_params_excessive_bools)]
 
 #[macro_use]
 extern crate js as mozjs;

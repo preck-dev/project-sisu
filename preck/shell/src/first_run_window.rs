@@ -677,7 +677,7 @@ impl FirstRun {
         #[cfg(windows)]
         subscriptions.push(
             Subscription::run(appearance::changes)
-                .map(|(contrast, cues, _)| Message::Contrast(contrast, cues)),
+                .map(|(contrast, cues, ..)| Message::Contrast(contrast, cues)),
         );
         if self.options.check_first_run {
             subscriptions.push(window::frames().map(|_| Message::Frame));

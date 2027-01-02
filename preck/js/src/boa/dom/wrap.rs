@@ -55,6 +55,7 @@ use boa_engine::{Context, js_string};
 use boa_gc::{Finalize, Trace, Tracer};
 
 use super::handle::{Dom, DomRoot};
+use super::late_interfaces::make_prototype;
 use super::live;
 use super::proxy::{object_in_front, proxy_target};
 use super::reflector::{DomObject, HasPrototype, PAGE_WORLD, PrototypeInitializer, ReflectorBase};
@@ -165,6 +166,27 @@ impl WrapperData {
     }
 }
 
+/// Makes the realm of a new isolated world of a page whose global object is another wrapper of `window`, the DOM object
+/// that the page's own global object is the wrapper of (issue 2752, `docs/design/extensions.md`, section 2.2). The
+/// page's wrapper does not change. The realm has no interfaces, principals or policy yet.
+///
+/// # Panics
+/// If `window` has no wrapper in the page's world, or as [`MaybeUnreflectedDom::reflect_as_global`].
+pub fn isolated_global_of<T: DomObject>(
+    window: &T,
+    cx: &mut impl ContextAccess,
+    exposure: u32,
+) -> JsObject {
+    assert!(
+        existing_wrapper(window, PAGE_WORLD).is_some(),
+        "an isolated world is made beside the page's"
+    );
+    let same = MaybeUnreflectedDom {
+        dom: Dom::from_ref(window),
+    };
+    same.reflect_as_isolated_global(cx, exposure).1
+}
+
 /// The pointer to the wrapper that `dom` has in the world of the current realm, made if it has
 /// none. `given` is the prototype of the wrapper if it is made: the `prototype` of the `new.target` of a
 /// constructor (`class A extends Foo {}` makes `A.prototype`, which has `Foo.prototype` in its chain); `None` is
@@ -175,22 +197,34 @@ fn wrapper_in<T: DomObject>(
     given: Option<&JsObject>,
 ) -> NonNull<JSObject> {
     let base: &ReflectorBase = dom.reflector().base();
-    let (number, prototype, holder, handler) = {
+    let of_the_world = |ctx: &Context| {
         let host = ctx.realm().host_defined();
         let world = host.get::<WorldData>().expect(
             "the current realm is not a world: `install_world` makes a realm one, before an object is wrapped in it",
         );
         // First, because nearly every call is for an object that has one, and the tables are searched row by row.
         if let Some(existing) = NonNull::new(base.wrapper(world.number)) {
-            return existing;
+            return Err(existing);
         }
-        (
+        Ok((
             world.number,
             world.prototype(base.proto_id()),
             world.unforgeable_holder(base.proto_id()),
             world.proxy_handler(base.proto_id()),
-        )
+        ))
     };
+    let mut found = match of_the_world(ctx) {
+        Ok(found) => found,
+        Err(existing) => return existing,
+    };
+    // An interface that this world has not needed before. The holder and the handler are made with the prototype.
+    if found.1.is_none() && make_prototype(ctx, base.proto_id()) {
+        found = match of_the_world(ctx) {
+            Ok(found) => found,
+            Err(existing) => return existing,
+        };
+    }
+    let (number, prototype, holder, handler) = found;
     let prototype = match given {
         Some(given) => given.clone(),
         None => prototype.unwrap_or_else(|| {
@@ -464,6 +498,11 @@ impl<T: DomObject> MaybeUnreflectedDom<T> {
     /// [`MaybeUnreflectedDom::reflect_in`] with the prototype of the wrapper given: Servo's
     /// `reflect_with_proto`, the object of `new.target.prototype` that `get_desired_proto` found, or `None` for
     /// the world's prototype of the interface.
+    ///
+    /// If an isolated world asks (the realm that is current at the call), the prototype is one of that world's, and
+    /// the page's wrapper must not have it: a page that is given the object (an event, by `dispatchEvent`) would
+    /// reach the other world's global object through it. So the page's wrapper has the page's prototype, and the
+    /// world that asks gets its own wrapper here, with `proto` (issue 2752, step A2).
     pub fn reflect_in_with_proto(
         self,
         cx: &mut JSContext,
@@ -476,6 +515,14 @@ impl<T: DomObject> MaybeUnreflectedDom<T> {
             // SAFETY: the handle holds an object that something keeps alive.
             unsafe { object_from_raw(pointer) }
         });
+        if proto.is_some() && world_number(cx).is_some_and(|number| number != PAGE_WORLD) {
+            let object = {
+                let mut realm = AutoRealm::new(cx, target);
+                self.reflect_in_realm_with_proto(&mut realm, None)
+            };
+            wrapper_in(cx.boa_context(), &*object, proto.as_ref());
+            return object;
+        }
         let mut realm = AutoRealm::new(cx, target);
         self.reflect_in_realm_with_proto(&mut realm, proto.as_ref())
     }

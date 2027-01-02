@@ -88,6 +88,7 @@ fn run_child(directory: &Path, path: &str, forbid_new_machine_code: bool) -> Run
     run_child_with_stacks(directory, path, forbid_new_machine_code, false)
 }
 
+#[expect(clippy::fn_params_excessive_bools)]
 fn run_child_with_stacks(
     directory: &Path,
     path: &str,
@@ -97,6 +98,7 @@ fn run_child_with_stacks(
     start(directory, path, forbid_new_machine_code, stacks, "", None)
 }
 
+#[expect(clippy::fn_params_excessive_bools)]
 fn start(
     directory: &Path,
     path: &str,
@@ -116,6 +118,7 @@ fn start(
     )
 }
 
+#[expect(clippy::fn_params_excessive_bools)]
 fn start_with(
     directory: &Path,
     path: &str,
