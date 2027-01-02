@@ -3064,8 +3064,8 @@ mod tests {
         StorageType,
     };
     use storage_traits::indexeddb::{
-        AsyncOperation, AsyncReadWriteOperation, BackendError, IndexedDBKeyType,
-        IndexedDBThreadMsg, IndexedDBTxnMode, TxnCompleteMsg,
+        AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, BackendError,
+        IndexedDBKeyRange, IndexedDBKeyType, IndexedDBThreadMsg, IndexedDBTxnMode, TxnCompleteMsg,
     };
     use storage_traits::webstorage_thread::WebStorageThreadMsg;
     use url::Host;
@@ -3606,6 +3606,96 @@ mod tests {
             matches!(result, Err(BackendError::QuotaExceeded)),
             "{result:?}"
         );
+    }
+
+    /// A read that still runs when its transaction has finished: there is no writer, and the
+    /// site is in use all the same.
+    #[test]
+    fn a_site_whose_reads_still_run_is_in_use() {
+        // Which part of a name is the site is read from a resource.
+        use servo_default_resources as _;
+
+        let directory = tempfile::tempdir().expect("Failed to create temp dir");
+        let description = IndexedDBDescription {
+            name: "db".to_string(),
+            origin: ImmutableOrigin::Tuple(Scheme::Https, Host::Domain("a.test".to_string()), 443),
+        };
+        let engine = SqliteEngine::new(
+            directory.path().to_path_buf(),
+            true,
+            &description,
+            ThreadPool::global(),
+        )
+        .unwrap();
+        engine.create_store("books", None, false).unwrap();
+
+        let (a, b, e) = (directory.path(), Path::new("/none/b"), Path::new("/none/e"));
+        let quota = Arc::new(Quota::new(Limits {
+            site: 10_000_000,
+            // Room for the write only if `a` goes.
+            total: 1_002_000,
+        }));
+        quota.sync(
+            &[("a", a), ("b", b), ("e", e)].map(|(name, path)| StoredDatabase {
+                bottle_id: 1,
+                name: "db".to_owned(),
+                origin: format!("https://{name}.test"),
+                path: path.to_owned(),
+            }),
+        );
+        quota.record(a, 1_000);
+        quota.record(b, 1_000_000);
+        // `b` has a tab, so only `a` could make room.
+        quota.set_in_tabs(["https://b.test".to_owned()].into_iter());
+
+        let (sender, _receiver) = generic_channel::channel().unwrap();
+        let mut env = IndexedDBEnvironment::new(engine, sender);
+        env.register_transaction(1, IndexedDBTxnMode::Readonly, vec!["books".to_string()]);
+        // Holds the batch in the answer to its read.
+        let (reads, reading) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let released = Mutex::new(released);
+        let callback = GenericCallback::new(move |_| {
+            let _ = reads.send(());
+            let _ = released
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10));
+        })
+        .expect("Could not create callback");
+        env.queue_operation(
+            "books",
+            1,
+            IndexedDBTxnMode::Readonly,
+            AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Count {
+                callback,
+                key_range: IndexedDBKeyRange::only(IndexedDBKeyType::Number(1.0)),
+            }),
+        );
+        env.schedule_transactions(description.origin.clone(), &description.name);
+        reading.recv_timeout(Duration::from_secs(10)).unwrap();
+        env.finish_transaction(&description.origin, &description.name, 1);
+        assert!(env.writer.is_none());
+        assert!(env.transactions.is_empty());
+
+        let (client, _messages) = generic_channel::channel().unwrap();
+        let (web_storage, _web_messages) = generic_channel::channel().unwrap();
+        let (manager_sender, manager_port) = generic_channel::channel().unwrap();
+        let mut manager = IndexedDBManager::new(
+            manager_port,
+            manager_sender,
+            quota.clone(),
+            ClientStorageThreadHandle::new(client),
+            web_storage,
+        );
+        manager.databases.insert(description.clone(), env);
+        manager.note_sites_in_use();
+        assert_eq!(quota.try_grow(e, 2_000), Room::Refused);
+
+        release.send(()).unwrap();
+        manager.databases[&description].engine.wait_until_idle();
+        manager.note_sites_in_use();
+        assert_eq!(quota.try_grow(e, 2_000), Room::Wanted);
     }
 
     /// A tab that comes while the databases are deleted: client storage has heard of it before
