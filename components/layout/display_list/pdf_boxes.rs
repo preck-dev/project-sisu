@@ -34,7 +34,9 @@ pub(super) fn paint_of(color: ColorF) -> (rgb::Color, NormalizedF32) {
     )
 }
 
-fn add_rounded_rect(path: &mut PathBuilder, rect: LayoutRect, radii: BorderRadius) {
+fn add_rounded_rect(path: &mut PathBuilder, rect: LayoutRect, mut radii: BorderRadius) {
+    // Those of a clip path are as the style sheet has them.
+    super::normalize_radii(&rect, &mut radii);
     let clamp = |value: f32| value.clamp(-FAR, FAR);
     let (left, top) = (clamp(rect.min.x), clamp(rect.min.y));
     let (right, bottom) = (clamp(rect.max.x).max(left), clamp(rect.max.y).max(top));
@@ -171,48 +173,27 @@ enum Side {
 }
 
 /// The part of `rect` that is the side's: the four are cut apart along the lines from the
-/// outer corners to the inner ones, and on to the middle.
+/// outer corners to the inner ones, and on to the middle of what is inside the border.
 fn part_of_side(rect: LayoutRect, widths: LayoutSideOffsets, side: Side) -> Option<Path> {
-    let middle = rect.center();
-    let mitre = |corner: LayoutPoint, across: f32, down: f32| {
-        let along = (rect.width() / 2. / across).min(rect.height() / 2. / down);
-        if !along.is_finite() {
-            return corner;
-        }
-        let x = if corner.x < middle.x { across } else { -across };
-        let y = if corner.y < middle.y { down } else { -down };
-        LayoutPoint::new(corner.x + x * along, corner.y + y * along)
+    let (inner, _) = inset(rect, BorderRadius::zero(), widths);
+    let corners = |rect: LayoutRect| {
+        [
+            rect.min,
+            LayoutPoint::new(rect.max.x, rect.min.y),
+            rect.max,
+            LayoutPoint::new(rect.min.x, rect.max.y),
+        ]
     };
-    let top_left = rect.min;
-    let top_right = LayoutPoint::new(rect.max.x, rect.min.y);
-    let bottom_right = rect.max;
-    let bottom_left = LayoutPoint::new(rect.min.x, rect.max.y);
-    let ((first, first_widths), (second, second_widths)) = match side {
-        Side::Top => (
-            (top_left, (widths.left, widths.top)),
-            (top_right, (widths.right, widths.top)),
-        ),
-        Side::Right => (
-            (top_right, (widths.right, widths.top)),
-            (bottom_right, (widths.right, widths.bottom)),
-        ),
-        Side::Bottom => (
-            (bottom_right, (widths.right, widths.bottom)),
-            (bottom_left, (widths.left, widths.bottom)),
-        ),
-        Side::Left => (
-            (bottom_left, (widths.left, widths.bottom)),
-            (top_left, (widths.left, widths.top)),
-        ),
+    let (outer, within) = (corners(rect), corners(inner));
+    let (first, second) = match side {
+        Side::Top => (0, 1),
+        Side::Right => (1, 2),
+        Side::Bottom => (2, 3),
+        Side::Left => (3, 0),
     };
     let mut path = PathBuilder::new();
-    path.move_to(first.x, first.y);
-    path.line_to(second.x, second.y);
-    for point in [
-        mitre(second, second_widths.0, second_widths.1),
-        middle,
-        mitre(first, first_widths.0, first_widths.1),
-    ] {
+    path.move_to(outer[first].x, outer[first].y);
+    for point in [outer[second], within[second], inner.center(), within[first]] {
         path.line_to(point.x, point.y);
     }
     path.close();

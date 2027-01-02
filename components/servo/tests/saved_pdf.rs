@@ -370,7 +370,7 @@ const GROUND: [u8; 3] = [250, 240, 230];
 
 /// One cell for each thing that is painted of a box: what it is, and its content. In a cell,
 /// `b` is a box of 80 by 80 pixels with 10 around it.
-const BOXES: [(&str, &str); 21] = [
+const BOXES: [(&str, &str); 24] = [
     (
         "background clip",
         "<div class=b style='background: rgb(0,100,200); background-clip: content-box; \
@@ -473,6 +473,21 @@ const BOXES: [(&str, &str); 21] = [
     (
         "clip property",
         "<div class=b style='background: black; clip: rect(10px, 70px, 50px, 20px)'></div>",
+    ),
+    (
+        "triangle of borders",
+        "<div class=b style='width: 0; height: 0; border-left: 40px solid transparent; \
+         border-right: 40px solid transparent; border-bottom: 80px solid red'></div>",
+    ),
+    (
+        "sides wider than half",
+        "<div class=b style='border-style: solid; border-width: 0 20px 0 60px; \
+         border-color: black green black red'></div>",
+    ),
+    (
+        "clip path with large radii",
+        "<div class=b style='height: 40px; background: rgb(0,60,160); \
+         clip-path: inset(0 round 999px)'></div>",
     ),
 ];
 
