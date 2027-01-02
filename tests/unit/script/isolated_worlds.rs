@@ -7,11 +7,11 @@
 //! Isolated worlds: the second world that the scripts of an extension will run in, beside a real page (issue 2752,
 //! steps A1 and A2 of `docs/design/extensions.md`).
 //!
-//! The first tests are about what works. Those in [`leaks`] are the rows 3 to 7 and 9 of section 2.3 of the document:
-//! the places where the two worlds still meet, or where the second one breaks. **Each states the rule and is expected
-//! to fail** (`should_panic`, with the message of that rule). Who mends a place sees its test turn red, and takes the
-//! `should_panic` away. Row 8, the realm's own principals and policy, is mended and tested here, and row 1, what a
-//! constructor makes.
+//! The first tests are about what works. Those in [`leaks`] are the rows 3 to 7, 9 and 10 of section 2.3 of the
+//! document: the places where the two worlds still meet, or where the second one breaks. **Each states the rule and is
+//! expected to fail** (`should_panic`, with the message of that rule). Who mends a place sees its test turn red, and
+//! takes the `should_panic` away. Row 8, the realm's own principals and policy, is mended and tested here, and so is
+//! the refusal of row 11 and row 1, what a constructor makes.
 //!
 //! Run them as `glue.rs` says, with `isolated_worlds::`.
 
@@ -419,6 +419,38 @@ fn an_open_world_compiles_webassembly_where_the_page_may_not_and_reports_nothing
     });
 }
 
+/// Row 11. The window's module map would give a world the page's own module, so `import()` is refused there. Nothing
+/// answers a fetch in this program: without the refusal the promise stays pending.
+#[test]
+fn an_isolated_world_cannot_import_a_module() {
+    /// Keeps what `import()` of `specifier` is rejected with in the global `reason`.
+    fn import(window: &mut RealWindow, specifier: &str) {
+        run(
+            window,
+            &format!(
+                "globalThis.reason = null;
+                 import('{specifier}').then(() => {{ reason = 'loaded'; }}, error => {{ reason = error; }});"
+            ),
+        );
+    }
+    const REFUSED: &str =
+        "reason instanceof TypeError && reason.message.includes('isolated world')";
+
+    in_two_worlds(OPEN, |page, world| {
+        page.in_isolated_world(world, |content| {
+            import(content, "data:text/javascript,export default 1");
+            content.collect();
+            content.check(&format!("return {REFUSED};"));
+        });
+        // The page is not refused: a name that no import map has fails for that.
+        import(page, "a-bare-name");
+        page.collect();
+        page.check(&format!(
+            "return reason instanceof TypeError && !({REFUSED});"
+        ));
+    });
+}
+
 /// Where the worlds still meet. Every test here is expected to fail: see the head of the file.
 mod leaks {
     use super::*;
@@ -661,6 +693,84 @@ mod leaks {
                     content,
                     "row 9: `size` is a function of the world that asks",
                     "return new CountQueuingStrategy({ highWaterMark: 1 }).size instanceof Function;",
+                );
+            });
+        });
+    }
+
+    /// Row 9. There is one `trustedTypes` for the `Window`, and the page's `trusted-types` decides which policies a
+    /// world may make. Step B3.
+    #[test]
+    #[should_panic(expected = "row 9: a page does not decide about the trusted types of a world")]
+    fn row_9_a_page_does_not_decide_about_the_trusted_types_of_a_world() {
+        in_two_worlds(OPEN, |page, world| {
+            set_policy_of_the_page(page, "trusted-types a");
+            page.in_isolated_world(world, |content| {
+                rule(
+                    content,
+                    "row 9: a page does not decide about the trusted types of a world",
+                    "try { trustedTypes.createPolicy('b', {}); return true; } catch { return false; }",
+                );
+            });
+        });
+    }
+
+    /// Row 9. What the page's `trusted-types` refuses a world is reported to the page, with the name. Step B3.
+    #[test]
+    #[should_panic(expected = "row 9: a page does not hear of the trusted types of a world")]
+    fn row_9_a_page_does_not_hear_of_the_trusted_types_of_a_world() {
+        beside_a_page(OPEN, |thread, page, world| {
+            thread.with_window(page, |page| {
+                run(page, COUNT_REPORTS);
+                set_policy_of_the_page(page, "trusted-types a");
+                page.in_isolated_world(world, |content| {
+                    run(
+                        content,
+                        "try { trustedTypes.createPolicy('b', {}); } catch {}",
+                    );
+                });
+            });
+            run_what_is_queued(thread, page);
+            thread.with_window(page, |page| {
+                rule(
+                    page,
+                    "row 9: a page does not hear of the trusted types of a world",
+                    "return reports === 0;",
+                );
+            });
+        });
+    }
+
+    /// Row 9. The default policy of a world becomes the page's, which can call its functions. Step B3.
+    #[test]
+    #[should_panic(expected = "row 9: the default policy of a world is not the page's")]
+    fn row_9_the_default_policy_of_a_world_is_not_the_pages() {
+        in_two_worlds(OPEN, |page, world| {
+            page.in_isolated_world(world, |content| {
+                run(
+                    content,
+                    "trustedTypes.createPolicy('default', { createHTML: text => text });",
+                );
+            });
+            rule(
+                page,
+                "row 9: the default policy of a world is not the page's",
+                "return trustedTypes.defaultPolicy === null;",
+            );
+        });
+    }
+
+    /// Row 10. The copy is built in the realm of the `Window`, the page's. Step B2.
+    #[test]
+    #[should_panic(expected = "row 10: a structured clone is of the world that asks")]
+    fn row_10_a_structured_clone_is_of_the_world_that_asks() {
+        in_two_worlds(STRICT, |page, world| {
+            page.in_isolated_world(world, |content| {
+                content.check("return structuredClone({ a: [1] }).a[0] === 1;");
+                rule(
+                    content,
+                    "row 10: a structured clone is of the world that asks",
+                    "return structuredClone({ a: [1] }) instanceof Object;",
                 );
             });
         });
