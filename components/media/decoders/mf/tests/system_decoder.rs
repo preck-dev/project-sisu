@@ -390,7 +390,7 @@ mod windows {
         assert_eq!(stops.stopped, [(1, true); 3]);
         assert_eq!(stops.pictures_after, sound_pictures);
         assert!(
-            stops.samples_after.abs_diff(sound.len() * 1024) <= 2048,
+            stops.samples_after.abs_diff(frames * 1024) <= 2048,
             "{} samples after a stop",
             stops.samples_after
         );
