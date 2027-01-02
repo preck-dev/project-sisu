@@ -300,6 +300,9 @@ pub enum ScriptThreadMessage {
     /// Says whether the `WebView` of this pipeline is hidden, which is what the page's
     /// visibility state follows.
     SetWebViewHidden(PipelineId, bool),
+    /// Whether the `WebView` of this pipeline is muted: the media backend of the process is
+    /// told for the players of this page, those that it makes later too.
+    SetMediaMuted(PipelineId, bool),
     /// The press of a mouse button that stands on this page is taken away: its release will
     /// not come (issue #2688).
     CancelPress(PipelineId),

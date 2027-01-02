@@ -119,6 +119,7 @@ use servo_constellation_traits::{
 use servo_constellation_traits::{
     HistoryTraversalSource, SessionHistoryTraversalRequest, TraversalDirection,
 };
+use servo_media::{ClientContextId, ServoMedia};
 use servo_url::{ImmutableOrigin, MutableOrigin, OriginSnapshot, ServoUrl};
 use storage_traits::StorageThreads;
 use storage_traits::webstorage_thread::WebStorageType;
@@ -2620,6 +2621,15 @@ impl ScriptThread {
             },
             ScriptThreadMessage::CancelPress(pipeline_id) => {
                 self.handle_cancel_press(cx, pipeline_id)
+            },
+            ScriptThreadMessage::SetMediaMuted(pipeline_id, muted) => {
+                if let Some(media) = ServoMedia::try_get() {
+                    let context = ClientContextId::build(
+                        pipeline_id.namespace_id.0,
+                        pipeline_id.index.0.get(),
+                    );
+                    media.mute(&context, muted);
+                }
             },
             ScriptThreadMessage::PostMessage {
                 target: target_pipeline_id,

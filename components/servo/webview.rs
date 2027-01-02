@@ -602,11 +602,12 @@ impl WebView {
 
     /// Mute or unmute the sound of this [`WebView`], and of no other.
     ///
-    /// The first process discards the sound itself, so a page cannot undo it. So far this
-    /// reaches only sound that is played by a media process (the `media_process_enabled`
-    /// preference, with several locked-down processes on Linux), and the sound of content
-    /// processes with the Rust media stack. The latter is silenced only once every `WebView`
-    /// with a page in the same content process is muted.
+    /// So far this needs the `multiprocess` feature. The sound of a media process (the
+    /// `media_process_enabled` preference, with several locked-down processes on Linux) is
+    /// discarded by the first process, so a page cannot undo it. Media elements that play in
+    /// their content process are muted there, by that process. With the Rust media stack the
+    /// first process discards their sound too once every `WebView` with a page in the same
+    /// content process is muted.
     pub fn set_muted(&self, muted: bool) {
         self.servo()
             .constellation_proxy()

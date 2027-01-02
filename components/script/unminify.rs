@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::fs::{File, create_dir_all};
 use std::io::{Error, ErrorKind, Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 
 use servo_config::opts;
@@ -51,7 +51,8 @@ pub(crate) fn execute_js_beautify(input: &Path, output: File, file_type: Beautif
             cmd.arg("--type").arg("css");
         },
     }
-    match cmd.arg(input).stdout(output).status() {
+    // Standard input of a content process may be the pipe of its sound.
+    match cmd.arg(input).stdin(Stdio::null()).stdout(output).status() {
         Ok(status) => status.success(),
         _ => {
             log::warn!(

@@ -1714,9 +1714,8 @@ where
 
         assert!(!self.pipelines.contains_key(&new_pipeline_id));
         self.pipelines.insert(new_pipeline_id, pipeline);
-        // A page that is not muted may have come into a process that was all muted.
         #[cfg(feature = "multiprocess")]
-        self.mute_content_sound();
+        self.mute_new_page(new_pipeline_id);
     }
 
     /// The page `page` is made in `webview_id`, in a frame of `parent` if there is one: tell the
@@ -2360,7 +2359,7 @@ where
                 #[cfg(feature = "multiprocess")]
                 if self.webviews.contains_key(&webview_id) {
                     self.media_processes.set_muted(webview_id, muted);
-                    self.mute_content_sound();
+                    self.mute_web_view_in_processes(webview_id, muted);
                 }
                 #[cfg(not(feature = "multiprocess"))]
                 let _ = (webview_id, muted);
@@ -6721,6 +6720,10 @@ where
             }
         }
 
+        // Its pages count no more, also while they have not exited.
+        #[cfg(feature = "multiprocess")]
+        self.silence_content_sound();
+
         debug!("{webview_id}: Closed");
 
         if was_private && !self.webviews.values().any(|webview| webview.is_private) {
@@ -7561,9 +7564,8 @@ where
 
         assert!(!self.pipelines.contains_key(&new_pipeline_id));
         self.pipelines.insert(new_pipeline_id, pipeline);
-        // A page that is not muted may have come into a process that was all muted.
         #[cfg(feature = "multiprocess")]
-        self.mute_content_sound();
+        self.mute_new_page(new_pipeline_id);
 
         // Per <https://html.spec.whatwg.org/multipage/#initialize-the-navigable>
         // we want to set the session history entry directly instead of adding
@@ -7936,9 +7938,6 @@ where
 
         assert!(!self.pipelines.contains_key(&new_pipeline_id));
         self.pipelines.insert(new_pipeline_id, pipeline);
-        // A page that is not muted may have come into a process that was all muted.
-        #[cfg(feature = "multiprocess")]
-        self.mute_content_sound();
 
         // With `noopener` the window is in a group of its own, so that its pages share no event
         // loop with the opener's, where the two would find each other by name. The blank page
@@ -7977,6 +7976,9 @@ where
         // we want to set the session history entry directly instead of adding
         // a pending operation.
         self.webviews.insert(new_webview_id, new_webview);
+        // A page that is not muted may have come into a process that was all muted.
+        #[cfg(feature = "multiprocess")]
+        self.mute_content_sound();
         self.note_shown_tab(new_webview_id, false);
         self.new_browsing_context(
             new_browsing_context_id,
