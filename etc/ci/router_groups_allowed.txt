@@ -43,7 +43,7 @@ components/storage/cache_storage.rs | route_preserving_errors | 1 | the cache th
 components/storage/client_storage/mod.rs | route_preserving_errors | 1 | the client storage thread's channel, written by this process and by each process's gates
 components/storage/connection.rs | GenericCallback::new | 1 | the backend's end of a storage connection: a content process is given the sender of a gate in its place (check 69, storage::gate_connection)
 components/storage/indexeddb/engines/sqlite.rs | GenericCallback::new | 1 | a test of one process
-components/storage/indexeddb/mod.rs | GenericCallback::new | 2 | a test of one process
+components/storage/indexeddb/mod.rs | GenericCallback::new | 3 | tests of one process
 components/webdriver_server/lib.rs | route_preserving_errors | 1 | the load status of WebDriver, which the constellation writes
 preck/broker/src/storage.rs | GenericCallback::new | 1 | the storage thread's answers to a connection, written by the storage thread; the process is given the sender of a gate (check 69)
 preck/broker/src/embedder.rs | GenericCallback::new | 1 | the window's answer to a question, written by this process
