@@ -16,7 +16,8 @@
 //!
 //! While the person holds the thumb of the page's scroll bar, no list is cut (issue #2938): a
 //! drag crosses a long page faster than new lists can follow. A page whose last whole list was
-//! very large is cut all the same.
+//! very large is cut all the same. One that grew so large since its last whole list is found out
+//! while the next is built: that one is given up and a cut list is built after all (issue #2990).
 //!
 //! While the person scrolls, twice as much is listed. Script that is busy builds no list, and
 //! what has piled up by then is worked off before the next one, so the page can be scrolled on
@@ -221,6 +222,26 @@ impl LastList {
             self.whole_bytes.get(),
             pref!(layout_display_list_held_bar_max_bytes),
         )
+    }
+
+    /// The size past which the next list is given up, if it is to be whole only because the
+    /// thumb is held: without that it would be cut, or the list that is shown is cut. How large
+    /// the page is now is only known while the list is built.
+    pub(crate) fn most_bytes_of_next(&self, gliding: bool) -> Option<usize> {
+        let preference = pref!(layout_display_list_interest_area);
+        if gliding || !self.whole_for_a_held_bar(&preference) {
+            return None;
+        }
+        let since = self.built.get().map(|built| built.elapsed());
+        if !cuts(&preference, since, gliding) && self.areas.borrow().is_empty() {
+            return None;
+        }
+        usize::try_from(pref!(layout_display_list_held_bar_max_bytes)).ok()
+    }
+
+    /// A whole list was given up when it had grown to `bytes`.
+    pub(crate) fn gave_up(&self, bytes: usize) {
+        self.whole_bytes.set(bytes);
     }
 
     /// The thumb of the page's scroll bar was taken or let go. Returns whether a whole list
@@ -647,6 +668,26 @@ mod tests {
             .push((ExternalScrollId(0, pipeline), rect(0, 600)));
         assert!(list.set_bar_held(true));
         assert!(!list.set_bar_held(false));
+    }
+
+    #[test]
+    fn a_whole_list_for_a_held_bar_has_a_limit_if_a_cut_one_would_do() {
+        let most = usize::try_from(pref!(layout_display_list_held_bar_max_bytes)).ok();
+        let list = LastList::default();
+        list.set_bar_held(true);
+        assert_eq!(list.most_bytes_of_next(false), None, "The first of all");
+        list.record(None);
+        assert_eq!(list.most_bytes_of_next(false), most, "Quickly after it");
+        assert_eq!(list.most_bytes_of_next(true), None, "A gliding page");
+        list.built.set(None);
+        assert_eq!(list.most_bytes_of_next(false), None, "Whole anyway");
+        let pipeline = webrender_api::PipelineId(0, 0);
+        list.areas
+            .borrow_mut()
+            .push((ExternalScrollId(0, pipeline), rect(0, 600)));
+        assert_eq!(list.most_bytes_of_next(false), most, "A cut list is shown");
+        list.gave_up(usize::MAX);
+        assert_eq!(list.most_bytes_of_next(false), None, "Too large");
     }
 
     #[test]

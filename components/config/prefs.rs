@@ -506,7 +506,8 @@ pub struct Preferences {
     pub layout_display_list_interest_area: String,
     /// While the thumb of the page's scroll bar is held no list is cut (issue #2938), as long
     /// as the items of the page's last whole list took no more than this many bytes. A larger
-    /// page is cut as at any other time. Below zero: always cut.
+    /// page is cut as at any other time. A page that has grown past it since its last whole list
+    /// has the next one given up and is cut too (issue #2990). Below zero: always cut.
     pub layout_display_list_held_bar_max_bytes: i64,
     /// Whether pages are told that the person wants less motion: `prefers-reduced-motion` then
     /// answers `reduce`. A change reaches the pages that are open.

@@ -2250,6 +2250,7 @@ impl LayoutThread {
             reflow_statistics,
             reflow_request.frame_focused,
             self.last_list.cuts_next(gliding),
+            self.last_list.most_bytes_of_next(gliding),
             &self.last_list,
             blocked_nodes,
             self.is_iframe,

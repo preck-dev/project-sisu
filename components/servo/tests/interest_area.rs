@@ -540,6 +540,42 @@ fn test_a_page_too_large_for_whole_lists_is_cut_while_the_scroll_bar_is_held() {
     assert_eq!(left_out_while_the_bar_is_held(0), (3.0, 3.0));
 }
 
+/// Issue #2990. The page is short when its last whole list is built, and then gets long: the
+/// whole list that its held scroll bar asks for is given up, and a cut one takes its place.
+#[test]
+fn test_a_page_that_grew_too_long_is_cut_while_the_scroll_bar_is_held() {
+    let (test, webview) = open_with(PLACES, "burst", |preferences| {
+        preferences.gfx_scroll_bars_enabled = true;
+        // Far more than the list of `PLACES`, far less than that of the rows.
+        preferences.layout_display_list_held_bar_max_bytes = 32 * 1024;
+    });
+    // `poke` changes one box only, so that two lists follow each other quickly on a slow build.
+    // The second list after the rows is cut, and no whole list saw them.
+    let grow = "window.poke = () => { \
+                    const a = document.getElementById('a'); \
+                    a.style.width = a.style.width == '1px' ? '2px' : '1px'; \
+                    ServoTestUtils.forceLayout(); \
+                    return ServoTestUtils.leftOutOfLastList(); \
+                }; \
+                document.body.insertAdjacentHTML('beforeend', \
+                    '<div>A row of a long page</div>'.repeat(2000)); \
+                poke(); poke()";
+    assert!(number(&test, &webview, grow) > 1000.0);
+    webview.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
+        MouseButtonAction::Down,
+        MouseButton::Primary,
+        DevicePoint::new(495., 2.).into(),
+    )));
+    let at_once = number(
+        &test,
+        &webview,
+        "ServoTestUtils.forceLayout(); ServoTestUtils.leftOutOfLastList()",
+    );
+    assert!(at_once > 1000.0, "{at_once}");
+    let held = number(&test, &webview, "poke(); poke()");
+    assert!(held > 1000.0, "{held}");
+}
+
 /// `#box` has a scroll bar of its own and holds what `PLACES` holds, on a page that is not long.
 const BOXED: &str = "<!DOCTYPE html><style>\
     body { margin: 0 } \

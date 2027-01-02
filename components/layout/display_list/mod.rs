@@ -266,6 +266,9 @@ pub(crate) struct DisplayListBuilder<'a> {
 
     /// What is not listed, if only what is near the visible area is.
     left_out: Option<interest::LeftOut<'a>>,
+
+    /// The size past which the items of this list are too many, and it is given up.
+    most_bytes: Option<usize>,
 }
 
 /// What is left out of a list that is cut. `None` if all of the page is listed.
@@ -341,6 +344,7 @@ impl DisplayListBuilder<'_> {
         reflow_statistics: &mut ReflowStatistics,
         frame_focused: bool,
         cut: bool,
+        most_bytes: Option<usize>,
         last_list: &interest::LastList,
         blocked_nodes: &FxHashMap<OpaqueNode, ScriptBlocks>,
         in_a_frame: bool,
@@ -386,6 +390,8 @@ impl DisplayListBuilder<'_> {
             .flatten();
         let mut builder = DisplayListBuilder {
             left_out,
+            // A highlighted node can be anywhere, so then there is no cut list to fall back on.
+            most_bytes: most_bytes.filter(|_| highlighted_dom_node.is_none()),
             fragment_tree,
             current_reference_frame_scroll_node_id: paint_info.root_reference_frame_id,
             directly_in_a_3d_rendering_context: false,
@@ -398,7 +404,7 @@ impl DisplayListBuilder<'_> {
             inspector_highlight: highlighted_dom_node.map(InspectorHighlight::for_node),
             paint_body_background: true,
             clip_map: Default::default(),
-            image_resolver,
+            image_resolver: image_resolver.clone(),
             mask_images,
             mask_budget: Default::default(),
             device_pixel_ratio,
@@ -438,6 +444,29 @@ impl DisplayListBuilder<'_> {
         );
 
         PaintTraversal::traverse(&stacking_context_tree.root_stacking_context, &mut builder);
+        if builder.is_given_up() {
+            last_list.gave_up(builder.wr().items_size());
+            // Let go of what was listed before the cut list takes its room.
+            drop(builder);
+            drop(webrender_display_list_builder);
+            return Self::build(
+                stacking_context_tree,
+                fragment_tree,
+                image_resolver,
+                mask_images,
+                device_pixel_ratio,
+                highlighted_dom_node,
+                debug,
+                paint_timing_handler,
+                reflow_statistics,
+                frame_focused,
+                true, /* cut */
+                None, /* most_bytes */
+                last_list,
+                blocked_nodes,
+                in_a_frame,
+            );
+        }
         builder.paint_dom_inspector_highlight();
         builder.log_what_is_left_out();
         last_list.record(builder.left_out.as_ref());
@@ -453,6 +482,12 @@ impl DisplayListBuilder<'_> {
 
     fn wr(&mut self) -> &mut wr::DisplayListBuilder {
         self.webrender_display_list_builder
+    }
+
+    /// Whether the list has grown past its size: nothing more is listed then.
+    fn is_given_up(&self) -> bool {
+        self.most_bytes
+            .is_some_and(|most| self.webrender_display_list_builder.items_size() > most)
     }
 
     /// For an item with these properties, which is counted here.
@@ -1233,15 +1268,17 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
     type StackingContextState = (usize, Option<ScrollTreeNodeId>, bool, bool);
 
     fn leaves_out(&mut self, state: &TraversalState, fragment: &Fragment) -> bool {
-        self.left_out
-            .as_mut()
-            .is_some_and(|left_out| left_out.leaves_out(state, fragment))
+        self.is_given_up() ||
+            self.left_out
+                .as_mut()
+                .is_some_and(|left_out| left_out.leaves_out(state, fragment))
     }
 
     fn leaves_out_stacking_context(&mut self, stacking_context: &StackingContext) -> bool {
-        self.left_out
-            .as_mut()
-            .is_some_and(|left_out| left_out.leaves_out_stacking_context(stacking_context))
+        self.is_given_up() ||
+            self.left_out
+                .as_mut()
+                .is_some_and(|left_out| left_out.leaves_out_stacking_context(stacking_context))
     }
 
     fn enter_opacity_group(&mut self, state: &TraversalState, opacity: f32) -> usize {
