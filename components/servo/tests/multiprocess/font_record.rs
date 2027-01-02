@@ -7,7 +7,6 @@
 //! Painting's record of the numbers of font keys does not grow with the pages that are gone
 //! (issue #1501).
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -22,8 +21,8 @@ use servo_config::opts;
 
 use crate::common::{ServoTest, WebViewDelegateImpl, wait_for_webview_scene_to_be_up_to_date};
 use crate::{
-    CONTENT_PROCESS_LIST_VARIABLE, content_processes, kill, page, reported_bytes, spin_for_at_most,
-    wait_for_title,
+    CONTENT_PROCESS_LIST_VARIABLE, content_processes, content_processes_since, kill, page,
+    reported_bytes, spin_for_at_most, wait_for_title,
 };
 
 tests![
@@ -160,7 +159,7 @@ fn test_the_record_of_font_keys_lets_go_of_a_lost_process() {
     // A tab that stays, so that the window's record stays.
     let _staying = open(&servo_test, page("staying"), "staying");
     let before = numbers_held(&servo_test);
-    let started: HashSet<u32> = content_processes(&list).into_iter().collect();
+    let started = content_processes(&list);
 
     let tab = open(&servo_test, base.join("lost").expect("an address"), "/lost");
     wait_for_webview_scene_to_be_up_to_date(&servo_test, &tab);
@@ -171,10 +170,8 @@ fn test_the_record_of_font_keys_lets_go_of_a_lost_process() {
         "a page of web fonts: the record holds {with_page} numbers, {before} before it"
     );
 
-    for process in content_processes(&list) {
-        if !started.contains(&process) {
-            kill(process);
-        }
+    for process in content_processes_since(&list, &started) {
+        kill(process);
     }
     wait_for_numbers(&servo_test, "its process was killed", |numbers| {
         numbers <= with_page + SLACK - 2 * FONTS_OF_A_PAGE

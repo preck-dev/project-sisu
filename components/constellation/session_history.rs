@@ -90,6 +90,13 @@ impl JointSessionHistory {
                 .sum::<usize>()
     }
 
+    /// Forget the oldest entries until there are at most `most`, the current one counted.
+    /// Returns what led from one forgotten entry to the next.
+    pub(crate) fn drop_oldest(&mut self, most: usize) -> Vec<SessionHistoryDiff> {
+        let excess = self.history_length().saturating_sub(most.max(1));
+        self.past.drain(..excess.min(self.past.len())).collect()
+    }
+
     pub fn push_diff(&mut self, diff: SessionHistoryDiff) -> Vec<SessionHistoryDiff> {
         debug!("pushing a past entry; removing future");
         self.past.push(diff);

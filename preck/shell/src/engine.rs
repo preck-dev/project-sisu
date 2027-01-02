@@ -39,9 +39,10 @@ use servo::{
     JSValue, KeyboardEvent, LinkLoad, LoadStatus, Modifiers, MouseButton, MouseButtonAction,
     MouseButtonEvent, MouseMoveEvent, NO_PRIVATE_SESSION, NavigationRequest, Notification, Opts,
     PermissionFeature, PermissionRequest, PermissionSource, PipelineId, PixelFormat, PrefValue,
-    Preferences, RefreshDriver, RenderingContext, Servo, ServoBuilder, ServoDelegate, ServoError,
-    SoftwareRenderingContext, StringRequest, TraversalId, WebResourceLoad, WebResourceRequest,
-    WebView, WebViewBuilder, WebViewDelegate, WebViewId, WheelDelta, WheelEvent, WheelMode,
+    Preferences, RefreshDriver, RenderingContext, ScrollBarColours, ScrollBarStyle, Servo,
+    ServoBuilder, ServoDelegate, ServoError, SoftwareRenderingContext, StringRequest, TraversalId,
+    WebResourceLoad, WebResourceRequest, WebView, WebViewBuilder, WebViewDelegate, WebViewId,
+    WheelDelta, WheelEvent, WheelMode,
 };
 use url::Url;
 
@@ -49,6 +50,7 @@ use crate::closed_tabs::ClosedTabs;
 use crate::counter::Document;
 use crate::download::Head;
 use crate::download_transfer::{Incoming as FileEvent, Poll};
+use crate::look::{SystemColour, SystemColours};
 use crate::new_tab::{self, Leave, Unasked};
 use crate::notification::Incoming;
 use crate::pace::{Clock, Gather, Input};
@@ -2202,6 +2204,13 @@ impl Engine {
             .set_preference("layout_scroll_glide_enabled", PrefValue::Bool(!on));
     }
 
+    /// What the system wishes of the pages' scroll bars, for all windows: the colours of a
+    /// contrast theme that is on, and whether bars are always to be shown. Pages are not told.
+    pub fn set_system_scroll_bars(&self, contrast: Option<SystemColours>, always_shown: bool) {
+        self.servo
+            .set_scroll_bar_style(scroll_bar_style(contrast, always_shown));
+    }
+
     /// A page of the engine that loads `url`, hidden: [`Engine::select_tab`] shows it.
     fn make_view(&self, url: Url, link: Option<LinkLoad>) -> View {
         let private = self.kind.is_private();
@@ -3515,6 +3524,31 @@ pub struct Step {
     pub replaced: Option<bool>,
     /// What happened to each request of the round, in order.
     pub outcomes: Vec<Outcome>,
+}
+
+/// The style of the pages' scroll bars for what the system says.
+fn scroll_bar_style(contrast: Option<SystemColours>, always_shown: bool) -> ScrollBarStyle {
+    ScrollBarStyle {
+        wide: always_shown,
+        contrast: contrast.map(|theme| ScrollBarColours {
+            thumb: theme[SystemColour::WindowText as usize],
+            track: theme[SystemColour::Window as usize],
+        }),
+    }
+}
+
+#[cfg(test)]
+mod scroll_bar_style_tests {
+    #[test]
+    fn the_scroll_bar_has_the_text_and_window_colours_of_a_contrast_theme() {
+        let theme = [[0, 0, 0], [1, 1, 1], [2, 2, 2], [3, 3, 3], [4, 4, 4]];
+        let style = super::scroll_bar_style(Some(theme), false);
+        let colours = style.contrast.unwrap();
+        assert_eq!((colours.thumb, colours.track), ([1, 1, 1], [0, 0, 0]));
+        assert!(!style.wide);
+        let style = super::scroll_bar_style(None, true);
+        assert!(style.wide && style.contrast.is_none());
+    }
 }
 
 #[cfg(test)]
