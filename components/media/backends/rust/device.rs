@@ -193,16 +193,15 @@ mod tests {
 
     #[test]
     fn a_device_that_takes_nothing_is_given_up() {
-        // From before the buffer's own clock: a busy machine can only make the times longer.
-        let started = Instant::now();
+        // The device's silence counts from when it was opened, so the clock starts before.
+        let opened = Instant::now();
         let buffer = Buffer::default();
         let (late, stalled) = (Duration::from_millis(50), Duration::from_millis(100));
         assert_eq!(buffer.wait_for_room(late, stalled), Ok(true));
         buffer.put(&[0.5; PERIOD_SAMPLES]);
-        // Late, but far from given up, however long the test's thread was held.
-        let far = Duration::from_secs(60);
-        assert_eq!(buffer.wait_for_room(late, far), Ok(false));
-        assert!(started.elapsed() >= Duration::from_millis(40));
+        // A busy machine can hold the test up for longer than `stalled`: `STALLED` here.
+        assert_eq!(buffer.wait_for_room(late, STALLED), Ok(false));
+        assert!(opened.elapsed() >= late);
         thread::sleep(stalled);
         assert!(buffer.wait_for_room(late, stalled).is_err());
         let mut out = [1.; 4];
@@ -230,9 +229,8 @@ mod tests {
     fn room_follows_what_the_device_asks_for() {
         let buffer = Buffer::default();
         let mut out = vec![1.; 3 * PERIOD_SAMPLES];
-        // The device has asked no earlier than this.
-        let started = Instant::now();
         // Nothing is there yet: silence.
+        let asked = Instant::now();
         buffer.give(&mut out);
         assert!(out.iter().all(|sample| *sample == 0.));
         for _ in 0..4 {
@@ -241,7 +239,7 @@ mod tests {
         }
         // Full: the device has its own period (60 ms here) and more to ask again.
         assert_eq!(buffer.wait_for_room(Duration::ZERO, STALLED), Ok(false));
-        assert!(started.elapsed() >= Duration::from_millis(40));
+        assert!(asked.elapsed() >= Duration::from_millis(60));
         buffer.fail("unplugged".to_owned());
         assert_eq!(
             buffer.wait_for_room(LATE, STALLED),
