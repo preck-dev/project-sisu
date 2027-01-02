@@ -844,7 +844,7 @@ impl KvsEngine for SqliteEngine {
                         records,
                     }) => {
                         let _ = callback.send(index::fill(
-                            &connection,
+                            connection,
                             object_store.id,
                             index_name,
                             records,
@@ -853,7 +853,7 @@ impl KvsEngine for SqliteEngine {
                     AsyncOperation::ReadOnlyIndex {
                         index_name,
                         operation,
-                    } => index::read(&connection, object_store.id, &index_name, operation),
+                    } => index::read(connection, object_store.id, &index_name, operation),
                     AsyncOperation::ReadOnly(AsyncReadOnlyOperation::GetItem {
                         callback,
                         key_range,

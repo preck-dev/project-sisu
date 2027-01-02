@@ -624,7 +624,7 @@ impl IDBTransaction {
         }
         if !self.commit_started.get() {
             self.active.set(false);
-            self.initiate_abort(cx, Error::Abort(None));
+            self.initiate_abort(cx, Error::Abort(Some("The document was left".into())));
             if !self.abort_requested.replace(true) {
                 self.finalize_abort();
             }

@@ -348,7 +348,7 @@ fn test_a_commit_behind_an_abandoned_transaction_is_answered() {
             0,
             IndexedDBTxnMode::Readwrite,
             AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Count {
-                callback: GenericCallback::new(|_| {}).unwrap(),
+                callback: idb_callback().0,
                 key_range: IndexedDBKeyRange::default(),
             }),
         ))
