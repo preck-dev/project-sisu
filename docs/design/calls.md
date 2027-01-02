@@ -23,7 +23,7 @@
 | Echo | Windows' own where the device has it, otherwise `sonora` (Rust). `sonora` is not measured yet. |
 | Addresses | No local address is ever given to a page. With a proxy there are no calls, as today (XP12). |
 
-The largest risk is not in this table: call services are made for Google's library, which every major browser uses. Outside the browser `rtc` has now carried calls with Chrome and Firefox ([below](#against-chrome-and-firefox)), on one computer. That does not show that Meet or Discord works: and no service was tried.
+The largest risk is not in this table: call services are made for Google's library, which every major browser uses. Outside the browser `rtc` has now carried calls with Chrome and Firefox ([below](#against-chrome-and-firefox)), on one computer. That does not show that Meet or Discord works: no service was tried.
 
 ## 1. The two libraries
 
