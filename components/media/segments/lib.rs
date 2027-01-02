@@ -16,10 +16,14 @@
 
 #![forbid(unsafe_code)]
 
+mod buffer;
 mod frames;
 mod mp4;
 mod webm;
 
+pub use buffer::{
+    Appended, MAX_PICTURE_BYTES, MAX_SOUND_BYTES, MediaType, SegmentBuffer, intersect, parse_type,
+};
 pub use frames::{Change, FrameList};
 
 /// The largest initialization segment.

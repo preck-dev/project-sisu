@@ -7,8 +7,8 @@
 //! Streams written by hand, for the rules and the limits that real files do not reach.
 
 use servo_media_segments::{
-    Container, Error, Frame, MAX_FRAMES, MAX_INIT_SEGMENT, MAX_MEDIA_SEGMENT, Segment,
-    SegmentReader,
+    Appended, Container, Error, Frame, MAX_FRAMES, MAX_INIT_SEGMENT, MAX_MEDIA_SEGMENT,
+    MAX_SOUND_BYTES, MediaType, Segment, SegmentBuffer, SegmentReader, intersect, parse_type,
 };
 
 fn cat(parts: &[&[u8]]) -> Vec<u8> {
@@ -405,5 +405,106 @@ fn encoded_webm_tracks_are_not_read() {
     assert_eq!(
         result,
         Err(Error::Unsupported("compressed or encrypted frames"))
+    );
+}
+
+fn buffer(media_type: &str) -> SegmentBuffer {
+    SegmentBuffer::new(parse_type(media_type).unwrap())
+}
+
+fn append(buffer: &mut SegmentBuffer, bytes: &[u8]) -> Result<(), Error> {
+    buffer.append(bytes, &mut Appended::default())
+}
+
+#[test]
+fn a_type_names_a_container_and_codecs_that_go_in_it() {
+    let sound = |container| MediaType {
+        container,
+        video: false,
+    };
+    assert_eq!(
+        parse_type("audio/webm; codecs=\"opus\""),
+        Some(sound(Container::WebM))
+    );
+    assert_eq!(
+        parse_type("Audio/MP4;CODECS=mp4a.40.2"),
+        Some(sound(Container::Mp4))
+    );
+    assert!(parse_type("video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"").is_some());
+    for no in [
+        "",
+        "audio/webm",
+        "audio/webm; codecs=\"\"",
+        "audio/webm; codecs=\"mp4a.40.2\"",
+        "audio/mp4; codecs=\"avc1.42E01E\"",
+        "audio/ogg; codecs=\"opus\"",
+        "text/mp4; codecs=\"opus\"",
+        "video/webm; codecs=\"vp9, speex\"",
+    ] {
+        assert_eq!(parse_type(no), None, "{no}");
+    }
+}
+
+#[test]
+fn a_buffer_lists_the_frames_and_keeps_to_its_tracks() {
+    let mut sound = buffer("audio/mp4; codecs=opus");
+    let mut appended = Appended::default();
+    sound.append(&moov(&["Opus"]), &mut appended).unwrap();
+    assert_eq!(appended.first_init, Some(None));
+    append(&mut sound, &fragment(0x02_0000, 0, &[3, 4], 7)).unwrap();
+    assert_eq!(sound.frames().buffered(false), [(0.5, 0.54)]);
+
+    // The same tracks again are no first segment, and the times go on in the same list.
+    let mut appended = Appended::default();
+    sound.append(&moov(&["Opus"]), &mut appended).unwrap();
+    assert_eq!(appended.first_init, None);
+    assert_eq!(sound.frames().len(), 2);
+
+    let changed = Err(Error::Broken(
+        "the tracks differ from the first initialization segment",
+    ));
+    assert_eq!(append(&mut sound, &moov(&["fLaC"])), changed);
+    let not_allowed = Err(Error::Unsupported("a track that the type does not allow"));
+    let mut other = buffer("audio/mp4; codecs=opus");
+    assert_eq!(append(&mut other, &moov(&["zzzz"])), not_allowed);
+}
+
+#[test]
+fn an_abort_drops_what_has_not_arrived_whole() {
+    let mut sound = buffer("audio/mp4; codecs=opus");
+    append(&mut sound, &moov(&["Opus"])).unwrap();
+    let whole = fragment(0x02_0000, 0, &[3], 7);
+    append(&mut sound, &whole[..whole.len() - 1]).unwrap();
+    assert_eq!(sound.bytes(), whole.len() - 1);
+    sound.abort();
+    assert_eq!(sound.bytes(), 0);
+    append(&mut sound, &whole).unwrap();
+    assert_eq!(sound.bytes(), 3);
+}
+
+#[test]
+fn a_full_buffer_drops_what_was_played_and_then_says_no() {
+    const SIZE: u32 = 4 * 1024 * 1024;
+    let mut sound = buffer("audio/mp4; codecs=opus");
+    append(&mut sound, &moov(&["Opus"])).unwrap();
+    for second in 0..3 {
+        sound.set_timestamp_offset(f64::from(second));
+        append(&mut sound, &fragment(0x02_0000, 0, &[SIZE], SIZE as usize)).unwrap();
+    }
+    assert_eq!(sound.bytes(), MAX_SOUND_BYTES);
+    // Nothing is before the start.
+    assert!(!sound.make_room(0., 1));
+    assert_eq!(sound.frames().len(), 3);
+    assert!(sound.make_room(2.5, 1));
+    assert_eq!(sound.frames().len(), 2);
+    assert!(!sound.make_room(2.5, MAX_SOUND_BYTES + 1));
+    assert!(buffer("video/mp4; codecs=opus").make_room(0., MAX_SOUND_BYTES + 1));
+}
+
+#[test]
+fn ranges_of_two_buffers_are_cut_to_what_both_have() {
+    assert_eq!(
+        intersect(&[(0., 4.), (6., 9.)], &[(1., 7.), (8., 10.)]),
+        [(1., 4.), (6., 7.), (8., 9.)]
     );
 }

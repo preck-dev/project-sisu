@@ -10,6 +10,8 @@ use dom_struct::dom_struct;
 use js::context::JSContext;
 use js::rust::HandleObject;
 use script_bindings::reflector::reflect_dom_object_with_proto;
+use servo_config::pref;
+use servo_media_segments::{MediaType, intersect, parse_type};
 use stylo_atoms::Atom;
 
 use crate::dom::bindings::codegen::Bindings::MediaSourceBinding::{
@@ -28,10 +30,13 @@ use crate::dom::media::sourcebufferlist::SourceBufferList;
 use crate::dom::timeranges::TimeRangesContainer;
 use crate::dom::window::Window;
 
+const MAX_SOURCE_BUFFERS: usize = 4;
+
 /// <https://w3c.github.io/media-source/#dom-mediasource>
 ///
 /// Behind `dom_mediasource_enabled` (issue #2699). A media element can be given a
-/// `MediaSource`, which opens it; no type is supported yet, so it takes no data.
+/// `MediaSource`, which opens it. Its buffers list the frames of what is appended, but no
+/// player takes them yet, so no type is claimed outside tests.
 #[dom_struct]
 pub(crate) struct MediaSource {
     eventtarget: EventTarget,
@@ -79,10 +84,10 @@ impl MediaSource {
         )
     }
 
-    /// Whether segments of this MIME type can be read and played. A page chooses what it
-    /// sends by this answer, so nothing is claimed before it plays.
-    fn is_type_supported(_type: &DOMString) -> bool {
-        false
+    /// The type, if segments of it can be read and played. A page chooses what it sends by
+    /// this answer, so nothing is claimed before it plays.
+    fn supported_type(type_: &DOMString) -> Option<MediaType> {
+        parse_type(&type_.str()).filter(|_| pref!(dom_testing_mediasource_types_enabled))
     }
 
     /// <https://w3c.github.io/media-source/#mediasource-attach>
@@ -102,6 +107,11 @@ impl MediaSource {
     ///
     /// The element sets its own duration: it runs its load algorithm.
     pub(crate) fn detach(&self) {
+        self.active_source_buffers.clear();
+        for buffer in self.source_buffers.all() {
+            buffer.removed_from_source();
+        }
+        self.source_buffers.clear();
         self.element.set(None);
         self.ready_state.set(ReadyState::Closed);
         self.duration.set(f64::NAN);
@@ -109,15 +119,82 @@ impl MediaSource {
         self.queue_event("sourceclose");
     }
 
-    /// <https://w3c.github.io/media-source/#htmlmediaelement-extensions-seekable>
+    pub(crate) fn element(&self) -> Option<DomRoot<HTMLMediaElement>> {
+        self.element.get()
+    }
+
+    pub(crate) fn is_ended(&self) -> bool {
+        self.ready_state.get() == ReadyState::Ended
+    }
+
+    /// What is appended, removed or shifted after `endOfStream` opens the source again.
+    pub(crate) fn reopen(&self) {
+        if self.is_ended() {
+            self.ready_state.set(ReadyState::Open);
+            self.queue_event("sourceopen");
+        }
+    }
+
+    /// <https://w3c.github.io/media-source/#sourcebuffer-init-segment-received>
     ///
-    /// Nothing is buffered yet, so nothing of the buffered ranges is added.
+    /// The duration of the first initialization segment, and the buffer becomes active.
+    pub(crate) fn first_init_segment(&self, buffer: &SourceBuffer, duration: Option<f64>) {
+        if self.duration.get().is_nan() {
+            self.change_duration(duration.unwrap_or(f64::INFINITY));
+        }
+        let all = self.source_buffers.all();
+        let later = all
+            .iter()
+            .position(|held| &**held == buffer)
+            .map_or(&all[..0], |index| &all[index + 1..]);
+        self.active_source_buffers.add(buffer, later);
+    }
+
+    /// Frames that end after the duration make it longer.
+    pub(crate) fn frames_appended(&self, highest_end: f64) {
+        if highest_end > self.duration.get() {
+            self.change_duration(highest_end);
+        }
+    }
+
+    /// <https://w3c.github.io/media-source/#htmlmediaelement-extensions-buffered>
+    ///
+    /// Where every active buffer has frames.
+    pub(crate) fn buffered(&self) -> TimeRangesContainer {
+        let ended = self.is_ended();
+        let mut all: Option<Vec<(f64, f64)>> = None;
+        for buffer in self.active_source_buffers.all() {
+            let ranges = buffer.ranges(ended);
+            all = Some(match all {
+                None => ranges,
+                Some(before) => intersect(&before, &ranges),
+            });
+        }
+        let mut buffered = TimeRangesContainer::default();
+        for (start, end) in all.unwrap_or_default() {
+            let _ = buffered.add(start, end);
+        }
+        buffered
+    }
+
+    /// <https://w3c.github.io/media-source/#htmlmediaelement-extensions-seekable>
     pub(crate) fn seekable(&self) -> TimeRangesContainer {
         let mut seekable = TimeRangesContainer::default();
         let duration = self.duration.get();
         if duration.is_infinite() {
+            let buffered = self.buffered();
+            let first = buffered.start(0).ok();
+            let last = buffered
+                .len()
+                .checked_sub(1)
+                .and_then(|index| buffered.end(index).ok());
             if let Some((start, end)) = self.live_seekable_range.get() {
-                let _ = seekable.add(start, end);
+                let _ = seekable.add(
+                    first.map_or(start, |first| first.min(start)),
+                    last.map_or(end, |last| last.max(end)),
+                );
+            } else if let Some(last) = last {
+                let _ = seekable.add(0., last);
             }
         } else if !duration.is_nan() {
             let _ = seekable.add(0., duration);
@@ -141,6 +218,44 @@ impl MediaSource {
         if let Some(element) = self.element.get() {
             element.media_source_duration_changed(duration);
         }
+    }
+
+    /// <https://w3c.github.io/media-source/#dfn-end-of-stream>
+    pub(crate) fn end_of_stream(&self, cx: &JSContext, error: Option<EndOfStreamError>) {
+        self.ready_state.set(ReadyState::Ended);
+        self.queue_event("sourceended");
+        match error {
+            // The duration becomes the highest end time of the buffers.
+            None => {
+                let highest_end = self
+                    .source_buffers
+                    .all()
+                    .iter()
+                    .map(|buffer| {
+                        buffer.flush();
+                        buffer.highest_end()
+                    })
+                    .fold(0., f64::max);
+                self.change_duration(highest_end);
+            },
+            // A network or a decode error. The element has no metadata, so it takes both as a
+            // resource that could not be had.
+            Some(_) => {
+                if let Some(element) = self.element.get() {
+                    element.media_source_failed(cx);
+                }
+            },
+        }
+    }
+
+    fn check_not_updating(&self) -> ErrorResult {
+        let buffers = self.source_buffers.all();
+        if buffers.iter().any(|buffer| buffer.is_updating()) {
+            return Err(Error::InvalidState(Some(
+                "A SourceBuffer is updating".into(),
+            )));
+        }
+        Ok(())
     }
 
     fn check_open(&self) -> ErrorResult {
@@ -190,7 +305,17 @@ impl MediaSourceMethods<crate::DomTypeHolder> for MediaSource {
             return Err(Error::Type(c"The duration must be zero or more".to_owned()));
         }
         self.check_open()?;
-        self.change_duration(value);
+        self.check_not_updating()?;
+        let mut highest_end: f64 = 0.;
+        for buffer in self.source_buffers.all() {
+            if value < buffer.last_start() {
+                return Err(Error::InvalidState(Some(
+                    "Frames are buffered after the new duration".into(),
+                )));
+            }
+            highest_end = highest_end.max(buffer.highest_end());
+        }
+        self.change_duration(value.max(highest_end));
         Ok(())
     }
 
@@ -204,45 +329,49 @@ impl MediaSourceMethods<crate::DomTypeHolder> for MediaSource {
     event_handler!(sourceclose, GetOnsourceclose, SetOnsourceclose);
 
     /// <https://w3c.github.io/media-source/#dom-mediasource-addsourcebuffer>
-    fn AddSourceBuffer(&self, type_: DOMString) -> Fallible<DomRoot<SourceBuffer>> {
+    fn AddSourceBuffer(
+        &self,
+        cx: &mut JSContext,
+        type_: DOMString,
+    ) -> Fallible<DomRoot<SourceBuffer>> {
         if type_.is_empty() {
             return Err(Error::Type(c"The type is empty".to_owned()));
         }
-        if !MediaSource::is_type_supported(&type_) {
+        let Some(media_type) = MediaSource::supported_type(&type_) else {
             return Err(Error::NotSupported(Some(
                 "The type is not supported".into(),
             )));
+        };
+        if self.source_buffers.all().len() >= MAX_SOURCE_BUFFERS {
+            return Err(Error::QuotaExceeded {
+                quota: None,
+                requested: None,
+            });
         }
-        // No type is supported, so no buffer is made yet.
-        Err(Error::NotSupported(Some(
-            "No SourceBuffer can be made yet".into(),
-        )))
+        self.check_open()?;
+        let buffer = SourceBuffer::new(cx, self.global().as_window(), self, media_type);
+        self.source_buffers.add(&buffer, &[]);
+        Ok(buffer)
     }
 
     /// <https://w3c.github.io/media-source/#dom-mediasource-removesourcebuffer>
-    fn RemoveSourceBuffer(&self, _source_buffer: &SourceBuffer) -> ErrorResult {
-        // No source buffer can be in the list yet.
-        Err(Error::NotFound(Some(
-            "The SourceBuffer is not one of this MediaSource".into(),
-        )))
+    fn RemoveSourceBuffer(&self, source_buffer: &SourceBuffer) -> ErrorResult {
+        if !self.source_buffers.contains(source_buffer) {
+            return Err(Error::NotFound(Some(
+                "The SourceBuffer is not one of this MediaSource".into(),
+            )));
+        }
+        source_buffer.removed_from_source();
+        self.active_source_buffers.remove(source_buffer);
+        self.source_buffers.remove(source_buffer);
+        Ok(())
     }
 
     /// <https://w3c.github.io/media-source/#dom-mediasource-endofstream>
     fn EndOfStream(&self, cx: &mut JSContext, error: Option<EndOfStreamError>) -> ErrorResult {
         self.check_open()?;
-        self.ready_state.set(ReadyState::Ended);
-        self.queue_event("sourceended");
-        match error {
-            // The duration becomes the highest end time of the buffers: there are none yet.
-            None => self.change_duration(0.),
-            // A network or a decode error. With nothing read, the element takes both as a
-            // resource that could not be had.
-            Some(_) => {
-                if let Some(element) = self.element.get() {
-                    element.media_source_failed(cx);
-                }
-            },
-        }
+        self.check_not_updating()?;
+        self.end_of_stream(cx, error);
         Ok(())
     }
 
@@ -265,6 +394,6 @@ impl MediaSourceMethods<crate::DomTypeHolder> for MediaSource {
 
     /// <https://w3c.github.io/media-source/#dom-mediasource-istypesupported>
     fn IsTypeSupported(_window: &Window, type_: DOMString) -> bool {
-        MediaSource::is_type_supported(&type_)
+        MediaSource::supported_type(&type_).is_some()
     }
 }

@@ -3336,6 +3336,9 @@ impl HTMLMediaElement {
         if let Some((buffered, _)) = self.kept_ranges() {
             return buffered;
         }
+        if let Some(source) = self.media_source.get() {
+            return source.buffered();
+        }
         let mut buffered = TimeRangesContainer::default();
         if let Some(ref player) = *self.player.borrow() {
             let ranges = player.lock().unwrap().buffered();
