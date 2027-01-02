@@ -203,6 +203,14 @@ impl MouseClickTracker {
             .and_then(|state| state.down_point.take())
     }
 
+    /// No button that is down now ends in a click.
+    fn forget_presses(&mut self) {
+        for state in self.state.values_mut() {
+            state.down_point = None;
+            state.reset_click_count();
+        }
+    }
+
     fn reset_all(&mut self) {
         for state in self.state.values_mut() {
             state.reset_click_count();
@@ -278,6 +286,9 @@ pub(crate) struct DocumentEventHandler {
     /// having no mouse buttons pressed to having any and vice-versa.
     #[no_trace]
     mouse_button_state: Cell<MouseButtons>,
+    /// The mouse event behind the last pointer event of the mouse: a press that is taken away
+    /// is told with its position.
+    last_mouse_pointer_event: MutNullableDom<MouseEvent>,
     /// The element that is currently hovered by the cursor.
     current_hover_target: MutNullableDom<Element>,
     /// The element that was hovered when the pointer went into a frame of this document. It
@@ -350,6 +361,7 @@ impl DocumentEventHandler {
             pending_input_state: Default::default(),
             button_click_state: Default::default(),
             mouse_button_state: Cell::new(MouseButtons::empty()),
+            last_mouse_pointer_event: Default::default(),
             current_hover_target: Default::default(),
             hover_target_behind_frame: Default::default(),
             point_behind_frame: Default::default(),
@@ -1065,10 +1077,12 @@ impl DocumentEventHandler {
         // with the actual element under the pointer. Boundary events for hover
         // transitions are suppressed while pointer capture is active: per spec,
         // pointer events are retargeted to the capture element.
-        let Some(hit_test_result) =
+        let outside_the_page = self.held_pointer_outside_the_page(cx, input_event);
+        let is_outside_the_page = outside_the_page.is_some();
+        let Some(hit_test_result) = outside_the_page.or_else(|| {
             self.window
                 .hit_test_from_input_event(cx, hit_test_flags, input_event)
-        else {
+        }) else {
             return;
         };
 
@@ -1093,8 +1107,11 @@ impl DocumentEventHandler {
             return;
         }
 
-        // Update the cursor when the mouse moves, if it has changed.
-        self.set_cursor(Some(self.process_hit_test_cursor(&hit_test_result)));
+        // Update the cursor when the mouse moves, if it has changed. A drag keeps the one it
+        // has outside the page.
+        if !is_outside_the_page {
+            self.set_cursor(Some(self.process_hit_test_cursor(&hit_test_result)));
+        }
 
         let Some(new_target) = hit_test_result
             .node
@@ -1243,6 +1260,16 @@ impl DocumentEventHandler {
             input_event,
         );
 
+        // How far the pointer has come since the last move in this document. Nothing is kept
+        // of a pointer that has left it, so no frame learns where it was outside.
+        // <https://w3c.github.io/pointerlock/#extensions-to-the-mouseevent-interface>
+        if let Some(previous) = old_mouse_move_point &&
+            !is_compatibility_event_for_touch
+        {
+            let movement = hit_test_result.point_in_frame.to_i32() - previous.to_i32();
+            mouse_event.set_movement(movement.to_f64());
+        }
+
         // Send pointermove event before mousemove.
         // If pointer capture is active, retarget the pointer/mouse events to
         // the capture element. Boundary events (pointerover/out/enter/leave)
@@ -1257,6 +1284,7 @@ impl DocumentEventHandler {
         .unwrap_or_else(|| DomRoot::from_ref(new_target.upcast::<EventTarget>()));
 
         if !is_compatibility_event_for_touch {
+            self.last_mouse_pointer_event.set(Some(&mouse_event));
             let pointer_event = mouse_event.to_pointer_event(cx, Atom::from("pointermove"));
             pointer_event.upcast::<Event>().set_composed(true);
             pointer_event.upcast::<Event>().fire(cx, &pointer_target);
@@ -1454,19 +1482,109 @@ impl DocumentEventHandler {
         }
     }
 
-    /// What a button release outside the viewport is aimed at, if this is one.
-    fn release_outside_the_page(
+    /// A press whose release will not come, as its window lost the focus or its tab is hidden:
+    /// `pointercancel`, the pointer leaves, a capture ends, and no `mouseup` or `click`. A
+    /// document that is no longer active hears nothing.
+    /// <https://w3c.github.io/pointerevents/#suppressing-a-pointer-event-stream>
+    pub(crate) fn cancel_press(&self, cx: &mut JSContext) {
+        if self.mouse_button_state.get().is_empty() {
+            return;
+        }
+        *self.drag_gesture.borrow_mut() = None;
+        self.unset_active_element(cx.no_gc());
+        {
+            let mut click_state = self.button_click_state.safe_borrow_mut(cx.no_gc());
+            click_state.forget_presses();
+        }
+        self.mouse_button_state.set(MouseButtons::empty());
+
+        let pointer_id = PointerId::Mouse as i32;
+        if !self.window.Document().is_fully_active() {
+            self.pending_pointer_capture
+                .safe_borrow_mut(cx.no_gc())
+                .remove(&pointer_id);
+            self.pointer_capture_target
+                .safe_borrow_mut(cx.no_gc())
+                .remove(&pointer_id);
+            return;
+        }
+
+        self.release_disconnected_pointer_capture(cx, pointer_id, "mouse", true);
+        let target = self
+            .get_pointer_capture_target(pointer_id)
+            .or_else(|| self.current_hover_target.get());
+        if let Some(target) = target &&
+            let Some(last_event) = self.last_mouse_pointer_event.get()
+        {
+            self.fire_cancel_and_leave(cx, &target, &last_event);
+        }
+
+        // The pointer has left: the next move comes into the document anew.
+        if let Some(hover_target) = self.current_hover_target.get() {
+            hover_target.set_hover_state_on_inclusive_ancestors(cx.no_gc(), false);
+        }
+        self.update_current_hover_target_and_status(cx, None);
+        self.most_recent_mousemove_point.set(None);
+
+        self.implicit_release_pointer_capture(cx, pointer_id, "mouse", true);
+    }
+
+    /// `pointercancel` at `target`, then the events of a pointer that leaves the document from
+    /// there. All of them have the position of `last_event`.
+    fn fire_cancel_and_leave(&self, cx: &mut JSContext, target: &Element, last_event: &MouseEvent) {
+        // Collected first: a handler may move the target.
+        let entered: Vec<_> = target
+            .upcast::<Node>()
+            .inclusive_ancestors_in_flat_tree_unrooted(cx.no_gc())
+            .filter(|node| node.is::<Element>())
+            .map(|node| node.as_rooted())
+            .collect();
+
+        last_event
+            .to_pointer_hover_event(cx, "pointercancel")
+            .upcast::<Event>()
+            .fire(cx, target.upcast());
+
+        let mouse_out =
+            last_event.to_boundary_event(cx, Atom::from("mouseout"), EventBubbles::Bubbles);
+        mouse_out
+            .to_pointer_hover_event(cx, "pointerout")
+            .upcast::<Event>()
+            .fire(cx, target.upcast());
+        mouse_out.upcast::<Event>().fire(cx, target.upcast());
+
+        for node in entered {
+            let mouse_leave = last_event.to_boundary_event(
+                cx,
+                Atom::from("mouseleave"),
+                EventBubbles::DoesNotBubble,
+            );
+            mouse_leave
+                .to_pointer_hover_event(cx, "pointerleave")
+                .upcast::<Event>()
+                .fire(cx, node.upcast());
+            mouse_leave.upcast::<Event>().fire(cx, node.upcast());
+        }
+    }
+
+    /// What a release, or anything else while a button is held, is aimed at when the pointer
+    /// is outside the viewport: the root element, which nothing there lies over.
+    fn held_pointer_outside_the_page(
         &self,
         cx: &mut JSContext,
         input_event: &ConstellationInputEvent,
     ) -> Option<HitTestResult> {
-        if !matches!(
-            input_event.event.event,
+        let held = match input_event.event.event {
             InputEvent::MouseButton(MouseButtonEvent {
                 action: MouseButtonAction::Up,
                 ..
-            })
-        ) {
+            }) => true,
+            InputEvent::MouseButton(_) | InputEvent::MouseMove(_) => {
+                !input_event.pressed_mouse_buttons.is_empty()
+            },
+            _ => false,
+        };
+        if !held {
             return None;
         }
         let point = input_event.hit_test_result.as_ref()?.point_in_viewport;
@@ -1516,9 +1634,9 @@ impl DocumentEventHandler {
         };
         // Ignore all incoming events without a hit test. A button that was pressed on the
         // page and is released outside it has none: that release is the root element's.
-        let release_outside_the_page = self.release_outside_the_page(cx, input_event);
-        let is_release_outside_the_page = release_outside_the_page.is_some();
-        let hit_test_result = match release_outside_the_page {
+        let outside_the_page = self.held_pointer_outside_the_page(cx, input_event);
+        let is_outside_the_page = outside_the_page.is_some();
+        let hit_test_result = match outside_the_page {
             Some(hit_test_result) => Some(hit_test_result),
             None => self
                 .window
@@ -1570,9 +1688,13 @@ impl DocumentEventHandler {
         // <https://html.spec.whatwg.org/multipage/#enabling-and-disabling-form-controls:-the-disabled-attribute>
         // > A form control that is disabled must prevent any click events that are queued on the
         // > user interaction task source from being dispatched on the element.
-        if element
-            .downcast::<HTMLElement>()
-            .is_some_and(|html_element| html_element.is_form_element_disabled(cx.no_gc()))
+        // A captured pointer is the capture target's, also over a disabled control.
+        if self
+            .get_pointer_capture_target(PointerId::Mouse as i32)
+            .is_none() &&
+            element
+                .downcast::<HTMLElement>()
+                .is_some_and(|html_element| html_element.is_form_element_disabled(cx.no_gc()))
         {
             return;
         }
@@ -1612,9 +1734,15 @@ impl DocumentEventHandler {
             input_event.active_keyboard_modifiers,
             click_count,
         );
+        if !is_compatibility_event_for_touch {
+            self.last_mouse_pointer_event.set(Some(&mouse_event));
+        }
 
         match mouse_button_event.action {
             MouseButtonAction::Down => {
+                // A further button that is pressed while the pointer is captured is the
+                // capture target's.
+                let mut capture_target = None;
                 // Step 6. Dispatch pointerdown event.
                 let pointer_event_result = if is_compatibility_event_for_touch {
                     true
@@ -1643,8 +1771,9 @@ impl DocumentEventHandler {
                         self.release_disconnected_pointer_capture(cx, pointer_id, "mouse", true);
 
                     // Get the current capture target (before processing pending changes)
-                    let pointer_target = self
-                        .get_pointer_capture_target(pointer_id)
+                    capture_target = self.get_pointer_capture_target(pointer_id);
+                    let pointer_target = capture_target
+                        .clone()
                         .map(DomRoot::upcast::<EventTarget>)
                         .unwrap_or_else(|| DomRoot::from_ref(node.upcast::<EventTarget>()));
 
@@ -1665,9 +1794,10 @@ impl DocumentEventHandler {
                 };
 
                 // Step 7. Let result = dispatch event at target
-                let result = mouse_event
-                    .upcast::<Event>()
-                    .dispatch(cx, node.upcast(), false);
+                let target = capture_target
+                    .as_deref()
+                    .map_or(node.upcast::<EventTarget>(), |element| element.upcast());
+                let result = mouse_event.upcast::<Event>().dispatch(cx, target, false);
 
                 // If neither the `mousedown` nor the `pointerdown` event had `preventDefault()`
                 // called on them, call the default mousdown handler on retargeted node
@@ -1719,6 +1849,8 @@ impl DocumentEventHandler {
             },
             // https://w3c.github.io/pointerevents/#dfn-handle-native-mouse-up
             MouseButtonAction::Up => {
+                // The release of a captured pointer, and its click, are the capture target's.
+                let mut capture_target = None;
                 if !is_compatibility_event_for_touch {
                     // Step 6. Dispatch pointerup event.
                     let mouse_button_state = self.mouse_button_state.get();
@@ -1747,8 +1879,9 @@ impl DocumentEventHandler {
                         self.release_disconnected_pointer_capture(cx, pointer_id, "mouse", true);
 
                     // Get the current capture target (before any state changes)
-                    let pointer_target = self
-                        .get_pointer_capture_target(pointer_id)
+                    capture_target = self.get_pointer_capture_target(pointer_id);
+                    let pointer_target = capture_target
+                        .clone()
                         .map(DomRoot::upcast::<EventTarget>)
                         .unwrap_or_else(|| DomRoot::from_ref(node.upcast::<EventTarget>()));
 
@@ -1773,9 +1906,10 @@ impl DocumentEventHandler {
                 }
 
                 // Step 7. dispatch event at target.
+                let element = capture_target.as_deref().unwrap_or(&element);
                 mouse_event
                     .upcast::<Event>()
-                    .dispatch(cx, node.upcast(), false);
+                    .dispatch(cx, element.upcast(), false);
 
                 // Click counts should still work for other buttons even though they
                 // do not trigger "click" and "dblclick" events, so we increment
@@ -1785,13 +1919,13 @@ impl DocumentEventHandler {
                     .on_mouse_up(mouse_button_event.button, hit_test_result.point_in_frame);
 
                 // A release outside the page is no click, however near the press was.
-                if !is_release_outside_the_page {
+                if !is_outside_the_page {
                     self.maybe_trigger_click_for_mouse_button_down_event(
                         cx,
                         mouse_button_event,
                         input_event,
                         &hit_test_result,
-                        &element,
+                        element,
                     );
                 }
             },
@@ -2154,6 +2288,21 @@ impl DocumentEventHandler {
             event.is_cancelable(),
             Some(hit_test_result.point_in_node),
         );
+        // A touch point that moves has come from where it was the last time.
+        if matches!(event.event_type, TouchEventType::Move) &&
+            let Some(previous) = self
+                .active_touch_points
+                .borrow()
+                .iter()
+                .find(|point| point.Identifier() == identifier)
+        {
+            pointer_event
+                .upcast::<MouseEvent>()
+                .set_movement(Vector2D::new(
+                    f64::from(*client_x as i32 - *previous.ClientX() as i32),
+                    f64::from(*client_y as i32 - *previous.ClientY() as i32),
+                ));
+        }
         self.fire_pointer_event(cx, &pointer_event, &pointer_target);
 
         // Process pending pointer capture after firing event, but skip if we just
@@ -3425,6 +3574,12 @@ impl DocumentEventHandler {
             None,
             None,
         );
+    }
+
+    /// Whether there is a pointer with this ID: the mouse is always there, a finger while it
+    /// touches.
+    pub(crate) fn is_known_pointer(&self, pointer_id: i32) -> bool {
+        pointer_id == PointerId::Mouse as i32 || self.is_active_pointer(pointer_id)
     }
 
     /// Check if a pointer ID corresponds to an active pointer.

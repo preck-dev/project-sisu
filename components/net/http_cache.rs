@@ -23,6 +23,7 @@ use malloc_size_of_derive::MallocSizeOf;
 use net_traits::http_status::HttpStatus;
 use net_traits::request::{CacheMode, Request};
 use net_traits::response::{PackedBody, Response, ResponseBody};
+use net_traits::third_party::NetworkPartition;
 use net_traits::{CacheEntryDescriptor, Metadata, ResourceFetchTiming};
 use parking_lot::{Mutex as ParkingLotMutex, RwLock as ParkingLotRwLock};
 use quick_cache::sync::{Cache, PlaceholderGuard};
@@ -157,29 +158,40 @@ fn next_use() -> u64 {
     USES.fetch_add(1, Ordering::Relaxed) + 1
 }
 
-/// The key used to differentiate requests in the cache.
+/// The key used to differentiate requests in the cache: with whom the request shares what the
+/// network keeps, and its address (`docs/design/kept-apart.md`).
 #[derive(Clone, Debug, Eq, Hash, MallocSizeOf, PartialEq)]
 pub struct CacheKey {
+    #[ignore_malloc_size_of = "Two short names"]
+    partition: NetworkPartition,
     url: ServoUrl,
 }
 
-impl AsRef<str> for CacheKey {
-    fn as_ref(&self) -> &str {
-        self.url.as_str()
-    }
-}
-
 impl CacheKey {
-    /// Create a cache-key from a request.
-    pub fn new(request: &Request) -> CacheKey {
-        CacheKey {
-            url: request.current_url(),
-        }
+    /// Create a cache-key from a request and its partition.
+    pub fn new(request: &Request, partition: &NetworkPartition) -> CacheKey {
+        Self::from_url(request.current_url(), partition)
     }
 
     /// Create a cache-key from a resolved URL.
-    pub fn from_url(url: ServoUrl) -> CacheKey {
-        CacheKey { url }
+    pub fn from_url(url: ServoUrl, partition: &NetworkPartition) -> CacheKey {
+        CacheKey {
+            partition: partition.clone(),
+            url,
+        }
+    }
+
+    /// The key of a request as the network works it out, for tests that look into the cache.
+    #[cfg(feature = "test-util")]
+    pub fn of_request(request: &Request) -> CacheKey {
+        Self::new(request, &crate::http_loader::network_partition(request))
+    }
+
+    /// The key in the disk cache. `None` if a site of it is opaque: no later run could have that
+    /// one again, so the answer is not written to disk.
+    pub fn on_disk(&self) -> Option<String> {
+        // No part has a space in it.
+        Some(format!("{} {}", self.partition.in_words()?, self.url))
     }
 }
 
@@ -1359,19 +1371,21 @@ impl HttpCache {
         }
     }
 
-    /// Insert a response for `request` into the cache (used by tests that need direct access).
+    /// Insert a response for `request` into the cache.
+    #[cfg(feature = "test-util")]
     pub async fn store(&self, request: &Request, response: &Response) {
-        let guard = self.get_or_guard(CacheKey::new(request)).await;
+        let guard = self.get_or_guard(CacheKey::of_request(request)).await;
         guard.insert(request, response);
     }
 
     /// Try to construct a cached response for `request`.
+    #[cfg(feature = "test-util")]
     pub async fn construct_response(
         &self,
         request: &Request,
         done_chan: &mut DoneChannel,
     ) -> Option<Response> {
-        let entry = self.entries.get(&CacheKey::new(request))?;
+        let entry = self.entries.get(&CacheKey::of_request(request))?;
         let cached_resources = entry.read().await;
         construct_response(request, done_chan, cached_resources.as_slice())
             .map(|cached| cached.response)
@@ -1380,7 +1394,7 @@ impl HttpCache {
     /// Whether an answer to `request` is stored in memory.
     #[cfg(feature = "test-util")]
     pub async fn holds(&self, request: &Request) -> bool {
-        match self.entries.get(&CacheKey::new(request)) {
+        match self.entries.get(&CacheKey::of_request(request)) {
             Some(entry) => !entry.read().await.is_empty(),
             None => false,
         }
@@ -1389,7 +1403,7 @@ impl HttpCache {
     /// The bytes that the finished bodies stored for the address of `request` take.
     #[cfg(feature = "test-util")]
     pub async fn body_bytes(&self, request: &Request) -> u64 {
-        let Some(entry) = self.entries.get(&CacheKey::new(request)) else {
+        let Some(entry) = self.entries.get(&CacheKey::of_request(request)) else {
             return 0;
         };
         let cached_resources = entry.read().await;
@@ -1409,7 +1423,7 @@ impl HttpCache {
     /// How many requests wait for the body of a stored answer to `request`.
     #[cfg(feature = "test-util")]
     pub async fn waiting_consumers(&self, request: &Request) -> usize {
-        let Some(entry) = self.entries.get(&CacheKey::new(request)) else {
+        let Some(entry) = self.entries.get(&CacheKey::of_request(request)) else {
             return 0;
         };
         let cached_resources = entry.read().await;
@@ -1432,13 +1446,14 @@ impl HttpCache {
         request: &Request,
         done_chan: &mut DoneChannel,
     ) -> Option<ValidationStatus> {
-        let entry = self.entries.get(&CacheKey::new(request))?;
+        let entry = self.entries.get(&CacheKey::of_request(request))?;
         let cached_resources = entry.read().await;
         construct_response(request, done_chan, cached_resources.as_slice())
             .map(|cached| cached.validation_status)
     }
 
-    /// Invalidate cache entries referenced by Location/Content-Location headers.
+    /// Invalidate cache entries referenced by Location/Content-Location headers, in the partition
+    /// of the request, which is that of `skip_key`, its own key.
     pub(crate) async fn invalidate_related_urls(
         &self,
         request: &Request,
@@ -1448,7 +1463,7 @@ impl HttpCache {
         for header_name in &[header::LOCATION, header::CONTENT_LOCATION] {
             if let Some(location_url) = resolve_location_url(request, response, header_name.clone())
             {
-                let location_key = CacheKey::from_url(location_url);
+                let location_key = CacheKey::from_url(location_url, &skip_key.partition);
                 if &location_key != skip_key {
                     self.invalidate_entry(&location_key).await;
                 }
@@ -1681,7 +1696,10 @@ mod tests {
         resource.aborted.store(false, Ordering::Release);
         let body = resource.body.get().expect("a plain body");
         let entry: CacheEntry = StdArc::new(TokioRwLock::new(vec![resource]));
-        cache.entries.insert(CacheKey::from_url(url), entry.clone());
+        cache.entries.insert(
+            CacheKey::from_url(url, &NetworkPartition::of_nobody()),
+            entry.clone(),
+        );
         cache.trim(&body, false);
         assert_eq!(cache.held_bytes.load(Ordering::Relaxed), 100);
 

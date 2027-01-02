@@ -1,0 +1,40 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The fuzz target of the segment readers. Run it privately, never as a GitHub job:
+# cargo +nightly fuzz run --fuzz-dir components/media/segments/fuzz segments
+
+[package]
+name = "servo-media-segments-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# A workspace of its own: the browser's does not build with a sanitizer.
+[workspace]
+
+[workspace.dependencies]
+servo-media-segments = { path = ".." }
+
+[workspace.lints]
+
+[lints]
+workspace = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+servo-media-segments = { workspace = true }
+
+[[bin]]
+name = "segments"
+path = "fuzz_targets/segments.rs"
+test = false
+doc = false
+bench = false

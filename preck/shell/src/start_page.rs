@@ -20,6 +20,7 @@
 
 use url::Url;
 
+use crate::backdrop::Backdrop;
 use crate::sites::Tile;
 use crate::sites::edit::Control;
 use crate::strings;
@@ -123,28 +124,124 @@ pub fn blocking_sentence(blocks: bool) -> &'static str {
     }
 }
 
+/// What a person chose to have on the new tab page (the settings `new_tab.*`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Shows {
+    pub sites: bool,
+    /// The sites visited often, after the pinned ones.
+    pub often: bool,
+    pub search: bool,
+    pub cards: bool,
+    pub background: Backdrop,
+}
+
+/// A switch or a choice of "Customise this page", in the order the panel has them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PanelItem {
+    Sites,
+    Often,
+    Search,
+    Cards,
+    Background(Backdrop),
+}
+
+impl PanelItem {
+    pub const ALL: [PanelItem; 7] = [
+        PanelItem::Sites,
+        PanelItem::Often,
+        PanelItem::Search,
+        PanelItem::Cards,
+        PanelItem::Background(Backdrop::Night),
+        PanelItem::Background(Backdrop::Dusk),
+        PanelItem::Background(Backdrop::Forest),
+    ];
+
+    pub fn words(self) -> &'static str {
+        match self {
+            PanelItem::Sites => strings::SHOW_SITES,
+            PanelItem::Often => strings::SHOW_OFTEN,
+            PanelItem::Search => strings::SHOW_SEARCH,
+            PanelItem::Cards => strings::SHOW_CARDS,
+            PanelItem::Background(Backdrop::Night) => strings::BACKGROUND_NIGHT,
+            PanelItem::Background(Backdrop::Dusk) => strings::BACKGROUND_DUSK,
+            PanelItem::Background(Backdrop::Forest) => strings::BACKGROUND_FOREST,
+        }
+    }
+
+    /// Whether the switch is on, or the background is the chosen one.
+    pub fn is_on(self, shows: Shows) -> bool {
+        match self {
+            PanelItem::Sites => shows.sites,
+            PanelItem::Often => shows.often,
+            PanelItem::Search => shows.search,
+            PanelItem::Cards => shows.cards,
+            PanelItem::Background(backdrop) => shows.background == backdrop,
+        }
+    }
+
+    /// The setting that a press changes, and its new value.
+    pub fn change(self, shows: Shows) -> (&'static str, &'static str) {
+        let flip = |on: bool| if on { "off" } else { "on" };
+        match self {
+            PanelItem::Sites => ("new_tab.sites", flip(shows.sites)),
+            PanelItem::Often => ("new_tab.sites_often", flip(shows.often)),
+            PanelItem::Search => ("new_tab.search", flip(shows.search)),
+            PanelItem::Cards => ("new_tab.cards", flip(shows.cards)),
+            PanelItem::Background(backdrop) => ("new_tab.background", backdrop.id()),
+        }
+    }
+}
+
 /// Something on a page that the keyboard can stop at, in the order Tab visits them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stop {
     /// A control of the row of tiles, or of what is open under it (`sites/edit.rs`).
     Tiles(Control),
+    /// The search field.
+    Search,
     /// The page with this number in "Recently closed".
     Closed(usize),
+    /// The button that opens "Customise this page".
+    Customise,
+    /// A switch or a choice of the open panel.
+    Panel(PanelItem),
     Choice(Choice),
     /// The button that leaves the welcome page.
     Continue,
 }
 
+/// What the stops of the new tab page are made of.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Parts<'a> {
+    pub tiles: &'a [Control],
+    pub search: bool,
+    pub closed: usize,
+    /// "Customise this page" is there, which a private window's page does not have.
+    pub customise: bool,
+    /// Its panel is open.
+    pub panel: bool,
+}
+
 /// The stops of `page`, in order. In `focus.rs` the keyboard goes through them where it goes
 /// through the page: after the address field, and then on to the first tab. The new tab page has
-/// the controls of its tiles and then the closed pages.
-pub fn stops(page: StartPage, tiles: &[Control], closed: usize) -> Vec<Stop> {
+/// the controls of its tiles, the search field, the closed pages, and then "Customise this page"
+/// with what it opens.
+pub fn stops(page: StartPage, parts: Parts) -> Vec<Stop> {
     match page {
-        StartPage::NewTab => tiles
+        StartPage::NewTab => parts
+            .tiles
             .iter()
             .copied()
             .map(Stop::Tiles)
-            .chain((0..closed).map(Stop::Closed))
+            .chain(parts.search.then_some(Stop::Search))
+            .chain((0..parts.closed).map(Stop::Closed))
+            .chain(parts.customise.then_some(Stop::Customise))
+            .chain(
+                PanelItem::ALL
+                    .into_iter()
+                    .filter(|_| parts.customise && parts.panel)
+                    .map(Stop::Panel),
+            )
             .collect(),
         StartPage::Welcome => vec![
             Stop::Choice(Choice::Bookmarks),
@@ -185,7 +282,7 @@ mod tests {
     #[test]
     fn nothing_is_preset_on_the_new_tab_page() {
         assert!(default_sites().is_empty());
-        assert!(stops(StartPage::NewTab, &[], 0).is_empty());
+        assert!(stops(StartPage::NewTab, Parts::default()).is_empty());
     }
 
     #[test]
@@ -230,7 +327,7 @@ mod tests {
     #[test]
     fn the_welcome_page_has_the_two_choices_then_a_way_on() {
         assert_eq!(
-            stops(StartPage::Welcome, &[], 0),
+            stops(StartPage::Welcome, Parts::default()),
             vec![
                 Stop::Choice(Choice::Bookmarks),
                 Stop::Choice(Choice::DefaultBrowser),
@@ -240,15 +337,47 @@ mod tests {
     }
 
     #[test]
-    fn a_pinned_site_is_a_stop_each() {
+    fn the_stops_go_from_the_tiles_over_the_field_to_customise() {
+        let mut parts = Parts {
+            tiles: &[Control::Tile(0), Control::Add],
+            search: true,
+            closed: 1,
+            customise: true,
+            panel: false,
+        };
+        let mut expected = vec![
+            Stop::Tiles(Control::Tile(0)),
+            Stop::Tiles(Control::Add),
+            Stop::Search,
+            Stop::Closed(0),
+            Stop::Customise,
+        ];
+        assert_eq!(stops(StartPage::NewTab, parts), expected);
+        parts.panel = true;
+        expected.extend(PanelItem::ALL.map(Stop::Panel));
+        assert_eq!(stops(StartPage::NewTab, parts), expected);
+    }
+
+    #[test]
+    fn a_press_in_the_panel_turns_a_switch_or_chooses_a_background() {
+        let shows = Shows {
+            sites: true,
+            often: false,
+            search: true,
+            cards: false,
+            background: Backdrop::Dusk,
+        };
+        assert_eq!(PanelItem::Sites.change(shows), ("new_tab.sites", "off"));
         assert_eq!(
-            stops(StartPage::NewTab, &[Control::Tile(0), Control::Add], 1),
-            vec![
-                Stop::Tiles(Control::Tile(0)),
-                Stop::Tiles(Control::Add),
-                Stop::Closed(0)
-            ]
+            PanelItem::Often.change(shows),
+            ("new_tab.sites_often", "on")
         );
+        assert_eq!(PanelItem::Search.change(shows), ("new_tab.search", "off"));
+        assert_eq!(PanelItem::Cards.change(shows), ("new_tab.cards", "on"));
+        let forest = PanelItem::Background(Backdrop::Forest);
+        assert_eq!(forest.change(shows), ("new_tab.background", "forest"));
+        assert!(!forest.is_on(shows));
+        assert!(PanelItem::Background(Backdrop::Dusk).is_on(shows));
     }
 
     #[test]

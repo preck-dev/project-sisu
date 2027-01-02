@@ -770,6 +770,8 @@ impl Paint {
                     painter.remove_fonts(keys.clone(), instance_keys.clone());
                 }
             },
+            // Dropping it is the answer.
+            PaintMessage::TakenByPainting(..) => {},
             PaintMessage::FontsOfEndedProcess(painter_id, pipelines, keys, instance_keys) => {
                 for mut painter in self.painters_of(painter_id) {
                     painter.fonts_of_an_ended_process(
@@ -1009,6 +1011,16 @@ impl Paint {
     pub fn hide_webview(&self, webview_id: WebViewId) -> Result<(), UnknownWebView> {
         self.painter_of_mut(webview_id)
             .set_webview_hidden(webview_id, true)
+    }
+
+    /// The release of a press that stands on this web view will not come (issue #2688).
+    pub fn cancel_press(&self, webview_id: WebViewId) {
+        if let Some(webview_renderer) = self
+            .painter_of_mut(webview_id)
+            .webview_renderer_mut(webview_id)
+        {
+            webview_renderer.cancel_press();
+        }
     }
 
     pub fn set_hidpi_scale_factor(

@@ -1862,7 +1862,8 @@ impl IndexedDBManager {
                 *version = if created_db_path {
                     Some(requested_version.unwrap_or(1))
                 } else {
-                    Some(requested_version.unwrap_or(db_version))
+                    // A database that was emptied as unreadable has version 0 again.
+                    Some(requested_version.unwrap_or(db_version.max(1)))
                 };
 
                 e.insert(db);

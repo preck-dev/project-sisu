@@ -60,6 +60,7 @@ use crate::fetch::fetch_params::{
     ConsumePreloadedResources, FetchParams, SharedPreloadedResources,
 };
 use crate::filemanager_thread::FileManager;
+use crate::hsts::is_host_preloaded;
 use crate::http_loader::{
     BackpressureGuard, HttpState, determine_requests_referrer, http_fetch, network_partition,
     set_default_accept, wait_for_the_note,
@@ -676,7 +677,8 @@ pub async fn main_fetch(
     // its cookies and the blob URLs that it may read. A blank frame's page is noted on another
     // channel than its requests come on.
     wait_for_the_note(request.pipeline_id).await;
-    fetch_params.network_partition = Some(network_partition(request));
+    let partition_before_upgrades = network_partition(request);
+    fetch_params.network_partition = Some(partition_before_upgrades.clone());
     let scheme_before_upgrades = request.current_url().scheme().to_owned();
 
     // Servo internal: return a crash error when a crash error page is needed
@@ -807,7 +809,7 @@ pub async fn main_fetch(
         .state
         .hsts_list
         .read()
-        .apply_hsts_rules(request.current_url_mut());
+        .apply_hsts_rules(request.current_url_mut(), &partition_before_upgrades);
 
     // Steps 5, 6 and 10 upgrade the address in place, without a redirect. A navigation goes by its
     // address, and a site has a scheme: the page shares with the other pages at `https:`.
@@ -898,6 +900,7 @@ pub async fn main_fetch(
 
                 let origin = request.origin.clone();
                 let url = request.current_url();
+                let partition = fetch_params.network_partition();
 
                 // Substep 2. Let corsWithPreflightResponse be the result of running override fetch
                 // given "http-fetch", fetchParams, and true.
@@ -909,7 +912,7 @@ pub async fn main_fetch(
                         .state
                         .cors_cache
                         .write()
-                        .clear_entries_for_origin_and_url(&origin, &url);
+                        .clear_entries_for_origin_and_url(&origin, &url, &partition);
                 }
                 // Substep 4. Return corsWithPreflightResponse.
                 cors_with_preflight_response
@@ -1685,11 +1688,12 @@ fn should_upgrade_request_to_potentially_trustworthy(
         // request’s header list if any of the following criteria are met:
         // * request’s URL is not a potentially trustworthy URL
         // * request’s URL's host is not a preloadable HSTS host
+        // Only the preloaded list is asked, not the hosts learned from response headers.
         if !is_url_potentially_trustworthy(&context.protocols, &request.current_url()) ||
             request
                 .current_url()
-                .host_str()
-                .is_none_or(|host| context.state.hsts_list.read().is_host_secure(host))
+                .domain()
+                .is_none_or(|domain| !is_host_preloaded(domain))
         {
             debug!("Appending the Upgrade-Insecure-Requests header to request’s header list");
             request

@@ -137,23 +137,41 @@ impl JointSessionHistory {
         })
     }
 
-    /// The document of `pipeline_id` is a new one for the entry that the history is at, and
-    /// calls that one `None`. The entries were named by the document before it, which may have
-    /// called another one so.
-    pub(crate) fn name_entries_of_new_document(&mut self, pipeline_id: PipelineId) {
+    /// The name of the entry of the document of `pipeline_id`, discarded or not, that the
+    /// history is at. `None` if the history has no entries of its own for the document.
+    pub(crate) fn entry_key_of(&self, pipeline_id: PipelineId) -> Option<Option<HistoryEntryKey>> {
         let behind = self.past.iter().rev().find_map(|diff| {
             diff.entry_keys(pipeline_id)
                 .map(|[_, new_entry_key]| new_entry_key)
         });
-        let current = behind.or_else(|| {
+        behind.or_else(|| {
             self.future.iter().rev().find_map(|diff| {
                 diff.entry_keys(pipeline_id)
                     .map(|[old_entry_key, _]| old_entry_key)
             })
-        });
-        let Some(current) = current else {
-            return;
-        };
+        })
+    }
+
+    /// The names of the entries of the page `pipeline_id`, discarded or not.
+    pub(crate) fn entry_keys_of(&self, pipeline_id: PipelineId) -> FxHashSet<HistoryEntryKey> {
+        self.past
+            .iter()
+            .chain(&self.future)
+            .filter_map(|diff| diff.entry_keys(pipeline_id))
+            .flatten()
+            .flatten()
+            .collect()
+    }
+
+    /// The document of `pipeline_id` is a new one for the entry that the history is at, and
+    /// calls that one `None`. The entries were named by the document before it, which may have
+    /// called another one so. Returns the name that the entry had, and the one that the entry
+    /// which was called `None` has now, if the history has entries for the document.
+    pub(crate) fn name_entries_of_new_document(
+        &mut self,
+        pipeline_id: PipelineId,
+    ) -> Option<(Option<HistoryEntryKey>, HistoryEntryKey)> {
+        let current = self.entry_key_of(pipeline_id)?;
         let first = HistoryEntryKey::new();
         for diff in self.past.iter_mut().chain(self.future.iter_mut()) {
             if !diff.changes_document(pipeline_id) {
@@ -179,6 +197,7 @@ impl JointSessionHistory {
                 }
             }
         }
+        Some((current, first))
     }
 
     pub fn replace_reloader(&mut self, old_reloader: NeedsToReload, new_reloader: NeedsToReload) {
@@ -375,6 +394,26 @@ impl JointSessionHistory {
                 }
             }
         }
+    }
+
+    /// The names of the entries of the page `pipeline_id` as they follow each other, the first
+    /// one first: the order that [`Self::split_lost_document`] asks for their new ids in.
+    /// Empty if no change leads from one entry of the page to another.
+    pub(crate) fn entry_keys_in_order(
+        &self,
+        pipeline_id: PipelineId,
+    ) -> Vec<Option<HistoryEntryKey>> {
+        let mut keys = Vec::new();
+        // The future is stored with the next entry last.
+        for diff in self.past.iter().chain(self.future.iter().rev()) {
+            if let Some([old_entry_key, new_entry_key]) = diff.entry_keys(pipeline_id) {
+                if keys.is_empty() {
+                    keys.push(old_entry_key);
+                }
+                keys.push(new_entry_key);
+            }
+        }
+        keys
     }
 
     /// The process of the document of `pipeline_id` in `browsing_context_id` is gone: every
@@ -809,7 +848,7 @@ impl SessionHistoryDiff {
     }
 
     /// The names of the old and of the new entry, if this is a change within the document of
-    /// `pipeline_id`, which is alive.
+    /// `pipeline_id`, discarded or not.
     fn entry_keys(&self, pipeline_id: PipelineId) -> Option<[Option<HistoryEntryKey>; 2]> {
         match self {
             SessionHistoryDiff::Pipeline {
@@ -823,7 +862,10 @@ impl SessionHistoryDiff {
                 old_entry_key,
                 new_entry_key,
                 ..
-            } if pipeline_reloader.alive_pipeline_id() == Some(pipeline_id) => {
+            } if match pipeline_reloader {
+                NeedsToReload::No(id) | NeedsToReload::Yes(id, _) => *id == pipeline_id,
+            } =>
+            {
                 Some([*old_entry_key, *new_entry_key])
             },
             _ => None,
@@ -997,6 +1039,37 @@ mod tests {
             namespace_id: PipelineNamespaceId(1),
             index: Index::new(index).expect("an index"),
         }
+    }
+
+    #[test]
+    fn the_names_of_a_pages_entries_come_in_their_order() {
+        let url = ServoUrl::parse("https://example.org/").unwrap();
+        let id = |index| PipelineId {
+            namespace_id: PipelineNamespaceId(2),
+            index: Index::new(index).expect("an index"),
+        };
+        PipelineNamespace::install(PipelineNamespaceId(4));
+        let keys = [
+            HistoryEntryKey::new(),
+            HistoryEntryKey::new(),
+            HistoryEntryKey::new(),
+        ];
+        let added = |old: usize, new: usize| SessionHistoryDiff::Hash {
+            old_entry_key: Some(keys[old]),
+            new_entry_key: Some(keys[new]),
+            pipeline_reloader: NeedsToReload::No(id(1)),
+            old_history_state_id: None,
+            old_url: url.clone(),
+            new_history_state_id: None,
+            new_url: url.clone(),
+        };
+        // The history is at the second of three entries.
+        let history = JointSessionHistory {
+            past: vec![added(0, 1)],
+            future: vec![added(1, 2)],
+        };
+        assert_eq!(history.entry_keys_in_order(id(1)), keys.map(Some));
+        assert!(history.entry_keys_in_order(id(2)).is_empty());
     }
 
     /// The entries of a lost document load it again, each at its own address, and the one the

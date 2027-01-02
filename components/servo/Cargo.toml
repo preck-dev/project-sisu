@@ -29,7 +29,7 @@ spidermonkey = [
     "script/spidermonkey",
     "preck-process?/engine-reads-the-time-zone",
 ]
-boa = ["layout/boa", "script/boa"]
+boa = ["layout/boa", "script/boa", "storage/boa"]
 
 # Conformance checks of the storage SQL implementation, for development.
 storage-sql-conformance = ["dep:vedro-sql", "dep:vedro-sqlite", "storage/storage-sql-conformance"]
@@ -100,6 +100,9 @@ js_jit = ["spidermonkey", "script/js_jit", "preck-process?/engine-makes-machine-
 # The `dep:` prefixes here mean that these do nothing on Android and OHOS, where these
 # dependencies aren't declared.
 media-gstreamer = ["dep:servo-media-gstreamer", "dep:gstreamer"]
+# Sound through the backend that is written in Rust (docs/design/media-rust.md). With
+# `media-gstreamer` on too, that one is used.
+media-rust = ["dep:servo-media-rust"]
 
 # Allows multiprocess and ipc mode. If enabled this still needs the correct preference flags to use multi process mode.
 multiprocess = [
@@ -206,6 +209,7 @@ servo-constellation-traits = { workspace = true }
 servo-geometry = { workspace = true }
 servo-media = { workspace = true }
 servo-media-dummy = { workspace = true }
+servo-media-rust = { workspace = true, optional = true }
 servo-tracing = { workspace = true }
 servo-url = { workspace = true }
 servo-wakelock = { workspace = true }
@@ -242,6 +246,7 @@ webxr = { workspace = true, optional = true, features = ["glwindow", "headless"]
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webxr = { workspace = true, optional = true, features = ["glwindow", "headless", "openxr-api"] }
+windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 
 # Used for the geoclue support on Linux
 [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
@@ -271,7 +276,8 @@ rustls = { workspace = true, default-features = false }
 servo-allocator = { workspace = true }
 # This must always be a path dependency, we don't want to add a dependency on a
 # crates.io version of ourselves - we want to enable a feature of ourselves.
-servo = { path = ".", features = ["subtlecrypto", "testbinding", "tracing", "webgl", "webgpu"] }
+# Without the default features, which hold `boa`: a build of the tests on SpiderMonkey leaves them out (issue #2806).
+servo = { path = ".", default-features = false, features = ["subtlecrypto", "testbinding", "tracing", "webgl", "webgpu"] }
 tempfile = { workspace = true }
 tracing = { workspace = true }
 tungstenite = { workspace = true }

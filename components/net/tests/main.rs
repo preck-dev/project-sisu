@@ -8,9 +8,12 @@
 mod blob;
 mod broken_off;
 mod broken_uploads;
+mod cache_apart;
 mod cache_wait;
 mod certificates;
+mod closed_connection;
 mod connections;
+mod connections_apart;
 mod cookie;
 mod cookie_http_state;
 mod data_loader;
@@ -24,6 +27,7 @@ fn fetch(request: Request, dc: Option<Sender<DevtoolsControlMsg>>) -> Response {
 mod file_loader;
 mod filemanager_thread;
 mod hsts;
+mod hsts_apart;
 mod http_cache;
 mod http_loader;
 mod image_cache;
@@ -61,12 +65,21 @@ use net_traits::blob_url_store::BlobTokenCommunicator;
 use net_traits::filemanager_thread::FileTokenCheck;
 use net_traits::request::Request;
 use net_traits::response::Response;
+use net_traits::third_party::{self, Above};
 use parking_lot::RwLock;
 use rustc_hash::FxHashMap;
+use servo_base::id::{PipelineId, TEST_PIPELINE_ID};
 use servo_url::{ImmutableOrigin, ServoUrl};
 use tokio::sync::Mutex as TokioMutex;
 
 const DEFAULT_USER_AGENT: &'static str = "Such Browser. Very Layout. Wow.";
+
+/// The page that most tests ask for, noted as the page of a tab. The network shares what it keeps
+/// only between requests of pages that it knows.
+fn noted_page() -> Option<PipelineId> {
+    third_party::note_page(TEST_PIPELINE_ID, Above::Nothing, false);
+    Some(TEST_PIPELINE_ID)
+}
 
 struct FetchResponseCollector {
     sender: Option<tokio::sync::oneshot::Sender<Response>>,

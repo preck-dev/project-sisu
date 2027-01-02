@@ -17,6 +17,7 @@ use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
 use malloc_size_of_derive::MallocSizeOf;
 use net_traits::IncludeSubdomains;
 use net_traits::pub_domains::reg_suffix;
+use net_traits::third_party::NetworkPartition;
 use serde::{Deserialize, Serialize};
 use servo_config::pref;
 use servo_url::{Host, ServoUrl};
@@ -112,6 +113,11 @@ impl MallocSizeOf for HstsPreloadList {
 static PRELOAD_LIST_ENTRIES: LazyLock<HstsPreloadList> =
     LazyLock::new(HstsPreloadList::from_servo_preload);
 
+/// Whether the host is on the preloaded list, whatever was learned from response headers.
+pub(crate) fn is_host_preloaded(host: &str) -> bool {
+    PRELOAD_LIST_ENTRIES.is_host_secure(host)
+}
+
 pub fn hsts_preload_size_of(ops: &mut MallocSizeOfOps) -> usize {
     PRELOAD_LIST_ENTRIES.size_of(ops)
 }
@@ -155,12 +161,26 @@ impl HstsPreloadList {
 }
 
 impl HstsList {
-    pub fn is_host_secure(&self, host: &str) -> bool {
-        if PRELOAD_LIST_ENTRIES.is_host_secure(host) {
-            info!("{host} is in the preload list");
-            return true;
-        }
+    /// Whether a request of `partition` asks the host of `url` over TLS alone. The list that comes
+    /// with the browser holds for every request. What a host asked for itself holds only where its
+    /// site is asked as a site of its own, and is only taken there
+    /// ([`Self::update_hsts_list_from_response`]). Else an embedded site could leave a mark below
+    /// one site and read it below another (`docs/design/kept-apart.md`).
+    ///
+    /// Requests ask here, not [`Self::is_host_secure`].
+    pub fn is_secure_for(&self, url: &ServoUrl, partition: &NetworkPartition) -> bool {
+        url.domain().is_some_and(|host| {
+            is_host_preloaded(host) ||
+                (partition.is_of_the_site_of(url) && self.has_asked_for_it(host))
+        })
+    }
 
+    /// Whether the host is on either list, whoever asks.
+    pub fn is_host_secure(&self, host: &str) -> bool {
+        is_host_preloaded(host) || self.has_asked_for_it(host)
+    }
+
+    fn has_asked_for_it(&self, host: &str) -> bool {
         let base_domain = reg_suffix(host);
         self.entries_map.get(base_domain).is_some_and(|entries| {
             entries.iter().filter(|e| !e.is_expired()).any(|e| {
@@ -206,8 +226,8 @@ impl HstsList {
         entries.retain(|e| !e.is_expired());
     }
 
-    /// Step 10 of <https://fetch.spec.whatwg.org/#concept-main-fetch>.
-    pub fn apply_hsts_rules(&self, url: &mut ServoUrl) {
+    /// Step 10 of <https://fetch.spec.whatwg.org/#concept-main-fetch>, for a request of `partition`.
+    pub fn apply_hsts_rules(&self, url: &mut ServoUrl, partition: &NetworkPartition) {
         if url.scheme() != "http" && url.scheme() != "ws" {
             return;
         }
@@ -226,14 +246,12 @@ impl HstsList {
                     url.domain()
                         .is_some_and(|domain| domain.ends_with(".onion")))
             {
-                url.domain()
-                    .is_some_and(|domain| self.is_host_secure(domain))
+                self.is_secure_for(url, partition)
             } else {
                 true
             }
         } else {
-            url.domain()
-                .is_some_and(|domain| self.is_host_secure(domain))
+            self.is_secure_for(url, partition)
         };
 
         if upgrade_scheme {
@@ -245,8 +263,18 @@ impl HstsList {
         }
     }
 
-    pub fn update_hsts_list_from_response(&mut self, url: &ServoUrl, headers: &HeaderMap) {
+    /// Takes what the host of `url` asks for in its answer to a request of `partition`, if its
+    /// site was asked as a site of its own. The setting for cookies and its exceptions have no say.
+    pub fn update_hsts_list_from_response(
+        &mut self,
+        url: &ServoUrl,
+        headers: &HeaderMap,
+        partition: &NetworkPartition,
+    ) {
         if url.scheme() != "https" && url.scheme() != "wss" {
+            return;
+        }
+        if !partition.is_of_the_site_of(url) {
             return;
         }
 
