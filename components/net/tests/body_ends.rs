@@ -13,8 +13,8 @@ use std::thread;
 use std::time::Duration;
 
 use http::Method;
-use ipc_channel::IpcError;
-use ipc_channel::ipc::{self, IpcReceiver, IpcSender, TryRecvError};
+use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
+use ipc_channel::{IpcError, TryRecvError};
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{
     BodyChunkRequest, BodyChunkResponse, BodySource, Referrer, RequestBody, RequestBuilder,
