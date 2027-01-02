@@ -1403,7 +1403,8 @@ jobs:
       # hundreds of thousands of allocations, is not under it). Each test ends with the orderly shutdown of
       # its thread and fails if a DOM object is still alive. The command builds `script` again with the
       # features of the tests (and its dependents `layout` and `net`'s image cache), since `gc-stress`
-      # changes the features of `preck-js`. Only the tests of glue.rs and of size_of.rs (whose sizes for Boa
+      # changes the features of `preck-js`. Only the tests of glue.rs, of isolated_worlds.rs (issue #2752)
+      # and of size_of.rs (whose sizes for Boa
       # no step compares with `gc-stress`, issue #848) are run: `./mach test-unit` runs the other tests of
       # the crate. Its warnings are not turned into errors, as
       # the Boa build's are not. The step prints the seconds that the build and the tests take together.
@@ -1416,9 +1417,20 @@ jobs:
         run: |
           set -euo pipefail
           started=$SECONDS
-          cargo test --locked -p script_tests --no-default-features --features boa,gc-stress -- glue:: size_of::
+          cargo test --locked -p script_tests --no-default-features --features boa,gc-stress -- glue:: isolated_worlds:: size_of::
           echo "The build of the tests and the tests of the glue took $((SECONDS - started)) s"
           echo "Peak memory in use, MiB: $(sort -n "$RUNNER_TEMP/memory-used-mib.txt" | tail -n 1)"
+
+      # The AV1 decoder is built only with its feature (docs/design/media-rust.md, "The gate"),
+      # and building `rav1d` takes NASM.
+      - name: Unit tests of the AV1 decoder (cargo test)
+        if: ${{ !cancelled() && github.job == 'unit' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 15
+        run: |
+          command -v nasm || { sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm; }
+          cargo test --locked -p servo-media-av1 --features media-video-in-page-process
 
       # The tests of generated glue (issue #301, docs/checks.md): a build of `servo-script-bindings`
       # with the small set of WebIDL files (the feature `generator-tests`), and a harness that

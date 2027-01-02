@@ -45,14 +45,17 @@ use log::{debug, error, info, log_enabled, warn};
 use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::fetch::headers::get_value_from_header_list;
+use net_traits::fetch::{
+    CrossOriginResourcePolicy, ForNavigation, cross_origin_resource_policy_check,
+};
 use net_traits::http_status::HttpStatus;
-use net_traits::policy_container::{EmbedderPolicyValue, RequestPolicyContainer};
-use net_traits::pub_domains::{is_same_site, reg_suffix};
+use net_traits::policy_container::RequestPolicyContainer;
+use net_traits::pub_domains::is_same_site;
 use net_traits::request::{
     BODY_PIECE_LIMIT, BackpressureMode, BodyChunkRequest, BodyChunkResponse, CacheMode,
     CredentialsMode, Destination, Initiator, KEPT_BODY_LIMIT, Origin, RedirectMode, Referrer,
-    Request, RequestBody, RequestBuilder, RequestClient, RequestMode, RequestPurpose,
-    ResponseTainting, ServiceWorkersMode, TraversableForUserPrompts, UnreadableReport,
+    Request, RequestBody, RequestBuilder, RequestMode, RequestPurpose, ResponseTainting,
+    ServiceWorkersMode, TraversableForUserPrompts, UnreadableReport,
     is_cors_non_wildcard_request_header_name, is_cors_safelisted_method,
 };
 use net_traits::response::{
@@ -207,6 +210,18 @@ impl HttpState {
     pub(crate) fn forget_preflights_and_connections(&self) {
         *self.cors_cache.write() = CorsCache::default();
         self.road().forget_clients();
+    }
+
+    /// What the network keeps for the sites that are named `names`, when the person clears them:
+    /// their answers in the cache, preflights, idle connections, TLS sessions, what their hosts
+    /// asked for by HSTS, and the passwords of their HTTP sign-ins (`docs/design/kept-apart.md`,
+    /// "Clearing").
+    pub(crate) fn forget_sites(&self, names: &[String]) {
+        self.http_cache.clear_sites(names);
+        self.cors_cache.write().clear_sites(names);
+        self.road().forget_clients_of_sites(names);
+        self.hsts_list.write().clear_sites(names);
+        self.auth_cache.write().clear_sites(names);
     }
 
     pub(crate) fn memory_reports(&self, suffix: &str, ops: &mut MallocSizeOfOps) -> Vec<Report> {
@@ -379,28 +394,6 @@ fn strict_origin_when_cross_origin(
     }
     // Step 3
     strip_url_for_use_as_referrer(referrer_url, true)
-}
-
-/// <https://html.spec.whatwg.org/multipage/#schemelessly-same-site>
-fn is_schemelessy_same_site(site_a: &ImmutableOrigin, site_b: &ImmutableOrigin) -> bool {
-    // Step 1
-    if !site_a.is_tuple() && !site_b.is_tuple() && site_a == site_b {
-        true
-    } else if site_a.is_tuple() && site_b.is_tuple() {
-        // Step 2.1
-        let host_a = site_a.host().map(|h| h.to_string()).unwrap_or_default();
-        let host_b = site_b.host().map(|h| h.to_string()).unwrap_or_default();
-
-        let host_a_reg = reg_suffix(&host_a);
-        let host_b_reg = reg_suffix(&host_b);
-
-        // Step 2.2-2.3
-        (site_a.host() == site_b.host() && host_a_reg.is_empty()) ||
-            (host_a_reg == host_b_reg && !host_a_reg.is_empty())
-    } else {
-        // Step 3
-        false
-    }
 }
 
 /// <https://w3c.github.io/webappsec-referrer-policy/#strip-url>
@@ -1219,7 +1212,7 @@ async fn obtain_response(
         &partition,
         context.cancellation_listener.clone(),
     );
-    let client = road.client_for(&partition, new_connection);
+    let client = road.client_for(&partition, url, new_connection);
     let response = connections::track(client.request(request), captured, asker.clone());
     let client_future = ASKER
         .scope(asker, response)
@@ -1716,6 +1709,7 @@ fn obtain_response_setup_router_callback(
 
 /// [HTTP fetch](https://fetch.spec.whatwg.org/#concept-http-fetch)
 #[async_recursion]
+#[expect(clippy::fn_params_excessive_bools)]
 pub(crate) async fn http_fetch(
     fetch_params: &mut FetchParams,
     cors_flag: bool,
@@ -1849,7 +1843,6 @@ pub(crate) async fn http_fetch(
                 timing.mark_navigation_timing_check_failed();
             } else {
                 timing.mark_timing_check_failed();
-                timing.clear_secure_connection_start();
             }
         }
         fetch_result.return_internal = false;
@@ -2239,6 +2232,7 @@ pub async fn http_redirect_fetch(
 
 /// [HTTP network or cache fetch](https://fetch.spec.whatwg.org/#concept-http-network-or-cache-fetch)
 #[async_recursion]
+#[expect(clippy::fn_params_excessive_bools)]
 #[servo_tracing::instrument(skip_all,fields(url=fetch_params.request.url().as_str()))]
 async fn http_network_or_cache_fetch(
     fetch_params: &mut FetchParams,
@@ -2919,139 +2913,6 @@ async fn wait_for_inflight_requests(
     waited
 }
 
-/// <https://fetch.spec.whatwg.org/#cross-origin-resource-policy-check>
-///
-/// This is obtained from [cross_origin_resource_policy_check]
-#[derive(PartialEq)]
-enum CrossOriginResourcePolicy {
-    Allowed,
-    Blocked,
-}
-
-enum ForNavigation {
-    #[expect(dead_code)]
-    Yes,
-    No,
-}
-
-/// <https://fetch.spec.whatwg.org/#cross-origin-resource-policy-check>
-fn cross_origin_resource_policy_check(
-    origin: &Origin,
-    request_client: &RequestClient,
-    response: &Response,
-    for_navigation: ForNavigation,
-) -> CrossOriginResourcePolicy {
-    // Step 1. Set forNavigation to false if it is not given.
-    //
-    // That's the default value of the enum
-
-    // Step 2. Let embedderPolicy be settingsObject’s policy container’s embedder policy.
-    let embedder_policy = &request_client.policy_container.embedder_policy;
-
-    // Step 3. If the cross-origin resource policy internal check with origin, "unsafe-none",
-    // response, and forNavigation returns blocked, then return blocked.
-    if cross_origin_resource_policy_internal_check(
-        origin,
-        EmbedderPolicyValue::UnsafeNone,
-        response,
-        &for_navigation,
-    ) == CrossOriginResourcePolicy::Blocked
-    {
-        return CrossOriginResourcePolicy::Blocked;
-    }
-
-    // TODO Step 4. If the cross-origin resource policy internal check with origin,
-    // embedderPolicy’s report only value, response, and forNavigation returns blocked, then queue
-    // a cross-origin embedder policy CORP violation report with response, settingsObject,
-    // destination, and true.
-
-    // Step 5. If the cross-origin resource policy internal check with origin, embedderPolicy’s
-    // value, response, and forNavigation returns allowed, then return allowed.
-    if cross_origin_resource_policy_internal_check(
-        origin,
-        embedder_policy.value,
-        response,
-        &for_navigation,
-    ) == CrossOriginResourcePolicy::Allowed
-    {
-        return CrossOriginResourcePolicy::Allowed;
-    }
-
-    // TODO Step 6. Queue a cross-origin embedder policy CORP violation report with response,
-    // settingsObject, destination, and false.
-
-    // Step 7. Return blocked.
-    CrossOriginResourcePolicy::Blocked
-}
-
-/// <https://fetch.spec.whatwg.org/#cross-origin-resource-policy-internal-check>
-fn cross_origin_resource_policy_internal_check(
-    origin: &Origin,
-    embedder_policy_value: EmbedderPolicyValue,
-    response: &Response,
-    for_navigation: &ForNavigation,
-) -> CrossOriginResourcePolicy {
-    // Step 1. If forNavigation is true and embedderPolicyValue is "unsafe-none", then return allowed.
-    if let ForNavigation::Yes = for_navigation &&
-        let EmbedderPolicyValue::UnsafeNone = embedder_policy_value
-    {
-        return CrossOriginResourcePolicy::Allowed;
-    }
-
-    // Step 2. Let policy be the result of getting `Cross-Origin-Resource-Policy` from response’s header list.
-    let policy = response
-        .headers
-        .get(HeaderName::from_static("cross-origin-resource-policy"))
-        .and_then(|h| h.to_str().ok());
-
-    // Step 3. If policy is neither `same-origin`, `same-site`, nor `cross-origin`, then set policy to null.
-    let policy = policy
-        .filter(|&s| s == "same-origin" || s == "same-site" || s == "cross-origin")
-        // Step 4. If policy is null, then switch on embedderPolicyValue:
-        .or(match embedder_policy_value {
-            // Do nothing.
-            EmbedderPolicyValue::UnsafeNone => None,
-            // Set policy to `same-origin`.
-            EmbedderPolicyValue::RequireCorp => Some("same-origin"),
-        });
-
-    // Step 5. Switch on policy:
-    match policy {
-        Some("same-origin") => {
-            // If origin is same origin with response’s URL’s origin, then return allowed.
-            if let Origin::Origin(request_origin) = origin &&
-                response
-                    .url()
-                    .is_some_and(|url| request_origin == &url.origin())
-            {
-                return CrossOriginResourcePolicy::Allowed;
-            }
-
-            // Otherwise, return blocked.
-            CrossOriginResourcePolicy::Blocked
-        },
-        Some("same-site") => {
-            if let Some(response_url) = response.url() {
-                // If all of the following are true
-                // origin is schemelessly same site with response’s URL’s origin
-                // origin’s scheme is "https" or response’s URL’s scheme is not "https"
-                if let Origin::Origin(request_origin) = origin &&
-                    is_schemelessy_same_site(request_origin, &response_url.origin()) &&
-                    (request_origin.scheme() == Some(&Scheme::Https) ||
-                        response_url.scheme() != "https")
-                {
-                    return CrossOriginResourcePolicy::Allowed;
-                }
-            }
-            // Otherwise, return blocked.
-            CrossOriginResourcePolicy::Blocked
-        },
-        // null / 'cross-origin'
-        // Return allowed.
-        _ => CrossOriginResourcePolicy::Allowed,
-    }
-}
-
 // Convenience struct that implements Done, for setting responseEnd on function return
 struct ResponseEndTimer(Option<ResourceFetchTimingContainer>);
 
@@ -3351,15 +3212,11 @@ async fn http_network_fetch(
     // calling clamp and coarsen connection timing info with connection's timing
     // info, timingInfo's post-redirect start time, and fetchParams's
     // cross-origin isolated capability.
-    // TODO: The timing allow check should gate the Resource Timing getters
-    // rather than whether the final connection timing info is stored.
     let timing = {
         let mut timing = fetch_params.timing_info.inner();
         // TODO: Pass TimingInfo's post-redirect start time instead of fetch_start
         // once it is modeled.
-        if timing.timing_check_passed &&
-            let Some(fetch_start) = timing.fetch_start
-        {
+        if let Some(fetch_start) = timing.fetch_start {
             let mut timing_info = timing
                 .final_connection_timing_info
                 .clone()

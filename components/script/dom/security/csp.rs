@@ -118,6 +118,11 @@ impl CspReporting for Option<CspList> {
         global: &GlobalScope,
         source: &DOMString,
     ) -> bool {
+        #[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
+        if let Some(allowed) = crate::boa::isolated_world::allows_strings(cx, &source.str()) {
+            return allowed;
+        }
+
         let Some(csp_list) = self else {
             return true;
         };
@@ -132,6 +137,11 @@ impl CspReporting for Option<CspList> {
 
     /// <https://www.w3.org/TR/CSP/#can-compile-wasm-bytes>
     fn is_wasm_evaluation_allowed(&self, cx: &mut JSContext, global: &GlobalScope) -> bool {
+        #[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
+        if let Some(allowed) = crate::boa::isolated_world::allows_wasm(cx) {
+            return allowed;
+        }
+
         let Some(csp_list) = self else {
             return true;
         };
@@ -271,16 +281,24 @@ impl CspReporting for Option<CspList> {
         source: &str,
         current_line: u32,
     ) -> bool {
-        let Some(csp_list) = self else {
-            return false;
-        };
-        let element = CspElement {
+        let element = || CspElement {
             nonce: if el.is_nonceable() {
                 Some(Cow::Owned(el.nonce_value().trim().to_owned()))
             } else {
                 None
             },
         };
+        #[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
+        if let Some(allowed) =
+            crate::boa::isolated_world::allows_inline(cx, &element(), type_, source)
+        {
+            return !allowed;
+        }
+
+        let Some(csp_list) = self else {
+            return false;
+        };
+        let element = element();
         let (result, violations) =
             csp_list.should_elements_inline_type_behavior_be_blocked(&element, type_, source);
 

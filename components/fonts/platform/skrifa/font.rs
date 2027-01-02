@@ -51,13 +51,12 @@ use read_fonts::TableProvider;
 use read_fonts::types::Tag;
 use skrifa::font::glyph::outline::ControlBoundsSink;
 use skrifa::font::{Blob, Variation};
-use skrifa::{DrawMemory, GlyphId as SkrifaGlyphId, ScalerFont};
+use skrifa::{DrawMemory, GlyphId, ScalerFont};
 use style::Zero;
 use webrender_api::{FontHinting, FontInstanceFlags, FontInstancePlatformOptions};
 
 use crate::FontData;
 use crate::font::{FontMetrics, FontTableMethods, FractionalPixel, PlatformFontMethods};
-use crate::glyph::GlyphId;
 use crate::platform::skrifa::bitmap::{BitmapFont, LineMetrics, Selected};
 
 /// The hinting that WebRender is asked to use: light, which is what most Linux distributions use
@@ -350,8 +349,7 @@ impl PlatformFontMethods for PlatformFont {
             .font
             .charmap()
             .map_unicode(codepoint)
-            .map(|glyph| glyph.to_u32())
-            .filter(|glyph| *glyph != 0);
+            .filter(|glyph| *glyph != GlyphId::NOTDEF);
         if glyph.is_none() {
             debug!(
                 "Invalid codepoint: U+{:04X} ('{}')",
@@ -362,7 +360,7 @@ impl PlatformFontMethods for PlatformFont {
     }
 
     fn glyph_h_advance(&self, glyph: GlyphId) -> Option<FractionalPixel> {
-        if glyph >= self.font.num_glyphs() {
+        if glyph.to_u32() >= self.font.num_glyphs() {
             debug!("Unable to load glyph {glyph}.");
             return None;
         }
@@ -373,16 +371,12 @@ impl PlatformFontMethods for PlatformFont {
                 &font_ref,
                 bitmaps.selected.as_ref(),
                 self.size,
-                SkrifaGlyphId::new(glyph),
+                glyph,
                 self.synthetic_bold,
             );
         }
 
-        let units = self
-            .font
-            .glyph_metrics()
-            .h_advance_exact(SkrifaGlyphId::new(glyph))
-            .to_f64();
+        let units = self.font.glyph_metrics().h_advance_exact(glyph).to_f64();
         // Not rounded to a whole pixel, as FreeType does with light hinting (step 5 of the plan).
         let mut advance = self.scaled(units);
         if self.synthetic_bold {
@@ -499,7 +493,7 @@ impl PlatformFontMethods for PlatformFont {
     }
 
     fn typographic_bounds(&self, glyph_id: GlyphId) -> Rect<f32> {
-        if glyph_id >= self.font.num_glyphs() {
+        if glyph_id.to_u32() >= self.font.num_glyphs() {
             debug!("Unable to load glyph {glyph_id}.");
             return Rect::default();
         }
@@ -508,11 +502,9 @@ impl PlatformFontMethods for PlatformFont {
             let Ok(font_ref) = self.data_and_index.font_ref() else {
                 return Rect::default();
             };
-            return bitmaps.font.bounds(
-                &font_ref,
-                bitmaps.selected.as_ref(),
-                SkrifaGlyphId::new(glyph_id),
-            );
+            return bitmaps
+                .font
+                .bounds(&font_ref, bitmaps.selected.as_ref(), glyph_id);
         }
 
         // Measure the outline, as FreeType does, rather than read the box that the glyph's
@@ -520,7 +512,7 @@ impl PlatformFontMethods for PlatformFont {
         let mut bounds = ControlBoundsSink::new();
         let drawn = self
             .outlines()
-            .outline(SkrifaGlyphId::new(glyph_id))
+            .outline(glyph_id)
             .map(|outline| outline.draw(DrawMemory::Scratch, &mut bounds));
         let Some(Ok(_)) = drawn else {
             // No outline: a glyph with nothing to draw, such as a space, has no ink.

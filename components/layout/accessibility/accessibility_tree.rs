@@ -8,7 +8,7 @@ use std::iter::repeat;
 use std::sync::atomic;
 use std::sync::atomic::AtomicU64;
 
-use accesskit::{ActionRequest, NodeId, Role, TextPosition, TextSelection};
+use accesskit::{ActionRequest, NodeId, Role, TextPosition, TextSelection, TreeId};
 use layout_api::{
     AccessibilityActionRequest, AccessibilityDamage, DangerousStyleNode, LayoutNode,
     node_id_from_scroll_id,
@@ -28,7 +28,9 @@ use webrender_api::units::LayoutVector2D;
 
 use super::accessibility_node::{AccessibilityNode, DirtyState, FromAncestors};
 use crate::ArcRefCell;
-use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap};
+use crate::accessibility::{
+    AccessibilityContext, AccessibilityDamageMap, AccessibilityUpdateResult,
+};
 
 #[derive(Debug, Default)]
 pub struct UpdateCounters {
@@ -79,12 +81,6 @@ pub struct AccessibilityTree {
     /// is not forwarding `TreeUpdate`s to an AccessKit adapter; for example, when implementing
     /// WebDriver methods which query accessibility properties.
     embedder_epoch: Option<Epoch>,
-    /// Pending actions which have been processed from [`accesskit::ActionRequest`]s to retrieve the
-    /// [`OpaqueNode`] for the corresponding DOM node.
-    /// Any [`OpaqueNode`] in this list corresponds to an [`AccessibilityNode`] which is still in
-    /// the tree immediately after the tree has been updated, and therefore should correspond to a
-    /// live DOM node.
-    pending_actions: Vec<AccessibilityActionRequest>,
     /// Debug options, copied from configuration to this `AccessibilityTree` in order
     /// to avoid having to constantly access the thread-safe global options.
     debug: DiagnosticsLogging,
@@ -110,6 +106,9 @@ pub(super) struct AccessibilityUpdate<'update> {
     /// Map of [`NodeId`] to the corresponding [`ServoLayoutNode`]. This is populated for nodes
     /// which have damage, including nodes which are newly added to the accessibility tree.
     dom_node_map: RefCell<FxHashMap<NodeId, ServoLayoutNode<'update>>>,
+    /// Incoming action requests, to be converted into [`layout_api::AccessibilityActionRequest`]s
+    /// after the update is complete.
+    action_requests: Vec<ActionRequest>,
 }
 
 /// Tracks changes to a node's relation to the tree within an update.
@@ -158,7 +157,6 @@ impl AccessibilityTree {
             document_text_selection: None,
             pending_scroll_updates: FxHashMap::default(),
             embedder_epoch,
-            pending_actions: vec![],
             debug: opts::get().debug.clone(),
         }
     }
@@ -176,16 +174,16 @@ impl AccessibilityTree {
         self.embedder_epoch = Some(embedder_epoch);
     }
 
-    /// Update this tree based on the current state of the given DOM tree, and if anything changed,
-    /// return an [`accesskit::TreeUpdate`] representing what changed.
+    /// Update this tree based on the current state of the given DOM tree, producing an
+    /// [`AccessibilityUpdateResult`].
     pub(crate) fn update_tree<'update>(
         &mut self,
         document: &ServoDangerousStyleDocument<'update>,
         damage_from_dom: AccessibilityDamageMap<'update>,
         action_requests: Vec<ActionRequest>,
         context: AccessibilityContext<'update>,
-    ) -> (Option<accesskit::TreeUpdate>, UpdateCounters) {
-        let mut update = AccessibilityUpdate::new(damage_from_dom, self);
+    ) -> AccessibilityUpdateResult {
+        let mut update = AccessibilityUpdate::new(damage_from_dom, self, action_requests);
 
         self.ensure_root_node(document, &context, &mut update);
 
@@ -197,11 +195,7 @@ impl AccessibilityTree {
 
         self.handle_pending_scroll_updates(&mut update);
 
-        update.finalize(
-            self,
-            context.rooted_nodes_for_integrity_check,
-            action_requests,
-        )
+        update.finalize(self, context.rooted_nodes_for_integrity_check)
     }
 
     /// Add all given scroll updates to [`Self::pending_scroll_updates`].
@@ -449,6 +443,11 @@ impl AccessibilityTree {
         self.focused_node_id = focused_node_id;
     }
 
+    /// After updating the tree and finding any document selection boundaries which intersect with
+    /// text nodes, update the selection on the document node.
+    ///
+    /// TODO(#50872): This is only an approximation of the actual document selection, and will often
+    /// be wrong.
     fn update_document_text_selection(&mut self, update: &mut AccessibilityUpdate) {
         let Some(root_node) = self.root_node.clone() else {
             return;
@@ -674,12 +673,16 @@ impl AccessibilityTree {
         self.opaque_node_to_id.get(&opaque).cloned()
     }
 
+    fn opaque_for_id(&self, id: NodeId) -> Option<&OpaqueNode> {
+        self.id_to_opaque_node.get(&id)
+    }
+
     pub(crate) fn embedder_epoch(&self) -> Option<Epoch> {
         self.embedder_epoch
     }
 
-    pub(crate) fn take_pending_actions(&mut self) -> Vec<AccessibilityActionRequest> {
-        std::mem::take(&mut self.pending_actions)
+    fn tree_id(&self) -> TreeId {
+        self.tree_id
     }
 
     /// Assert that the tree is a tree without any dangling references or orphaned nodes.
@@ -730,7 +733,11 @@ impl AccessibilityTree {
 }
 
 impl<'update> AccessibilityUpdate<'update> {
-    fn new(dom_damage: AccessibilityDamageMap<'update>, tree: &AccessibilityTree) -> Self {
+    fn new(
+        dom_damage: AccessibilityDamageMap<'update>,
+        tree: &AccessibilityTree,
+        action_requests: Vec<ActionRequest>,
+    ) -> Self {
         let damage_map = dom_damage
             .iter()
             .filter_map(|(&opaque, &(_dom_node, damage))| {
@@ -753,6 +760,7 @@ impl<'update> AccessibilityUpdate<'update> {
             counters: UpdateCounters::default(),
             damage_map,
             dom_node_map: RefCell::new(dom_node_map),
+            action_requests,
         }
     }
 
@@ -787,17 +795,20 @@ impl<'update> AccessibilityUpdate<'update> {
     }
 
     /// Consume this [`AccessibilityUpdate`], producing an [`accesskit::TreeUpdate`] if there have
-    /// been any changes to `tree`.
-    /// This will pass `self` into [`AccessibilityTree::remove_stale_nodes()`] to consume
+    /// been any changes to `tree`, and converting [`Self::action_requests`] into
+    /// [`layout_api::AccessibilityActionRequest`]s, dropping any requests referring to nodes which
+    /// have been removed from the tree.
+    /// This will pass `self` into [`AccessibilityTree::drop_removed_nodes()`] to consume
     /// [`Self::tree_changes`].
     fn finalize(
         mut self,
         tree: &mut AccessibilityTree,
         rooted_nodes_for_integrity_check: Option<FxHashSet<OpaqueNode>>,
-        action_requests: Vec<ActionRequest>,
-    ) -> (Option<accesskit::TreeUpdate>, UpdateCounters) {
+    ) -> AccessibilityUpdateResult {
         let mut tree_update = None;
         let mut counters = std::mem::take(&mut self.counters);
+        let action_requests = std::mem::take(&mut self.action_requests);
+
         if !self.changed_nodes.is_empty() ||
             self.accesskit_tree.is_some() ||
             self.focused_node_changed
@@ -831,28 +842,35 @@ impl<'update> AccessibilityUpdate<'update> {
         } else {
             assert!(self.tree_changes.is_empty());
         }
+        let target_tree = tree.tree_id();
 
-        for action in action_requests {
-            if action.target_tree != tree.tree_id {
-                warn!(
-                    "Ignoring accessibility action {:?} for a tree that is gone: {:?}",
-                    action.action, action.target_tree
-                );
-                continue;
-            }
-            let Some(&opaque) = tree.id_to_opaque_node.get(&action.target_node) else {
-                // If the action is on a node which has been dropped, silently drop the action.
-                continue;
-            };
-            let dom_action_request = AccessibilityActionRequest {
-                action: action.action,
-                target: opaque,
-                data: action.data,
-            };
-            tree.pending_actions.push(dom_action_request);
+        let pending_actions = action_requests
+            .into_iter()
+            .filter_map(|action| {
+                if action.target_tree != target_tree {
+                    warn!(
+                        "Ignoring accessibility action {:?} for a tree that is gone: {:?}",
+                        action.action, action.target_tree
+                    );
+                    return None;
+                }
+                let Some(&opaque) = tree.opaque_for_id(action.target_node) else {
+                    // If the action is on a node which has been dropped, silently drop the action.
+                    return None;
+                };
+                Some(AccessibilityActionRequest {
+                    action: action.action,
+                    target: opaque,
+                    data: action.data,
+                })
+            })
+            .collect();
+
+        AccessibilityUpdateResult {
+            tree_update,
+            pending_actions,
+            counters,
         }
-
-        (tree_update, counters)
     }
 
     fn clear_damage(&mut self) {
@@ -911,21 +929,22 @@ fn test_accessibility_action_for_another_tree_is_ignored() {
     };
     let other_tree = accesskit::TreeId(accesskit::Uuid::from_u128(1));
 
-    let update = AccessibilityUpdate::new(AccessibilityDamageMap::default(), &tree);
-    update.finalize(&mut tree, None, vec![request(other_tree)]);
-    assert!(tree.take_pending_actions().is_empty());
+    let actions = vec![request(other_tree)];
+    let update = AccessibilityUpdate::new(AccessibilityDamageMap::default(), &tree, actions);
+    assert!(update.finalize(&mut tree, None).pending_actions.is_empty());
 
     // The same action for this tree is taken.
-    let update = AccessibilityUpdate::new(AccessibilityDamageMap::default(), &tree);
-    update.finalize(&mut tree, None, vec![request(accesskit::TreeId::ROOT)]);
-    assert_eq!(tree.take_pending_actions().len(), 1);
+    let actions = vec![request(accesskit::TreeId::ROOT)];
+    let update = AccessibilityUpdate::new(AccessibilityDamageMap::default(), &tree, actions);
+    assert_eq!(update.finalize(&mut tree, None).pending_actions.len(), 1);
 }
 
 #[cfg(test)]
 #[test]
 fn test_accessibility_update_add_some_nodes_twice() {
     let mut tree = AccessibilityTree::new(accesskit::TreeId::ROOT, None);
-    let mut root_update = AccessibilityUpdate::new(AccessibilityDamageMap::default(), &tree);
+    let mut root_update =
+        AccessibilityUpdate::new(AccessibilityDamageMap::default(), &tree, vec![]);
 
     let root_node = tree.get_or_create_node_with_id(NodeId(2), &mut root_update);
     tree.root_node = Some(root_node.clone());
@@ -950,7 +969,7 @@ fn test_accessibility_update_add_some_nodes_twice() {
         root_node.set_children_for_testing(child_node_ids, child_nodes);
     }
 
-    let mut update = AccessibilityUpdate::new(AccessibilityDamageMap::default(), &tree);
+    let mut update = AccessibilityUpdate::new(AccessibilityDamageMap::default(), &tree, vec![]);
 
     {
         let node_3 = tree.assert_node_for_id(&NodeId(3));
@@ -969,7 +988,7 @@ fn test_accessibility_update_add_some_nodes_twice() {
         update.add(&mut node_3);
     }
 
-    let (tree_update, _) = update.finalize(&mut tree, None, vec![]);
+    let AccessibilityUpdateResult { tree_update, .. } = update.finalize(&mut tree, None);
     let mut tree_update = tree_update.expect("finalize should produce a tree update");
     tree_update.nodes.sort_by_key(|(node_id, _node)| *node_id);
     assert_eq!(

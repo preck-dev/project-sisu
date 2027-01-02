@@ -25,6 +25,7 @@ pub(crate) enum FrameLoad {
 /// another event loop has no load of: a `javascript:` URL (a page runs it itself and asks for the
 /// load of what it gave, at its own address) or `about:srcdoc` (a network error for any
 /// navigation but that of the `srcdoc` attribute). Neither is handed to the parent's event loop.
+#[expect(clippy::fn_params_excessive_bools)]
 pub(crate) fn route_frame_load(
     parent_loop: bool,
     source: DocumentActivity,
