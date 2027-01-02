@@ -84,14 +84,17 @@ fn taken(
     )
 }
 
-/// The rows to write for a record, as (index, value), or `None` if a unique index has one of the
-/// values for another record.
+/// A row of `index_data` to write for a record: the index, and the value it is found under.
+type Entry = (i64, Vec<u8>);
+
+/// The rows to write for a record, or `None` if a unique index has one of the values for another
+/// record.
 pub(super) fn entries(
     connection: &Connection,
     store_id: i32,
     primary_key: &[u8],
     index_keys: &[IndexKeys],
-) -> Result<Option<Vec<(i64, Vec<u8>)>>, Error> {
+) -> Result<Option<Vec<Entry>>, Error> {
     let mut entries = vec![];
     for IndexKeys { index_name, keys } in index_keys {
         let Some(index) = find(connection, store_id, index_name)? else {
@@ -112,7 +115,7 @@ pub(super) fn add(
     connection: &Connection,
     store_id: i32,
     primary_key: &[u8],
-    entries: &[(i64, Vec<u8>)],
+    entries: &[Entry],
 ) -> Result<(), Error> {
     let mut statement = connection.prepare(
         "INSERT OR IGNORE INTO index_data (index_id, value, object_data_key, object_store_id) \

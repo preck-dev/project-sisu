@@ -176,6 +176,13 @@ async function fill() {
     }
 }
 
+async function control() {
+    // The record reads as it was written before its wrapper is changed.
+    const db = await open('wrapper');
+    same(await done(store(db).get(1)), 'kept', 'before the change');
+    db.close();
+}
+
 async function read() {
     // A newer form is refused each time and stays.
     for (let i = 0; i < 2; i++) {
@@ -238,7 +245,7 @@ fn run_step(step: &str) {
 }
 
 /// Run each of `steps` in a program of its own, all on one storage and origin. `between` is
-/// called with the storage after the first.
+/// called with the storage before the last of several.
 fn in_programs_of_their_own(test: &str, steps: &[&str], between: fn(&Path)) {
     if let Ok(step) = std::env::var(STEP_VARIABLE) {
         return run_step(&step);
@@ -264,7 +271,7 @@ fn in_programs_of_their_own(test: &str, steps: &[&str], between: fn(&Path)) {
             .status()
             .expect("The test program should be able to start itself");
         assert!(status.success(), "{step} failed: {status}");
-        if index == 0 {
+        if index + 2 == steps.len() {
             between(storage.path());
         }
     }
@@ -277,7 +284,7 @@ fn test_indexeddb_index_functions() {
 fn test_indexeddb_data_of_another_form() {
     in_programs_of_their_own(
         "test_indexeddb_data_of_another_form",
-        &["fill", "read"],
+        &["fill", "control", "read"],
         change_the_form,
     );
 }
@@ -306,18 +313,26 @@ fn change_the_form(storage: &Path) {
         }) else {
             continue;
         };
-        let statement = match name.as_str() {
-            "newer" => "PRAGMA user_version = 1000",
-            "older" => "PRAGMA user_version = 0",
-            "engine" => "UPDATE database SET engine = 'another'",
-            // The third byte of a record is the version of its wrapper.
+        match name.as_str() {
+            "newer" => connection.execute_batch("PRAGMA user_version = 1000"),
+            "older" => connection.execute_batch("PRAGMA user_version = 0"),
+            "engine" => connection.execute_batch("UPDATE database SET engine = 'another'"),
             "wrapper" => {
-                "UPDATE object_data SET data = \
-                 CAST(substr(data, 1, 2) || x'7f' || substr(data, 4) AS BLOB)"
+                // The third byte of a record is the version of its wrapper. Only that byte may
+                // differ afterwards, or the value inside would be unreadable by itself. It is
+                // changed here: put together with `||` in SQL, the record came out a byte short.
+                let mut data: Vec<u8> = connection
+                    .query_row("SELECT data FROM object_data", [], |row| row.get(0))
+                    .expect("the record");
+                assert_eq!(data[..3], *b"PV\x01");
+                data[2] = 0x7f;
+                connection
+                    .execute("UPDATE object_data SET data = ?1", [data])
+                    .map(drop)
             },
             _ => continue,
-        };
-        connection.execute_batch(statement).expect("a change");
+        }
+        .expect("a change");
         changed += 1;
     }
     assert_eq!(changed, 4);
