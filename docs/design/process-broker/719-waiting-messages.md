@@ -75,6 +75,11 @@ waits, so a full total does not stop an honest process and one process cannot fi
 it a message is dealt with as over the process's own bound. With many processes the most is 2 GiB
 and for each process its 64 MiB or its one message.
 
+On a computer with less than 8 GiB of memory the total is a quarter of the memory, and one process
+has at most half of the total (`PaintingTotal::for_a_computer_with`). A message that cannot be
+handed to the `Gate:paint` thread, because painting has gone or the thread was never started, is
+not counted.
+
 **Redirected page loads: over the bound, the load fails.** The gate of the network tells the
 constellation of each redirect of a navigation (#941) on a thread that all processes share, which
 cannot wait. At most 1,024 redirects of a process and 16 MiB of their addresses and headers

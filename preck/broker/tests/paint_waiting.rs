@@ -320,6 +320,49 @@ fn what_waits_for_painting_of_all_processes_is_bounded_and_each_has_its_least() 
 }
 
 #[test]
+fn a_small_computer_gives_painting_a_quarter_of_its_memory() {
+    const GIB: usize = 1 << 30;
+    let bounds =
+        |memory: Option<u64>| PaintingTotal::for_a_computer_with(memory).bounds_for_testing();
+    assert_eq!(bounds(None), (2 * GIB, GIB));
+    assert_eq!(bounds(Some(32 << 30)), (2 * GIB, GIB));
+    assert_eq!(bounds(Some(8 << 30)), (2 * GIB, GIB));
+    assert_eq!(bounds(Some(4 << 30)), (GIB, GIB / 2));
+    assert_eq!(bounds(Some(1 << 30)), (GIB / 4, GIB / 8));
+
+    // A process's own bound is what the total says: on a computer with 1 GiB, 128 MiB.
+    // The first makes the options that every record needs.
+    let _options = process(BOUND, 1);
+    let record = ProcessRecord::quiet_with_painting_total(
+        "small computer",
+        PaintingTotal::for_a_computer_with(Some(1 << 30)),
+    );
+    assert_eq!(record.painting_bound_for_testing(), GIB / 8);
+}
+
+#[test]
+fn what_cannot_reach_the_gate_is_not_counted() {
+    let total = PaintingTotal::of(64 << 20, 1 << 20);
+    // The first makes the options that every record needs.
+    let _options = process(BOUND, 1);
+    let mut process = process_of(ProcessRecord::quiet_with_painting_total(
+        "gone",
+        Arc::clone(&total),
+    ));
+    // Painting has gone, and with the first message the thread of the gate ends, as if it had
+    // never been started.
+    process.painting = unbounded().1;
+    process.add_picture(1);
+    thread::sleep(Duration::from_millis(500));
+    for number in 2..20 {
+        process.add_picture(number);
+    }
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(process.record.painting_waits_for_testing(), (0, 0));
+    assert_eq!(total.waiting_for_testing(), 0);
+}
+
+#[test]
 fn small_messages_that_painting_does_not_take_are_bounded_in_number() {
     const SENT: usize = 20_000;
     const BOUND_OF_MESSAGES: usize = 100;
