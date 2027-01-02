@@ -62,13 +62,19 @@ use jiff::Timestamp;
 use js::context::{JSContext, NoGC};
 #[cfg(feature = "spidermonkey")]
 use js::glue::GetWindowProxyClass;
-use js::jsapi::GCReason;
+#[cfg(feature = "spidermonkey")]
+use js::jsapi::GCOptions;
 #[cfg(feature = "spidermonkey")]
 use js::jsapi::JSContext as UnsafeJSContext;
+use js::jsapi::{GCReason, JSGCParamKey};
 use js::jsval::UndefinedValue;
 use js::rust::wrappers2::JS_GC;
 #[cfg(feature = "spidermonkey")]
-use js::rust::wrappers2::{JS_AddInterruptCallback, SetWindowProxyClass};
+use js::rust::wrappers2::JS_GetGCParameter;
+#[cfg(feature = "spidermonkey")]
+use js::rust::wrappers2::{
+    JS_AddInterruptCallback, NonIncrementalGC, PrepareForFullGC, SetWindowProxyClass,
+};
 use layout_api::{LayoutConfig, LayoutFactory, RestyleReason, ScriptThreadFactory};
 use media::WindowGLContext;
 use metrics::MAX_TASK_NS;
@@ -255,6 +261,33 @@ fn with_optional_script_thread<R>(f: impl FnOnce(Option<&ScriptThread>) -> R) ->
 
 pub(crate) fn with_script_thread<R: Default>(f: impl FnOnce(&ScriptThread) -> R) -> R {
     with_optional_script_thread(|script_thread| script_thread.map(f).unwrap_or_default())
+}
+
+/// The size of this thread's script heap.
+fn script_heap_bytes(cx: &mut JSContext) -> usize {
+    #[cfg(feature = "spidermonkey")]
+    #[expect(unsafe_code)]
+    let bytes = unsafe { JS_GetGCParameter(cx, JSGCParamKey::JSGC_BYTES) } as usize;
+    #[cfg(not(feature = "spidermonkey"))]
+    let bytes = js::rust::heap::parameter(cx, JSGCParamKey::JSGC_BYTES)
+        .expect("Boa has a counterpart of JSGC_BYTES");
+    bytes
+}
+
+/// A full collection which, on SpiderMonkey, also gives up compiled code and empty chunks.
+fn collect_all_and_shrink(cx: &mut JSContext) {
+    #[cfg(feature = "spidermonkey")]
+    #[expect(unsafe_code)]
+    unsafe {
+        PrepareForFullGC(cx);
+        NonIncrementalGC(cx, GCOptions::Shrink, GCReason::MEM_PRESSURE);
+    }
+    #[cfg(not(feature = "spidermonkey"))]
+    #[expect(unsafe_code)]
+    unsafe {
+        JS_GC(cx, GCReason::API);
+    }
+    servo_allocator::give_free_memory_back_later();
 }
 
 /// The count of bytes of a response that a message carries.
@@ -530,6 +563,10 @@ pub struct ScriptThread {
     /// The last sign of somebody scrolling.
     last_scroll: Cell<Option<Instant>>,
 
+    /// Pages whose cursor has been asked for and not answered yet (issue #2831).
+    #[no_trace]
+    cursors_asked_for: RefCell<Vec<PipelineId>>,
+
     /// Whether an animation tick or ScriptThread-triggered rendering update is pending. This might
     /// either be because the Servo renderer is managing animations and the [`ScriptThread`] has
     /// received a [`ScriptThreadMessage::TickAllAnimations`] message, because the [`ScriptThread`]
@@ -552,6 +589,22 @@ pub struct ScriptThread {
 
     /// Since when so many discarded pages wait that a page in use no longer holds them back.
     many_pages_since: Cell<Option<Instant>>,
+
+    /// Since when no page of this thread has been on view.
+    hidden_since: Cell<Option<Instant>>,
+
+    /// Whether the timer of the next look at a hidden thread's heap is set.
+    hidden_look_pending: Cell<bool>,
+
+    /// Set by that timer.
+    hidden_look_due: Arc<AtomicBool>,
+
+    /// Which of 16 turns this thread takes, so that threads hidden at the same moment do not
+    /// all collect at once.
+    hidden_turn: u32,
+
+    /// The size of the heap after the last collection made since this thread was hidden.
+    heap_after_hidden_collection: Cell<Option<usize>>,
 
     #[cfg(feature = "devtools")]
     debugger_global: Option<Dom<DebuggerGlobalScope>>,
@@ -1269,12 +1322,18 @@ impl ScriptThread {
                     waiting_prints: Default::default(),
                     idle_period_end: Default::default(),
                     last_scroll: Default::default(),
+                    cursors_asked_for: Default::default(),
                     needs_rendering_update: Arc::new(AtomicBool::new(false)),
                     pages_to_collect: Default::default(),
                     pages_to_collect_due: Default::default(),
                     last_use: Default::default(),
                     last_input: Default::default(),
                     many_pages_since: Default::default(),
+                    hidden_since: Default::default(),
+                    hidden_look_pending: Default::default(),
+                    hidden_look_due: Default::default(),
+                    hidden_turn: state.pipeline_namespace_id.0 % 16,
+                    heap_after_hidden_collection: Default::default(),
                     #[cfg(feature = "devtools")]
                     debugger_global: debugger_global
                         .map(|debugger_global| debugger_global.as_traced()),
@@ -1418,10 +1477,7 @@ impl ScriptThread {
         if !self.pages_to_collect_due.swap(false, Ordering::Relaxed) {
             return;
         }
-        let on_view =
-            self.documents.borrow().iter().any(|(_, document)| {
-                document.is_fully_active() && !document.window().webview_hidden()
-            });
+        let on_view = !self.nothing_is_on_view();
         let at_rest = self
             .last_use
             .get()
@@ -1451,6 +1507,69 @@ impl ScriptThread {
             JS_GC(cx, GCReason::API);
         }
         servo_allocator::give_free_memory_back_later();
+    }
+
+    fn nothing_is_on_view(&self) -> bool {
+        !self
+            .documents
+            .borrow()
+            .iter()
+            .any(|(_, document)| document.is_fully_active() && !document.window().webview_hidden())
+    }
+
+    /// Whether a hidden page of this thread plays sound or video, or holds a call.
+    fn a_pause_would_be_noticed(&self) -> bool {
+        let mut call = false;
+        self.peer_connections
+            .for_each(|connection| call |= !connection.is_closed());
+        call || self
+            .documents
+            .borrow()
+            .iter()
+            .any(|(_, document)| document.is_playing_media_or_audio())
+    }
+
+    /// A page that only lies there leaves garbage too, and an engine that allocates little does
+    /// not soon come to collect it (issue #2638). A thread that has shown nothing for a while is
+    /// collected once, and again only when its heap has grown since.
+    fn collect_garbage_while_hidden(&self, cx: &mut JSContext) {
+        const GROWTH: usize = 16 * 1024 * 1024;
+
+        let delay = pref!(js_mem_gc_hidden_delay_ms);
+        let due = self.hidden_look_due.swap(false, Ordering::Relaxed);
+        if due {
+            self.hidden_look_pending.set(false);
+        }
+        if delay <= 0 || !self.nothing_is_on_view() || self.a_pause_would_be_noticed() {
+            self.hidden_since.set(None);
+            self.heap_after_hidden_collection.set(None);
+            return;
+        }
+        let delay = Duration::from_millis(delay as u64);
+        let delay = delay + delay * self.hidden_turn / 16;
+        let since = self.hidden_since.get().unwrap_or_else(Instant::now);
+        self.hidden_since.set(Some(since));
+
+        // The timer may be from before the tab was last shown, and so end too early.
+        let left = delay.saturating_sub(since.elapsed());
+        if due && left.is_zero() {
+            let grown = self
+                .heap_after_hidden_collection
+                .get()
+                .is_none_or(|after| script_heap_bytes(cx) >= after + GROWTH);
+            if grown {
+                collect_all_and_shrink(cx);
+                self.heap_after_hidden_collection
+                    .set(Some(script_heap_bytes(cx)));
+            }
+        }
+        if !self.hidden_look_pending.replace(true) {
+            let due = self.hidden_look_due.clone();
+            self.schedule_timer(TimerEventRequest {
+                callback: Box::new(move || due.store(true, Ordering::Relaxed)),
+                duration: if left.is_zero() { delay } else { left },
+            });
+        }
     }
 
     fn cancel_scheduled_update_the_rendering(&self) {
@@ -2031,9 +2150,14 @@ impl ScriptThread {
 
         let built_any_display_lists =
             self.needs_rendering_update.load(Ordering::Relaxed) && self.update_the_rendering(cx);
+        // After the display list, which must not wait for these hit tests.
+        self.answer_cursor_requests(cx);
 
         self.maybe_fulfill_font_ready_promises(cx);
         self.maybe_resolve_pending_screenshot_readiness_requests(cx);
+
+        // After the messages: one of them may just have hidden the last page on view.
+        self.collect_garbage_while_hidden(cx);
 
         self.bound_held_tasks();
         // For the frames that the rendering update has added or moved.
@@ -2840,7 +2964,7 @@ impl ScriptThread {
                 }
             },
             ScriptThreadMessage::RefreshCursor(pipeline_id) => {
-                self.handle_refresh_cursor(cx, pipeline_id);
+                gathering::ask_once(&mut self.cursors_asked_for.borrow_mut(), pipeline_id);
             },
             ScriptThreadMessage::SetConnectionIsDirect(direct) => {
                 self.set_connection_is_direct(cx, direct)
@@ -6138,11 +6262,21 @@ impl ScriptThread {
         ));
     }
 
-    fn handle_refresh_cursor(&self, cx: &mut JSContext, pipeline_id: PipelineId) {
-        let Some(document) = self.documents.borrow().find_document(pipeline_id) else {
-            return;
-        };
-        document.event_handler().handle_refresh_cursor(cx);
+    /// Finds the cursor under the pointer for each page that was asked for it, once however often
+    /// it was asked.
+    fn answer_cursor_requests(&self, cx: &mut JSContext) {
+        for pipeline_id in self.cursors_asked_for.take() {
+            let Some(document) = self.documents.borrow().find_document(pipeline_id) else {
+                continue;
+            };
+            let mut realm = enter_auto_realm(cx, &*document);
+            let cx = &mut realm.current_realm();
+            self.profile_event(
+                ScriptThreadEventCategory::ConstellationMsg,
+                Some(pipeline_id),
+                || document.event_handler().handle_refresh_cursor(cx),
+            );
+        }
     }
 
     /// Whether no proxy is set (XP12). Without a script thread to ask, the answer is no.

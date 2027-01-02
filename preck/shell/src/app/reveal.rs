@@ -390,15 +390,42 @@ mod tests {
     /// The page of a window of 1280x800 has room for all of it: no bar to scroll it.
     #[test]
     fn the_new_tab_page_with_its_search_field_and_cards_does_not_scroll_where_it_fits() {
+        for suggestions in [false, true] {
+            fits(suggestions);
+        }
+    }
+
+    fn fits(suggestions: bool) {
         const PAGE: Size = Size::new(1280.0, 709.0);
         let edit = crate::sites::edit::Edit::default();
+        let paint = crate::paint::Paint::new(look::Colours::new(
+            look::Scheme::Fjord,
+            look::Variant::Dark,
+            &look::System::default(),
+        ));
+        let row = crate::suggest::Row {
+            kind: crate::suggest::Kind::History,
+            path: None,
+            tab: None,
+            title: "A page".to_owned(),
+            url: "https://w.example/".to_owned(),
+            shown: "w.example".to_owned(),
+            not_secure: false,
+        };
+        let panel = crate::suggest::Panel::new("w", vec![row]).expect("a panel");
+        let suggested = suggestions.then(|| new_tab_view::Suggested {
+            height: crate::suggest_view::height(&panel),
+            panel: Box::new(|| {
+                let place = crate::suggest_view::Place {
+                    window_width: 0.0,
+                    scale: 1.0,
+                };
+                crate::suggest_view::panel(paint, &panel, &[], place, |_| (), (), ())
+            }),
+        });
         let mut element = new_tab_view::view(
             new_tab_view::NewTab {
-                paint: crate::paint::Paint::new(look::Colours::new(
-                    look::Scheme::Fjord,
-                    look::Variant::Dark,
-                    &look::System::default(),
-                )),
+                paint,
                 private: false,
                 shows: ALL_SHOWN,
                 scale: 1.0,
@@ -413,6 +440,7 @@ mod tests {
                     1,
                     1,
                     &[0, 0, 0, 255],
+                    [0, 0, 0],
                 )),
                 edit: &edit,
                 stops: vec![PageStop::Closed(0)],
@@ -421,7 +449,7 @@ mod tests {
             |_| (),
             |_| (),
             |_| (),
-            None,
+            suggested,
         );
         let mut tree = Tree::new(&element);
         let mut heights = Heights(0.0, 0.0);

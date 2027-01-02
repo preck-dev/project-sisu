@@ -64,6 +64,11 @@ impl Backdrop {
         })
     }
 
+    /// The one colour in place of the picture where the processor draws: its bottom colour.
+    pub fn plain(self) -> [u8; 3] {
+        self.swatch()[1]
+    }
+
     /// The drawing, 1600 by 900, cut to fill the size that is asked for.
     fn svg(self, width: u32, height: u32) -> String {
         let [top, bottom, glow, crest] = self.colours();
@@ -190,6 +195,8 @@ mod tests {
                     .0
                     .iter()
                     .map(|pixel| luminance(pixel))
+                    // And the plain colour that the processor draws in the picture's place.
+                    .chain([luminance(&backdrop.plain())])
                     .fold(0.0_f32, f32::max);
                 for scheme in schemes {
                     let colours = look::Colours::new(scheme, look::Variant::Dark, &system);
@@ -281,5 +288,9 @@ mod tests {
         assert_ne!(pictures[0], pictures[1]);
         assert_ne!(pictures[1], pictures[2]);
         assert_ne!(pictures[0], pictures[2]);
+        let plain = Backdrop::ALL.map(Backdrop::plain);
+        assert_ne!(plain[0], plain[1]);
+        assert_ne!(plain[1], plain[2]);
+        assert_ne!(plain[0], plain[2]);
     }
 }

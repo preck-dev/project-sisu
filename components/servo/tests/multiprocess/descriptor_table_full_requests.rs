@@ -209,10 +209,13 @@ fn test_multiprocess_a_webgl_painter_goes_with_a_full_descriptor_table() {
     let goes = open(&servo_test, own_context(), url.as_url());
     draws(&goes);
 
-    let full = FullTable::but_for(0);
+    // The page's content process leaves as soon as the view is closed and gives numbers back,
+    // which could be enough for the channel.
+    let full = FullTable::and_nothing_given_back();
+    // WebGL is told, or not, before the drop returns.
     drop(goes);
-    servo_test.spin(|| !logged("WebGL is not told of a painter"));
     drop(full);
+    assert!(logged("WebGL is not told of a painter"));
 
     draws(&stays);
     draws(&open(&servo_test, own_context(), url.as_url()));

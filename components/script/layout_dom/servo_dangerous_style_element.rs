@@ -641,6 +641,15 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
                 return true;
             }
 
+            // A change of a counter: the values are found again only when boxes are made again.
+            let (old_counters, new_counters) = (old.get_counters(), new.get_counters());
+            if old_counters.counter_reset != new_counters.counter_reset ||
+                old_counters.counter_increment != new_counters.counter_increment ||
+                old_counters.counter_set != new_counters.counter_set
+            {
+                return true;
+            }
+
             // If we're not a pseudo, `content` can still cause layout damage if its value is
             // <content-replacement> (a.k.a. a single <image>).
             fn replacement<Image>(content: &Content<Image>) -> Option<&Image> {

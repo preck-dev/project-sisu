@@ -24,6 +24,7 @@ use headers::{
 use http::HeaderMap;
 use http::header::{self, HeaderName, HeaderValue};
 use log::{debug, trace, warn};
+use net_traits::pub_domains::is_address_of_sites;
 use net_traits::request::{RequestBuilder, RequestMode, UnreadableReport};
 use net_traits::third_party::NetworkPartition;
 use net_traits::{CookieSource, MessageData, WebSocketDomAction, WebSocketNetworkEvent};
@@ -40,6 +41,7 @@ use tungstenite::protocol::CloseFrame;
 use tungstenite::{ClientRequestBuilder, Message};
 
 use crate::async_runtime::spawn_task;
+use crate::clearings::{Kept, Moment};
 use crate::connections::{ASKER, Asker, Counted};
 use crate::connector::{Road, TlsConfig, within_setup_limit};
 use crate::cookie::ServoCookie;
@@ -136,6 +138,7 @@ fn process_ws_response(
     protocols: &[String],
     takes_cookies: bool,
     partition: &NetworkPartition,
+    began: Moment,
 ) -> Result<Option<String>, Error> {
     trace!("processing websocket http response for {}", resource_url);
     let mut protocol_in_use = None;
@@ -149,7 +152,9 @@ fn process_ws_response(
         protocol_in_use = Some(protocol_name.to_string());
     }
 
-    if takes_cookies {
+    // As for every other answer: nothing that was cleared since the handshake began.
+    let is_of_sites = |names: &[String]| is_address_of_sites(resource_url, names);
+    let store_cookies = || {
         let mut jar = http_state.cookie_jar.write();
         // TODO(eijebong): Replace thise once typed headers settled on a cookie impl
         for cookie in response.headers().get_all(header::SET_COOKIE) {
@@ -164,13 +169,19 @@ fn process_ws_response(
                 jar.push(cookie, resource_url, CookieSource::HTTP);
             }
         }
+    };
+    let clearings = http_state.clearings();
+    if takes_cookies {
+        clearings.unless_cleared(began, Kept::Cookies, is_of_sites, store_cookies);
     }
 
-    http_state.hsts_list.write().update_hsts_list_from_response(
-        resource_url,
-        response.headers(),
-        partition,
-    );
+    clearings.unless_cleared(began, Kept::Hsts, is_of_sites, || {
+        http_state.hsts_list.write().update_hsts_list_from_response(
+            resource_url,
+            response.headers(),
+            partition,
+        )
+    });
 
     Ok(protocol_in_use)
 }
@@ -186,10 +197,15 @@ enum DomMsg {
 
 /// Initialize a listener for DOM actions. These are routed from the IPC channel
 /// to a tokio channel that the main WS client task uses to receive them.
+///
+/// The listener keeps `counted`, a sender of the events, so that the WebSocket is counted as long
+/// as the listener is there. The page lets go of its actions at the last event (`Close` or
+/// `Fail`), so each end of a connection sends one.
 fn setup_dom_listener(
     dom_action_receiver: CallbackSetter<WebSocketDomAction>,
     initiated_close: Arc<AtomicBool>,
     unreadable_report: UnreadableReport,
+    counted: ProfileGenericCallback<WebSocketNetworkEvent>,
 ) -> UnboundedReceiver<DomMsg> {
     let (sender, receiver) = unbounded_channel();
 
@@ -197,6 +213,7 @@ fn setup_dom_listener(
 
     let group = unreadable_report.group();
     dom_action_receiver.set_callback_in_group(group, move |message| {
+        let _held = &counted;
         let _end = unreadable_report.end_at_panic();
         // The process writes these, and this runs on the router, which is one thread for every
         // process: an action that cannot be read ends this WebSocket only.
@@ -286,8 +303,7 @@ async fn run_ws_loop(
                     None => break,
                 };
                 match dom_msg {
-                    DomMsg::Abort => break,
-                    DomMsg::Fail => {
+                    DomMsg::Abort | DomMsg::Fail => {
                         let _ = resource_event_sender.send(WebSocketNetworkEvent::Fail);
                         break;
                     },
@@ -384,6 +400,7 @@ pub(crate) async fn start_websocket(
     tls_config: TlsConfig,
     dom_action_receiver: CallbackSetter<WebSocketDomAction>,
     cancellation_listener: Arc<CancellationListener>,
+    began: Moment,
 ) -> Result<Response, Error> {
     trace!("starting WS connection to {}", client.url());
 
@@ -392,6 +409,7 @@ pub(crate) async fn start_websocket(
         dom_action_receiver,
         initiated_close.clone(),
         client.unreadable_report,
+        resource_event_sender.clone(),
     );
 
     let url = client.url();
@@ -459,6 +477,7 @@ pub(crate) async fn start_websocket(
         protocols,
         may_use_cookies(client, &url, http_state.is_private),
         partition,
+        began,
     )?;
 
     if !initiated_close.load(Ordering::SeqCst) {
@@ -479,6 +498,7 @@ pub(crate) async fn start_websocket(
         ));
     } else {
         trace!("client closed connection for {}, not running loop", url);
+        let _ = resource_event_sender.send(WebSocketNetworkEvent::Fail);
     }
     Ok(response)
 }

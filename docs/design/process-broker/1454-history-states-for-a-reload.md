@@ -18,6 +18,8 @@ The address is not enough: sandboxing, by the frame's attribute or a `Content-Se
 
 The constellation reads states that the history entries name, and a page names them with `PushHistoryState` and `ReplaceHistoryState`. Both are therefore held to the rule of `SetHistoryState`: the number is in the process's own namespace, and no other process has set it. Without this a process could name the number of another's state in an entry of its own and be sent its data.
 
+The network thread hears of the data and the constellation of the number on two channels, which have no common order. So `SetHistoryState` is answered once the data is stored (also when it is refused), and the page names the number to the constellation only after that answer; without it a reload could be sent no state (#2923).
+
 The new document cannot replace or remove a state that the one before it stored: `replaceState` there stores under a new number.
 
 | Piece taken out | Caught by |

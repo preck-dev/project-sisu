@@ -49,7 +49,7 @@ use selectors::sink::Push;
 use servo_arc::{Arc as ServoArc, ArcBorrow as ServoArcBorrow};
 use servo_url::ServoUrl;
 use style::applicable_declarations::ApplicableDeclarationBlock;
-use style::attr::{AttrValue, LengthOrPercentageOrAuto};
+use style::attr::{AttrValue, LengthOrPercentageOrAuto, parse_integer};
 use style::computed_values::visibility::T as Visibility;
 use style::context::QuirksMode;
 use style::invalidation::element::element_wrapper::ElementSnapshot;
@@ -70,9 +70,11 @@ use style::stylesheets::layer_rule::LayerOrder;
 use style::stylesheets::{CssRuleType, UrlExtraData};
 use style::values::computed::{ContentVisibility, Overflow, UserSelect};
 use style::values::generics::NonNegative;
+use style::values::generics::counters::CounterPair;
 use style::values::generics::position::PreferredRatio;
 use style::values::generics::ratio::Ratio;
-use style::values::{AtomIdent, AtomString, computed, specified};
+use style::values::specified::{CounterReset, CounterSet};
+use style::values::{AtomIdent, AtomString, CustomIdent, computed, specified};
 use style::{ArcSlice, CaseSensitivityExt, dom_apis, thread_state};
 use style_traits::CSSPixel;
 use stylo_atoms::Atom;
@@ -163,9 +165,11 @@ use crate::dom::html::htmliframeelement::HTMLIFrameElement;
 use crate::dom::html::htmlimageelement::HTMLImageElement;
 use crate::dom::html::htmllabelelement::HTMLLabelElement;
 use crate::dom::html::htmllegendelement::HTMLLegendElement;
+use crate::dom::html::htmllielement::HTMLLIElement;
 use crate::dom::html::htmllinkelement::HTMLLinkElement;
 use crate::dom::html::htmlmarqueeelement::HTMLMarqueeElement;
 use crate::dom::html::htmlobjectelement::HTMLObjectElement;
+use crate::dom::html::htmlolistelement::HTMLOListElement;
 use crate::dom::html::htmloptgroupelement::HTMLOptGroupElement;
 use crate::dom::html::htmloptionelement::HTMLOptionElement;
 use crate::dom::html::htmloutputelement::HTMLOutputElement;
@@ -1592,6 +1596,45 @@ impl<'dom> LayoutDom<'dom, Element> {
             push(PropertyDeclaration::MarginTop(value.clone()));
             push(PropertyDeclaration::MarginBottom(value));
         });
+
+        // https://html.spec.whatwg.org/multipage/#lists
+        let list_item_counter = |value: i32, is_reversed: bool| {
+            vec![CounterPair {
+                name: CustomIdent(Atom::from("list-item")),
+                value: specified::Integer::new(value),
+                is_reversed,
+            }]
+        };
+        let integer_attribute = |name: LocalName| {
+            self.get_attr_for_layout(&ns!(), &name)
+                .and_then(|value| parse_integer(value.chars()).ok())
+        };
+        if self.is::<HTMLOListElement>() {
+            let start = integer_attribute(local_name!("start"));
+            let reversed = self
+                .get_attr_for_layout(&ns!(), &local_name!("reversed"))
+                .is_some();
+            // The counter is set so that the first item, which counts up or down by one, shows
+            // `start`. Without `start`, layout finds the number of a reversed list's items.
+            let value = match (start, reversed) {
+                (Some(start), false) => Some(start.saturating_sub(1)),
+                (Some(start), true) => Some(start.saturating_add(1)),
+                (None, true) => Some(i32::MIN),
+                (None, false) => None,
+            };
+            if let Some(value) = value {
+                push(PropertyDeclaration::CounterReset(CounterReset::new(
+                    list_item_counter(value, reversed),
+                )));
+            }
+        }
+        if self.is::<HTMLLIElement>() &&
+            let Some(value) = integer_attribute(local_name!("value"))
+        {
+            push(PropertyDeclaration::CounterSet(CounterSet::new(
+                list_item_counter(value, false),
+            )));
+        }
 
         if let Some(svg_element) = self.downcast::<SVGElement>() {
             svg_element.synthesize_presentational_hints(document, &mut push);

@@ -121,10 +121,15 @@ impl App {
                 tree: facts.as_ref(),
             });
         }
-        // The address that an open panel is about: until the tab's first page is there, it is the
-        // one that was asked for, not yet one that the engine reports.
-        let address_before = self.page_address();
+        // The site that an open panel is about, and whether the tab still waits for its first
+        // page: a panel that was opened before that one stays when it arrives.
+        let site_before = self.reported_site();
         let tab = self.tabs.active_mut();
+        let first_page_awaited = tab.content == Content::Web &&
+            tab.page
+                .url
+                .as_deref()
+                .is_none_or(|url| url == "about:blank");
         let loads_before = tab.page.loads;
         tab.adopt(page);
         // A page that finished loading is a visit (rule HI1).
@@ -141,7 +146,7 @@ impl App {
         }
         // A page of another site replaces the one the panel was about: the panel closes and says
         // so (rule SP3).
-        if self.site.is_open() && site_key(&address_before) != site_key(&self.page_address()) {
+        if self.site.is_open() && !first_page_awaited && site_before != self.reported_site() {
             self.site.close_panel();
             self.panel_closed_by_page = true;
         }
@@ -466,6 +471,7 @@ impl App {
                         if let Some(down) = down {
                             engine.key(down);
                         }
+                        engine.shift_held(self.shift_held);
                         let id = engine.mouse_button(
                             pressed,
                             page_button,

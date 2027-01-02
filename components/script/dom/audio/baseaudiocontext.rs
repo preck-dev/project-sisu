@@ -175,6 +175,10 @@ impl BaseAudioContext {
         false
     }
 
+    pub(crate) fn is_running(&self) -> bool {
+        self.state.get() == AudioContextState::Running
+    }
+
     pub(crate) fn audio_context_impl(&self) -> Arc<Mutex<AudioContext>> {
         self.audio_context_impl.clone()
     }

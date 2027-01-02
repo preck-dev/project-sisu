@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>The numbers of lists and CSS counters after changes: reference</title>
+<style>
+body { font: 16px/20px sans-serif; }
+ol { margin: 0; }
+h2 { font: inherit; margin: 0; }
+h2::before, p::before { content: attr(data-n) " "; }
+p { margin: 0; }
+li::marker { content: attr(data-n) " "; }
+.box { overflow: hidden; }
+</style>
+<body>
+<div class="box"><ol><li data-n="1.">one<li data-n="2.">two<li data-n="3.">three</ol></div>
+<div class="box"><ol><li data-n="1.">one</ol></div>
+<ol><li data-n="5.">five<li data-n="9.">nine</ol>
+<div class="box"><ol><li data-n="2.">two<li data-n="1.">one</ol></div>
+<div class="box"><ol><li data-n="7.">seven<li data-n="6.">six<li data-n="5.">five</ol></div>
+<div class="box"><ol><li data-n="1." style="display: inline flow-root list-item">first</ol></div>
+<div class="box">
+<div style="display: contents"><p data-n="1">a</p></div>
+<div style="display: contents"><p data-n="1">b</p></div>
+<div style="display: contents"><p data-n="2">c</p></div>
+</div>
+<div class="box"><ol><li data-n="7-1">x<li data-n="7-2">y</ol></div>
+<div class="box"><div><h2 data-n="1">a new heading</h2></div></div>
+<h2 data-n="2">after a heading that comes later</h2>
+</body>

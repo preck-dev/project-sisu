@@ -38,6 +38,7 @@ mod lifeline;
 mod page;
 mod ports;
 mod record;
+mod redirects;
 
 pub mod answers;
 pub mod canvas;
@@ -77,8 +78,8 @@ pub use crate::answers::{
 };
 pub use crate::budget::{
     DESCRIPTORS_OF_A_CHANNEL, DESCRIPTORS_OF_A_PROCESS, DESCRIPTORS_OF_A_SENDER, DescriptorBudget,
-    GUARANTEED_DESCRIPTORS, HeldDescriptors, LEAST_DESCRIPTORS, MOST_PREFETCHES, MOST_WEBSOCKETS,
-    QUEUED_REGIONS_OF_A_PROCESS,
+    GUARANTEED_DESCRIPTORS, HeldDescriptors, LEAST_DESCRIPTORS, MOST_DATAGRAM_SOCKETS,
+    MOST_PREFETCHES, MOST_WEBSOCKETS, QUEUED_REGIONS_OF_A_PROCESS,
 };
 pub use crate::compiler::admit as admit_wasm_compiler;
 pub use crate::flight::{MOST_BYTES_IN_FLIGHT_OF_A_PROCESS, MOST_IN_FLIGHT_OF_A_PROCESS};
@@ -107,6 +108,7 @@ pub use crate::record::{
     PictureChoice, ProcessRecord, READ_WINDOW, REFUSAL_WINDOW, RELEASED_GRACE, Refusal, Shown,
     UserInput, WRITE_WINDOW, worker_manager_label,
 };
+pub use crate::redirects::{MOST_WAITING_REDIRECT_BYTES, MOST_WAITING_REDIRECTS, RedirectPlace};
 pub use crate::webgl::admit as admit_webgl;
 pub use crate::webxr::{
     admit as admit_webxr_registry, admit_with_test_api as admit_webxr_registry_with,

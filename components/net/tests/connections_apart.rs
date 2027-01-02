@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use std::{io, thread};
 
-use http::Method;
 use http::header::{self, HeaderValue};
+use http::{Method, StatusCode};
 use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
 use hyper::service::service_fn;
@@ -27,7 +27,7 @@ use net::test_util::replace_host_table;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{Destination, Referrer, RequestBuilder, RequestMode};
 use net_traits::third_party::{self, Above};
-use net_traits::{CoreResourceThread, ResourceThreads};
+use net_traits::{CookieSource, CoreResourceThread, ResourceThreads};
 use parking_lot::{Mutex, RwLock};
 use rustls::HandshakeKind;
 use rustls_pki_types::pem::PemObject;
@@ -52,7 +52,8 @@ struct Site {
     url: ServoUrl,
     /// The handshake of each connection, in order.
     handshakes: Arc<Mutex<Vec<HandshakeKind>>>,
-    /// The requests for `/slow` that have arrived, and what lets them be answered.
+    /// The requests for `/slow`, and for `/slow-moved`, which leads to `/`, that have arrived, and
+    /// what lets them be answered.
     slow: Arc<AtomicUsize>,
     go_on: Arc<Notify>,
     road: Arc<Road>,
@@ -115,7 +116,7 @@ impl Site {
                                 if request.uri().path() == "/lost" && before > 0 {
                                     return Err(io::Error::other("lost"));
                                 }
-                                if request.uri().path() == "/slow" {
+                                if request.uri().path().starts_with("/slow") {
                                     arrived.fetch_add(1, Ordering::SeqCst);
                                     released.notified().await;
                                 }
@@ -128,6 +129,12 @@ impl Site {
                                     response
                                         .headers_mut()
                                         .insert(name, HeaderValue::from_static(value));
+                                }
+                                if request.uri().path() == "/slow-moved" {
+                                    *response.status_mut() = StatusCode::FOUND;
+                                    response
+                                        .headers_mut()
+                                        .insert(header::LOCATION, HeaderValue::from_static("/"));
                                 }
                                 Ok::<_, io::Error>(response)
                             }
@@ -531,6 +538,56 @@ fn test_clearing_a_site_breaks_off_no_request() {
             later,
             "clears: {clears}"
         );
+        exit(&public);
+    }
+}
+
+/// A request that began before a clearing and connects after it, here by a redirect, can carry a
+/// cookie that was cleared. No later request uses its connection or its TLS session.
+#[test]
+fn test_a_connection_made_after_a_clearing_by_a_request_from_before_is_not_kept() {
+    let page = PipelineId {
+        namespace_id: PipelineNamespaceId(2889),
+        index: Index::new(1).unwrap(),
+    };
+    third_party::note_page(page, Above::Nothing, false);
+    let a = origin(A);
+    let full = HandshakeKind::Full;
+    let of_sites: [(&str, fn(&ResourceThreads)); 3] = [
+        ("the page's site", |threads| {
+            threads.clear_cookies_for_sites(&["a.test"])
+        }),
+        ("the server's site", |threads| {
+            threads.clear_cookies_for_sites(&["localhost"])
+        }),
+        ("another site", |threads| {
+            threads.clear_cookies_for_sites(&["e.test"])
+        }),
+    ];
+    for (name, clear) in CLEARINGS.into_iter().chain(of_sites) {
+        let (public, _private) = network_threads_that_trust_anyone();
+        let site = Site::new("http/1.1", false);
+        let (during, later) = if name == "another site" {
+            (vec![full], vec![])
+        } else {
+            (vec![full, full], vec![full])
+        };
+        thread::scope(|scope| {
+            let asking = public.clone();
+            let (site, a) = (&site, &a);
+            let slow = scope.spawn(move || site.ask_thread(&asking, page, a, "/slow-moved"));
+            while site.slow.load(Ordering::SeqCst) == 0 {
+                assert!(!slow.is_finished());
+                thread::sleep(Duration::from_millis(10));
+            }
+            let threads = ResourceThreads::new(public.clone());
+            clear(&threads);
+            // Waits until a clearing that is not waited for is over.
+            let _ = threads.cookies_for_url(site.url.clone(), CookieSource::HTTP);
+            site.go_on.notify_one();
+            assert_eq!(slow.join().unwrap(), during, "{name}");
+        });
+        assert_eq!(site.ask_thread(&public, page, &a, "/"), later, "{name}");
         exit(&public);
     }
 }

@@ -67,6 +67,7 @@ pub use boa_engine::{Context, JsResult, JsString, JsValue};
 use boa_engine::{JsNativeError, JsSymbol};
 use boa_gc::{Finalize, Gc, Trace};
 
+use super::handed::check_in_current_world;
 use super::late_interfaces::is_defined;
 use super::proxy::LengthAttribute;
 use super::reflector::DomObject;
@@ -1132,7 +1133,10 @@ pub fn native_call<R>(
     let thrown = in_native_function(context, |cx| {
         wrap_panic(&mut || {
             if let Some(body) = body.take() {
-                out = Some(body(cx));
+                let value = body(cx);
+                // Before the value counts: a check that panics is a body that panicked.
+                check_what_is_thrown(cx);
+                out = Some(value);
             }
         });
     });
@@ -1153,6 +1157,20 @@ pub fn native_call<R>(
         },
         (Err(error), Some(_)) => Err(error),
     }
+}
+
+/// Panics in a debug build if the pending exception is a wrapper or a function of another world (`handed.rs`).
+fn check_what_is_thrown(cx: &mut JSContext) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let Some(error) = cx.take_pending() else {
+        return;
+    };
+    if let Some(value) = error.as_opaque() {
+        check_in_current_world(cx, value, "what a native function throws");
+    }
+    cx.set_pending(error);
 }
 
 /// The arguments of a call, as values that something roots: what the converters of the arguments are given
