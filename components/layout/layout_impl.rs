@@ -105,6 +105,7 @@ use crate::display_list::{
     StackingContextTree, TopLayerContents, interest,
 };
 use crate::dom::NodeExt;
+use crate::fragment_tree::Fragment;
 use crate::query::{
     BoxAreaInclusion, find_character_offset_in_fragment_descendants, get_the_text_steps,
     process_box_area_request, process_box_areas_request, process_client_rect_request,
@@ -1690,6 +1691,7 @@ impl LayoutThread {
             &mut iframe_sizes,
         );
         self.build_stacking_context_tree(reflow_request.viewport_details);
+        self.ask_for_pictures(&image_resolver);
         let pdf = self.write_pdf(paper, &title, &language);
 
         *self.box_tree.borrow_mut() = box_tree;
@@ -1729,6 +1731,32 @@ impl LayoutThread {
             pdf: Some(pdf),
             ..Default::default()
         }
+    }
+
+    /// A display list asks for the pictures of backgrounds, borders and masks as it is built.
+    /// None is built for paper, so they are asked for here.
+    fn ask_for_pictures(&self, image_resolver: &Arc<ImageResolver>) {
+        let Some(fragment_tree) = &*self.fragment_tree.borrow() else {
+            return;
+        };
+        fragment_tree.find(|fragment, _, _| {
+            if let Fragment::Box(fragment) | Fragment::Float(fragment) = fragment {
+                let node = fragment.base.tag.map(|tag| tag.node);
+                let style = fragment.style();
+                let images = style
+                    .get_background()
+                    .background_image
+                    .0
+                    .iter()
+                    .chain(style.get_svg().mask_image.0.iter())
+                    .chain(std::iter::once(&style.get_border().border_image_source));
+                for image in images {
+                    // Whether it is there does not matter: the asking is what is wanted.
+                    let _ = image_resolver.resolve_image(node, image);
+                }
+            }
+            None::<()>
+        });
     }
 
     /// The PDF of the layout that is here now.
