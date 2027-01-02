@@ -24,8 +24,9 @@ use storage_traits::client_storage::{
     StorageType,
 };
 use storage_traits::indexeddb::{
-    AsyncOperation, AsyncReadOnlyOperation, AsyncSchemaOperation, BackendError, ConnectionMsg,
-    IndexedDBKeyRange, IndexedDBThreadMsg, IndexedDBTxnMode, KeyPath, SyncOperation,
+    AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, AsyncSchemaOperation,
+    BackendError, ConnectionMsg, IndexedDBKeyRange, IndexedDBThreadMsg, IndexedDBTxnMode, KeyPath,
+    SyncOperation, TxnCompleteMsg,
 };
 use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use uuid::Uuid;
