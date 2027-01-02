@@ -159,6 +159,7 @@ servo-config = { workspace = true }
 servo-constellation-traits = { workspace = true }
 servo-geometry = { workspace = true }
 servo-media = { workspace = true }
+servo-media-segments = { workspace = true }
 servo-tracing = { workspace = true }
 servo-url = { workspace = true }
 servo-webvtt = { workspace = true }

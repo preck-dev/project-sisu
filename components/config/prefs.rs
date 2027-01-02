@@ -330,6 +330,9 @@ pub struct Preferences {
     pub dom_testbinding_preference_value_truthy: bool,
     pub dom_testing_element_activation_enabled: bool,
     pub dom_testing_html_input_element_select_files_enabled: bool,
+    /// For tests, while no player takes the frames (issue #2699): `MediaSource` takes every
+    /// type that the segment readers read.
+    pub dom_testing_mediasource_types_enabled: bool,
     pub dom_testperf_enabled: bool,
     // https://testutils.spec.whatwg.org#availability
     pub dom_testutils_enabled: bool,
@@ -709,6 +712,7 @@ impl Preferences {
             dom_testbinding_preference_value_truthy: false,
             dom_testing_element_activation_enabled: false,
             dom_testing_html_input_element_select_files_enabled: false,
+            dom_testing_mediasource_types_enabled: false,
             dom_testperf_enabled: false,
             dom_testutils_enabled: false,
             // Following Firefox and Chrome, we are enabling the touch events legacy APIs for android.

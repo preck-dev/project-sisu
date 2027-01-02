@@ -29,7 +29,7 @@ bash preck/js/fuzz/run.sh bridge 36000 8 ~/wasm-fuzz    # target, seconds, worke
 bash preck/js/fuzz/run.sh module 36000 8 ~/wasm-fuzz
 ```
 
-Linux. The script installs `cargo-fuzz` if it is not there, takes the versions of the browser's `Cargo.lock` and Boa pin, and writes the first inputs. The inputs that found new code stay in the last argument's `corpus` for the next run. The seconds include loading the kept inputs: a short run over a large corpus may try nothing new (in `logs`, `DONE` at the same number as `INITED`). A run counts if the script exits 0. A finding stops only the worker that made it, so that run does not count its full hours. A finding is in `artifacts`; `WASM_FUZZ_SHOW=1` with the program of `bridge` and that file writes out its script.
+Linux. The fuzzers are built with Pulley's tail loop, as the browser's optimised builds are ([issue #2677](https://github.com/preck-dev/project-sisu/issues/2677)). The script installs `cargo-fuzz` if it is not there, takes the versions of the browser's `Cargo.lock` and Boa pin, and writes the first inputs. The inputs that found new code stay in the last argument's `corpus` for the next run. The seconds include loading the kept inputs: a short run over a large corpus may try nothing new (in `logs`, `DONE` at the same number as `INITED`). A run counts if the script exits 0. A finding stops only the worker that made it, so that run does not count its full hours. A finding is in `artifacts`; `WASM_FUZZ_SHOW=1` with the program of `bridge` and that file writes out its script.
 
 **Where.** On a machine whose logs and files are not public. A finding, its input and its log stay private until the fault is mended.
 
