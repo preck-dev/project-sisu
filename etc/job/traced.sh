@@ -24,6 +24,4 @@ build() {
 
 git log -1 --format=%H > "$JOB_RESULTS/commit.txt"
 build after
-git apply -R etc/job/mend.patch
-build before
 ls -lR "$JOB_RESULTS"

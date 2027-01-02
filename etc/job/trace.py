@@ -102,6 +102,22 @@ before(S, "        self.last_rendering_ended.set(Some(Instant::now()));\n", line
 before(S, "                document.run_the_animation_frame_callbacks(cx);\n", line("S-raf"))
 after(S, "                document.run_the_animation_frame_callbacks(cx);\n", line("S-rafd"))
 
+# Where a message to a content process waits: queued for the port's writer (G-queue), written by it
+# (G-write to G-wrote), heard by the process's router thread (R-recv).
+A = "preck/broker/src/answers.rs"
+after(A, "        let lone = measured.lone;\n        let queued = self.outbox.enqueue(\n",
+      "            {\n                " + line("G-queue", " port={}", ", self.outbox.what") + "\n"
+      "                let what = self.outbox.what;\n            Box::new(move || {\n"
+      "                " + line("G-write", " port={}", ", what"))
+edit(A, "\n            Box::new(move || {\n                // A process that is gone, that closed its port",
+     "\n                // A process that is gone, that closed its port")
+before(A, "            }),\n            measured.bytes,\n", "                " + line("G-wrote", " port={}", ", what"))
+edit(A, "            }),\n            measured.bytes,\n", "            })\n            },\n            measured.bytes,\n")
+
+G = "components/shared/base/generic_channel/mod.rs"
+before(G, "                        let _ = crossbeam_sender_clone.send(message.map_err(|e| e.into()));\n",
+       "if std::any::type_name::<T>().contains(\"ScriptThreadMessage\") { " + line("R-recv") + " }")
+
 # The window: a picture of it is shown (W-show) or left out as too early (W-left).
 Q = "preck/shell/src/pace.rs"
 before(Q, "        crate::screen::shown(window);\n        return true;\n", line("W-show"))
