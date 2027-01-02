@@ -27,9 +27,9 @@ use net_traits::request::{
 use net_traits::response::{Response, ResponseInit};
 use net_traits::{
     AsyncRuntime, ChannelFetchTaskTarget, CookieData, CookieSource, CoreResourceMsg,
-    CoreResourceThread, CustomResponseMediator, DiscardFetch, FetchChannels, FetchTaskTarget,
-    NetworkError, ResourceFetchTiming, ResourceThreads, ResourceTimingType, WebSocketDomAction,
-    WebSocketNetworkEvent,
+    CoreResourceThread, CustomResponseMediator, DatagramEvent, DatagramRefusal, DiscardFetch,
+    FetchChannels, FetchTaskTarget, NetworkError, ResourceFetchTiming, ResourceThreads,
+    ResourceTimingType, WebSocketDomAction, WebSocketNetworkEvent,
 };
 use parking_lot::{Mutex, RwLock};
 use profile_traits::generic_callback::GenericCallback as ProfileGenericCallback;
@@ -48,6 +48,7 @@ use servo_base::generic_channel::{
     GenericSender,
 };
 use servo_base::id::PipelineId;
+use servo_config::pref;
 use servo_config::prefs::{self, PrefValue, PreferencesObserver};
 use servo_url::{ImmutableOrigin, ServoUrl};
 use tokio::sync::{Mutex as TokioMutex, watch};
@@ -57,6 +58,7 @@ use crate::async_runtime::{init_async_runtime, spawn_task};
 use crate::connector::{CACertificates, CertificateErrorOverrideManager, Road, verifier_for};
 use crate::cookie::ServoCookie;
 use crate::cookie_storage::CookieStorage;
+use crate::datagrams;
 use crate::door::ProxyConfig;
 use crate::download::DownloadSplitter;
 use crate::embedder::NetToEmbedderMsg;
@@ -396,6 +398,11 @@ fn refuse_to_keep(msg: CoreResourceMsg) -> Option<CoreResourceMsg> {
             if let Some(sender) = sender {
                 let _ = sender.send(());
             }
+            None
+        },
+        // No call goes on after the end of the session.
+        CoreResourceMsg::OpenDatagrams { events, .. } => {
+            let _ = events.send(DatagramEvent::Closed(DatagramRefusal::PageGone));
             None
         },
         CoreResourceMsg::SetCookiesForUrl(..) |
@@ -878,6 +885,38 @@ impl ResourceChannelManager {
                     )
                 },
             },
+            CoreResourceMsg::OpenDatagrams {
+                page,
+                ipv6,
+                events,
+                actions,
+                unreadable_report,
+            } => {
+                let road = http_state.road();
+                let refused = if !pref!(dom_webrtc_enabled) {
+                    Some(DatagramRefusal::Off)
+                } else if !road.proxy.is_direct() {
+                    Some(DatagramRefusal::Proxy)
+                } else if self.gone_pages.contains(&page) {
+                    Some(DatagramRefusal::PageGone)
+                } else {
+                    None
+                };
+                match refused {
+                    Some(why) => {
+                        let _ = events.send(DatagramEvent::Closed(why));
+                    },
+                    None => datagrams::open(
+                        datagrams::Datagrams::shared(),
+                        page,
+                        ipv6,
+                        events,
+                        actions,
+                        road.gate.clone(),
+                        unreadable_report,
+                    ),
+                }
+            },
             CoreResourceMsg::Cancel(request_ids) => {
                 for request_id in request_ids {
                     self.cancellation_listeners.cancel(request_id);
@@ -899,6 +938,7 @@ impl ResourceChannelManager {
                     .unwrap()
                     .forget_page(pipeline_id);
                 self.page_is_gone(pipeline_id);
+                datagrams::Datagrams::shared().page_gone(pipeline_id);
                 http_state.road().limits.page_gone(pipeline_id);
             },
             CoreResourceMsg::DeleteCookiesForSites(sites, sender) => {

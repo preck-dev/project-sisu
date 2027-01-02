@@ -18,12 +18,14 @@
 
 # The door.
 components/net/door.rs | HttpConnector | The door itself: the one connector to another computer.
+components/net/door.rs | UdpSocket | The door itself: the datagrams of calls, and the computer's own address, which sends nothing.
 
 # The headless test program, which talks to servers on this computer.
 preck/headless/src/http.rs | TcpStream::connect | The client of the headless program's control port and of servoshell's WebDriver server, both on this computer.
 preck/headless/src/server.rs | TcpStream::connect | Wakes the program's own listening server on localhost so that it can stop.
 
 # Tests.
+components/net/tests/datagrams.rs | UdpSocket | The other side of a datagram socket, on this computer.
 components/net/door.rs | TcpStream::connect | The unit tests of the gate open a connection to a listener on this computer.
 components/net/door.rs | TcpSocket | A unit test of the gate sets the buffer sizes of a connection on this computer.
 components/net/tests/proxy.rs | TcpStream::connect | The test proxy of a tunnel passes the connection on to a test server on this computer.
