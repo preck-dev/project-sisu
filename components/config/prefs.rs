@@ -819,7 +819,7 @@ impl Preferences {
             layout_css_webkit_text_fill_color_enabled: false,
             layout_css_writing_mode_enabled: false,
             layout_display_list_interest_area: String::new(),
-            layout_display_list_held_bar_max_bytes: 8 * 1024 * 1024,
+            layout_display_list_held_bar_max_bytes: 64 * 1024 * 1024,
             layout_prefers_reduced_motion: false,
             layout_scroll_glide_enabled: true,
             layout_style_sharing_cache_enabled: true,
