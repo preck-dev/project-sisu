@@ -67,6 +67,9 @@ pub const MOST_PREFETCHES: usize = 16;
 /// [`GUARANTEED_DESCRIPTORS`].
 pub const MOST_WEBSOCKETS: usize = 32;
 
+/// How many datagram sockets one process has at once.
+pub const MOST_DATAGRAM_SOCKETS: usize = 16;
+
 /// One of a bounded number of things that a process has at once, given back when dropped.
 #[derive(Debug)]
 pub(crate) struct Slot(Arc<AtomicUsize>);
@@ -374,7 +377,10 @@ mod tests {
         let prefetches = MOST_PREFETCHES * DESCRIPTORS_OF_A_SENDER;
         // The sender of its events, the callback they pass through, and the page's receiver.
         let websockets = MOST_WEBSOCKETS * (DESCRIPTORS_OF_A_SENDER + DESCRIPTORS_OF_A_CHANNEL + 1);
-        assert!(requests + prefetches + websockets <= GUARANTEED_DESCRIPTORS);
+        // As a WebSocket, and the socket itself.
+        let datagrams =
+            MOST_DATAGRAM_SOCKETS * (DESCRIPTORS_OF_A_SENDER + DESCRIPTORS_OF_A_CHANNEL + 2);
+        assert!(requests + prefetches + websockets + datagrams <= GUARANTEED_DESCRIPTORS);
     }
 
     #[test]

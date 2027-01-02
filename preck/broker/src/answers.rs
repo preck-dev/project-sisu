@@ -94,7 +94,7 @@ use servo_url::Host;
 
 use crate::budget::{
     DESCRIPTORS_OF_A_PROCESS, DESCRIPTORS_OF_A_SENDER, DescriptorBudget, HeldDescriptors,
-    MOST_PREFETCHES, MOST_WEBSOCKETS, QUEUED_REGIONS_OF_A_PROCESS, Slot,
+    MOST_DATAGRAM_SOCKETS, MOST_PREFETCHES, MOST_WEBSOCKETS, QUEUED_REGIONS_OF_A_PROCESS, Slot,
 };
 use crate::flight::{
     Flight, LOOK_AGAIN, MOST_BYTES_IN_FLIGHT_OF_A_PROCESS, MOST_IN_FLIGHT_OF_A_PROCESS,
@@ -221,6 +221,7 @@ struct Counters {
     /// Prefetches and WebSockets that are under way.
     prefetches: Arc<AtomicUsize>,
     websockets: Arc<AtomicUsize>,
+    datagram_sockets: Arc<AtomicUsize>,
     /// The messages that wait for ports (check 56).
     port_messages: Arc<WaitingPortMessages>,
     /// What the process's queues have written and it has not taken.
@@ -787,6 +788,10 @@ impl Answers {
     }
 
     /// A place for one more WebSocket of this process.
+    pub(crate) fn datagram_slot(&self) -> Option<Slot> {
+        Slot::take(&self.counters.datagram_sockets, MOST_DATAGRAM_SOCKETS)
+    }
+
     pub(crate) fn websocket_slot(&self) -> Option<Slot> {
         Slot::take(&self.counters.websockets, MOST_WEBSOCKETS)
     }

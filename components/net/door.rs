@@ -8,7 +8,8 @@
 
 //! The door (`docs/design/proxy.md`, rule XP1): the one place that opens a connection to another
 //! computer, that looks up the name it connects to, and that reads the proxy configuration.
-//! The HTTP connector and WebSocket both come through here.
+//! The HTTP connector and WebSocket both come through here, and so do the datagrams of calls
+//! ([`DatagramSocket`]).
 //!
 //! While a proxy is configured there is no other way out: a proxy that fails, or a configuration
 //! that cannot be read, fails the request (XP2, XP3).
@@ -16,7 +17,7 @@
 use std::ffi::OsString;
 use std::fmt;
 use std::io::IoSlice;
-use std::net::{IpAddr, Shutdown};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -642,7 +643,7 @@ fn parse_exceptions(list: &str) -> Vec<Exception> {
 /// Every connection that was opened under one configuration, so that all of them can be closed
 /// when the configuration changes (XP10). A closed gate opens nothing again.
 #[derive(Clone, Default)]
-pub(crate) struct Gate(Arc<GateState>);
+pub struct Gate(Arc<GateState>);
 
 #[derive(Default)]
 struct GateState {
@@ -670,6 +671,11 @@ impl Gate {
 
     pub(crate) fn is_closed(&self) -> bool {
         self.0.closed.is_cancelled()
+    }
+
+    /// Ready when the gate is closed.
+    pub(crate) fn closed(&self) -> WaitForCancellationFutureOwned {
+        self.0.closed.clone().cancelled_owned()
     }
 
     /// `connecting`, given up when the gate is closed.
@@ -712,6 +718,56 @@ fn second_handle(stream: &TcpStream) -> std::io::Result<std::net::TcpStream> {
     #[cfg(windows)]
     let handle = std::os::windows::io::AsSocket::as_socket(stream).try_clone_to_owned()?;
     Ok(std::net::TcpStream::from(handle))
+}
+
+/// A UDP socket, on the way that web pages take. There is none while the connection is not
+/// direct (`docs/design/proxy.md`, XP12). What may be sent on it, and to whom, is decided by
+/// [`crate::datagrams`].
+pub(crate) struct DatagramSocket(tokio::net::UdpSocket);
+
+impl DatagramSocket {
+    pub(crate) async fn bind(ipv6: bool, gate: &Gate) -> std::io::Result<Self> {
+        if gate.is_closed() {
+            return Err(std::io::Error::other(Refusal::Changed));
+        }
+        let any: IpAddr = if ipv6 {
+            Ipv6Addr::UNSPECIFIED.into()
+        } else {
+            Ipv4Addr::UNSPECIFIED.into()
+        };
+        tokio::net::UdpSocket::bind((any, 0)).await.map(Self)
+    }
+
+    pub(crate) async fn send_to(&self, data: &[u8], to: SocketAddr) -> std::io::Result<usize> {
+        self.0.send_to(data, to).await
+    }
+
+    pub(crate) async fn recv_from(
+        &self,
+        buffer: &mut [u8],
+    ) -> std::io::Result<(usize, SocketAddr)> {
+        self.0.recv_from(buffer).await
+    }
+}
+
+/// The address of this computer that datagrams to the internet leave from. Asking for it sends
+/// nothing: connecting a UDP socket only chooses the way. It is never told to a page.
+pub(crate) fn own_address(ipv6: bool) -> Option<IpAddr> {
+    // Addresses that are set apart for documentation, so they are no one's.
+    let (any, elsewhere): (IpAddr, IpAddr) = if ipv6 {
+        (
+            Ipv6Addr::UNSPECIFIED.into(),
+            Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1).into(),
+        )
+    } else {
+        (
+            Ipv4Addr::UNSPECIFIED.into(),
+            Ipv4Addr::new(192, 0, 2, 1).into(),
+        )
+    };
+    let socket = std::net::UdpSocket::bind((any, 0)).ok()?;
+    socket.connect((elsewhere, 9)).ok()?;
+    Some(socket.local_addr().ok()?.ip())
 }
 
 /// A TCP connection that ends when its [`Gate`] is closed: reading and writing then fail.

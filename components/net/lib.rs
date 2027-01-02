@@ -10,6 +10,7 @@ pub mod connections;
 pub mod connector;
 pub mod cookie;
 pub mod cookie_storage;
+pub mod datagrams;
 mod decoder;
 mod devtools;
 mod disk_cache;
