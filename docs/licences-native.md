@@ -95,6 +95,7 @@ From `readelf -d` of a debug build of `servoshell` (`./mach build --media-stack 
 | Library (file) | Licence | Taken from | Named by |
 | --- | --- | --- | --- |
 | `libudev.so.1` | LGPL 2.1 or later | The system | `servoshell` only |
+| `libasound.so.2` (through `alsa-sys`) | LGPL 2.1 or later | The system | A build with `media-rust` only, which no release is. Such a program does not start without it. |
 | `libfontconfig.so.1` | The fontconfig licence (MIT-style) | The system | Both |
 | `libstdc++.so.6`, `libgcc_s.so.1` | GPL 3 with the GCC runtime library exception | The system | Both |
 | `libc.so.6`, `libm.so.6` | LGPL 2.1 or later | The system | Both |
@@ -114,7 +115,7 @@ The same as [section 1.2](#12-code-compiled-into-the-programs), with these diffe
 | zlib (C) | none | | | Only ANGLE's DLLs hold it, and Linux has none. zlib-rs is compiled in, as on Windows; the system's Fontconfig still loads the system's `libz.so.1` for itself |
 | jemalloc | 5.4.0 | `tikv-jemalloc-sys` 0.8.0 | BSD 2-clause | `servoshell` only; `preck-shell` uses the system allocator. The notice is on the page. |
 | ANGLE (shader translator only) | as on Windows | `mozangle` | BSD 3-clause | No DLLs on Linux |
-| Stack switching (assembly) | 0.1.32 | `psm` | MIT or Apache 2.0 | `servoshell` only: its crash handler writes the stack trace on a stack of its own (issue #1882) |
+| Stack switching (assembly) | 0.1.32 | `psm` | MIT or Apache 2.0 | the crash handlers of the window and of `servoshell`, on Linux, which write the stack trace on a stack of its own (issues #2797 and #1882) |
 
 ## 3. macOS
 

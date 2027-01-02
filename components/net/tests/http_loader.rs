@@ -39,7 +39,7 @@ use net::fetch::methods::{self, CancellationListener};
 use net::http_loader::{determine_requests_referrer, serialize_origin};
 use net::resource_thread::AuthCacheEntry;
 use net::test::DECODER_BUFFER_SIZE;
-use net::test_util::make_frame_body;
+use net::test_util::{make_frame_body, make_server_that_reads_bodies};
 use net_traits::blob_url_store::{BlobBuf, UrlWithBlobClaim};
 use net_traits::http_status::HttpStatus;
 use net_traits::request::{
@@ -946,14 +946,14 @@ fn repeatable_body(content: &'static [u8], source: BodySource) -> RequestBody {
 /// A 303 leaves the body of a `GET` or `HEAD` request in place (issue #1325).
 #[test]
 fn test_a_303_of_a_get_or_head_request_with_a_body() {
-    let (target, target_url) = make_server(
+    let (target, target_url) = make_server_that_reads_bodies(
         move |_: HyperRequest<Incoming>,
               response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
             *response.body_mut() = make_body(b"Yay!".to_vec());
         },
     );
     let location = HeaderValue::from_str(target_url.as_str()).unwrap();
-    let (redirect, redirect_url) = make_server(
+    let (redirect, redirect_url) = make_server_that_reads_bodies(
         move |_: HyperRequest<Incoming>,
               response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
             response

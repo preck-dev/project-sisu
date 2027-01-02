@@ -2033,7 +2033,9 @@ jobs:
             $env:PATH += ";$env:ProgramFiles\NASM"
           }
           cargo test --locked -p servo-media-av1 --features media-video-in-page-process
-          if ($LASTEXITCODE -ne 0) { throw 'cargo test -p servo-media-av1 failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'cargo test of the AV1 decoder failed' }
+          cargo test --locked -p servo-media-rust --features media-video-in-page-process
+          if ($LASTEXITCODE -ne 0) { throw 'cargo test of the AV1 player failed' }
 
       # Windows' own H.264 and AAC decoders, in a child under the lockdown of their process
       # (docs/design/media-rust.md, "Windows' decoders"). No product links them yet.

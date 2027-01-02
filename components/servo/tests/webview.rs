@@ -877,6 +877,43 @@ const CURSOR_HTML: &str = "data:text/html,<!DOCTYPE html>\
     <body><div></div></body>\
 ";
 
+/// The cursor follows a change of the page under a pointer that does not move (issue #2831).
+#[test]
+fn test_cursor_follows_a_change_under_a_still_pointer() {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(
+            Url::parse(
+                "data:text/html,<!DOCTYPE html><style>div { width: 100px; height: 100px; \
+                 cursor: crosshair; }</style><body style=\"margin: 0\"><div></div></body>",
+            )
+            .unwrap(),
+        )
+        .build();
+
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+
+    webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(
+        DevicePoint::new(50., 50.).into(),
+    )));
+    let captured_delegate = delegate.clone();
+    servo_test.spin(move || !captured_delegate.cursor_changed.get());
+    assert_eq!(webview.cursor(), Cursor::Named(NamedCursor::Crosshair));
+
+    delegate.cursor_changed.set(false);
+    let _ = evaluate_javascript(
+        &servo_test,
+        webview.clone(),
+        "const style = document.querySelector('div').style; \
+         style.cursor = 'text'; style.background = 'green';",
+    );
+    let captured_delegate = delegate.clone();
+    servo_test.spin(move || !captured_delegate.cursor_changed.get());
+    assert_eq!(webview.cursor(), Cursor::Named(NamedCursor::Text));
+}
+
 /// This test tests that moving a cursor into a custom cursor area will change to a custom cursor.
 /// It then confirms that moving out of the area will revert to the default cursor.
 #[test]
@@ -3781,6 +3818,113 @@ fn test_a_page_on_view_is_not_collected_soon() {
     webview.hide();
     spin_for(&servo_test, "the discarded page's garbage to go", || {
         script_heap_bytes(&servo_test) < empty + (full - empty) / 2
+    });
+    server.close();
+}
+
+/// Objects that nothing holds when the script has ended.
+fn leave_garbage(servo_test: &ServoTest, webview: &WebView, objects: usize) {
+    run_script(
+        servo_test,
+        webview,
+        &format!("void Array.from({{length: {objects}}}, (_, i) => ({{i}}))"),
+    );
+}
+
+/// A page that only lies there leaves garbage too. A hidden tab is collected once it has been
+/// hidden a while, and again only when its heap has grown by much since (issue #2638).
+#[test]
+fn test_a_hidden_tab_is_collected_again_only_when_its_heap_has_grown() {
+    const GROWTH: usize = 16 * 1024 * 1024;
+
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        preferences.js_mem_gc_hidden_delay_ms = 500;
+        builder.preferences(preferences)
+    });
+    let (server, url, _) = page_server();
+    let page = url.join("/a").unwrap();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(page.clone())
+        .build();
+    wait_for_page(&servo_test, &webview, &page);
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    let empty = script_heap_bytes(&servo_test);
+
+    // On view it is left alone.
+    leave_garbage(&servo_test, &webview, 200_000);
+    spin_a_while(&servo_test);
+    let large = script_heap_bytes(&servo_test) - empty;
+    assert!(large > GROWTH, "the garbage is only {large} bytes");
+
+    webview.hide();
+    spin_for(&servo_test, "the hidden tab to be collected", || {
+        script_heap_bytes(&servo_test) < empty + large / 2
+    });
+    let collected = script_heap_bytes(&servo_test);
+
+    // A little more is not worth a collection.
+    leave_garbage(&servo_test, &webview, 20_000);
+    spin_a_while(&servo_test);
+    let little = script_heap_bytes(&servo_test).saturating_sub(collected);
+    assert!(
+        (1024 * 1024..GROWTH).contains(&little),
+        "{little} bytes are left of the little garbage"
+    );
+
+    leave_garbage(&servo_test, &webview, 200_000);
+    spin_for(&servo_test, "the grown heap to be collected", || {
+        script_heap_bytes(&servo_test) < collected + large / 2
+    });
+    server.close();
+}
+
+/// A collection stops the thread, which a hidden page that makes sound would let hear
+/// (issue #2638).
+#[test]
+fn test_a_hidden_tab_that_makes_sound_is_not_collected() {
+    const GROWTH: usize = 16 * 1024 * 1024;
+
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        preferences.js_mem_gc_hidden_delay_ms = 500;
+        builder.preferences(preferences)
+    });
+    let (server, url, _) = page_server();
+    let page = url.join("/a").unwrap();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(page.clone())
+        .build();
+    wait_for_page(&servo_test, &webview, &page);
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    let empty = script_heap_bytes(&servo_test);
+
+    run_script(
+        &servo_test,
+        &webview,
+        "window.sound = new AudioContext(); 0",
+    );
+    spin_for(&servo_test, "the audio context to run", || {
+        evaluate_javascript(&servo_test, webview.clone(), "window.sound.state") ==
+            Ok(JSValue::String("running".into()))
+    });
+    leave_garbage(&servo_test, &webview, 200_000);
+    let large = script_heap_bytes(&servo_test) - empty;
+    assert!(large > GROWTH, "the garbage is only {large} bytes");
+
+    webview.hide();
+    spin_a_while(&servo_test);
+    assert!(script_heap_bytes(&servo_test) > empty + large / 2);
+
+    run_script(&servo_test, &webview, "window.sound.suspend(); 0");
+    spin_for(&servo_test, "the silent tab to be collected", || {
+        script_heap_bytes(&servo_test) < empty + large / 2
     });
     server.close();
 }

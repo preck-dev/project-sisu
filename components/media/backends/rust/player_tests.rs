@@ -143,21 +143,22 @@ impl Element {
     }
 
     fn with(file: Vec<u8>, options: Options) -> Self {
-        let (callback, events) = events_of_a_player();
         let heard = Arc::new(Mutex::new(Vec::new()));
-        let player = RustPlayer::new(
-            StreamType::Seekable,
-            callback,
-            Box::new(Capture(heard.clone())),
-            options,
-        );
+        let mut element = Self::with_output(file, options, Box::new(Capture(heard.clone())));
+        element.heard = heard;
+        element
+    }
+
+    fn with_output(file: Vec<u8>, options: Options, output: Box<dyn Output>) -> Self {
+        let (callback, events) = events_of_a_player();
+        let player = RustPlayer::new(StreamType::Seekable, callback, output, options);
         player.set_seekable(true).unwrap();
         player.set_input_size(file.len() as u64).unwrap();
         let served = file.len();
         Self {
             player,
             events,
-            heard,
+            heard: Arc::default(),
             file,
             served,
             finished: true,
@@ -486,6 +487,42 @@ fn each_format_loops_without_ranges() {
     }
 }
 
+/// Without ranges, the last bytes of an Ogg file come after a seek has opened it again and
+/// before it seeks.
+#[test]
+fn a_file_that_is_complete_just_before_a_seek_is_opened_once_more() {
+    let (reached, at_the_seek) = mpsc::channel();
+    let (go, released) = mpsc::channel::<()>();
+    let mut first = true;
+    let mut element = Element::with(
+        VORBIS.to_vec(),
+        Options {
+            opened_again: Some(Box::new(move || {
+                if std::mem::take(&mut first) {
+                    reached.send(()).unwrap();
+                    released.recv().unwrap();
+                }
+            })),
+            ..Default::default()
+        },
+    );
+    element.player.set_seekable(false).unwrap();
+    element.served = element.file.len() * 3 / 4;
+    element.finished = false;
+    element.metadata();
+    element.player.play().unwrap();
+    element.until(|event| matches!(event, PlayerEvent::PositionChanged(_)));
+    element.player.seek(0.).unwrap();
+    at_the_seek
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the file is opened again");
+    element.served = element.file.len();
+    element.finished = true;
+    element.feed();
+    go.send(()).unwrap();
+    element.play_to_the_end();
+}
+
 /// Without ranges, and with a start that has left the window, the source cannot seek: the
 /// element is asked for the file from its start. The Opus file is smaller than the window.
 #[test]
@@ -739,4 +776,43 @@ fn a_stream_of_broken_packets_is_given_up() {
     }
     let mut element = Element::new(file);
     assert_eq!(element.error(), "the resource is broken");
+}
+
+#[cfg(feature = "media-video-in-page-process")]
+#[path = "video_tests.rs"]
+mod video;
+
+/// The gate (docs/design/media-rust.md): in a build without the feature, a file that holds only
+/// AV1 pictures is not loaded, also where the element would show them.
+#[cfg(not(feature = "media-video-in-page-process"))]
+#[test]
+fn without_the_feature_no_video_is_loaded() {
+    use servo_media_player::video::{VideoFrame, VideoFrameRenderer};
+
+    #[derive(malloc_size_of_derive::MallocSizeOf)]
+    struct Screen;
+
+    impl VideoFrameRenderer for Screen {
+        fn render(&mut self, _: VideoFrame) {
+            panic!("a picture");
+        }
+    }
+
+    for file in [
+        &include_bytes!("testdata/av1.webm")[..],
+        &include_bytes!("testdata/av1.mp4")[..],
+    ] {
+        let options = Options {
+            renderer: Some(Arc::new(Mutex::new(Screen))),
+            ..Default::default()
+        };
+        let mut element = Element::with(file.to_vec(), options);
+        let events = element.until(|event| {
+            matches!(
+                event,
+                PlayerEvent::Error(_) | PlayerEvent::MetadataUpdated(_)
+            )
+        });
+        assert!(matches!(events.last(), Some(PlayerEvent::Error(_))));
+    }
 }

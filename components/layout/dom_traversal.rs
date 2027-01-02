@@ -18,6 +18,7 @@ use style::values::generics::counters::{Content, ContentItem};
 use style::values::specified::Quotes;
 
 use crate::context::LayoutContext;
+use crate::counters::no_counter_values;
 use crate::dom::{BoxSlot, LayoutBox, NodeExt};
 use crate::flow::inline::SharedInlineStyles;
 use crate::lists::generate_counter_representation;
@@ -453,6 +454,13 @@ pub(crate) fn generate_pseudo_element_content(
 ) -> Vec<PseudoElementContentItem> {
     match &pseudo_element_info.style.get_counters().content {
         Content::Items(items) => {
+            // In the order of the `counter()` and `counters()` items, see `crate::counters`.
+            let mut counter_values = pseudo_element_info
+                .node
+                .shown_counters()
+                .unwrap_or_default()
+                .into_iter();
+            let mut next_counter = move || counter_values.next().unwrap_or_else(no_counter_values);
             items
                 .items
                 .iter()
@@ -505,11 +513,19 @@ pub(crate) fn generate_pseudo_element_content(
                             };
                             maybe_quote.map(PseudoElementContentItem::Text)
                         },
-                        ContentItem::Counter(_, style) | ContentItem::Counters(_, _, style) => {
-                            // TODO: Add support for counters, this assumes a value of 0.
+                        ContentItem::Counter(_, style) => {
+                            let value = next_counter().last().copied().unwrap_or_default();
                             Some(PseudoElementContentItem::Text(
-                                generate_counter_representation(style).to_string(),
+                                generate_counter_representation(style, value),
                             ))
+                        },
+                        ContentItem::Counters(_, separator, style) => {
+                            let text = next_counter()
+                                .into_iter()
+                                .map(|value| generate_counter_representation(style, value))
+                                .collect::<Vec<_>>()
+                                .join(separator);
+                            Some(PseudoElementContentItem::Text(text))
                         },
                         ContentItem::NoOpenQuote | ContentItem::NoCloseQuote => None,
                     }

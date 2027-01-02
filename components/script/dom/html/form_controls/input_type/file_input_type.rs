@@ -251,6 +251,8 @@ pub(crate) struct FileInputShadowTree {
 
 impl FileInputShadowTree {
     pub(crate) fn new(cx: &mut JSContext, shadow_root: &Node) -> Self {
+        // The shadow root may still hold the tree of the input's former type.
+        Node::replace_all(cx, None, shadow_root);
         let document = shadow_root.owner_document();
         let selector_button =
             Self::create_element_in_ua_shadowroot(cx, &document, local_name!("button"));

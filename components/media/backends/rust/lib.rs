@@ -6,19 +6,27 @@
 
 //! The media backend that is written in Rust (`docs/design/media-rust.md`).
 //!
-//! It plays the sound of media elements. There is no output device yet: the samples are taken at
-//! the pace of one and dropped. Everything else (Web Audio, media streams, WebRTC) is as in the
-//! backend that decodes nothing.
+//! It plays the sound of media elements: on the output device where the backend is made
+//! [with it](RustBackend::with_device), and else taken at the pace of one and dropped. With the
+//! feature `media-video-in-page-process`, for development only, it shows AV1 pictures too.
+//! Everything else (Web Audio, media streams, WebRTC) is as in the backend that decodes nothing.
 
 #![forbid(unsafe_code)]
 
+pub mod device;
 mod keyframe;
 mod mp4;
+pub mod output;
 pub mod player;
 pub mod reader;
 pub mod sound;
 pub mod source;
 pub mod types;
+#[cfg(feature = "media-video-in-page-process")]
+mod video;
+#[cfg(not(feature = "media-video-in-page-process"))]
+#[path = "no_video.rs"]
+mod video;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -29,7 +37,8 @@ use servo_media_audio::context::{AudioContext, AudioContextOptions};
 use servo_media_audio::sink::AudioSinkError;
 use servo_media_dummy::DummyBackend;
 use servo_media_player::context::PlayerGLContext;
-use servo_media_player::{Player, PlayerEvent, StreamType, audio, video};
+use servo_media_player::video::VideoFrameRenderer;
+use servo_media_player::{Player, PlayerEvent, StreamType, audio};
 use servo_media_streams::capture::MediaTrackConstraintSet;
 use servo_media_streams::device_monitor::MediaDeviceMonitor;
 use servo_media_streams::registry::MediaStreamId;
@@ -37,7 +46,8 @@ use servo_media_streams::{MediaOutput, MediaSocket, MediaStreamType};
 use servo_media_traits::ClientContextId;
 use servo_media_webrtc::{WebRtcController, WebRtcSignaller};
 
-use crate::player::{Control, Options, Pace, RustPlayer};
+use crate::output::Mixer;
+use crate::player::{Control, Options, Output, Pace, RustPlayer};
 
 /// The players by client context, and the contexts that are muted or suspended.
 #[derive(Default)]
@@ -63,15 +73,31 @@ impl Contexts {
 #[derive(Default)]
 pub struct RustBackend {
     contexts: Mutex<Contexts>,
+    /// `None`: this process does not open the device.
+    sound: Option<Arc<Mixer>>,
 }
 
 impl RustBackend {
+    /// The backend of a process that may open the sound device: the only process of a browser
+    /// that runs as one. **Never a content process**, which gets the backend of [`Self::init`]: a
+    /// client of the sound server can do more than play.
+    pub fn with_device() -> Self {
+        let sound = Mixer::start(device::open)
+            .inspect_err(|error| log::warn!("No thread for the sound: {error}"))
+            .ok();
+        Self {
+            sound,
+            ..Default::default()
+        }
+    }
+
     fn contexts(&self) -> MutexGuard<'_, Contexts> {
         self.contexts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl BackendInit for RustBackend {
+    /// Without the sound device.
     fn init() -> Box<dyn Backend> {
         Box::new(RustBackend::default())
     }
@@ -83,16 +109,23 @@ impl Backend for RustBackend {
         id: &ClientContextId,
         stream_type: StreamType,
         events: GenericCallback<PlayerEvent>,
-        _: Option<Arc<Mutex<dyn video::VideoFrameRenderer>>>,
+        renderer: Option<Arc<Mutex<dyn VideoFrameRenderer>>>,
         // A media element that feeds a Web Audio graph comes with Web Audio's output.
         _: Option<Arc<Mutex<dyn audio::AudioRenderer>>>,
         _: Box<dyn PlayerGLContext>,
     ) -> Arc<Mutex<dyn Player>> {
+        let output: Box<dyn Output> = match &self.sound {
+            Some(mixer) => Box::new(mixer.stream()),
+            None => Box::new(Pace::default()),
+        };
         let player = RustPlayer::new(
             stream_type,
             events,
-            Box::new(Pace::default()),
-            Options::default(),
+            output,
+            Options {
+                renderer,
+                ..Default::default()
+            },
         );
         let mut contexts = self.contexts();
         let players = contexts.players.entry(*id).or_default();
@@ -169,5 +202,16 @@ impl Backend for RustBackend {
         let mut contexts = self.contexts();
         contexts.suspended.remove(id);
         contexts.tell(id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_backend_that_says_so_has_the_device() {
+        assert!(RustBackend::default().sound.is_none());
+        assert!(RustBackend::with_device().sound.is_some());
     }
 }

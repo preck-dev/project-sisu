@@ -133,7 +133,7 @@ It can move, but not now. A trial merge of Boa's `main` into `preck-0.22` (020c4
 | 3d65a46fd | Fix register forwarding when the right operand mutates the left local | ours has it | `binary-operand-order` |
 | a1d1cdaa4 | chore(deps): bump the ci-dependencies group across 1 directory with 2 updates | not for us | dependencies of Boa's workflows |
 | 466aa8162 | chore(deps): bump the rust-dependencies group across 1 directory with 13 updates | not for us | dependencies |
-| 7dfce1912 | Implement core disposal logic for explicit resource management | ours has it | `using-placement` and `using-in-for` |
+| 7dfce1912 | Implement core disposal logic for explicit resource management | ours has it | `using-placement`, `using-in-for` and `using-bodies` |
 | 9e6c0fc49 | feat(wintertc): migrate abort, encoding and url from boa_runtime | not for us | moves parts of `boa_runtime`, which we do not use |
 | d17f63e32 | Fix: regexp source escaped slash | ours has it | `regexp-source` |
 | 7e8118151 | fix(parser): reject a comma after an object rest element in assignment patterns | ours has it | `early-errors` |

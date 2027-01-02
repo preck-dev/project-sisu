@@ -143,7 +143,7 @@ pub fn admit_storage_threads(
     let client_storage = gate_late(
         record,
         storage::CLIENT_STORAGE,
-        storage_threads.sender(),
+        storage_threads.client_storage_for_processes(),
         storage::client_storage_rule,
         |record, message| storage::check_client_storage(record, message).is_ok(),
     );
@@ -170,7 +170,7 @@ pub fn admit_storage_threads(
         gate_late(
             record,
             storage::CACHE_STORAGE,
-            storage_threads.sender(),
+            storage_threads.cache_storage_for_processes(),
             storage::cache_storage_rule,
             |record, message| storage::check_cache_storage(record, message).is_ok(),
         ),

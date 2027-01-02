@@ -12,7 +12,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crossbeam_channel::{Sender, unbounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use embedder_traits::WebResourceResponseMsg;
 use ipc_channel::ipc;
 use ipc_channel::router::ROUTER;
@@ -23,8 +23,10 @@ use net::resource_thread::new_core_resource_thread;
 use net::test_util::create_embedder_proxy;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{Referrer, RequestBuilder, RequestId, RequestMode};
+use net_traits::third_party::{self, Above};
 use net_traits::{
-    CoreResourceMsg, FetchChannels, FetchResponseMsg, WebSocketDomAction, WebSocketNetworkEvent,
+    CookieSource, CoreResourceMsg, FetchChannels, FetchResponseMsg, ResourceThreads,
+    WebSocketDomAction, WebSocketNetworkEvent,
 };
 use profile_traits::generic_callback::GenericCallback;
 use profile_traits::mem::ProfilerChan as MemProfilerChan;
@@ -33,6 +35,7 @@ use servo_base::generic_channel::{self, CallbackSetter, GenericSender, lazy_call
 use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
 use servo_url::ServoUrl;
 use tempfile::TempDir;
+use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 
 use crate::create_generic_embedder_proxy_and_receiver;
 
@@ -78,12 +81,14 @@ fn connect(
         let _ = events.send(event.unwrap());
     })
     .unwrap();
+    // A page asks, and a page has an `http:` address.
+    let page = ServoUrl::parse(&format!("http://{}/", server.local_addr().unwrap())).unwrap();
     let request = RequestBuilder::new(
         Some(TEST_WEBVIEW_ID),
         UrlWithBlobClaim::for_url(url.clone()).expect("not a blob address"),
         Referrer::NoReferrer,
     )
-    .origin(url.origin())
+    .origin(page.origin())
     .pipeline_id(Some(TEST_PIPELINE_ID))
     .policy_container(Default::default())
     .mode(RequestMode::WebSocket {
@@ -189,6 +194,83 @@ fn test_an_unreadable_websocket_action_ends_the_websocket_and_not_the_router() {
     assert_eq!(arrived.recv_timeout(WAIT), Ok(7));
 }
 
+/// The page's end of a channel of actions, as it is with several processes.
+fn actions_over_ipc() -> (
+    ipc::IpcSender<WebSocketDomAction>,
+    CallbackSetter<WebSocketDomAction>,
+) {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    enum Raw {
+        Ipc(ipc::IpcReceiver<WebSocketDomAction>),
+    }
+    let (page, from_page) = ipc::channel::<WebSocketDomAction>().unwrap();
+    let (sender, receiver) = ipc::channel::<CallbackSetter<WebSocketDomAction>>().unwrap();
+    sender
+        .to_opaque()
+        .to::<Raw>()
+        .send(Raw::Ipc(from_page))
+        .unwrap();
+    (page, receiver.recv().unwrap())
+}
+
+/// The first process counts a WebSocket until the network has dropped every sender of its events.
+fn still_held(events: &Receiver<WebSocketNetworkEvent>) {
+    assert_eq!(
+        events.recv_timeout(Duration::from_millis(300)).err(),
+        Some(RecvTimeoutError::Timeout)
+    );
+}
+
+fn given_back(events: &Receiver<WebSocketNetworkEvent>) {
+    assert_eq!(
+        events.recv_timeout(WAIT).err(),
+        Some(RecvTimeoutError::Disconnected)
+    );
+}
+
+#[test]
+fn test_websockets_are_held_until_both_sides_have_let_go() {
+    let directory = TempDir::new().unwrap();
+    let network = network(&directory);
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut open = Vec::new();
+    // Each side ends first twice. Every look at a held one takes its whole wait.
+    for round in 0..4 {
+        let (page, action_receiver) = actions_over_ipc();
+        let (events, received) = unbounded();
+        let (_, connection) = connect(&network, &server, action_receiver, events);
+        let mut socket = tungstenite::accept(connection).expect("a handshake");
+        assert!(matches!(
+            received.recv_timeout(WAIT),
+            Ok(WebSocketNetworkEvent::ConnectionEstablished { .. })
+        ));
+        if round % 2 == 0 {
+            // The server ends first.
+            socket.close(None).unwrap();
+            socket.flush().unwrap();
+            assert!(matches!(
+                received.recv_timeout(WAIT),
+                Ok(WebSocketNetworkEvent::Close(..))
+            ));
+        } else {
+            // The page ends first, and is told when the network is done.
+            page.send(WebSocketDomAction::Abort).unwrap();
+            assert!(matches!(
+                received.recv_timeout(WAIT),
+                Ok(WebSocketNetworkEvent::Fail)
+            ));
+            wait_for_the_close(socket.get_mut());
+        }
+        still_held(&received);
+        open.push((page, received));
+    }
+    for (page, received) in open {
+        still_held(&received);
+        drop(page);
+        given_back(&received);
+    }
+}
+
 /// A server that sends its headers and a part of the body holds the request no longer than
 /// whoever cancels it wants.
 #[test]
@@ -238,4 +320,53 @@ fn test_cancel_closes_a_request_whose_body_stalls() {
         received.recv_timeout(WAIT).expect("the request ends"),
         FetchResponseMsg::ProcessResponseEOF(..)
     ) {}
+}
+
+/// The cookie that comes with the answer to a handshake is not stored if its site, or every cookie,
+/// was cleared since the handshake began.
+#[test]
+fn test_a_cookie_of_a_websocket_under_way_during_a_clearing_is_not_stored() {
+    third_party::note_page(TEST_PIPELINE_ID, Above::Nothing, false);
+    let clearings: [(&str, fn(&ResourceThreads), usize); 3] = [
+        (
+            "another site",
+            |threads| threads.clear_cookies_for_sites(&["other.test"]),
+            1,
+        ),
+        (
+            "the site",
+            |threads| threads.clear_cookies_for_sites(&["127.0.0.1"]),
+            0,
+        ),
+        ("every cookie", |threads| threads.clear_cookies(), 0),
+    ];
+    for (name, clear, kept) in clearings {
+        let directory = TempDir::new().unwrap();
+        let network = network(&directory);
+        let threads = ResourceThreads::new(network.clone());
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = ServoUrl::parse(&format!("http://{}/", server.local_addr().unwrap())).unwrap();
+        let (_actions, action_receiver) = lazy_callback::<WebSocketDomAction>();
+        let (events, received) = unbounded();
+        let (_, connection) = connect(&network, &server, action_receiver, events);
+
+        clear(&threads);
+        let _socket = tungstenite::accept_hdr(
+            connection,
+            |_: &Request, mut response: Response| -> Result<Response, ErrorResponse> {
+                response.headers_mut().insert(
+                    http::header::SET_COOKIE,
+                    http::HeaderValue::from_static("kept=1; Max-Age=3600"),
+                );
+                Ok(response)
+            },
+        )
+        .expect("a handshake");
+        assert!(matches!(
+            received.recv_timeout(WAIT),
+            Ok(WebSocketNetworkEvent::ConnectionEstablished { .. })
+        ));
+        let cookies = threads.cookies_for_url(url, CookieSource::HTTP);
+        assert_eq!(cookies.len(), kept, "{name}");
+    }
 }

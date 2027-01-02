@@ -21,6 +21,7 @@ storage-sql-conformance = ["dep:vedro-sql"]
 
 [dependencies]
 crossbeam-channel = { workspace = true }
+embedder_traits = { workspace = true }
 http = { workspace = true }
 indexmap = { workspace = true }
 libc = { workspace = true }

@@ -449,12 +449,16 @@ impl History {
             },
             _ => self.new_state_id(),
         };
-        // Stored before the constellation hears of it: it deletes a state that no entry names.
-        let _ = self
-            .window
-            .as_global_scope()
-            .resource_threads()
-            .send(CoreResourceMsg::SetHistoryState(state_id, stored_data));
+        // Stored before the constellation hears of it: it deletes a state that no entry names,
+        // and reads the state of one for a document that is loaded again. It hears on another
+        // channel, so the answer is waited for.
+        let (stored, is_stored) =
+            generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
+        let _ = self.window.as_global_scope().resource_threads().send(
+            CoreResourceMsg::SetHistoryState(state_id, stored_data, stored),
+        );
+        // An error only if the network thread is gone.
+        let _ = is_stored.recv();
         let msg = match push_or_replace {
             PushOrReplace::Push => ScriptToConstellationMessage::PushHistoryState(
                 state_id,

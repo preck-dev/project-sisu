@@ -17,9 +17,11 @@
 //!
 //! - **The layout and the image cache are given** (`LayoutFactoryImpl` of `servo-layout` and `ImageCacheFactoryImpl`
 //!   of `servo-net`, which `script` does not depend on).
-//! - **Every channel to another thread of the browser is a channel whose other end is kept here**, and nothing
-//!   reads it: the embedder, the resource, storage and font services, the profilers. A page for `about:blank` asks
+//! - **Every other channel to another thread of the browser is a channel whose other end is kept here**, and nothing
+//!   reads it: the embedder, the storage and font services, the profilers. A page for `about:blank` asks
 //!   none of them for anything it waits for.
+//! - **The network thread's channel is read** by a thread that answers what script waits for when it stores a state
+//!   of the history (`pushState`, `replaceState`). It drops every other message.
 //! - **The constellation's channel is read** by a thread that answers what script waits for when it asks for the
 //!   frames of a window of another script thread: there are none. It drops every other message.
 //! - **The engine** starts once in the process (`init`), on the thread that asks first, and stays.
@@ -175,7 +177,6 @@ impl EventLoopWaker for NoWaker {
 struct Others {
     embedder: crossbeam_channel::Receiver<EmbedderMsg>,
     namespaces: GenericReceiver<PipelineNamespaceRequest>,
-    resources: GenericReceiver<CoreResourceMsg>,
     client_storage: GenericReceiver<ClientStorageThreadMessage>,
     indexeddb: GenericReceiver<IndexedDBThreadMsg>,
     web_storage: GenericReceiver<WebStorageThreadMsg>,
@@ -206,6 +207,17 @@ fn answer_as_the_constellation(
                     let _ = reply.send(0);
                 },
                 _ => {},
+            }
+        }
+    });
+}
+
+/// Says that a state of the history is stored, which script waits for, until the last sender is dropped.
+fn answer_as_the_network(receiver: GenericReceiver<CoreResourceMsg>) {
+    std::thread::spawn(move || {
+        while let Ok(message) = receiver.recv() {
+            if let CoreResourceMsg::SetHistoryState(_, _, stored) = message {
+                let _ = stored.send(());
             }
         }
     });
@@ -263,10 +275,10 @@ fn initial_script_state() -> (InitialScriptState, Others) {
         is_private: false,
     };
     answer_as_the_constellation(constellation);
+    answer_as_the_network(resources);
     let others = Others {
         embedder,
         namespaces,
-        resources,
         client_storage,
         indexeddb,
         web_storage,
@@ -334,6 +346,12 @@ impl RealWindow<'_> {
             document: self.document.clone(),
             world: world.0,
         })
+    }
+
+    /// Lets listeners of an isolated world run in a debug build, which otherwise stops when one is given the page's
+    /// event (row 7 of section 2.3 of `docs/design/extensions.md`, until step B3).
+    pub fn leave_listeners_unchecked(&self) {
+        js::dom::leave_calls_unchecked();
     }
 
     /// The global object of the world that the scripts of the test run in. The window keeps it alive.

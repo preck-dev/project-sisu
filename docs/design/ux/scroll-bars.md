@@ -93,7 +93,7 @@ At the edge of a window that is not maximised, the outermost 4 pixels resize the
 
 **Off in the engine, on in the window.** Web platform tests and the smoke tests compare pictures and must not change.
 
-**An open risk: the background in a long page.** While a page changes, layout lists only some viewports around the visible one. A drag jumps farther than that, and shows the background until the next list. Step 3 measures it beside Edge before anything is changed for it. #2831 and #2363 touch the same.
+**An open risk: the background in a long page.** While a page changes, layout lists only some viewports around the visible one. A drag jumps farther than that, and shows the background until the next list. Step 3 measured it beside Edge: at rest we show none and Edge does; while a page changes we show it a little longer than Edge. The figures, the cause and a proposal are in [`docs/measurements/scroll-bars`](../../measurements/scroll-bars/README.md). #2831 and #2363 touch the same.
 
 ## Styles that sites give
 

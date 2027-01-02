@@ -14,6 +14,7 @@ use std::io::{Write, stderr, stdout};
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use accesskit::Action;
@@ -521,7 +522,8 @@ pub(crate) struct Window {
 
     /// Whether the `WebView` that contains this [`Window`] is hidden. Unlike `throttled`,
     /// this says nothing about whether the [`Document`] is active.
-    webview_hidden: Cell<bool>,
+    #[conditional_malloc_size_of]
+    webview_hidden: Arc<AtomicBool>,
 
     /// A shared marker for the validity of any cached layout values. A value of true
     /// indicates that any such values remain valid; any new layout that invalidates
@@ -4514,11 +4516,16 @@ impl Window {
     }
 
     pub(crate) fn set_webview_hidden(&self, hidden: bool) {
-        self.webview_hidden.set(hidden);
+        self.webview_hidden.store(hidden, Ordering::Relaxed);
     }
 
     pub(crate) fn webview_hidden(&self) -> bool {
-        self.webview_hidden.get()
+        self.webview_hidden.load(Ordering::Relaxed)
+    }
+
+    /// For what asks from another thread, a video player.
+    pub(crate) fn webview_hidden_flag(&self) -> Arc<AtomicBool> {
+        self.webview_hidden.clone()
     }
 
     pub(crate) fn local_script_source(&self) -> &Option<String> {
@@ -5078,7 +5085,7 @@ impl Window {
             user_scripts,
             player_context,
             throttled: Cell::new(false),
-            webview_hidden: Cell::new(false),
+            webview_hidden: Arc::new(AtomicBool::new(false)),
             layout_marker: DomRefCell::new(Rc::new(Cell::new(true))),
             new_svg_html: Cell::new(false),
             current_event: MutNullableDom::new(None),

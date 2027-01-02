@@ -13,6 +13,11 @@ fail-fast = false
 filter = 'package(servo) & binary(=multiprocess) & (test(=test_a_content_process_of_a_removed_frame_is_ended_and_no_tab_crashes) | test(=test_a_page_that_is_refused_all_the_time_does_not_end_its_process) | test(=test_a_content_process_that_breaks_the_rules_is_ended_and_its_tab_loads_again))'
 slow-timeout = { period = "20s", terminate-after = 4 }
 
+# Paints masks that go through half a million glyphs and boxes, in a debug build (issue #2756).
+[[profile.default.overrides]]
+filter = 'package(servo) & binary(=multiprocess) & test(/^test_a_background_is_cut_to_the_text_/)'
+slow-timeout = { period = "30s", terminate-after = 4 }
+
 # Each of these loads more than 20 pages, twice.
 [[profile.default.overrides]]
 filter = 'package(servo) & binary(=multiprocess) & test(/_is_loaded_again$/)'
@@ -129,7 +134,7 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 # A server reads nothing for 12 seconds, then up to 200 MiB pass through a debug build: 20 to 60
 # seconds on a busy machine (issue #2845). Each wait of the test ends itself after 120 seconds.
 [[profile.default.overrides]]
-filter = 'test(/a_streamed_body_waits_for_a_slow_server/) | test(test_what_the_connection_holds_of_streamed_bodies_counts)'
+filter = 'test(/a_streamed_body_waits_for_a_slow_server/) | test(test_what_the_connection_holds_of_streamed_bodies_counts) | test(test_a_blob_too_large_to_collect) | test(test_upload_of_a_large_file_is_whole)'
 slow-timeout = { period = "30s", terminate-after = 6 }
 
 # Makes a page again in a new content process after a crash: over 15 seconds on a busy Linux runner,
@@ -216,7 +221,7 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 
 [[profile.ci.overrides]]
 platform = 'cfg(windows)'
-filter = 'test(/a_streamed_body_waits_for_a_slow_server/) | test(test_what_the_connection_holds_of_streamed_bodies_counts)'
+filter = 'test(/a_streamed_body_waits_for_a_slow_server/) | test(test_what_the_connection_holds_of_streamed_bodies_counts) | test(test_a_blob_too_large_to_collect) | test(test_upload_of_a_large_file_is_whole)'
 slow-timeout = { period = "30s", terminate-after = 6 }
 
 [[profile.ci.overrides]]

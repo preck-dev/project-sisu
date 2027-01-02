@@ -27,6 +27,12 @@
 //!   privileges), and gives it up in `enter`. Low integrity.
 //! * `appcontainer`: an AppContainer of its own for each child, with no capabilities.
 //! * `lpac`: the same, as a less privileged AppContainer.
+//! * `on-restricted`, with `appcontainer`: the container is made on top of the token
+//!   `restricted`, so that both the container's checks and the restricted token's apply. In
+//!   the probe such a child did not start (access denied).
+//! * `lpac-com`, `lpac-media`, `registry-read`, with an AppContainer: the capabilities of
+//!   Windows that are called `lpacCom`, `lpacMedia` and `registryRead`. These four are for the
+//!   probe of issue #2850; no lockdown that is turned on names them.
 //! * `profile`, with an AppContainer: Windows is told of the container before the child is made
 //!   (a profile: an entry in the user's registry and a folder), and told to forget it when the
 //!   launcher lets go of the child. In the probe a child in an AppContainer did not start
@@ -99,15 +105,15 @@ use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows_sys::Win32::Security::{
-    ACL, CreateRestrictedToken, CreateWellKnownSid, DuplicateTokenEx, EqualSid, FreeSid,
-    GetTokenInformation, IsTokenRestricted, LUID_AND_ATTRIBUTES, PSID, RevertToSelf,
-    SID_AND_ATTRIBUTES, SecurityImpersonation, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
-    TOKEN_ALL_ACCESS, TOKEN_ASSIGN_PRIMARY, TOKEN_DEFAULT_DACL, TOKEN_DUPLICATE, TOKEN_GROUPS,
-    TOKEN_INFORMATION_CLASS, TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_TYPE, TOKEN_USER,
-    TokenDefaultDacl, TokenGroups, TokenImpersonation, TokenImpersonationLevel,
-    TokenIsAppContainer, TokenPrimary, TokenPrivileges, TokenUser, WELL_KNOWN_SID_TYPE,
-    WinBuiltinUsersSid, WinInteractiveSid, WinLowLabelSid, WinNullSid, WinRestrictedCodeSid,
-    WinUntrustedLabelSid, WinWorldSid,
+    ACL, CreateRestrictedToken, CreateWellKnownSid, DeriveCapabilitySidsFromName, DuplicateTokenEx,
+    EqualSid, FreeSid, GetTokenInformation, IsTokenRestricted, LUID_AND_ATTRIBUTES, PSID,
+    RevertToSelf, SID_AND_ATTRIBUTES, SecurityImpersonation, SetTokenInformation,
+    TOKEN_ADJUST_DEFAULT, TOKEN_ALL_ACCESS, TOKEN_ASSIGN_PRIMARY, TOKEN_DEFAULT_DACL,
+    TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_PRIVILEGES, TOKEN_QUERY,
+    TOKEN_TYPE, TOKEN_USER, TokenDefaultDacl, TokenGroups, TokenImpersonation,
+    TokenImpersonationLevel, TokenIsAppContainer, TokenPrimary, TokenPrivileges, TokenUser,
+    WELL_KNOWN_SID_TYPE, WinBuiltinUsersSid, WinInteractiveSid, WinLowLabelSid, WinNullSid,
+    WinRestrictedCodeSid, WinUntrustedLabelSid, WinWorldSid,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
@@ -148,6 +154,9 @@ const DESKTOP_VARIABLE: &str = "PRECK_WINDOWS_DESKTOP";
 
 /// The attribute that marks a group of a token as its integrity level (`SE_GROUP_INTEGRITY`).
 const INTEGRITY_GROUP: u32 = 0x20;
+
+/// The mark of a capability that an AppContainer has (`SE_GROUP_ENABLED`).
+const CAPABILITY_ENABLED: u32 = 0x04;
 
 /// The attributes that mark a group of a token as its logon session (`SE_GROUP_LOGON_ID`).
 const LOGON_GROUP: u32 = 0xC000_0000;
@@ -216,10 +225,14 @@ enum Piece {
     StrictHandles,
     Profile,
     Desktop,
+    OnRestricted,
+    LpacCom,
+    LpacMedia,
+    RegistryRead,
 }
 
 impl Piece {
-    const ALL: [(Piece, &'static str); 12] = [
+    const ALL: [(Piece, &'static str); 16] = [
         (Piece::Untrusted, "untrusted"),
         (Piece::Job, "job"),
         (Piece::JobUi, "job-ui"),
@@ -232,6 +245,17 @@ impl Piece {
         (Piece::StrictHandles, "strict-handles"),
         (Piece::Profile, "profile"),
         (Piece::Desktop, "desktop"),
+        (Piece::OnRestricted, "on-restricted"),
+        (Piece::LpacCom, "lpac-com"),
+        (Piece::LpacMedia, "lpac-media"),
+        (Piece::RegistryRead, "registry-read"),
+    ];
+
+    /// The capability of Windows that the piece gives an AppContainer, by Windows' name for it.
+    const CAPABILITIES: [(Piece, &'static str); 3] = [
+        (Piece::LpacCom, "lpacCom"),
+        (Piece::LpacMedia, "lpacMedia"),
+        (Piece::RegistryRead, "registryRead"),
     ];
 }
 
@@ -448,6 +472,22 @@ impl WindowsLockdown {
                     .to_owned(),
             ));
         }
+        let capability =
+            |piece: &Piece| Piece::CAPABILITIES.iter().any(|(known, _)| known == piece);
+        if pieces.iter().any(capability) && !token.is_app_container() {
+            return Err(invalid(
+                "`lpac-com`, `lpac-media` and `registry-read` are capabilities of an \
+                 AppContainer, so they need `appcontainer` or `lpac`"
+                    .to_owned(),
+            ));
+        }
+        if pieces.contains(&Piece::OnRestricted) && token != Token::AppContainer {
+            return Err(invalid(
+                "`on-restricted` puts the restricted token under an AppContainer, so it needs \
+                 `appcontainer`"
+                    .to_owned(),
+            ));
+        }
         if pieces.contains(&Piece::JobUi) && !pieces.contains(&Piece::Job) {
             return Err(invalid(
                 "`job-ui` is a limit of the job, so it needs `job`".to_owned(),
@@ -552,6 +592,20 @@ impl WindowsLockdown {
         self.pieces.contains(&piece)
     }
 
+    /// Whether the child's token is a restricted one, with or without an AppContainer on it.
+    fn is_restricted(&self) -> bool {
+        self.token.is_restricted() || self.has(Piece::OnRestricted)
+    }
+
+    /// Windows' names for the capabilities that the pieces give an AppContainer.
+    fn capability_names(&self) -> Vec<&'static str> {
+        Piece::CAPABILITIES
+            .iter()
+            .filter(|(piece, _)| self.has(*piece))
+            .map(|(_, name)| *name)
+            .collect()
+    }
+
     /// The integrity level that a child ends up at.
     fn level(&self) -> u32 {
         if self.has(Piece::Untrusted) {
@@ -620,7 +674,7 @@ impl WindowsLockdown {
             )));
         }
         let restricted = is_restricted(token);
-        if restricted != self.token.is_restricted() {
+        if restricted != self.is_restricted() {
             return Err(missing(format!(
                 "the token is {}restricted",
                 if restricted { "" } else { "not " }
@@ -732,8 +786,13 @@ impl Lockdown for WindowsLockdown {
             Token::Restricted => Some(restricted_token(Shape::StartsByItself)?),
             Token::Lockdown => Some(restricted_token(Shape::OpensNothing)?),
             // Windows makes the token of an AppContainer of the token of this process.
-            Token::AppContainer | Token::LessPrivilegedAppContainer => None,
+            // With `on-restricted`, of the restricted token that it is handed.
+            Token::AppContainer | Token::LessPrivilegedAppContainer => self
+                .has(Piece::OnRestricted)
+                .then(|| restricted_token(Shape::StartsByItself))
+                .transpose()?,
         };
+        let capabilities = Capabilities::new(&self.capability_names())?;
         let mut container = if self.token.is_app_container() {
             Some(AppContainer::new(self.has(Piece::Profile))?)
         } else {
@@ -753,6 +812,7 @@ impl Lockdown for WindowsLockdown {
             output: inherited.output(),
             app_container: container.as_ref().map(|container| container.identifier),
             less_privileged: self.token == Token::LessPrivilegedAppContainer,
+            capabilities: &capabilities.list,
             mitigations: this.policies_at_creation(),
             no_child_processes: self.has(Piece::NoChild),
             desktop: desktop.as_deref(),
@@ -1563,6 +1623,76 @@ fn grant_in_default_list(token: &OwnedHandle, identifier: PSID) -> io::Result<()
     }
 }
 
+/// The capabilities that an AppContainer is given, as Windows wants them.
+struct Capabilities {
+    list: Vec<SID_AND_ATTRIBUTES>,
+}
+
+impl Capabilities {
+    /// The identifiers of the capabilities that Windows calls `names`.
+    fn new(names: &[&str]) -> io::Result<Capabilities> {
+        let mut capabilities = Capabilities { list: Vec::new() };
+        for name in names {
+            let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+            let (mut groups, mut own) = (ptr::null_mut(), ptr::null_mut());
+            let (mut group_count, mut own_count) = (0, 0);
+            // SAFETY: `wide` ends in a zero, and the four other arguments are where Windows
+            // writes two lists and their lengths.
+            #[allow(unsafe_code)]
+            let derived = unsafe {
+                DeriveCapabilitySidsFromName(
+                    wide.as_ptr(),
+                    &mut groups,
+                    &mut group_count,
+                    &mut own,
+                    &mut own_count,
+                )
+            };
+            if derived == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: Windows allocated each list, and each identifier in it, for `LocalFree`.
+            // The first identifier of the capability's own is kept, and freed in `drop`.
+            #[allow(unsafe_code)]
+            unsafe {
+                for index in 0..group_count as usize {
+                    LocalFree((*groups.add(index)).cast());
+                }
+                LocalFree(groups.cast());
+                for index in 0..own_count as usize {
+                    if index == 0 {
+                        capabilities.list.push(SID_AND_ATTRIBUTES {
+                            Sid: *own,
+                            Attributes: CAPABILITY_ENABLED,
+                        });
+                    } else {
+                        LocalFree((*own.add(index)).cast());
+                    }
+                }
+                LocalFree(own.cast());
+            }
+            if own_count == 0 {
+                return Err(io::Error::other(format!(
+                    "Windows gave no identifier for the capability {name}"
+                )));
+            }
+        }
+        Ok(capabilities)
+    }
+}
+
+impl Drop for Capabilities {
+    fn drop(&mut self) {
+        for capability in &self.list {
+            // SAFETY: the identifier was allocated for `LocalFree` and is not used after this.
+            #[allow(unsafe_code)]
+            unsafe {
+                LocalFree(capability.Sid.cast());
+            }
+        }
+    }
+}
+
 /// How the name of a child's AppContainer begins. The number of the first process and a count
 /// follow, with a full stop between them.
 const PROFILE_NAMES: &str = "preck.child.";
@@ -1881,13 +2011,15 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
 
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
     use windows_sys::Win32::System::JobObjects::{
         JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOB_OBJECT_LIMIT_PROCESS_TIME,
     };
 
     use super::{
-        AppContainer, JobBudget, JobLimits, LIMITS_OF_A_CHILDS_JOB, WindowsLockdown,
-        first_process_of, is_not_running, remove_profiles_left_behind,
+        AppContainer, Capabilities, JobBudget, JobLimits, LIMITS_OF_A_CHILDS_JOB, Piece,
+        WindowsLockdown, first_process_of, is_not_running, remove_profiles_left_behind,
         require_that_new_machine_code_is_refused,
     };
     use crate::{ChildKind, Lockdown};
@@ -2104,6 +2236,8 @@ mod tests {
             "appcontainer,policies,no-child",
             "lpac,no-win32k,microsoft-only,system-fonts,strict-handles",
             "appcontainer,profile",
+            "appcontainer,profile,on-restricted",
+            "lpac,profile,lpac-com,lpac-media,registry-read",
         ] {
             let lockdown = WindowsLockdown::from_description(description).unwrap();
             assert_eq!(lockdown.description(), description);
@@ -2150,6 +2284,55 @@ mod tests {
         );
     }
 
+    /// The pieces of the probe of issue #2850 reach the child only where they are named:
+    /// none of them is in what `--sandbox` turns on.
+    #[test]
+    fn the_pieces_of_the_media_probe_are_not_turned_on() {
+        let turned_on = WindowsLockdown::from_description(WindowsLockdown::TURNED_ON).unwrap();
+        for piece in [
+            Piece::OnRestricted,
+            Piece::LpacCom,
+            Piece::LpacMedia,
+            Piece::RegistryRead,
+        ] {
+            assert!(!turned_on.has(piece), "{piece:?}");
+        }
+    }
+
+    /// Windows makes an identifier of any name, also of one that it does not know, so each
+    /// name is held against its identifier: `S-1-15-3-1024-` and the SHA-256 sum of the name
+    /// in capitals.
+    #[test]
+    fn each_capability_has_the_identifier_of_its_name() {
+        let names: Vec<&str> = Piece::CAPABILITIES.iter().map(|(_, name)| *name).collect();
+        let capabilities = Capabilities::new(&names).unwrap();
+        let identifiers: Vec<String> = capabilities
+            .list
+            .iter()
+            .map(|capability| {
+                let mut text: *mut u16 = std::ptr::null_mut();
+                // SAFETY: a valid identifier, and where the address of the text is written.
+                // The text ends in a zero, is read up to it, and is freed once.
+                #[allow(unsafe_code)]
+                unsafe {
+                    assert_ne!(ConvertSidToStringSidW(capability.Sid, &mut text), 0);
+                    let length = (0..).take_while(|&index| *text.add(index) != 0).count();
+                    let said = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+                    LocalFree(text.cast());
+                    said
+                }
+            })
+            .collect();
+        assert_eq!(
+            identifiers,
+            [
+                "S-1-15-3-1024-2405443489-874036122-4286035555-1823921565-1746547431-2453885448-3625952902-991631256",
+                "S-1-15-3-1024-1692970155-4054893335-185714091-3362601943-3526593181-1159816984-2199008581-497492991",
+                "S-1-15-3-1024-1065365936-1281604716-3511738428-1654721687-432734479-3232135806-4053264122-3456934681",
+            ]
+        );
+    }
+
     /// The test's own process is under no ban, so the try gets its memory: `enter` of a process
     /// whose ban did not hold would end with this error.
     #[test]
@@ -2167,6 +2350,11 @@ mod tests {
             "appcontainer,untrusted",
             "low,job-ui",
             "restricted,profile",
+            "restricted,on-restricted",
+            "lpac,on-restricted",
+            "low,lpac-com",
+            "lockdown,lpac-media",
+            "registry-read",
             "low,,job",
         ] {
             let error = WindowsLockdown::from_description(description).unwrap_err();

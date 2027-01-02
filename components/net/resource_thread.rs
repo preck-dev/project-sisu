@@ -27,9 +27,9 @@ use net_traits::request::{
 use net_traits::response::{Response, ResponseInit};
 use net_traits::{
     AsyncRuntime, ChannelFetchTaskTarget, CookieData, CookieSource, CoreResourceMsg,
-    CoreResourceThread, CustomResponseMediator, DiscardFetch, FetchChannels, FetchTaskTarget,
-    NetworkError, ResourceFetchTiming, ResourceThreads, ResourceTimingType, WebSocketDomAction,
-    WebSocketNetworkEvent,
+    CoreResourceThread, CustomResponseMediator, DatagramEvent, DatagramRefusal, DiscardFetch,
+    FetchChannels, FetchTaskTarget, NetworkError, ResourceFetchTiming, ResourceThreads,
+    ResourceTimingType, WebSocketDomAction, WebSocketNetworkEvent,
 };
 use parking_lot::{Mutex, RwLock};
 use profile_traits::generic_callback::GenericCallback as ProfileGenericCallback;
@@ -48,6 +48,7 @@ use servo_base::generic_channel::{
     GenericSender,
 };
 use servo_base::id::PipelineId;
+use servo_config::pref;
 use servo_config::prefs::{self, PrefValue, PreferencesObserver};
 use servo_url::{ImmutableOrigin, ServoUrl};
 use tokio::sync::{Mutex as TokioMutex, watch};
@@ -57,6 +58,7 @@ use crate::async_runtime::{init_async_runtime, spawn_task};
 use crate::connector::{CACertificates, CertificateErrorOverrideManager, Road, verifier_for};
 use crate::cookie::ServoCookie;
 use crate::cookie_storage::CookieStorage;
+use crate::datagrams;
 use crate::door::ProxyConfig;
 use crate::download::DownloadSplitter;
 use crate::embedder::NetToEmbedderMsg;
@@ -71,6 +73,7 @@ use crate::filemanager_thread::FileManager;
 use crate::hsts::{self, HstsList};
 use crate::http_cache::{HttpCache, HttpCacheAssignment};
 use crate::http_loader::{HttpState, change_proxy, http_redirect_fetch, wait_for_the_note};
+use crate::profile_saver::ProfileSaver;
 use crate::protocols::ProtocolRegistry;
 use crate::request_interceptor::RequestInterceptor;
 use crate::websocket_loader::create_handshake_request;
@@ -294,6 +297,7 @@ fn spawn_resource_manager(
                 follower,
                 is_private,
                 private_session_over: false,
+                saver: None,
             };
 
             mem_profiler_chan.run_with_memory_reporting(
@@ -381,6 +385,8 @@ struct ResourceChannelManager {
     /// source of a web font whose first one has just been cancelled.
     gone_pages: FxHashSet<PipelineId>,
     backpressure_channels: FxHashMap<RequestId, watch::Sender<u64>>,
+    /// Writes the profile while the thread runs. Private pages have none.
+    saver: Option<ProfileSaver>,
 }
 
 /// After the end of its session the thread of private pages keeps nothing more. A message that
@@ -394,10 +400,18 @@ fn refuse_to_keep(msg: CoreResourceMsg) -> Option<CoreResourceMsg> {
             }
             None
         },
+        // No call goes on after the end of the session.
+        CoreResourceMsg::OpenDatagrams { events, .. } => {
+            let _ = events.send(DatagramEvent::Closed(DatagramRefusal::PageGone));
+            None
+        },
+        CoreResourceMsg::SetHistoryState(_, _, stored) => {
+            stored.send_or_ignore(());
+            None
+        },
         CoreResourceMsg::SetCookiesForUrl(..) |
         CoreResourceMsg::SetCookieForUrlAsync(..) |
         CoreResourceMsg::NewCookieListener(..) |
-        CoreResourceMsg::SetHistoryState(..) |
         CoreResourceMsg::NetworkMediator(..) |
         CoreResourceMsg::ToFileManager(
             FileManagerThreadMsg::PromoteMemory(..) |
@@ -563,6 +577,13 @@ impl ResourceChannelManager {
                 embedder_proxy.clone(),
             )
         };
+
+        if !self.is_private {
+            self.saver = Some(ProfileSaver::new(
+                http_state.clone(),
+                self.storage_directory.clone(),
+            ));
+        }
 
         let pages_id = rx_set.add(receiver);
         let reporter_id = rx_set.add(memory_reporter);
@@ -788,6 +809,13 @@ impl ResourceChannelManager {
         receiver
     }
 
+    /// For a message that clears: what is left is on the disk before its sender hears of it.
+    fn save_after_clearing(&self, all_cookies: bool) {
+        if let Some(saver) = &self.saver {
+            saver.save_after_clearing(all_cookies);
+        }
+    }
+
     /// Returns false if the thread should exit.
     /// <https://fetch.spec.whatwg.org/#concept-fetch>
     fn process_msg(
@@ -860,6 +888,38 @@ impl ResourceChannelManager {
                     )
                 },
             },
+            CoreResourceMsg::OpenDatagrams {
+                page,
+                ipv6,
+                events,
+                actions,
+                unreadable_report,
+            } => {
+                let road = http_state.road();
+                let refused = if !pref!(dom_webrtc_enabled) {
+                    Some(DatagramRefusal::Off)
+                } else if !road.proxy.is_direct() {
+                    Some(DatagramRefusal::Proxy)
+                } else if self.gone_pages.contains(&page) {
+                    Some(DatagramRefusal::PageGone)
+                } else {
+                    None
+                };
+                match refused {
+                    Some(why) => {
+                        let _ = events.send(DatagramEvent::Closed(why));
+                    },
+                    None => datagrams::open(
+                        datagrams::Datagrams::shared(),
+                        page,
+                        ipv6,
+                        events,
+                        actions,
+                        road.gate.clone(),
+                        unreadable_report,
+                    ),
+                }
+            },
             CoreResourceMsg::Cancel(request_ids) => {
                 for request_id in request_ids {
                     self.cancellation_listeners.cancel(request_id);
@@ -881,29 +941,25 @@ impl ResourceChannelManager {
                     .unwrap()
                     .forget_page(pipeline_id);
                 self.page_is_gone(pipeline_id);
+                datagrams::Datagrams::shared().page_gone(pipeline_id);
                 http_state.road().limits.page_gone(pipeline_id);
             },
             CoreResourceMsg::DeleteCookiesForSites(sites, sender) => {
-                http_state
-                    .cookie_jar
-                    .write()
-                    .delete_cookies_for_sites(&sites);
                 http_state.forget_sites(&sites);
+                self.save_after_clearing(false);
                 let _ = sender.send(());
             },
             CoreResourceMsg::DeleteSessionCookies(sender) => {
                 http_state.cookie_jar.write().clear_session_cookies();
+                self.save_after_clearing(false);
                 let _ = sender.send(());
             },
             CoreResourceMsg::DeleteCookies(request, sender) => {
-                http_state
-                    .cookie_jar
-                    .write()
-                    .clear_storage(request.as_ref());
-                if request.is_none() {
-                    http_state.forget_preflights_and_connections();
-                    *http_state.auth_cache.write() = AuthCache::default();
+                match &request {
+                    Some(url) => http_state.cookie_jar.write().clear_storage(Some(url)),
+                    None => http_state.clear_cookies(),
                 }
+                self.save_after_clearing(request.is_none());
                 if let Some(sender) = sender {
                     let _ = sender.send(());
                 }
@@ -1035,9 +1091,8 @@ impl ResourceChannelManager {
                     ));
             },
             CoreResourceMsg::EmbedderClearCookies(operation_id) => {
-                http_state.cookie_jar.write().clear_storage(None);
-                http_state.forget_preflights_and_connections();
-                *http_state.auth_cache.write() = AuthCache::default();
+                http_state.clear_cookies();
+                self.save_after_clearing(true);
                 http_state
                     .embedder_proxy
                     .send(NetToEmbedderMsg::EmbedderCookieOperationResponse(
@@ -1046,6 +1101,7 @@ impl ResourceChannelManager {
             },
             CoreResourceMsg::EmbedderClearSessionCookies(operation_id) => {
                 http_state.cookie_jar.write().clear_session_cookies();
+                self.save_after_clearing(false);
                 http_state
                     .embedder_proxy
                     .send(NetToEmbedderMsg::EmbedderCookieOperationResponse(
@@ -1078,14 +1134,14 @@ impl ResourceChannelManager {
                 let history_states = http_state.history_states.read();
                 consumer.send_or_ignore(history_states.get(&history_state_id).cloned().flatten());
             },
-            CoreResourceMsg::SetHistoryState(history_state_id, structured_data) => {
+            CoreResourceMsg::SetHistoryState(history_state_id, structured_data, stored) => {
                 let mut history_states = http_state.history_states.write();
-                // A deleted state stays deleted. With several processes a page's state can
-                // arrive after the constellation, which hears of it on another channel, has
-                // deleted it.
+                // A deleted state stays deleted: a process that does not wait for the answer
+                // can send a state after the constellation has deleted it.
                 if history_states.get(&history_state_id) != Some(&None) {
                     history_states.insert(history_state_id, Some(structured_data));
                 }
+                stored.send_or_ignore(());
             },
             CoreResourceMsg::RemoveHistoryStates(states_to_remove) => {
                 let mut history_states = http_state.history_states.write();
@@ -1131,6 +1187,8 @@ impl ResourceChannelManager {
                     let _ = sender.send(());
                     return false;
                 }
+                // No write of the saver may follow these.
+                self.saver = None;
                 let auth_cache = http_state.auth_cache.read();
                 servo_base::write_json_to_file(
                     &*auth_cache,
@@ -1309,6 +1367,8 @@ impl CoreResourceManager {
         protocols: Arc<ProtocolRegistry>,
     ) {
         let http_state = http_state.clone();
+        // On the thread that also clears: what was asked for before a clearing began before it.
+        let began = http_state.clearings().now();
         #[cfg(feature = "devtools")]
         let devtools_chan = self.devtools_sender.clone();
         let filemanager = self.filemanager(is_private).clone();
@@ -1368,6 +1428,7 @@ impl CoreResourceManager {
             // todo service worker stuff
             let context = FetchContext {
                 state: http_state,
+                began,
                 user_agent: servo_config::pref!(user_agent),
                 #[cfg(feature = "devtools")]
                 devtools_chan,
@@ -1448,6 +1509,8 @@ impl CoreResourceManager {
         protocols: Arc<ProtocolRegistry>,
     ) {
         let http_state = http_state.clone();
+        // On the thread that also clears: what was asked for before a clearing began before it.
+        let began = http_state.clearings().now();
         #[cfg(feature = "devtools")]
         let devtools_chan = self.devtools_sender.clone();
         let filemanager = self.filemanager(is_private).clone();
@@ -1478,6 +1541,7 @@ impl CoreResourceManager {
                 Ok(request) => {
                     let context = FetchContext {
                         state: http_state,
+                        began,
                         user_agent: servo_config::pref!(user_agent),
                         #[cfg(feature = "devtools")]
                         devtools_chan,

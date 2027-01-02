@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>Reference: boxes of fixed sizes</title>
+<style>
+body { margin: 0 }
+.case { display: flow-root; position: relative; width: 100px; height: 100px; margin: 0 0 10px 10px; line-height: 0 }
+.box { background: green; width: 100px }
+.row { display: inline-block; width: 110px; vertical-align: top }
+</style>
+
+<div class="row">
+  <div class="case">
+    <div style="padding: 8px; background: silver">
+      <div style="width: 84px; height: 84px; background: green"></div>
+    </div>
+  </div>
+  <div class="case"><div class="box" style="height: 80px"></div></div>
+  <div class="case"><div class="box" style="height: 50px"></div></div>
+  <div class="case"><div class="box" style="height: 50px"></div></div>
+  <div class="case"><div class="box" style="height: 60px"></div></div>
+</div>
+<div class="row">
+  <div class="case"><div class="box" style="height: 80px"></div></div>
+  <div class="case" style="width: 120px"><div class="box" style="height: 80px; margin-left: 20px"></div></div>
+  <div class="case"><div class="box" style="height: 80px"></div></div>
+  <div class="case"><div class="box" style="height: 80px"></div></div>
+  <div class="case"><div class="box" style="height: 80px"></div></div>
+</div>
+<!-- Set sizes and sizes that the content does not give. Three columns: all is inside 800x600. -->
+<div class="row">
+  <div class="case"><div class="box" style="height: 40px"></div></div>
+  <div class="case"><div class="box" style="height: 80px"></div></div>
+  <div class="case"><div class="box" style="height: 50px"></div></div>
+  <div class="case"><div class="box" style="height: 50px"></div></div>
+</div>
+<div class="row">
+  <div class="case"><div class="box" style="height: 80px"></div></div>
+  <div class="case"><div class="box" style="height: 80px"></div></div>
+  <div class="case"><div class="box" style="height: 80px"></div></div>
+  <div class="case"><div class="box" style="height: 80px"></div></div>
+  <div class="case"><div class="box" style="height: 80px"></div></div>
+</div>
+<div class="row">
+  <div class="case"><div class="box" style="height: 80px"></div></div>
+  <div class="case"><div class="box" style="height: 50px"></div></div>
+  <div class="case"><div class="box" style="width: 80px; height: 80px"></div></div>
+</div>

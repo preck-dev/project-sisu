@@ -28,8 +28,8 @@ use net::fetch::methods::CancellationListener;
 use net_traits::NetworkError;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{
-    BodyChunkRequest, BodyChunkResponse, BodySource, Referrer, Request, RequestBody,
-    RequestBuilder, RequestMode,
+    BODY_PIECE_LIMIT, BodyChunkRequest, BodyChunkResponse, BodySource, Referrer, Request,
+    RequestBody, RequestBuilder, RequestMode,
 };
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
@@ -673,4 +673,252 @@ fn test_broken_upload_stall_resets_an_http2_stream_that_is_answered() {
         Ok(false),
         "the stream was not reset"
     );
+}
+
+/// A process that writes a piece of the largest size each time that it is asked, for as long as
+/// the network listens, `pieces` times at most. Each piece holds its number.
+fn writes_pieces(asked: IpcReceiver<BodyChunkRequest>, pieces: usize) {
+    thread::spawn(move || {
+        let mut sender = None;
+        let mut written = 0;
+        while let Ok(request) = asked.recv() {
+            match request {
+                BodyChunkRequest::Connect(connected) => sender = Some(connected),
+                BodyChunkRequest::Chunk => {
+                    let Some(sender) = sender.as_ref() else {
+                        return;
+                    };
+                    let message = if written < pieces {
+                        let piece = vec![written as u8; BODY_PIECE_LIMIT];
+                        written += 1;
+                        BodyChunkResponse::Chunk(GenericSharedMemory::from_bytes(&piece))
+                    } else {
+                        BodyChunkResponse::Done
+                    };
+                    if sender.send(message).is_err() {
+                        return;
+                    }
+                },
+                BodyChunkRequest::Extract(_) => return,
+            }
+        }
+    });
+}
+
+/// Issue #2877: a server that answers before it has the body, and then neither reads nor closes.
+/// The answer is kept, and the connection is closed after the time limit.
+#[test]
+fn test_upload_that_is_answered_and_not_read_ends() {
+    limit_stalls();
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().expect("an address").port();
+    let (look, looking) = unbounded::<()>();
+    let (closed, was_closed) = unbounded();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a connection");
+        stream.set_read_timeout(Some(WAIT)).expect("a timeout");
+        let mut buffer = [0; 65536];
+        let _ = stream.read(&mut buffer).expect("the head");
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .expect("an answer");
+        // Reads nothing until the client has the answer, then what the sockets still hold.
+        let _ = looking.recv();
+        let end = loop {
+            match stream.read(&mut buffer) {
+                Ok(0) => break true,
+                Ok(_) => {},
+                Err(error) => break error.kind() == ErrorKind::ConnectionReset,
+            }
+        };
+        let _ = closed.send(end);
+    });
+
+    let url = ServoUrl::parse(&format!("http://127.0.0.1:{port}/")).expect("an address");
+    let (request, _body, asked) = upload(&url, Kind::Streamed);
+    writes_pieces(asked, usize::MAX);
+    let began = Instant::now();
+    let (answered, _cancellation) = start(request);
+    assert_eq!(answered.recv_timeout(WAIT), Ok(None));
+    assert!(began.elapsed() >= STALL_LIMIT);
+    // The connection is closed when the answer has come, or at the latest after the limit.
+    thread::sleep(STALL_LIMIT + SETTLE);
+    look.send(()).expect("the server waits");
+    assert_eq!(
+        was_closed.recv_timeout(WAIT),
+        Ok(true),
+        "the connection stays open"
+    );
+}
+
+/// As [`test_upload_that_is_answered_and_not_read_ends`], over HTTP/2.
+#[test]
+fn test_upload_that_is_answered_and_not_read_ends_over_http2() {
+    limit_stalls();
+    let certificate =
+        CertificateDer::from_pem_slice(include_bytes!("self_signed_certificate_for_testing.crt"))
+            .expect("a certificate");
+    let key =
+        PrivateKeyDer::from_pem_slice(include_bytes!("privatekey_for_testing.key")).expect("a key");
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let mut config = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate.clone()], key)
+        .expect("a configuration");
+    config.alpn_protocols = vec![b"h2".to_vec()];
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind("[::]:0").expect("a port");
+    listener.set_nonblocking(true).expect("not blocking");
+    let port = listener.local_addr().expect("an address").port();
+    let (closed, was_closed) = unbounded();
+    thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).expect("a listener");
+            let (stream, _) = listener.accept().await.expect("a connection");
+            let stream = acceptor.accept(stream).await.expect("TLS");
+            // The bodies are kept and never read, so the stream's window fills.
+            let unread = Arc::new(Mutex::new(Vec::new()));
+            let service = service_fn(move |request: hyper::Request<Incoming>| {
+                unread.lock().unwrap().push(request.into_body());
+                async {
+                    let body: BoxBody<Bytes, Infallible> = BoxBody::new(Empty::new());
+                    Ok::<_, Infallible>(hyper::Response::new(body))
+                }
+            });
+            let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+                .serve_connection(TokioIo::new(stream), service)
+                .await;
+            let _ = closed.send(());
+        });
+    });
+
+    let url = ServoUrl::parse(&format!("https://localhost:{port}/")).expect("an address");
+    let (request, _body, asked) = upload(&url, Kind::Streamed);
+    writes_pieces(asked, usize::MAX);
+    let mut context = new_fetch_context(None, None, None);
+    context.state.override_manager.add_override(&certificate);
+    let (answer, answered) = unbounded();
+    thread::spawn(move || {
+        let response = fetch_with_context(request, &mut context);
+        let _ = answer.send(response.get_network_error().cloned());
+        // The client's connections are not closed by the end of the test's context.
+        thread::sleep(WAIT * 2);
+        drop(context);
+    });
+    assert_eq!(answered.recv_timeout(WAIT), Ok(None));
+    assert_eq!(
+        was_closed.recv_timeout(WAIT),
+        Ok(()),
+        "the connection stays open"
+    );
+}
+
+/// A server that answers early and goes on reading, slowly, gets all of the body, however much
+/// longer than the time limit that takes.
+#[test]
+fn test_upload_that_is_answered_and_read_slowly_is_whole() {
+    limit_stalls();
+    const PIECES: usize = 96;
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().expect("an address").port();
+    let (end, ended) = unbounded();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a connection");
+        stream.set_read_timeout(Some(WAIT)).expect("a timeout");
+        let mut request = Vec::new();
+        let mut buffer = vec![0; 1 << 20];
+        let length = stream.read(&mut buffer).expect("the head");
+        request.extend_from_slice(&buffer[..length]);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .expect("an answer");
+        let mut read = 0;
+        loop {
+            // A MiB, then a pause: about six seconds in all.
+            let length = match stream.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(length) => length,
+            };
+            request.extend_from_slice(&buffer[..length]);
+            if request.ends_with(LAST_CHUNK) {
+                let _ = end.send(request.len());
+                return;
+            }
+            if request.len() - read >= 1 << 20 {
+                read = request.len();
+                thread::sleep(Duration::from_millis(250));
+            }
+        }
+    });
+
+    let url = ServoUrl::parse(&format!("http://127.0.0.1:{port}/")).expect("an address");
+    let (request, _body, asked) = upload(&url, Kind::Streamed);
+    writes_pieces(asked, PIECES);
+    let (answered, _cancellation) = start(request);
+    let got = ended.recv_timeout(WAIT * 2).expect("the whole body");
+    assert!(got > PIECES * BODY_PIECE_LIMIT);
+    assert_eq!(answered.recv_timeout(WAIT), Ok(None));
+}
+
+/// Issue #2877: a body with a source that is too large to be collected goes out a piece at a
+/// time with its declared length, and all of it arrives: here 2 GiB, as of a file.
+#[test]
+fn test_upload_of_a_large_file_is_whole() {
+    const PIECES: usize = 8 * 1024;
+    const LENGTH: usize = PIECES * BODY_PIECE_LIMIT;
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().expect("an address").port();
+    let (end, ended) = unbounded();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a connection");
+        stream.set_read_timeout(Some(WAIT)).expect("a timeout");
+        let mut head = Vec::new();
+        let mut buffer = vec![0; 1 << 16];
+        let mut body = loop {
+            let length = stream.read(&mut buffer).expect("the head");
+            assert_ne!(length, 0, "no head");
+            head.extend_from_slice(&buffer[..length]);
+            if let Some(at) = find(&head, b"\r\n\r\n") {
+                break head.split_off(at + 4);
+            }
+        };
+        let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+        assert!(
+            head.contains(&format!("content-length: {LENGTH}\r\n")),
+            "{head}"
+        );
+        assert!(!head.contains("transfer-encoding"), "{head}");
+        // Each piece holds its number, so a piece that is lost or out of order shows.
+        let mut got = 0;
+        let mut expected = vec![0; BODY_PIECE_LIMIT];
+        while got < LENGTH {
+            while body.len() < BODY_PIECE_LIMIT {
+                let length = stream.read(&mut buffer).expect("the body");
+                assert_ne!(length, 0, "the body ends after {got} bytes");
+                body.extend_from_slice(&buffer[..length]);
+            }
+            expected.fill((got / BODY_PIECE_LIMIT) as u8);
+            assert!(body[..BODY_PIECE_LIMIT] == expected[..], "at {got}");
+            body.drain(..BODY_PIECE_LIMIT);
+            got += BODY_PIECE_LIMIT;
+        }
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .expect("an answer");
+        let _ = end.send(got);
+        thread::sleep(WAIT);
+    });
+
+    let url = ServoUrl::parse(&format!("http://127.0.0.1:{port}/")).expect("an address");
+    let (mut request, _, _) = upload(&url, Kind::Collected);
+    let (stream, asked) = ipc::channel::<BodyChunkRequest>().expect("a channel");
+    request.body = Some(RequestBody::new(stream, BodySource::Object, Some(LENGTH)));
+    writes_pieces(asked, PIECES);
+    let (answered, _cancellation) = start(request);
+    assert_eq!(ended.recv_timeout(WAIT * 15), Ok(LENGTH));
+    assert_eq!(answered.recv_timeout(WAIT), Ok(None));
 }

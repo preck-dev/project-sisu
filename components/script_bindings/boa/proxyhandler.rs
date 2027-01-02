@@ -34,9 +34,9 @@
 //! own getter, setter or deleter, written with the same classes as SpiderMonkey's traps use.
 
 use js::context::JSContext;
-use js::dom::interface::{Arguments, Context, JsObject, JsResult, JsValue, native_call, value_of};
+use js::dom::interface::{Arguments, Context, JsObject, JsResult, JsValue, native_call};
 use js::dom::proxy::JsString;
-use js::dom::{DomObject, DomRoot, HasPrototype, unwrap_dom};
+use js::dom::{DomObject, DomRoot, HasPrototype, unwrap_dom, value_for_script};
 use js::jsval::UndefinedValue;
 use js::rooted;
 use js::rust::{HandleValue, MutableHandleValue};
@@ -69,7 +69,7 @@ pub fn generic_proxy_getter<T: DomObject + HasPrototype>(
         rooted!(&in(cx) let mut rval = UndefinedValue());
         let mut found = false;
         if body(cx, &this, rval.handle_mut(), &mut found) && found {
-            Some(value_of(rval.handle()))
+            Some(value_for_script(cx, rval.handle()))
         } else {
             None
         }
