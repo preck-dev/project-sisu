@@ -1449,10 +1449,7 @@ impl App {
                 Task::none()
             },
             Message::Chrome(message) => self.chrome_message(message),
-            Message::PointerReleased => {
-                self.let_go_outside();
-                Task::none()
-            },
+            Message::PointerReleased => self.let_go_outside(),
             Message::PointerAt(at) => self.pointer_at(at),
             Message::DragScroll(now) => self.drag_scroll(now),
             Message::TabsScrolled(offset) => {

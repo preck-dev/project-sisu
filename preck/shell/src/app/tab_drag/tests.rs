@@ -266,8 +266,67 @@ fn tb7_the_dragged_tab_follows_a_pointer_just_above_the_row() {
     let ids: Vec<TabId> = state(&app).iter().map(|tab| tab.0).collect();
     press(&mut app, Hit::Tab(0));
     let x = at(&app, Hit::Tab(3), 0.9) + look::GAP;
+    send(&mut app, Message::TabsLeft);
     send(&mut app, Message::PointerAt(Point::new(x, -2.0)));
     assert_eq!(app.tabs.place_of(ids[0]), Some(3));
+}
+
+#[test]
+fn tb7_a_late_position_does_not_take_the_tab_back() {
+    let (mut app, _) = window();
+    let ids: Vec<TabId> = state(&app).iter().map(|tab| tab.0).collect();
+    press(&mut app, Hit::Tab(0));
+    let early = at(&app, Hit::Tab(0), 0.5) + look::GAP;
+    let x = at(&app, Hit::Tab(3), 0.9);
+    move_to(&mut app, x);
+    assert_eq!(app.tabs.place_of(ids[0]), Some(3));
+    // The same moves come a second time, later, also the old ones.
+    send(&mut app, Message::PointerAt(Point::new(early, 10.0)));
+    assert_eq!(app.tabs.place_of(ids[0]), Some(3));
+}
+
+#[test]
+fn tb7_a_late_position_of_an_earlier_drag_leaves_a_click_a_click() {
+    let (mut app, _) = window();
+    press(&mut app, Hit::Tab(3));
+    let before = state(&app);
+    send(&mut app, Message::PointerAt(Point::new(20.0, 10.0)));
+    assert_eq!(app.lifted(&app.strip_now()), None);
+    assert_eq!(state(&app), before);
+}
+
+/// A drag of the last tab onto the one before it, with the pointer then just above the row.
+fn held_above(app: &mut App) -> f32 {
+    press(app, Hit::Tab(3));
+    let x = at(app, Hit::Tab(2), 1.1);
+    move_to(app, x);
+    send(app, Message::TabsLeft);
+    let x = x + look::GAP;
+    send(app, Message::PointerAt(Point::new(x, -2.0)));
+    wait(app);
+    assert_eq!(app.drag_mark(), Some(Hit::Tab(2)));
+    x
+}
+
+#[test]
+fn gr5_a_marked_tab_takes_the_one_let_go_just_above_the_row() {
+    let (mut app, _) = window();
+    held_above(&mut app);
+    send(&mut app, Message::PointerReleased);
+    let group = app.tabs.get(2).and_then(|tab| tab.group);
+    assert!(group.is_some());
+    assert_eq!(app.tabs.get(3).and_then(|tab| tab.group), group);
+}
+
+#[test]
+fn gr5_a_hold_is_over_once_the_tab_is_pulled_out_of_the_row() {
+    let (mut app, _) = window();
+    let x = held_above(&mut app);
+    // Marked, and then out: nothing is marked, and the hold that ran marks nothing.
+    send(&mut app, Message::PointerAt(Point::new(x, -200.0)));
+    assert_eq!(app.drag_mark(), None);
+    wait(&mut app);
+    assert_eq!(app.drag_mark(), None);
 }
 
 #[test]

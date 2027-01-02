@@ -935,6 +935,8 @@ struct SlotState<K> {
     drawn: Tween<2>,
     /// Whether it has not yet been in a picture.
     fresh: bool,
+    /// Whether it was held and has not yet come to its place: it stays above the others.
+    landing: bool,
 }
 
 struct SlotsState<K> {
@@ -1067,6 +1069,7 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
                     key: place.key,
                     drawn: Tween::at([place.x, place.width]),
                     fresh: false,
+                    landing: false,
                 })
                 .collect(),
             gone: Vec::new(),
@@ -1104,6 +1107,7 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
                         key: place.key,
                         drawn: Tween::at([place.x, place.width]),
                         fresh: true,
+                        landing: false,
                     },
                     Tree::new(content),
                 ),
@@ -1113,6 +1117,7 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
             if let Some(by) = self.held_by(place.key) {
                 slot.drawn = Tween::at([place.x + by, place.width]);
                 slot.fresh = false;
+                slot.landing = true;
             }
             state.slots.push(slot);
             tree.children.push(child);
@@ -1211,6 +1216,7 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
             if let Some(by) = self.held_by(place.key) {
                 slot.drawn = Tween::at([place.x + by, place.width]);
                 slot.fresh = false;
+                slot.landing = true;
                 continue;
             }
             let end = [place.x, place.width];
@@ -1224,7 +1230,9 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
                 slot.drawn.go(end, motion::TABS, now);
             }
             slot.fresh = false;
-            moving |= slot.drawn.moving(now);
+            let slides = slot.drawn.moving(now);
+            slot.landing &= slides;
+            moving |= slides;
         }
         if snap {
             state.gone.clear();
@@ -1325,11 +1333,13 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
                 }
             }
         }
-        // What is held is drawn last, over the rest. It has no layer more than at rest: its
-        // ground is in the layer of the first of it.
+        // What is held, or on its way home from there, is drawn last, over the rest. It has no
+        // layer more than at rest: its ground is in the layer of the first of it.
         let layouts: Vec<Layout<'_>> = layout.children().collect();
         let mut order: Vec<usize> = (0..self.places.len()).collect();
-        order.sort_by_key(|&at| self.held_by(self.places[at].key).is_some());
+        order.sort_by_key(|&at| {
+            self.held_by(self.places[at].key).is_some() || state.slots[at].landing
+        });
         let mut ground = self.held.as_ref();
         for at in order {
             let (content, tree, layout) = (&self.contents[at], &tree.children[at], layouts[at]);
@@ -1931,6 +1941,47 @@ pub(crate) mod tests {
             held.tree.state.downcast_ref::<SlotsState<u32>>().gone.len(),
             1
         );
+    }
+
+    #[test]
+    fn what_was_held_stays_above_the_others_until_it_is_home() {
+        let start = Instant::now();
+        let lifted = |by: Option<f32>| -> Element<'static, u32> {
+            let items = [1_u32, 2]
+                .iter()
+                .enumerate()
+                .map(|(at, &key)| {
+                    let place = Place {
+                        key,
+                        x: 100.0 * at as f32,
+                        y: 0.0,
+                        width: 100.0,
+                        height: 30.0,
+                        clips: true,
+                    };
+                    (place, Space::new().into())
+                })
+                .collect();
+            let slots = Slots::new(items, Length::Fill, 30.0, 0.0, true);
+            match by {
+                Some(by) => slots.lift(vec![1], by, Color::WHITE, 0.0, 0.0),
+                None => slots,
+            }
+            .into()
+        };
+        let landing = |held: &Held<'_>| -> Vec<bool> {
+            let state = held.tree.state.downcast_ref::<SlotsState<u32>>();
+            state.slots.iter().map(|slot| slot.landing).collect()
+        };
+        let mut held = Held::new(lifted(None));
+        held.picture(start, None);
+        held = held.view(lifted(Some(60.0)));
+        held.picture(start + MS, None);
+        held = held.view(lifted(None));
+        assert!(held.picture(start + 10 * MS, None), "it slides home");
+        assert_eq!(landing(&held), [true, false]);
+        held.picture(start + 400 * MS, None);
+        assert_eq!(landing(&held), [false, false]);
     }
 
     #[test]
