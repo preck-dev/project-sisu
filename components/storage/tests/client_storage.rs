@@ -627,16 +627,13 @@ fn test_delete_database_whose_directory_is_gone() {
         &storage_directory,
         servo_base::generic_channel::channel().expect("a channel"),
     );
-    let proxy_map = handle
-        .obtain_a_storage_bottle_map(
-            StorageType::Local,
-            Some(WebViewId::new(servo_base::id::TEST_PAINTER_ID)),
-            StorageIdentifier::IndexedDB,
-            ServoUrl::parse("https://example.com").unwrap().origin(),
-        )
-        .recv()
-        .unwrap()
-        .unwrap();
+    let proxy_map = obtain_bottle_map(
+        &handle,
+        StorageType::Local,
+        Some(WebViewId::new(servo_base::id::TEST_PAINTER_ID)),
+        ServoUrl::parse("https://example.com").unwrap().origin(),
+        StorageIdentifier::IndexedDB,
+    );
     let (path, _) = handle
         .create_database(proxy_map.bottle_id, "gone".to_string())
         .recv()
