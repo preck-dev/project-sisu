@@ -742,6 +742,7 @@ impl ResourceChannelManager {
         );
         manager.preloaded_resources = Default::default();
         manager.sw_managers.clear();
+        datagrams::Datagrams::shared().end_private_session();
     }
 
     fn new_cancellation_listener(&mut self, request_id: RequestId) -> Arc<CancellationListener> {
@@ -909,6 +910,7 @@ impl ResourceChannelManager {
                     None => datagrams::open(
                         datagrams::Datagrams::shared(),
                         page,
+                        is_private,
                         ipv6,
                         events,
                         actions,

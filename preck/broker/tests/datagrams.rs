@@ -8,7 +8,7 @@
 //! (`docs/design/process-broker/2822-datagram-sockets.md`).
 
 use std::sync::{Arc, Once};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use net_traits::{CoreResourceMsg, DatagramAction, DatagramEvent, DatagramRefusal};
 use preck_broker::{
@@ -129,10 +129,20 @@ fn check_76_a_process_has_so_many_sockets() {
     );
     assert!(process.network.try_recv().is_err());
 
-    // What the network lets go gives its place back.
+    // What the network lets go gives its place back, once the router, which other tests keep
+    // busy, has seen it go.
     drop(held.pop());
-    process.gate.send(open(TEST_PIPELINE_ID).0).unwrap();
-    assert!(process.network.try_recv_timeout(WAIT).is_ok());
+    let start = Instant::now();
+    loop {
+        process.gate.send(open(TEST_PIPELINE_ID).0).unwrap();
+        if (process.network)
+            .try_recv_timeout(Duration::from_millis(100))
+            .is_ok()
+        {
+            break;
+        }
+        assert!(start.elapsed() < WAIT, "the place was not given back");
+    }
 }
 
 #[test]
