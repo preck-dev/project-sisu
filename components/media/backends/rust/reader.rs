@@ -8,6 +8,8 @@
 //! that a video decoder and Media Source Extensions can take packets from it too.
 
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::common::Limit;
@@ -23,9 +25,15 @@ use crate::mp4;
 
 /// What a tag or a picture inside a file may take, where Symphonia looks at a limit.
 const TAG_LIMIT: usize = 1024 * 1024;
+/// What one packet (a WebM block, an MP4 sample) may take. A file names the size of each, and
+/// Symphonia reads that much: its buffer grows as the bytes arrive, so stopping the bytes stops
+/// the memory too.
+pub const PACKET_LIMIT: usize = 16 * 1024 * 1024;
 
 pub struct Reader {
     format: Box<dyn FormatReader>,
+    /// What may still be read from the source, see [`Limited`].
+    left: Arc<AtomicUsize>,
     /// The tracks with the codecs that Symphonia leaves out, if it left any out.
     named_tracks: Option<Vec<Track>>,
 }
@@ -69,6 +77,42 @@ impl MediaSource for Forward {
     }
 }
 
+/// A source that gives no more than `left` bytes. It is how [`PACKET_LIMIT`] holds: Symphonia
+/// has no limit of its own on a packet.
+struct Limited {
+    source: Box<dyn MediaSource>,
+    left: Arc<AtomicUsize>,
+}
+
+impl Read for Limited {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let left = self.left.load(Ordering::Relaxed);
+        if left == 0 && !buffer.is_empty() {
+            return Err(io::Error::other("a packet is larger than the limit"));
+        }
+        let wanted = buffer.len().min(left);
+        let read = self.source.read(&mut buffer[..wanted])?;
+        self.left.store(left - read, Ordering::Relaxed);
+        Ok(read)
+    }
+}
+
+impl Seek for Limited {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.source.seek(to)
+    }
+}
+
+impl MediaSource for Limited {
+    fn is_seekable(&self) -> bool {
+        self.source.is_seekable()
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.source.byte_len()
+    }
+}
+
 /// Whether the file begins as a WebM or Matroska file does. The source is left where it was.
 fn begins_as_webm(source: &mut dyn MediaSource) -> io::Result<bool> {
     if !source.is_seekable() {
@@ -93,6 +137,11 @@ impl Reader {
         if begins_as_webm(source.as_mut())? {
             source = Box::new(Forward(source));
         }
+        let left = Arc::new(AtomicUsize::new(usize::MAX));
+        let source = Box::new(Limited {
+            source,
+            left: left.clone(),
+        });
         let stream = MediaSourceStream::new(source, Default::default());
         let format = probe().probe(
             &Hint::new(),
@@ -116,6 +165,7 @@ impl Reader {
         });
         Ok(Self {
             format,
+            left,
             named_tracks,
         })
     }
@@ -158,7 +208,11 @@ impl Reader {
 
     /// The next packet of any track. `None` at the end.
     pub fn next_packet(&mut self) -> symphonia::core::errors::Result<Option<TimedPacket>> {
-        let Some(packet) = self.format.next_packet()? else {
+        self.left.store(PACKET_LIMIT, Ordering::Relaxed);
+        let packet = self.format.next_packet();
+        // A seek may read far, to find its place.
+        self.left.store(usize::MAX, Ordering::Relaxed);
+        let Some(packet) = packet? else {
             return Ok(None);
         };
         // A chain of streams adds to the log of tags with each link: keep the latest only.

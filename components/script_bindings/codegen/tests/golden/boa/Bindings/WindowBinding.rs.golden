@@ -157,22 +157,38 @@ pub fn Wrap<D: DomTypes>(
 
     let mut cx = AutoRealm::new_from_handle(cx, obj.handle());
     let cx = &mut cx;
+    FillGlobal::<D>(cx, obj.handle());
 
-    defer_all_exposed_interfaces::<D>(cx, obj.handle());
+    root
+}
+
+/// Makes the realm of a new isolated world beside the page of `window`, and gives `global` its global
+/// object, another wrapper of `window`. It has no principals and no policy: the caller sets them.
+pub fn WrapInIsolatedWorld<D: DomTypes>(
+    cx: &mut JSContext,
+    window: &D::Window,
+    mut global: MutableHandleObject,
+) {
+    create_isolated_global_object(cx, window, Globals::WINDOW, global.reborrow());
+    let mut cx = AutoRealm::new_from_handle(cx, global.handle());
+    FillGlobal::<D>(&mut cx, global.handle());
+}
+
+/// Gives `global`, the global object of the current realm, its interfaces, prototype and own properties.
+fn FillGlobal<D: DomTypes>(cx: &mut JSContext, global: HandleObject) {
+    defer_all_exposed_interfaces::<D>(cx, global);
 
     rooted!(&in(cx) let mut canonical_proto = ptr::null_mut::<JSObject>());
-    GetProtoObject::<D>(cx, obj.handle(), canonical_proto.handle_mut());
-    set_global_prototype(cx, obj.handle(), canonical_proto.handle());
+    GetProtoObject::<D>(cx, global, canonical_proto.handle_mut());
+    set_global_prototype(cx, global, canonical_proto.handle());
 
     define_global_properties(
         cx,
-        obj.handle(),
+        global,
         BindingTables::<D>::MEMBERS,
         BindingTables::<D>::CONSTANTS,
         BindingTables::<D>::UNFORGEABLE_MEMBERS,
     );
-
-    root
 }
 
 pub mod WindowConstants {

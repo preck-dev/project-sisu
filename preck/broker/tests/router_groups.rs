@@ -41,11 +41,11 @@ use servo_default_resources as _;
 use servo_url::ServoUrl;
 use storage::CacheStorageThreadFactory;
 use storage_traits::cache_storage::{
-    CacheOperation, CacheOperationResponse, CacheStorageThreadHandle, CacheStorageThreadMessage,
-    CacheStorageThreadResponse,
+    CacheHandle, CacheOperation, CacheOperationResponse, CacheStorageThreadHandle,
+    CacheStorageThreadMessage, CacheStorageThreadResponse,
 };
 use storage_traits::client_storage::{
-    ClientStorageThreadHandle, ClientStorageThreadMessage, StorageProxyMap,
+    ClientStorageThreadHandle, ClientStorageThreadMessage, StorageKey, StorageProxyMap,
 };
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -188,7 +188,10 @@ impl Caches {
             .expect("an address")
             .origin();
         self.thread
-            .send(CacheStorageThreadMessage::CacheNames { origin, callback })
+            .send(CacheStorageThreadMessage::CacheNames {
+                storage_key: StorageKey::new(origin).expect("a storage key"),
+                callback,
+            })
             .expect("sent");
         assert!(
             matches!(
@@ -225,25 +228,26 @@ impl Caches {
         record.hold_url(&page);
         record.grant_bottle(41);
         let (callback, answers) = GenericCallback::new_blocking().expect("a callback");
+        let storage_key = StorageKey::new(page.origin()).expect("a storage key");
         let proxy = StorageProxyMap {
             bottle_id: 41,
             handle: self.client_storage.clone(),
         };
         self.thread
             .send(CacheStorageThreadMessage::OpenCache {
-                cache_name: "c".to_owned(),
-                callback: callback.clone(),
+                storage_key: storage_key.clone(),
+                cache_name: "c".encode_utf16().collect(),
                 proxy: proxy.clone(),
-                origin: page.origin(),
+                callback: callback.clone(),
                 writer: record.unreadable_report(),
             })
             .expect("sent");
         if then_has {
             let has = CacheStorageThreadMessage::HasCache {
-                cache_name: "c".to_owned(),
-                callback,
+                storage_key,
+                cache_name: "c".encode_utf16().collect(),
                 proxy,
-                origin: page.origin(),
+                callback,
             };
             let passed = cache_storage_rule(record, has)
                 .unwrap_or_else(|| panic!("the rule passes it: {:?}", record.refusals()));
@@ -254,9 +258,7 @@ impl Caches {
 }
 
 /// The handle in the answer to an `OpenCache`.
-fn handle_in(
-    answers: &GenericReceiver<CacheStorageThreadResponse>,
-) -> GenericCallback<CacheOperation> {
+fn handle_in(answers: &GenericReceiver<CacheStorageThreadResponse>) -> CacheHandle {
     match answers.try_recv_timeout(WAIT) {
         Ok(CacheStorageThreadResponse::OpenCacheResult(Ok(handle))) => handle,
         _ => panic!("no handle: the answer to `open` is late or an error"),
