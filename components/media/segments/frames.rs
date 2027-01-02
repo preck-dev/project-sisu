@@ -76,9 +76,15 @@ impl TrackList {
     }
 
     /// Removes the frames shown from `start` to before `end`, and those that depend on them:
-    /// all that follow in their group, in decode order, up to its next key frame. Returns how
-    /// many frames and bytes went.
-    fn remove(&mut self, start: i64, end: i64, changes: &mut Vec<Change>) -> (usize, usize) {
+    /// all that follow in their group, in decode order, up to its next key frame. A frame of
+    /// no duration in the group `keep` stays. Returns how many frames and bytes went.
+    fn remove(
+        &mut self,
+        start: i64,
+        end: i64,
+        keep: Option<u64>,
+        changes: &mut Vec<Change>,
+    ) -> (usize, usize) {
         let (mut count, mut bytes) = (0, 0);
         if start >= end {
             return (count, bytes);
@@ -88,6 +94,7 @@ impl TrackList {
             .shown
             .range((start, first)..(end, first))
             .map(|&(_, id)| id)
+            .filter(|id| Some(id.0) != keep || self.frames[id].duration > 0)
             .collect();
         for id in hit {
             // It may have gone as a dependant of an earlier one.
@@ -165,6 +172,27 @@ impl FrameList {
         }
     }
 
+    /// The tracks of a further initialization segment, in the order of the first: their IDs
+    /// and timescales may be others. Each goes on with a key frame.
+    pub fn set_tracks(&mut self, tracks: &[(u64, u32)]) {
+        for (track, &(id, timescale)) in self.tracks.iter_mut().zip(tracks) {
+            (track.id, track.timescale) = (id, timescale.max(1));
+        }
+        self.reset();
+    }
+
+    /// The latest time at which a frame is shown, in seconds: the duration may not be set
+    /// below it.
+    pub fn last_start(&self) -> f64 {
+        let last = self
+            .tracks
+            .iter()
+            .filter_map(|track| track.shown.last())
+            .map(|&(presentation, _)| presentation)
+            .max();
+        seconds(last.unwrap_or(0))
+    }
+
     /// In seconds.
     pub fn set_timestamp_offset(&mut self, offset: f64) {
         self.offset = microseconds(offset);
@@ -234,7 +262,7 @@ impl FrameList {
             {
                 // Containers round their times, so a microsecond counts as together.
                 if presentation.saturating_sub(start) <= 1 {
-                    gone = track.remove(start, start.saturating_add(1), &mut self.changes);
+                    gone = track.remove(start, start.saturating_add(1), None, &mut self.changes);
                 } else {
                     entry.duration = presentation.saturating_sub(start);
                     self.changes
@@ -247,7 +275,10 @@ impl FrameList {
             Some(highest) => (highest <= presentation).then_some(highest),
         };
         if let Some(from) = from {
-            let (count, bytes) = track.remove(from, end, &mut self.changes);
+            // A frame of no duration covers no time, so the next of its group does not
+            // take its place, and what depends on it stays.
+            let group = Some(track.group);
+            let (count, bytes) = track.remove(from, end, group, &mut self.changes);
             gone = (gone.0 + count, gone.1 + bytes);
         }
         self.count -= gone.0;
@@ -292,7 +323,7 @@ impl FrameList {
     fn remove_microseconds(&mut self, start: i64, end: i64) {
         for track in &mut self.tracks {
             let until = track.next_key(end).unwrap_or(i64::MAX);
-            let (count, bytes) = track.remove(start, until, &mut self.changes);
+            let (count, bytes) = track.remove(start, until, None, &mut self.changes);
             self.count -= count;
             self.bytes -= bytes;
             // Frames that would follow one that is gone cannot be decoded.

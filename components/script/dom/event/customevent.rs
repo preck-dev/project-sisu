@@ -4,8 +4,6 @@
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
-use js::jsapi::Heap;
-use js::jsval::JSVal;
 use js::rust::{HandleObject, HandleValue, MutableHandleValue};
 use script_bindings::reflector::reflect_dom_object_with_proto;
 use stylo_atoms::Atom;
@@ -15,6 +13,7 @@ use crate::dom::bindings::codegen::Bindings::CustomEventBinding::{
 };
 use crate::dom::bindings::codegen::Bindings::EventBinding::EventMethods;
 use crate::dom::bindings::inheritance::Castable;
+use crate::dom::bindings::keptvalue::KeptValue;
 use crate::dom::bindings::root::{AsHandleValue, DomRoot};
 use crate::dom::bindings::str::DOMString;
 use crate::dom::event::Event;
@@ -24,15 +23,14 @@ use crate::dom::globalscope::GlobalScope;
 #[dom_struct]
 pub(crate) struct CustomEvent {
     event: Event,
-    #[ignore_malloc_size_of = "Defined in rust-mozjs"]
-    detail: Heap<JSVal>,
+    detail: KeptValue,
 }
 
 impl CustomEvent {
     fn new_inherited() -> CustomEvent {
         CustomEvent {
             event: Event::new_inherited(),
-            detail: Heap::default(),
+            detail: KeptValue::new(),
         }
     }
 
@@ -61,12 +59,13 @@ impl CustomEvent {
         detail: HandleValue,
     ) -> DomRoot<CustomEvent> {
         let ev = CustomEvent::new_uninitialized_with_proto(cx, global, proto);
-        ev.init_custom_event(type_, bubbles, cancelable, detail);
+        ev.init_custom_event(cx, type_, bubbles, cancelable, detail);
         ev
     }
 
     fn init_custom_event(
         &self,
+        cx: &mut JSContext,
         type_: Atom,
         can_bubble: bool,
         cancelable: bool,
@@ -77,7 +76,7 @@ impl CustomEvent {
             return;
         }
 
-        self.detail.set(detail.get());
+        self.detail.set(cx, detail);
         event.init_event(type_, can_bubble, cancelable);
     }
 }
@@ -105,19 +104,20 @@ impl CustomEventMethods<crate::DomTypeHolder> for CustomEvent {
     }
 
     /// <https://dom.spec.whatwg.org/#dom-customevent-detail>
-    fn Detail(&self, mut retval: MutableHandleValue) {
-        retval.set(self.detail.get())
+    fn Detail(&self, cx: &mut JSContext, retval: MutableHandleValue) {
+        self.detail.get_or_clone(cx, self, retval)
     }
 
     /// <https://dom.spec.whatwg.org/#dom-customevent-initcustomevent>
     fn InitCustomEvent(
         &self,
+        cx: &mut JSContext,
         type_: DOMString,
         can_bubble: bool,
         cancelable: bool,
         detail: HandleValue,
     ) {
-        self.init_custom_event(Atom::from(type_), can_bubble, cancelable, detail)
+        self.init_custom_event(cx, Atom::from(type_), can_bubble, cancelable, detail)
     }
 
     /// <https://dom.spec.whatwg.org/#dom-event-istrusted>
