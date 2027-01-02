@@ -13,7 +13,7 @@
 | Question | Answer |
 | --- | --- |
 | The stack | A backend of its own, `components/media/backends/rust`, behind the traits in `components/media`, beside `dummy` and GStreamer. Chosen at build time: a feature `media-rust`, and `./mach build --media-stack rust`. The default does not change. |
-| Reading files and decoding | [Symphonia](https://github.com/pdeljanov/Symphonia) 0.6 with only `mp3`, `flac`, `vorbis`, `pcm`, `adpcm`, `wav` and `ogg`. No `aac`, no `opt-simd`. |
+| Reading files and decoding | [Symphonia](https://github.com/pdeljanov/Symphonia) 0.6 with only `mp3`, `flac`, `vorbis`, `pcm`, `adpcm`, `wav`, `ogg`, `isomp4` and `mkv` (WebM). No `aac`, no `opt-simd`. |
 | Opus | `symphonia-opus`, a decoder that plugs into Symphonia. |
 | Sample rate | `rubato`, to the one format that is played: 48,000 samples a second, two channels, 32-bit floating point. |
 | Output | `cpal`: WASAPI on Windows, ALSA on Linux (which PipeWire and PulseAudio serve through their ALSA plug-ins). |
@@ -198,7 +198,7 @@ A picture costs more processor time here than at full speed. Why `vp9dec` goes f
 | A published build | One process | Several processes |
 | --- | --- | --- |
 | **Linux** | **Does not play.** The first process would have to read the media process. Waits for the window to run several processes, which it does not today (nearest issue: [#700](https://github.com/preck-dev/project-sisu/issues/700)); then the cell to the right holds. | Plays in the media process once [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there, [#460](https://github.com/preck-dev/project-sisu/issues/460) is closed (the media process on by default; today it needs a preference), `--sandbox` is on by default ([#700](https://github.com/preck-dev/project-sisu/issues/700): the media process starts only with it, [section 8 of the media process note](process-broker/454-media-process.md), so closing #460 alone does not start it) and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. |
-| **Windows** | **Does not play,** for the same reason. | Plays in the media process once [#2764](https://github.com/preck-dev/project-sisu/issues/2764) has made one, [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there, a published build starts it and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. Starting it waits for the same kind of switch as on Linux: `--sandbox` on by default on Windows (no open issue names that), unless #2764 has the process start without it. #2764 also lists what else is missing before it can be on by default. |
+| **Windows** | **Does not play,** for the same reason. | Plays in the media process once [#2764](https://github.com/preck-dev/project-sisu/issues/2764) has made one, [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there, a published build starts it and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. Starting it waits for the same kind of switch as on Linux: `--sandbox` on by default on Windows ([#2784](https://github.com/preck-dev/project-sisu/issues/2784)), unless #2764 has the process start without it. #2764 also lists what else is missing before it can be on by default. |
 
 **With one process AV1 waits for several processes.** The player would sit in the first process and read the answers of the media process, and the media process's design rules that out: the first process reads nothing from it. No reader for those answers is built there.
 
@@ -250,6 +250,12 @@ It would not bring video sooner either: that lockdown is not yet a boundary. The
 | The same for AV1 and VP9 | No (no decoders) | Yes |
 
 The lockdown for Windows' decoders is written from that table and read by the Senior before it is built.
+
+## Reading MP4 and WebM (step 2)
+
+Built for [#2698](https://github.com/preck-dev/project-sisu/issues/2698): the reader lists video tracks with their codec and size, and gives their packets with times. **Nothing decodes or shows a picture yet**, and `canPlayType` says nothing for video. The sound of such a file plays if it is Vorbis or Opus.
+
+Symphonia does not say which packet is a key frame, so the first bytes of the picture are read (`keyframe.rs`: AV1, VP9, VP8, and H.264 with lengths before its units). The limits on bytes held and on tags ([Broken and hostile files](#broken-and-hostile-files)) hold here too.
 
 ## Media Source Extensions (step 3)
 

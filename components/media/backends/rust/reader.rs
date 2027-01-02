@@ -7,6 +7,7 @@
 //! Reading a container: bytes in, tracks and packets out. It knows nothing of the player, so
 //! that a video decoder and Media Source Extensions can take packets from it too.
 
+use symphonia::core::codecs::CodecParameters;
 use symphonia::core::common::Limit;
 use symphonia::core::formats::probe::{Hint, Probe};
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Track};
@@ -14,6 +15,8 @@ use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::packet::Packet;
 use symphonia::core::units::Time;
+
+use crate::keyframe::is_key_frame;
 
 /// What a tag or a picture inside a file may take, where Symphonia looks at a limit.
 const TAG_LIMIT: usize = 1024 * 1024;
@@ -28,6 +31,8 @@ pub struct TimedPacket {
     /// When it is presented, if the track says how long its ticks are.
     pub time: Option<f64>,
     pub duration: Option<f64>,
+    /// Decoding can start here. True for every packet that is not a picture.
+    pub key: bool,
 }
 
 fn probe() -> Probe {
@@ -65,9 +70,12 @@ impl Reader {
         };
         // A chain of streams adds to the log of tags with each link: keep the latest only.
         self.format.metadata().skip_to_latest();
-        let base = self
-            .track(packet.track_id)
-            .and_then(|track| track.time_base);
+        let track = self.track(packet.track_id);
+        let base = track.and_then(|track| track.time_base);
+        let key = match track.and_then(|track| track.codec_params.as_ref()) {
+            Some(CodecParameters::Video(video)) => is_key_frame(video, &packet.data),
+            _ => true,
+        };
         let time = base
             .and_then(|base| base.calc_time(packet.pts))
             .map(|time| time.as_secs_f64());
@@ -78,6 +86,7 @@ impl Reader {
             packet,
             time,
             duration,
+            key,
         }))
     }
 
@@ -94,3 +103,7 @@ impl Reader {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "reader_tests.rs"]
+mod tests;
