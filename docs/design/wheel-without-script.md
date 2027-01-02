@@ -102,6 +102,13 @@ four viewports 180 of 6,549 pictures of the screen showed background, with eight
 The wait between two lists was 421 ms in the median of the waits over 350 ms (303 ms the busy
 script), and 1,324 ms at the longest, so background can still be seen.
 
+That was with pages in the window's own process. Since #2623 they run on Windows in processes of
+their own by default, and there more background is left. Measured again on 1 and 2 January 2027
+with that default, on the same virtual screen and a busy host, 10 runs each in turns: four
+viewports 1,214 of 7,379 pictures, eight 249 of 7,731, Microsoft Edge 6 of 9,167. The same two
+programs with `--one-process`: 1,307 of 6,877 and 22 of 6,916. What the processes of their own
+add to the wait has not been traced.
+
 ## What was measured (31 December 2026)
 
 ### By replay: notch to the page moved in `Paint`
