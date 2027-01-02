@@ -80,6 +80,7 @@ impl UrlWithBlobClaim {
                 Arc::new(BlobTransferState {
                     token: Mutex::new(Some(guard.token.refresh())),
                     serialized: AtomicBool::new(false),
+                    handed_over: AtomicBool::new(false),
                 })
             }),
         }
@@ -198,6 +199,20 @@ impl Deref for TransferableUrlWithBlobClaim {
 struct BlobTransferState {
     token: Mutex<Option<BlobToken>>,
     serialized: AtomicBool,
+    /// The message with the claim is on its way, or in a queue that has yet to write it.
+    handed_over: AtomicBool,
+}
+
+impl Drop for BlobTransferState {
+    /// Nothing serializes the state any more: a claim that was handed over is the receiver's,
+    /// and is not revoked here.
+    fn drop(&mut self) {
+        if *self.handed_over.get_mut() &&
+            let Some(token) = self.token.get_mut()
+        {
+            token.disown();
+        }
+    }
 }
 
 impl Serialize for BlobTransferState {
@@ -219,6 +234,7 @@ impl<'de> Deserialize<'de> for BlobTransferState {
         Ok(Self {
             token: Mutex::new(Some(BlobToken::deserialize(deserializer)?)),
             serialized: AtomicBool::new(false),
+            handed_over: AtomicBool::new(false),
         })
     }
 }
@@ -233,12 +249,13 @@ impl BlobUrlTransferGuard {
         self.0.as_ref()?.token.lock().as_mut().map(f)
     }
 
+    /// The message with the claim was sent, or queued to be written. The token is not changed
+    /// here: a queue that writes it later must write it as it is now.
     pub fn commit(self) {
         if let Some(state) = &self.0 &&
-            state.serialized.load(Ordering::SeqCst) &&
-            let Some(token) = state.token.lock().as_mut()
+            state.serialized.load(Ordering::SeqCst)
         {
-            token.disown();
+            state.handed_over.store(true, Ordering::SeqCst);
         }
     }
 }
@@ -495,6 +512,7 @@ mod tests {
                 token: Some(Arc::new(BlobTransferState {
                     token: Mutex::new(Some(token)),
                     serialized: AtomicBool::new(false),
+                    handed_over: AtomicBool::new(false),
                 })),
             },
             receiver,
@@ -552,6 +570,22 @@ mod tests {
         let (extra, url) = receiver.recv().expect("receive prepared claim");
         extra.send(7).expect("use preceding endpoint");
         assert_eq!(extra_receiver.recv().expect("preceding endpoint value"), 7);
+        drop(url.into_url());
+        assert_revoked(&resource_requests);
+    }
+
+    /// A queue measures a message, and writes it after the sender has committed the claim: what
+    /// it writes then still revokes the claim when the receiver drops it.
+    #[test]
+    fn sharedworker_blob_transfer_written_after_the_commit_is_still_revoked() {
+        let (url, resource_requests) = transfer();
+        let guard = url.transfer_guard();
+        servo_base::generic_channel::measure_answer(&url);
+        guard.commit();
+        let (sender, receiver) = ipc::channel().expect("transfer channel");
+        sender.send(url).expect("send queued claim");
+        assert!(resource_requests.try_recv().is_err());
+        let url: TransferableUrlWithBlobClaim = receiver.recv().expect("receive queued claim");
         drop(url.into_url());
         assert_revoked(&resource_requests);
     }

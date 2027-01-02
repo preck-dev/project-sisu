@@ -48,6 +48,12 @@ docker run --rm \
 unpacked="$(mktemp -d)"
 tar -xzf "${out_dir}/${asset}.tar.gz" -C "${unpacked}"
 python3 "${tools_dir}/../release_engine.py" holds "${engine}" "${unpacked}/${asset}/preck-shell.bin"
+# The window reads no file of the repository's `resources` (Servo's logos, files for tests): what
+# the engine needs is compiled into it, and the archive holds no such folder (issue #2736).
+if [[ -e "${unpacked}/${asset}/resources" ]]; then
+    echo "The archive holds the folder resources"
+    exit 1
+fi
 rm -rf "${unpacked}"
 
 bash "${tools_dir}/test.sh" "${out_dir}" "${asset}" "${tag#v}"

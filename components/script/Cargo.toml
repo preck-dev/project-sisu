@@ -114,6 +114,7 @@ indexmap = { workspace = true }
 ipc-channel = { workspace = true }
 itertools = { workspace = true }
 jiff = { workspace = true }
+jiff-tzdb = { workspace = true }
 jstraceable_derive = { workspace = true }
 keyboard-types = { workspace = true }
 layout_api = { workspace = true }

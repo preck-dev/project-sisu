@@ -9,6 +9,7 @@ use net_traits::ResourceFetchTimingContainer;
 use net_traits::fetch::fetch_controller::{FetchController, FetchControllerState};
 use net_traits::request::{PreloadId, PreloadKey, Request, RequestClient};
 use net_traits::response::Response;
+use net_traits::third_party::NetworkPartition;
 use tokio::sync::oneshot::Receiver as TokioReceiver;
 
 use crate::fetch::preload_store::PreloadStore;
@@ -49,16 +50,34 @@ pub struct FetchParams {
     pub controller: FetchController,
     /// <https://fetch.spec.whatwg.org/#fetch-params-timing-info>
     pub timing_info: ResourceFetchTimingContainer,
+    /// With whom the request shares what the network keeps. `main_fetch` works it out; `None`
+    /// until then. It is not in the request, which a content process writes.
+    pub(crate) network_partition: Option<NetworkPartition>,
 }
 
 impl FetchParams {
-    pub fn new(request: Request, timing_info: ResourceFetchTimingContainer) -> FetchParams {
+    /// `network_partition` is `None` only for a request that goes on to `main_fetch`. Whoever
+    /// makes new params later takes over the partition of the request that they are for.
+    pub fn new(
+        request: Request,
+        timing_info: ResourceFetchTimingContainer,
+        network_partition: Option<NetworkPartition>,
+    ) -> FetchParams {
         FetchParams {
             request,
             timing_info,
+            network_partition,
             preload_response_candidate: PreloadResponseCandidate::None,
             controller: Default::default(),
         }
+    }
+
+    /// With whom the request shares what the network keeps: with nobody as long as that is not
+    /// worked out, and never with the browser's own requests by mistake.
+    pub fn network_partition(&self) -> NetworkPartition {
+        self.network_partition
+            .clone()
+            .unwrap_or_else(NetworkPartition::of_nobody)
     }
 
     /// <https://fetch.spec.whatwg.org/#fetch-params-aborted>

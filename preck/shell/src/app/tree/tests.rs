@@ -8,6 +8,78 @@
 //! that has no engine. No look is run: the test answers for it.
 
 use super::*;
+use crate::sites::edit::Control;
+use crate::start_page::{StartPage, Stop};
+
+/// An ordinary or a private window on the new tab page, with one tile and one closed page.
+fn new_tab_window(kind: WindowKind) -> App {
+    let system = look::System {
+        dark: false,
+        contrast: appearance::contrast(),
+    };
+    let (mut app, _) = App::without_engine_as(Options::default(), system, kind);
+    app.tabs.active_mut().content = Content::Start(StartPage::NewTab);
+    app.tiles = vec![crate::sites::Tile {
+        name: "Example".to_owned(),
+        address: "https://example.org/".to_owned(),
+        pinned: true,
+        icon: None,
+    }];
+    let closed = app.tabs.open(crate::tab::Tab {
+        content: Content::Web,
+        address: "https://closed.example/".to_owned(),
+        ..crate::tab::Tab::default()
+    });
+    app.tabs.close(closed).expect("a tab");
+    app.tabs.select(0);
+    app
+}
+
+/// Blocking is on, and one request of today was stopped.
+fn count_one_blocked(app: &mut App) {
+    app.site.set_blocker(crate::switch::Blocker::On);
+    app.blocked_days.borrow_mut().see(
+        &crate::site_state::Seen::Answered {
+            document: None,
+            cause: preck_blocker::policy::Cause::Page,
+            answer: preck_blocker::Answer::Stop,
+            kind: preck_blocker::RequestKind::Script,
+            address: "https://ads.tracker.example/banner.js".to_owned(),
+        },
+        crate::blocked_days::today(),
+    );
+}
+
+#[test]
+fn the_new_tab_page_has_a_stop_and_a_node_for_each_tile_and_closed_page() {
+    let app = new_tab_window(WindowKind::Ordinary);
+    assert_eq!(
+        app.page_stops(),
+        vec![
+            Stop::Tiles(Control::Tile(0)),
+            Stop::Tiles(Control::Add),
+            Stop::Closed(0)
+        ]
+    );
+    let start = app.access_state().start.expect("the page");
+    assert_eq!(start.tiles, 1);
+    assert_eq!(start.stops[0].0, "Example");
+    assert_eq!(start.closed.len(), 1);
+}
+
+#[test]
+fn a_private_new_tab_page_offers_no_closed_page_and_counts_nothing() {
+    // The same count is a number in an ordinary window, so there is something to leave out.
+    let mut ordinary = new_tab_window(WindowKind::Ordinary);
+    count_one_blocked(&mut ordinary);
+    assert_eq!(ordinary.blocked_card(), Some(1));
+
+    let mut app = new_tab_window(WindowKind::Private);
+    count_one_blocked(&mut app);
+    assert_eq!(app.closed_names(), Vec::<String>::new());
+    assert_eq!(app.blocked_card(), None);
+    assert_eq!(app.access_state().start, None);
+}
 
 /// A window that shows the settings page, with an assistive tool listening.
 fn window() -> App {
