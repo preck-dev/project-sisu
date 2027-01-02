@@ -16,7 +16,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
-use embedder_traits::{AnimationState, JSValue, JavaScriptEvaluationId, ViewportDetails};
+use embedder_traits::{
+    AnimationState, JSValue, JavaScriptEvaluationId, MOST_PDF_BYTES, PdfError, PdfRequestId,
+    ViewportDetails,
+};
 use euclid::{Point2D, Rect, Size2D};
 use ipc_channel::ipc::IpcReceiver;
 use ipc_channel::{IpcError, TryRecvError};
@@ -1495,6 +1498,9 @@ impl Pages for Known {
     fn was_asked_to_evaluate(&self, _: PipelineId, _: JavaScriptEvaluationId) -> Option<bool> {
         None
     }
+    fn was_asked_for_pdf(&self, _: PipelineId, _: PdfRequestId) -> Option<bool> {
+        None
+    }
 }
 
 /// What the constellation knows of nothing: every page has closed.
@@ -1520,6 +1526,9 @@ impl Pages for Closed {
         false
     }
     fn was_asked_to_evaluate(&self, _: PipelineId, _: JavaScriptEvaluationId) -> Option<bool> {
+        None
+    }
+    fn was_asked_for_pdf(&self, _: PipelineId, _: PdfRequestId) -> Option<bool> {
         None
     }
 }
@@ -1548,6 +1557,9 @@ impl Pages for Stranger {
         false
     }
     fn was_asked_to_evaluate(&self, _: PipelineId, _: JavaScriptEvaluationId) -> Option<bool> {
+        None
+    }
+    fn was_asked_for_pdf(&self, _: PipelineId, _: PdfRequestId) -> Option<bool> {
         None
     }
 }
@@ -1895,6 +1907,9 @@ impl Pages for Closing {
         self.being_closed.contains(&pipeline)
     }
     fn was_asked_to_evaluate(&self, _: PipelineId, _: JavaScriptEvaluationId) -> Option<bool> {
+        None
+    }
+    fn was_asked_for_pdf(&self, _: PipelineId, _: PdfRequestId) -> Option<bool> {
         None
     }
 }
@@ -3646,7 +3661,8 @@ fn check_15_a_blank_page_is_given_no_address_but_one_of_its_origin_from_its_make
     refused(frame, &own(), "a frame whose maker is gone");
 }
 
-/// A constellation that sent one script to one page. Nothing else is asked of it.
+/// A constellation that sent one script, and one question for a PDF, to one page. Nothing else is
+/// asked of it.
 struct Asked {
     page: PipelineId,
     evaluation: JavaScriptEvaluationId,
@@ -3678,6 +3694,11 @@ impl Pages for Asked {
     ) -> Option<bool> {
         self.knows_page(source)
             .then_some(evaluation == self.evaluation)
+    }
+    fn was_asked_for_pdf(&self, source: PipelineId, request: PdfRequestId) -> Option<bool> {
+        // The same number as the script's, so that one `Asked` serves both.
+        self.knows_page(source)
+            .then_some(request.0 == self.evaluation.0)
     }
 }
 
@@ -3712,4 +3733,52 @@ fn check_61_the_answer_of_a_script_that_was_not_asked_for_is_refused_and_counted
     assert_eq!(world.record.refused(), 2);
     assert!(!passes(made_up, 3));
     assert_eq!(world.record.refused(), 3);
+}
+
+fn answer_of_a_pdf(number: usize, bytes: usize) -> M {
+    let pdf = GenericSharedMemory::from_byte(b'%', bytes);
+    M::FinishSaveAsPdf(PdfRequestId(number), Ok(pdf))
+}
+
+#[test]
+fn check_71_a_pdf_that_was_not_asked_for_is_refused_and_counted() {
+    // `constellation::check_named`, `Pages::was_asked_for_pdf`.
+    let world = world();
+    let pages = Asked {
+        page: world.page,
+        evaluation: JavaScriptEvaluationId(1),
+    };
+    let passes = |sender, number| {
+        let message = (world.webview, sender, answer_of_a_pdf(number, 8));
+        constellation::rule_named(&world.record, &pages, message).is_some()
+    };
+    assert!(passes(world.page, 1));
+    // A page that has gone: the constellation does not use its late answer.
+    let gone = pipeline(1, 2);
+    world.record.hold_pipeline(gone, world.webview, &own());
+    world.record.release_pipeline(gone);
+    assert!(passes(gone, 1));
+    assert_eq!(world.record.refused(), 0);
+    assert!(!passes(world.page, 2));
+    assert_eq!(world.record.refused(), 1);
+    // A number of the process's own that no page has had.
+    assert!(!passes(pipeline(OWN_NAMESPACE, 7), 1));
+    assert_eq!(world.record.refused(), 2);
+}
+
+#[test]
+fn check_71_a_pdf_over_the_limit_is_refused_and_the_question_still_answered() {
+    // `constellation::the_pdf_is_within_bounds`.
+    let world = world();
+    let passed_on = |bytes| {
+        let message = (world.webview, world.page, answer_of_a_pdf(1, bytes));
+        match constellation::rule(&world.record, message) {
+            Some((_, _, M::FinishSaveAsPdf(_, result))) => result.map(|pdf| pdf.len()),
+            other => panic!("not passed on: {:?}", other.is_some()),
+        }
+    };
+    assert_eq!(passed_on(MOST_PDF_BYTES), Ok(MOST_PDF_BYTES));
+    assert_eq!(world.record.refused(), 0);
+    assert_eq!(passed_on(MOST_PDF_BYTES + 1), Err(PdfError::TooLarge));
+    assert_eq!(world.record.refused(), 1);
 }

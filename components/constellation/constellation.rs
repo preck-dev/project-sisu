@@ -124,9 +124,9 @@ use embedder_traits::{
     InputEventOutcome, JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId, KeyboardEvent,
     LoadStatus, MediaSessionActionType, MediaSessionEvent, MediaSessionPlaybackState,
     MouseButtonAction, MouseButtonEvent, NO_PRIVATE_SESSION, NewWebViewDetails, PaintHitTestResult,
-    PermissionFeature, Theme, ViewportDetails, WakeLockDelegate, WakeLockType, WebDriverCommandMsg,
-    WebDriverCookieCommand, WebDriverLoadStatusMessage, WebDriverScriptCommand, files_of_send_keys,
-    route_for_processes,
+    PaperSize, PdfError, PdfRequestId, PermissionFeature, Theme, ViewportDetails, WakeLockDelegate,
+    WakeLockType, WebDriverCommandMsg, WebDriverCookieCommand, WebDriverLoadStatusMessage,
+    WebDriverScriptCommand, files_of_send_keys, route_for_processes,
 };
 use euclid::default::Size2D as UntypedSize2D;
 use fonts::SystemFontServiceProxy;
@@ -167,7 +167,8 @@ use script_traits::{
 use servo_background_hang_monitor::HangMonitorRegister;
 use servo_base::generic_channel;
 use servo_base::generic_channel::{
-    GenericCallback, GenericReceiver, GenericSend, GenericSender, RoutedReceiver, SendError,
+    GenericCallback, GenericReceiver, GenericSend, GenericSender, GenericSharedMemory,
+    RoutedReceiver, SendError,
 };
 use servo_base::id::{
     BrowsingContextId, CONSTELLATION_PIPELINE_NAMESPACE_ID, FIRST_CONTENT_PIPELINE_NAMESPACE_ID,
@@ -230,6 +231,7 @@ use crate::manager_sender::ManagerSender;
 use crate::media_processes::{MediaProcessSetup, MediaProcesses, web_view_of_page};
 #[cfg(feature = "multiprocess")]
 use crate::orphaned_ports::OrphanedPorts;
+use crate::pending_pdfs::PendingPdfs;
 use crate::pipeline::{Pipeline, TabPage};
 use crate::port_backlog::{MOST_SHARED_IN_ONE_MESSAGE, PortBacklog, PortSender, what_goes_after};
 use crate::port_transfer::{Asker, MessagePortInfo, TransferState, may_disentangle};
@@ -792,6 +794,9 @@ pub struct Constellation<STF, SWF> {
     /// still waiting in it), so this answers for it (issue #1375).
     pending_javascript_evaluations: FxHashMap<JavaScriptEvaluationId, PipelineId>,
 
+    /// The questions for a page as a PDF that are not answered, and the page that was asked.
+    pending_pdfs: PendingPdfs,
+
     /// Bitmask which indicates which combination of mouse buttons are
     /// currently being pressed.
     pressed_mouse_buttons: MouseButtons,
@@ -1164,6 +1169,7 @@ where
                     pages_left: 0,
                     stopping: Default::default(),
                     pending_javascript_evaluations: Default::default(),
+                    pending_pdfs: Default::default(),
                     pressed_mouse_buttons: MouseButtons::empty(),
                     active_keyboard_modifiers: Modifiers::empty(),
                     hard_fail,
@@ -2406,6 +2412,9 @@ where
             EmbedderToConstellationMessage::PaintMetric(pipeline_id, paint_metric_event) => {
                 self.handle_paint_metric(pipeline_id, paint_metric_event);
             },
+            EmbedderToConstellationMessage::SaveAsPdf(webview_id, request, paper) => {
+                self.handle_save_as_pdf(webview_id, request, paper);
+            },
             EmbedderToConstellationMessage::EvaluateJavaScript(
                 webview_id,
                 evaluation_id,
@@ -2634,6 +2643,48 @@ where
         } else {
             self.pending_javascript_evaluations
                 .insert(evaluation_id, pipeline_id);
+        }
+    }
+
+    /// Asks the page of `webview_id` for itself as a PDF.
+    fn handle_save_as_pdf(
+        &mut self,
+        webview_id: WebViewId,
+        request: PdfRequestId,
+        paper: PaperSize,
+    ) {
+        let browsing_context_id = BrowsingContextId::from(webview_id);
+        let Some(pipeline) = self
+            .browsing_contexts
+            .get(&browsing_context_id)
+            .and_then(|browsing_context| self.pipelines.get(&browsing_context.pipeline_id))
+        else {
+            self.finish_save_as_pdf(request, Err(PdfError::NotReady));
+            return;
+        };
+
+        let pipeline_id = pipeline.id;
+        let question = ScriptThreadMessage::SaveAsPdf(webview_id, pipeline_id, request, paper);
+        if pipeline.event_loop.send(question).is_err() {
+            self.finish_save_as_pdf(request, Err(PdfError::Failed));
+        } else {
+            self.pending_pdfs.ask(request, pipeline_id);
+        }
+    }
+
+    fn finish_save_as_pdf(
+        &mut self,
+        request: PdfRequestId,
+        result: Result<GenericSharedMemory, PdfError>,
+    ) {
+        self.constellation_to_embedder_proxy
+            .send(ConstellationToEmbedderMsg::FinishSaveAsPdf(request, result));
+    }
+
+    /// Answers the questions for a PDF that the page `pipeline_id`, which is gone, has not answered.
+    fn fail_pdfs(&mut self, pipeline_id: PipelineId) {
+        for request in self.pending_pdfs.page_gone(pipeline_id) {
+            self.finish_save_as_pdf(request, Err(PdfError::Failed));
         }
     }
 
@@ -3281,6 +3332,12 @@ where
                 {
                     self.pending_javascript_evaluations.remove(&evaluation_id);
                     self.handle_finish_javascript_evaluation(evaluation_id, result)
+                }
+            },
+            ScriptToConstellationMessage::FinishSaveAsPdf(request, result) => {
+                // Only the page that was asked answers, and only once.
+                if self.pending_pdfs.answered_by(request, source_pipeline_id) {
+                    self.finish_save_as_pdf(request, result);
                 }
             },
             ScriptToConstellationMessage::ForwardKeyboardScroll(pipeline_id, scroll, repeat) => {
@@ -5303,6 +5360,7 @@ where
         );
 
         self.fail_javascript_evaluations(pipeline_id);
+        self.fail_pdfs(pipeline_id);
         self.stop_waiting_for_pending_service_worker_state_update(&pipeline_id);
 
         // The media process of a page ends when its content process holds the page no more.

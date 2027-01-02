@@ -20,8 +20,9 @@ use devtools_traits::ScriptToDevtoolsControlMsg;
 use embedder_traits::user_contents::{UserContentManagerId, UserContents};
 use embedder_traits::{
     EmbedderControlId, EmbedderControlResponse, FocusSequenceNumber, InputEvent, InputEventAndId,
-    JavaScriptEvaluationId, MediaSessionActionType, MouseButton, PaintHitTestResult,
-    PermissionFeature, ScriptToEmbedderChan, Theme, ViewportDetails, WebDriverScriptCommand,
+    JavaScriptEvaluationId, MediaSessionActionType, MouseButton, PaintHitTestResult, PaperSize,
+    PdfRequestId, PermissionFeature, ScriptToEmbedderChan, Theme, ViewportDetails,
+    WebDriverScriptCommand,
 };
 use euclid::{Box2D, Point2D, Rect, Scale, Size2D};
 use fonts_traits::{SystemFontServiceProxySender, WebFontLoadEvent};
@@ -422,6 +423,9 @@ pub enum ScriptThreadMessage {
     /// Evaluate the given JavaScript and return a result via a corresponding message
     /// to the Constellation.
     EvaluateJavaScript(WebViewId, PipelineId, JavaScriptEvaluationId, String),
+    /// Write the page as a PDF, on sheets of this size, and answer with
+    /// `ScriptToConstellationMessage::FinishSaveAsPdf`.
+    SaveAsPdf(WebViewId, PipelineId, PdfRequestId, PaperSize),
     /// A new batch of keys for the image cache for the specific pipeline.
     SendImageKeysBatch(PipelineId, Vec<ImageKey>),
     /// Preferences were updated in the parent process.
