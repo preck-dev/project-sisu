@@ -35,5 +35,9 @@ servo-media-webrtc = { workspace = true }
 symphonia = { workspace = true }
 symphonia-opus = { workspace = true }
 
+# The output device (docs/design/media-rust.md).
+[target.'cfg(any(windows, all(target_os = "linux", not(target_env = "ohos"))))'.dependencies]
+cpal = { workspace = true }
+
 [lints]
 workspace = true

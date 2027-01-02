@@ -19,7 +19,7 @@ use log::{debug, trace};
 use malloc_size_of_derive::MallocSizeOf;
 use net_traits::blob_url_store::{BlobTokenCommunicator, parse_blob_url};
 use net_traits::filemanager_thread::{FileManagerThreadMsg, FileTokenCheck};
-use net_traits::pub_domains::public_suffix_list_size_of;
+use net_traits::pub_domains::{public_suffix_list_size_of, registered_domain_name};
 use net_traits::request::{
     BackpressureMode, Destination, PreloadEntry, PreloadId, RequestBuilder, RequestId, RequestMode,
     RequestPurpose,
@@ -71,6 +71,7 @@ use crate::filemanager_thread::FileManager;
 use crate::hsts::{self, HstsList};
 use crate::http_cache::{HttpCache, HttpCacheAssignment};
 use crate::http_loader::{HttpState, change_proxy, http_redirect_fetch, wait_for_the_note};
+use crate::profile_saver::ProfileSaver;
 use crate::protocols::ProtocolRegistry;
 use crate::request_interceptor::RequestInterceptor;
 use crate::websocket_loader::create_handshake_request;
@@ -294,6 +295,7 @@ fn spawn_resource_manager(
                 follower,
                 is_private,
                 private_session_over: false,
+                saver: None,
             };
 
             mem_profiler_chan.run_with_memory_reporting(
@@ -381,6 +383,8 @@ struct ResourceChannelManager {
     /// source of a web font whose first one has just been cancelled.
     gone_pages: FxHashSet<PipelineId>,
     backpressure_channels: FxHashMap<RequestId, watch::Sender<u64>>,
+    /// Writes the profile while the thread runs. Private pages have none.
+    saver: Option<ProfileSaver>,
 }
 
 /// After the end of its session the thread of private pages keeps nothing more. A message that
@@ -563,6 +567,13 @@ impl ResourceChannelManager {
                 embedder_proxy.clone(),
             )
         };
+
+        if !self.is_private {
+            self.saver = Some(ProfileSaver::new(
+                http_state.clone(),
+                self.storage_directory.clone(),
+            ));
+        }
 
         let pages_id = rx_set.add(receiver);
         let reporter_id = rx_set.add(memory_reporter);
@@ -788,6 +799,13 @@ impl ResourceChannelManager {
         receiver
     }
 
+    /// For a message that clears: what is left is on the disk before its sender hears of it.
+    fn save_after_clearing(&self, all_cookies: bool) {
+        if let Some(saver) = &self.saver {
+            saver.save_after_clearing(all_cookies);
+        }
+    }
+
     /// Returns false if the thread should exit.
     /// <https://fetch.spec.whatwg.org/#concept-fetch>
     fn process_msg(
@@ -888,10 +906,13 @@ impl ResourceChannelManager {
                     .cookie_jar
                     .write()
                     .delete_cookies_for_sites(&sites);
+                http_state.forget_sites(&sites);
+                self.save_after_clearing(false);
                 let _ = sender.send(());
             },
             CoreResourceMsg::DeleteSessionCookies(sender) => {
                 http_state.cookie_jar.write().clear_session_cookies();
+                self.save_after_clearing(false);
                 let _ = sender.send(());
             },
             CoreResourceMsg::DeleteCookies(request, sender) => {
@@ -901,7 +922,9 @@ impl ResourceChannelManager {
                     .clear_storage(request.as_ref());
                 if request.is_none() {
                     http_state.forget_preflights_and_connections();
+                    *http_state.auth_cache.write() = AuthCache::default();
                 }
+                self.save_after_clearing(request.is_none());
                 if let Some(sender) = sender {
                     let _ = sender.send(());
                 }
@@ -1035,6 +1058,8 @@ impl ResourceChannelManager {
             CoreResourceMsg::EmbedderClearCookies(operation_id) => {
                 http_state.cookie_jar.write().clear_storage(None);
                 http_state.forget_preflights_and_connections();
+                *http_state.auth_cache.write() = AuthCache::default();
+                self.save_after_clearing(true);
                 http_state
                     .embedder_proxy
                     .send(NetToEmbedderMsg::EmbedderCookieOperationResponse(
@@ -1043,6 +1068,7 @@ impl ResourceChannelManager {
             },
             CoreResourceMsg::EmbedderClearSessionCookies(operation_id) => {
                 http_state.cookie_jar.write().clear_session_cookies();
+                self.save_after_clearing(false);
                 http_state
                     .embedder_proxy
                     .send(NetToEmbedderMsg::EmbedderCookieOperationResponse(
@@ -1128,6 +1154,8 @@ impl ResourceChannelManager {
                     let _ = sender.send(());
                     return false;
                 }
+                // No write of the saver may follow these.
+                self.saver = None;
                 let auth_cache = http_state.auth_cache.read();
                 servo_base::write_json_to_file(
                     &*auth_cache,
@@ -1183,7 +1211,20 @@ impl Default for AuthCache {
 #[derive(Clone, Debug, Deserialize, Serialize, MallocSizeOf)]
 pub struct AuthCache {
     pub version: u32,
+    /// By the origin of the server, as [`ImmutableOrigin::ascii_serialization`] writes it.
     pub entries: HashMap<String, AuthCacheEntry>,
+}
+
+impl AuthCache {
+    /// Forget the passwords for the servers of the sites that are named `names`.
+    pub fn clear_sites(&mut self, names: &[String]) {
+        self.entries.retain(|origin, _| {
+            ServoUrl::parse(origin)
+                .ok()
+                .and_then(|url| registered_domain_name(&url))
+                .is_none_or(|site| !names.contains(&site.to_string()))
+        });
+    }
 }
 
 #[cfg(feature = "devtools")]

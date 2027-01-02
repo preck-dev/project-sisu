@@ -336,7 +336,10 @@ impl Shell {
             .arg("dom_web_animations_enabled")
             // Without `document.fonts.load` a site's page stays empty (issue #2078).
             .arg("--pref")
-            .arg("dom_fontface_enabled");
+            .arg("dom_fontface_enabled")
+            // Without it a bar's text lies on the page's text (issue #2758).
+            .arg("--pref")
+            .arg("layout_css_backdrop_filter_enabled");
         for preference in &options.preferences {
             command.arg("--pref").arg(preference);
         }

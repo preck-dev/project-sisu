@@ -82,6 +82,7 @@
 
 use std::borrow::Cow;
 use std::os::windows::io::{AsHandle, AsRawHandle, OwnedHandle, RawHandle};
+use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -133,7 +134,8 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::kind::ChildKind;
 use crate::lockdown::{Inherited, Lockdown};
-use crate::process::ChildProcess;
+use crate::process::{ChildProcess, is_not_running};
+use crate::system_decoder_lockdown::{self, SystemDecoderLockdown};
 use crate::windows::{
     WindowsTestToken, integrity_level, open_token, owned, refuse_lower_levels, set_integrity_level,
 };
@@ -345,12 +347,27 @@ pub struct WindowsLockdown {
 }
 
 /// What the job of a child holds it to beyond the limits of every child's job (issue #1990): the
-/// memory that it commits and its processor time in its own code. A child with a budget also runs
-/// below normal priority.
+/// memory that it commits and, for a compiler, its processor time in its own code. A child with a
+/// limit on that time also runs below normal priority.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct JobBudget {
     pub(crate) memory: u64,
-    pub(crate) cpu_seconds: u64,
+    /// `None` for a child that runs for as long as it is wanted, as a media process does; it
+    /// also keeps its priority.
+    pub(crate) cpu_seconds: Option<u64>,
+}
+
+impl JobBudget {
+    /// The memory, as a job is given it.
+    fn memory_limit(&self) -> usize {
+        usize::try_from(self.memory).unwrap_or(usize::MAX)
+    }
+
+    /// The processor time, as a job is given it: in units of 100 nanoseconds.
+    fn processor_time_limit(&self) -> Option<i64> {
+        self.cpu_seconds
+            .map(|seconds| i64::try_from(seconds.saturating_mul(10_000_000)).unwrap_or(i64::MAX))
+    }
 }
 
 impl WindowsLockdown {
@@ -358,7 +375,10 @@ impl WindowsLockdown {
     /// under: a token and any of the other pieces, with commas between them. **`--sandbox` does
     /// not read it** (issue #945): it is always the pieces of
     /// [`TURNED_ON`](WindowsLockdown::TURNED_ON), whatever the environment of the first
-    /// process says. The probe's child reads it, to know what to find itself under.
+    /// process says. The probe's child reads it, to know what to find itself under. The one
+    /// exception (issue #2828): a media process reads it in `enter`, where the first process set
+    /// it to exactly the pieces of `SystemDecoderLockdown`. The first process's own variable
+    /// still changes nothing.
     pub const VARIABLE: &'static str = "PRECK_WINDOWS_LOCKDOWN";
 
     /// The pieces that are turned on: what `--sandbox` puts on a content process. Since issue
@@ -568,6 +588,16 @@ impl WindowsLockdown {
         [first, 0]
     }
 
+    /// Whether `limits` are those of the job that this lockdown asks for: a child's own job,
+    /// which holds it to the budget if there is one. If not, what they are, in words.
+    fn must_be_those_of_its_job(&self, limits: &JobLimits) -> Result<(), String> {
+        limits.must_be_those_of_a_childs_job(self.has(Piece::JobUi))?;
+        match self.budget {
+            Some(budget) => limits.must_hold_to(budget),
+            None => Ok(()),
+        }
+    }
+
     /// Ask Windows whether what was asked for is on `process`: an error names the first thing
     /// that is not. `entered` says whether the child's own part has run, which is when the
     /// pieces that the child puts on itself can be expected; then `process` is the process
@@ -653,9 +683,7 @@ impl WindowsLockdown {
                     JobLimits::of(job.as_raw_handle()),
                 )?
             };
-            limits
-                .must_be_those_of_a_childs_job(self.has(Piece::JobUi))
-                .map_err(missing)?;
+            self.must_be_those_of_its_job(&limits).map_err(missing)?;
         }
         Ok(())
     }
@@ -888,12 +916,52 @@ fn require_that_new_machine_code_is_refused() -> io::Result<()> {
 /// What `--sandbox` gets on Windows: the pieces that are turned on
 /// ([`WindowsLockdown::TURNED_ON`]; until issue #270 it was the test token of issue #91). Nothing
 /// in the environment changes them: a program that could write a variable of the user's could
-/// otherwise ask for less, without a word (issue #945).
+/// otherwise ask for less, without a word (issue #945). The one exception is a media child
+/// (issue #2828): where its variable, which the first process set, names exactly the pieces of
+/// Windows' decoder, it enters by those. The first process's own variable still changes nothing.
 pub(crate) fn for_this_process() -> Arc<dyn Lockdown> {
-    Arc::new(
+    Arc::new(ForThisProcess(
         WindowsLockdown::from_description(WindowsLockdown::TURNED_ON)
             .expect("a unit test reads the pieces that are turned on"),
-    )
+    ))
+}
+
+/// [`WindowsLockdown::TURNED_ON`], and in a media process that the first process started under the
+/// lockdown of Windows' decoder (issue #2828), that one. The variable that says so is the first
+/// process's own word in the child's block, and it can name nothing but those pieces: the first
+/// process has asked Windows about them before the child runs.
+struct ForThisProcess(WindowsLockdown);
+
+pub(crate) fn enters_decoder_lockdown(kind: ChildKind, told: Option<&str>) -> bool {
+    kind == ChildKind::Media && told == Some(system_decoder_lockdown::PIECES)
+}
+
+impl Lockdown for ForThisProcess {
+    fn prepare(&self, kind: ChildKind, command: &mut Command) -> io::Result<()> {
+        self.0.prepare(kind, command)
+    }
+
+    fn start(
+        &self,
+        kind: ChildKind,
+        command: &mut Command,
+        inherited: &Inherited,
+    ) -> io::Result<ChildProcess> {
+        self.0.start(kind, command, inherited)
+    }
+
+    fn adopt(&self, kind: ChildKind, child: &ChildProcess) -> io::Result<()> {
+        self.0.adopt(kind, child)
+    }
+
+    fn enter(&self, kind: ChildKind) -> io::Result<()> {
+        let told = std::env::var(WindowsLockdown::VARIABLE).ok();
+        if enters_decoder_lockdown(kind, told.as_deref()) {
+            SystemDecoderLockdown::new().enter(kind)
+        } else {
+            self.0.enter(kind)
+        }
+    }
 }
 
 /// Say which step failed.
@@ -980,6 +1048,12 @@ struct JobLimits {
     processes: u32,
     /// The limits on the window system (`JOB_OBJECT_UILIMIT_*`).
     window_system: u32,
+    /// The most memory that a process of the job commits, in bytes. It means something only
+    /// where `flags` has `JOB_OBJECT_LIMIT_PROCESS_MEMORY`.
+    memory: usize,
+    /// The most processor time of a process of the job in its own code, in units of 100
+    /// nanoseconds. It means something only where `flags` has `JOB_OBJECT_LIMIT_PROCESS_TIME`.
+    processor_time: i64,
 }
 
 impl JobLimits {
@@ -1020,17 +1094,48 @@ impl JobLimits {
                 flags: limits.BasicLimitInformation.LimitFlags,
                 processes: limits.BasicLimitInformation.ActiveProcessLimit,
                 window_system: window_system.UIRestrictionsClass,
+                memory: limits.ProcessMemoryLimit,
+                processor_time: limits.BasicLimitInformation.PerProcessUserTimeLimit,
             })
         }
     }
 
     /// The limits but for those on the window system, in words.
     fn in_words(&self) -> String {
-        if self.flags & JOB_OBJECT_LIMIT_ACTIVE_PROCESS != 0 {
+        let mut words = if self.flags & JOB_OBJECT_LIMIT_ACTIVE_PROCESS != 0 {
             format!("{:#x}, processes at most: {}", self.flags, self.processes)
         } else {
             format!("{:#x}, processes at most: no limit", self.flags)
+        };
+        if self.flags & JOB_OBJECT_LIMIT_PROCESS_MEMORY != 0 {
+            words.push_str(&format!(", memory at most: {}", self.memory));
         }
+        words
+    }
+
+    /// Whether the job holds its process to `budget`. If not, what it holds it to, in words.
+    fn must_hold_to(&self, budget: JobBudget) -> Result<(), String> {
+        // Windows may keep the limit in whole pages.
+        const PAGE: usize = 4096;
+        if self.flags & JOB_OBJECT_LIMIT_PROCESS_MEMORY == 0 ||
+            self.memory / PAGE != budget.memory_limit() / PAGE
+        {
+            return Err(format!(
+                "the job's limits are \"{}\", and not {} bytes of memory at most",
+                self.in_words(),
+                budget.memory_limit()
+            ));
+        }
+        if let Some(time) = budget.processor_time_limit() &&
+            (self.flags & JOB_OBJECT_LIMIT_PROCESS_TIME == 0 || self.processor_time != time)
+        {
+            return Err(format!(
+                "the job's limits are \"{}\" with {} units of processor time, and not {time}",
+                self.in_words(),
+                self.processor_time
+            ));
+        }
+        Ok(())
     }
 
     /// Whether these are the limits that [`put_in_a_job`] gives the job of a child, with those
@@ -1458,12 +1563,51 @@ fn grant_in_default_list(token: &OwnedHandle, identifier: PSID) -> io::Result<()
     }
 }
 
+/// How the name of a child's AppContainer begins. The number of the first process and a count
+/// follow, with a full stop between them.
+const PROFILE_NAMES: &str = "preck.child.";
+
+/// `HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)`.
+const PROFILE_ALREADY_EXISTS: i32 = 0x8007_00B7_u32 as i32;
+
+/// The number of the first process that made the profile of this name, if it is a child's.
+fn first_process_of(name: &str) -> Option<u32> {
+    let (process, count) = name.strip_prefix(PROFILE_NAMES)?.split_once('.')?;
+    count.parse::<u32>().ok()?;
+    process.parse().ok()
+}
+
+/// Delete the profiles of first processes that no longer run (issue #2828). Their folders are
+/// where Windows keeps those of every AppContainer, by the containers' names. What cannot be
+/// read or deleted stays until a later start.
+fn remove_profiles_left_behind() {
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
+    let Ok(folders) = std::fs::read_dir(Path::new(&local).join("Packages")) else {
+        return;
+    };
+    for folder in folders.flatten() {
+        let name = folder.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if first_process_of(name).is_some_and(is_not_running) {
+            drop(Profile(
+                name.encode_utf16().chain(std::iter::once(0)).collect(),
+            ));
+        }
+    }
+}
+
 /// An AppContainer of its own for one child: its identifier, and its profile if Windows was
 /// told of the container.
 ///
 /// Without a profile Windows works the identifier out from a name, and nothing is written to
 /// the registry or to the disk. With one (the piece `profile`) there is an entry in the user's
-/// registry and a folder for the container, until the profile is dropped.
+/// registry and a folder for the container, until the profile is dropped. A first process that
+/// ends without dropping it leaves it behind, with what the child wrote in it; the next start
+/// of a child with a profile removes it (issue #2828).
 struct AppContainer {
     identifier: PSID,
     profile: Option<Profile>,
@@ -1473,10 +1617,19 @@ impl AppContainer {
     fn new(with_a_profile: bool) -> io::Result<AppContainer> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let name = format!(
-            "preck.child.{}.{}",
+            "{PROFILE_NAMES}{}.{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
+        if with_a_profile {
+            remove_profiles_left_behind();
+        }
+        AppContainer::named(&name, with_a_profile)
+    }
+
+    /// The same under `name`. A profile that has the name already is one that was left behind:
+    /// it is deleted, with what is in it, and made again.
+    fn named(name: &str, with_a_profile: bool) -> io::Result<AppContainer> {
         let name: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
         let mut identifier = ptr::null_mut();
         // SAFETY: `name` ends in a zero and is also passed as the two texts that describe the
@@ -1485,14 +1638,22 @@ impl AppContainer {
         #[allow(unsafe_code)]
         let result = unsafe {
             if with_a_profile {
-                CreateAppContainerProfile(
-                    name.as_ptr(),
-                    name.as_ptr(),
-                    name.as_ptr(),
-                    ptr::null(),
-                    0,
-                    &mut identifier,
-                )
+                let mut make = || {
+                    CreateAppContainerProfile(
+                        name.as_ptr(),
+                        name.as_ptr(),
+                        name.as_ptr(),
+                        ptr::null(),
+                        0,
+                        &mut identifier,
+                    )
+                };
+                let mut result = make();
+                if result == PROFILE_ALREADY_EXISTS {
+                    DeleteAppContainerProfile(name.as_ptr());
+                    result = make();
+                }
+                result
             } else {
                 DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut identifier)
             }
@@ -1651,14 +1812,14 @@ fn put_in_a_job(
         limits.BasicLimitInformation.LimitFlags = LIMITS_OF_A_CHILDS_JOB;
         limits.BasicLimitInformation.ActiveProcessLimit = 1;
         if let Some(budget) = budget {
-            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY |
-                JOB_OBJECT_LIMIT_PROCESS_TIME |
-                JOB_OBJECT_LIMIT_PRIORITY_CLASS;
-            limits.ProcessMemoryLimit = usize::try_from(budget.memory).unwrap_or(usize::MAX);
-            // In units of 100 nanoseconds.
-            limits.BasicLimitInformation.PerProcessUserTimeLimit =
-                i64::try_from(budget.cpu_seconds.saturating_mul(10_000_000)).unwrap_or(i64::MAX);
-            limits.BasicLimitInformation.PriorityClass = BELOW_NORMAL_PRIORITY_CLASS;
+            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+            limits.ProcessMemoryLimit = budget.memory_limit();
+            if let Some(time) = budget.processor_time_limit() {
+                limits.BasicLimitInformation.LimitFlags |=
+                    JOB_OBJECT_LIMIT_PROCESS_TIME | JOB_OBJECT_LIMIT_PRIORITY_CLASS;
+                limits.BasicLimitInformation.PerProcessUserTimeLimit = time;
+                limits.BasicLimitInformation.PriorityClass = BELOW_NORMAL_PRIORITY_CLASS;
+            }
         }
         if SetInformationJobObject(
             job.as_raw_handle(),
@@ -1717,10 +1878,199 @@ fn put_in_a_job(
 
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
 
-    use super::{WindowsLockdown, require_that_new_machine_code_is_refused};
+    use windows_sys::Win32::System::JobObjects::{
+        JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOB_OBJECT_LIMIT_PROCESS_TIME,
+    };
+
+    use super::{
+        AppContainer, JobBudget, JobLimits, LIMITS_OF_A_CHILDS_JOB, WindowsLockdown,
+        first_process_of, is_not_running, remove_profiles_left_behind,
+        require_that_new_machine_code_is_refused,
+    };
     use crate::{ChildKind, Lockdown};
+
+    /// A job that lacks a limit of the budget, or has another value, is not taken for one that
+    /// holds its process to it (issue #2828).
+    #[test]
+    fn a_job_without_the_limits_of_the_budget_is_refused() {
+        let budget = JobBudget {
+            memory: 1 << 30,
+            cpu_seconds: Some(7),
+        };
+        let lockdown = WindowsLockdown::from_description("low,job")
+            .unwrap()
+            .with_budget(budget);
+        let both = JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_PROCESS_TIME;
+        let job = |flags: u32, memory, processor_time| JobLimits {
+            flags: flags | LIMITS_OF_A_CHILDS_JOB,
+            processes: 1,
+            window_system: 0,
+            memory,
+            processor_time,
+        };
+        assert_eq!(
+            lockdown.must_be_those_of_its_job(&job(both, 1 << 30, 70_000_000)),
+            Ok(())
+        );
+        for (flags, memory, processor_time) in [
+            (JOB_OBJECT_LIMIT_PROCESS_TIME, 1 << 30, 70_000_000),
+            (JOB_OBJECT_LIMIT_PROCESS_MEMORY, 1 << 30, 70_000_000),
+            (both, 1 << 31, 70_000_000),
+            (both, 1 << 29, 70_000_000),
+            (both, 1 << 30, 80_000_000),
+        ] {
+            assert!(
+                lockdown
+                    .must_be_those_of_its_job(&job(flags, memory, processor_time))
+                    .is_err(),
+                "{flags:#x} {memory} {processor_time}"
+            );
+        }
+        let no_time = lockdown.with_budget(JobBudget {
+            cpu_seconds: None,
+            ..budget
+        });
+        assert_eq!(
+            no_time.must_be_those_of_its_job(&job(JOB_OBJECT_LIMIT_PROCESS_MEMORY, 1 << 30, 0)),
+            Ok(())
+        );
+    }
+
+    /// A start whose profile is there already, as one that a first process of the same number
+    /// left behind, deletes it with what is in it and makes it again (issue #2828).
+    #[test]
+    fn a_profile_that_is_there_already_is_made_again() {
+        let name = format!("preck.test.{}", std::process::id());
+        let mut first = AppContainer::named(&name, true).expect("a profile");
+        // Left behind, as by a first process that crashes.
+        std::mem::forget(first.profile.take());
+        let local = std::env::var_os("LOCALAPPDATA").expect("the folder for local data");
+        let written = PathBuf::from(local)
+            .join("Packages")
+            .join(&name)
+            .join("AC")
+            .join("left-behind");
+        std::fs::write(&written, b"left behind").expect("the folder of the profile");
+
+        let again = AppContainer::named(&name, true).expect("the profile is made again");
+        assert!(!written.exists(), "{}", written.display());
+        // Dropping the profile deletes it.
+        let mut again = again;
+        drop(again.profile.take());
+    }
+
+    /// The folder that Windows keeps for the container of this name.
+    fn folder_of(name: &str) -> PathBuf {
+        let local = std::env::var_os("LOCALAPPDATA").expect("the folder for local data");
+        PathBuf::from(local).join("Packages").join(name)
+    }
+
+    /// Whether the user's registry has the entry of the AppContainer of this name.
+    fn in_the_registry(name: &str) -> bool {
+        Command::new("reg")
+            .args([
+                "query",
+                "HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\\
+                 CurrentVersion\\AppContainer\\Mappings",
+                "/s",
+                "/f",
+                name,
+                "/d",
+                "/e",
+            ])
+            .stdout(Stdio::null())
+            .status()
+            .expect("reg runs")
+            .success()
+    }
+
+    /// Put a junction to `target` into the folder of the container, and say where it is.
+    fn junction_in(name: &str, target: &Path) -> PathBuf {
+        let link = folder_of(name).join("AC").join("a-link");
+        let status = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&link, &target.to_owned()])
+            .stdout(Stdio::null())
+            .status()
+            .expect("cmd runs");
+        assert!(status.success(), "no junction at {}", link.display());
+        assert!(link.join("kept").is_file(), "{}", link.display());
+        link
+    }
+
+    /// Deleting a profile does not follow a link in its folder: not when the launcher lets go
+    /// of it, not when a later start removes one that was left behind, and not when it makes
+    /// one again (issue #2828). The link is made with the test's own token, which can point it
+    /// anywhere that the user can.
+    #[test]
+    fn what_a_link_in_a_profiles_folder_leads_to_outlives_the_profile() {
+        let outside = tempfile::tempdir().expect("a folder outside");
+        let kept = outside.path().join("kept");
+        std::fs::write(&kept, b"kept").expect("a file outside");
+        let gone = |name: &str, how: &str| {
+            assert!(kept.is_file(), "{how}: the file outside is gone");
+            assert!(!folder_of(name).exists(), "{how}: the folder stays");
+            assert!(!in_the_registry(name), "{how}: the registry entry stays");
+        };
+
+        let name = format!("preck.test.{}.dropped", std::process::id());
+        let mut container = AppContainer::named(&name, true).expect("a profile");
+        assert!(in_the_registry(&name), "{name}");
+        junction_in(&name, outside.path());
+        drop(container.profile.take());
+        gone(&name, "dropped");
+
+        let mut program = Command::new("cmd")
+            .args(["/c", "exit"])
+            .spawn()
+            .expect("a program starts");
+        program.wait().expect("it ends");
+        let name = format!("preck.child.{}.0", program.id());
+        let mut container = AppContainer::named(&name, true).expect("a profile");
+        std::mem::forget(container.profile.take());
+        junction_in(&name, outside.path());
+        remove_profiles_left_behind();
+        gone(&name, "removed as left behind");
+
+        let name = format!("preck.test.{}.again", std::process::id());
+        let mut container = AppContainer::named(&name, true).expect("a profile");
+        std::mem::forget(container.profile.take());
+        let link = junction_in(&name, outside.path());
+        let mut again = AppContainer::named(&name, true).expect("the profile is made again");
+        assert!(kept.is_file(), "made again: the file outside is gone");
+        assert!(
+            link.symlink_metadata().is_err(),
+            "made again: the link stays"
+        );
+        drop(again.profile.take());
+        gone(&name, "made again and dropped");
+    }
+
+    /// Only the profiles of children are removed, and only those of a process that has ended.
+    #[test]
+    fn a_profile_is_left_behind_only_by_a_process_that_has_ended() {
+        assert_eq!(first_process_of("preck.child.1234.0"), Some(1234));
+        for other in [
+            "preck.child.1234",
+            "preck.child.x.0",
+            "preck.child.1234.x",
+            "preck.test.1234",
+            "Microsoft.WindowsCalculator_8wekyb3d8bbwe",
+        ] {
+            assert_eq!(first_process_of(other), None, "{other}");
+        }
+        assert!(!is_not_running(std::process::id()));
+        let mut program = Command::new("cmd")
+            .args(["/c", "exit"])
+            .spawn()
+            .expect("a program starts");
+        program.wait().expect("it ends");
+        // The handle in `program` keeps the number from being given to another.
+        assert!(is_not_running(program.id()));
+    }
 
     #[test]
     fn only_a_child_in_an_app_container_is_given_the_folder_for_local_data() {

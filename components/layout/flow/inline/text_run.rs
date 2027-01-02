@@ -73,13 +73,34 @@ pub(crate) struct FontAndScriptInfo {
 
 impl FontAndScriptInfo {
     /// Creates a minimal [`FontAndScriptInfo`] for a single font, with generic language settings
-    /// and the default shaping configuration. This is only used to generate placeholders for
-    /// text carets on otherwise empty lines.
+    /// and the default shaping configuration. This is only used for the ellipsis of
+    /// `text-overflow`.
     pub(crate) fn simple_for_font(font: FontRef) -> Self {
         Self {
             script: Script::Common,
             orientation: TypesetOrientation::Horizontal,
             font_info: Arc::new(FontInfo::simple_for_font(font)),
+        }
+    }
+}
+
+impl FontInfo {
+    fn simple_for_font(font: FontRef) -> Self {
+        Self {
+            font,
+            bidi_level: Level::ltr(),
+            language: atom!(""),
+            language_override: None,
+            letter_spacing: None,
+            word_spacing: None,
+            text_rendering: TextRendering::Auto,
+            kerning: FontKerning::Auto,
+            ligatures: FontVariantLigatures::NORMAL,
+            numeric: FontVariantNumeric::NORMAL,
+            east_asian: FontVariantEastAsian::NORMAL,
+            feature_settings: FontFeatureSettings::normal(),
+            position: FontVariantPosition::Normal,
+            alternates: Default::default(),
         }
     }
 }
@@ -121,27 +142,6 @@ pub(crate) struct FontInfo {
     ///
     /// Any alternate names are already resolved at this point.
     pub alternates: ResolvedFontVariantAlternates,
-}
-
-impl FontInfo {
-    fn simple_for_font(font: FontRef) -> Self {
-        Self {
-            font,
-            bidi_level: Level::ltr(),
-            language: atom!(""),
-            language_override: None,
-            letter_spacing: None,
-            word_spacing: None,
-            text_rendering: TextRendering::Auto,
-            kerning: FontKerning::Auto,
-            ligatures: FontVariantLigatures::NORMAL,
-            numeric: FontVariantNumeric::NORMAL,
-            east_asian: FontVariantEastAsian::NORMAL,
-            feature_settings: FontFeatureSettings::normal(),
-            position: FontVariantPosition::Normal,
-            alternates: Default::default(),
-        }
-    }
 }
 
 impl From<&FontAndScriptInfo> for ShapingOptions {
@@ -308,7 +308,9 @@ impl TextRunSegment {
             ifc.push_shaped_text_slice_to_unbreakable_segment(
                 run.clone(),
                 text_run,
-                &self.info,
+                self.info.font_info.font.clone(),
+                self.info.font_info.bidi_level,
+                self.info.orientation,
                 character_range_start - run_start..new_character_range_end - run_start,
             );
 

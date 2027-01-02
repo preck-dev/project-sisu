@@ -157,6 +157,11 @@ mod media_platform {
         ServoMedia::init::<GStreamerBackend>();
     }
 
+    /// The library opens its devices itself.
+    pub fn init_in_only_process() {
+        init();
+    }
+
     /// What the first process makes before any media process: the registry, by way of the
     /// library's scanner, and the table of `canPlayType`. No plug-in is loaded into it.
     #[cfg(feature = "multiprocess")]
@@ -244,6 +249,10 @@ mod media_platform {
         ServoMedia::init::<OhosBackend>();
     }
 
+    pub fn init_in_only_process() {
+        init();
+    }
+
     #[cfg(feature = "multiprocess")]
     pub fn media_process_setup() -> Result<servo_constellation::MediaProcessSetup, String> {
         Err("this build has no media library for a media process".to_owned())
@@ -266,11 +275,20 @@ mod media_platform {
 ))]
 mod media_platform {
     use super::ServoMedia;
+    /// In a content process: without the sound device (`docs/design/media-rust.md`).
     pub fn init() {
         #[cfg(feature = "media-rust")]
         ServoMedia::init::<servo_media_rust::RustBackend>();
         #[cfg(not(feature = "media-rust"))]
         ServoMedia::init::<servo_media_dummy::DummyBackend>();
+    }
+
+    /// In a browser that runs as one process, which may open the sound device.
+    pub fn init_in_only_process() {
+        #[cfg(feature = "media-rust")]
+        ServoMedia::init_with_backend(|| Box::new(servo_media_rust::RustBackend::with_device()));
+        #[cfg(not(feature = "media-rust"))]
+        init();
     }
 
     #[cfg(feature = "multiprocess")]
@@ -408,6 +426,8 @@ struct ServoInner {
     /// [`InputEventId`]s that have been handled, but for which the embedder has
     /// not been notified yet.
     pending_handled_input_events: RefCell<Vec<PendingHandledInputEvent>>,
+    /// The `WebView`s whose pointer `Paint` has made an arrow again.
+    pending_default_cursors: RefCell<Vec<WebViewId>>,
     /// An [`EventLoopWaker`] used to wake up the main embedder event loop.
     event_loop_waker: Box<dyn EventLoopWaker>,
     /// Geolocation watches that have been handed to a GeolocationDelegate grouped by the pipeline
@@ -493,6 +513,13 @@ impl ServoInner {
                 }
             }
             paint.handle_messages(messages);
+        }
+
+        // Before the messages: what script says of the cursor after this stands.
+        for webview_id in std::mem::take(&mut *self.pending_default_cursors.borrow_mut()) {
+            if let Some(webview) = self.get_webview_handle(webview_id) {
+                webview.set_cursor(Default::default());
+            }
         }
 
         let mut selector = EmbedderMessageSelector::new(
@@ -880,6 +907,8 @@ impl ServoInner {
             },
             EmbedderMsg::NotifyFullscreenStateChanged(webview_id, fullscreen) => {
                 if let Some(webview) = self.get_webview_handle(webview_id) {
+                    // A page that fills the screen with a part of it has no scroll bar.
+                    webview.set_paint_fullscreen(fullscreen);
                     webview
                         .delegate()
                         .notify_fullscreen_state_changed(webview, fullscreen);
@@ -1293,7 +1322,7 @@ impl Servo {
         );
 
         if !opts.multiprocess {
-            media_platform::init();
+            media_platform::init_in_only_process();
         }
 
         // With `--sandbox` a content process has no media library and no debugging aids that
@@ -1506,6 +1535,7 @@ impl Servo {
             _js_engine_setup: js_engine_setup,
             _constellation_memory_report: constellation_memory_report,
             pending_handled_input_events: Default::default(),
+            pending_default_cursors: Default::default(),
             event_loop_waker,
             geolocation_watches: Default::default(),
             tls_prewarm_thread,
@@ -1576,6 +1606,11 @@ impl Servo {
         self.0
             .constellation_proxy
             .send(EmbedderToConstellationMessage::WebDriverCommand(command));
+    }
+
+    /// Draw the scroll bars of all pages as the system wishes. A change shows at once.
+    pub fn set_scroll_bar_style(&self, style: ScrollBarStyle) {
+        self.paint().set_scroll_bar_style(style);
     }
 
     pub fn set_preference(&self, name: &str, value: PrefValue) {
@@ -1663,6 +1698,11 @@ impl Servo {
             .pending_handled_input_events
             .borrow_mut()
             .push(residue_event);
+    }
+
+    pub(crate) fn add_pending_default_cursor(&self, webview_id: WebViewId) {
+        self.0.pending_default_cursors.borrow_mut().push(webview_id);
+        self.event_loop_waker().wake();
     }
 
     #[cfg(feature = "webxr")]
