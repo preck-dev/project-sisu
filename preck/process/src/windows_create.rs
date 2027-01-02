@@ -19,10 +19,10 @@
 //!   from outside and resumed its first thread;
 //! * inherits **only the handles that are listed**, and no others, whatever else in the first
 //!   process happens to be inheritable at that moment;
-//! * has **no console**, and no standard input. A console is shared with the program that
-//!   started the browser, and a process that holds it can put keystrokes into it. Standard
-//!   output and standard error are the pipes that the launcher made for this child (issue
-//!   #936), never handles of the first process's own.
+//! * has **no console**, and no standard input but the pipe of its sound, if it has one. A
+//!   console is shared with the program that started the browser, and a process that holds it can
+//!   put keystrokes into it. Standard output and standard error are the pipes that the launcher
+//!   made for this child (issue #936), never handles of the first process's own.
 
 use std::any::Any;
 use std::ffi::{OsStr, c_void};

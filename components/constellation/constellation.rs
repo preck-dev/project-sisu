@@ -5395,6 +5395,8 @@ where
             self.media_processes
                 .end_page(pipeline.event_loop.id(), pipeline.webview_id);
         }
+        #[cfg(feature = "multiprocess")]
+        self.silence_content_sound();
 
         // The network keeps the answers of the page's preloads; no request will use them now.
         // Every way a page goes ends here, the loss of its process too.

@@ -24,20 +24,35 @@ pub type ContentSoundPipes =
     Arc<dyn Fn() -> io::Result<(PipeWriter, Box<dyn ContentSound>)> + Send + Sync>;
 
 impl<STF, SWF> Constellation<STF, SWF> {
-    /// The first process silences the pipe of a process all of whose web views are muted: a
-    /// process that was taken over may ignore the mute.
+    /// The first process silences the pipe of a process all of whose web views are muted, and
+    /// hears the others. Nothing else applies a web view's mute to this sound: the mute does not
+    /// reach the content process, so a muted view that shares its process with one that is not
+    /// muted is heard.
     pub(crate) fn mute_content_sound(&self) {
+        self.set_content_sound_mute(Some);
+    }
+
+    /// After a page has gone: a process may be left with muted web views only. Nothing becomes
+    /// audible here, because the mute of a web view that is being closed is forgotten while its
+    /// pages still exist.
+    pub(crate) fn silence_content_sound(&self) {
+        self.set_content_sound_mute(only_silence);
+    }
+
+    /// `change`: from "every web view of the process is muted" to what its pipe is set to, if it
+    /// is set.
+    fn set_content_sound_mute(&self, change: fn(bool) -> Option<bool>) {
         if self.content_sound.is_none() {
             return;
         }
         self.process_manager.set_sound_muted(|event_loop| {
-            all_muted(
+            change(all_muted(
                 self.pipelines
                     .values()
                     .filter(|pipeline| pipeline.event_loop.id() == event_loop)
                     .map(|pipeline| pipeline.webview_id),
                 |webview| self.media_processes.is_muted(webview),
-            )
+            ))
         });
     }
 }
@@ -49,9 +64,19 @@ fn all_muted<T>(web_views: impl Iterator<Item = T>, is_muted: impl Fn(T) -> bool
     web_views.peek().is_some() && web_views.all(is_muted)
 }
 
+fn only_silence(all_muted: bool) -> Option<bool> {
+    all_muted.then_some(true)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::all_muted;
+    use super::{all_muted, only_silence};
+
+    #[test]
+    fn a_page_that_goes_makes_nothing_audible() {
+        assert_eq!(only_silence(true), Some(true));
+        assert_eq!(only_silence(false), None);
+    }
 
     #[test]
     fn a_process_is_silent_only_if_every_web_view_of_it_is_muted() {

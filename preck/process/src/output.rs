@@ -10,9 +10,10 @@
 //! terminal or the log as if it were the first process, and on some systems read what is typed.
 //! It gets a pipe of its own for standard output and one for standard error, and nothing for
 //! standard input, where only the pipe of its sound is ever put
-//! ([`Launcher::sound`](crate::Launcher::sound)). The first process reads each pipe on a thread of its own and passes what
-//! comes on to its own stream of the same kind, a line at a time, each line marked with the
-//! process that wrote it: `[content 4242] ...`, `[worker 4300] ...` or `[media 4301] ...`.
+//! ([`Launcher::sound`](crate::Launcher::sound)). The first process reads each pipe on a thread
+//! of its own and passes what comes on to its own stream of the same kind, a line at a time, each
+//! line marked with the process that wrote it: `[content 4242] ...`, `[worker 4300] ...` or
+//! `[media 4301] ...`.
 //!
 //! What a child writes is not to be trusted, so it is read with limits:
 //!

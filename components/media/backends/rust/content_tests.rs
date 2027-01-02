@@ -193,6 +193,7 @@ fn a_pipe_that_nobody_reads_holds_little_and_holds_up_nothing() {
     let mut device = PipeDevice {
         pipe: pipe.clone(),
         bytes: Vec::new(),
+        full_since: None,
     };
     let period = [0.5; PERIOD_SAMPLES];
     let mut taken = 0;
@@ -203,4 +204,45 @@ fn a_pipe_that_nobody_reads_holds_little_and_holds_up_nothing() {
     }
     assert_eq!(taken, 2);
     drop(reader);
+}
+
+/// With nothing reading, sound goes on at its own pace: the wait for room is not begun anew for
+/// each period.
+#[cfg(target_os = "linux")]
+#[test]
+fn sound_that_nobody_reads_takes_about_its_own_length() {
+    let (reader, writer) = io::pipe().expect("a pipe");
+    let pipe = Arc::new(writer);
+    let content = Mixer::start(move || PipeDevice::open(pipe.clone())).expect("a mixer");
+    let mut stream = content.stream();
+    let started = Instant::now();
+    // One second of sound.
+    for _ in 0..50 {
+        stream.write(&[0.5; PERIOD_SAMPLES]);
+    }
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(4), "{took:?}");
+    drop(reader);
+}
+
+/// What is written while the first process opens its device waits for it.
+#[test]
+fn nothing_is_lost_while_the_first_process_opens_its_device() {
+    let (sender, heard) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let first = Mixer::start(move || {
+        thread::sleep(Duration::from_millis(300));
+        let sender = sender.lock().expect("the sender").clone();
+        Ok(Box::new(Heard(sender)) as Box<dyn Device>)
+    })
+    .expect("a mixer");
+    let (reader, writer) = io::pipe().expect("a pipe");
+    let _feeding = first.feed(reader).expect("a thread");
+    let pipe = Arc::new(writer);
+    let content = Mixer::start(move || PipeDevice::open(pipe.clone())).expect("a mixer");
+    let mut stream = content.stream();
+    for _ in 0..50 {
+        stream.write(&[0.5; PERIOD_SAMPLES]);
+    }
+    assert_eq!(sound(&heard).len(), 50 * PERIOD_SAMPLES);
 }

@@ -34,7 +34,15 @@ const PERIOD_BYTES: usize = PERIOD_SAMPLES * SAMPLE_BYTES;
 pub struct PipeDevice {
     pipe: Arc<PipeWriter>,
     bytes: Vec<u8>,
+    /// Since when more than a period has waited in the pipe.
+    #[cfg(target_os = "linux")]
+    full_since: Option<std::time::Instant>,
 }
+
+/// A pipe that has been full for this long counts as not read. The first process may take this
+/// long to open its device without a loss.
+#[cfg(target_os = "linux")]
+const UNREAD: std::time::Duration = std::time::Duration::from_millis(600);
 
 impl PipeDevice {
     /// The mixer closes a device that has had no sound for a while; the pipe stays open.
@@ -42,25 +50,29 @@ impl PipeDevice {
         Ok(Box::new(PipeDevice {
             pipe,
             bytes: Vec::with_capacity(PERIOD_BYTES),
+            #[cfg(target_os = "linux")]
+            full_since: None,
         }))
     }
 }
 
 impl Device for PipeDevice {
     /// On Linux: until no more than a period waits in the pipe, which holds 64 KiB, so that the
-    /// clock is not far ahead of what has been taken.
+    /// clock is not far ahead of what has been taken. Once the pipe has been full for [`UNREAD`],
+    /// the answer is `false` at once until there is room again, and the clock goes at its own
+    /// pace.
     #[cfg(target_os = "linux")]
     fn wait(&mut self) -> Result<bool, String> {
         use std::time::{Duration, Instant};
 
-        let started = Instant::now();
         loop {
             let waiting =
                 rustix::io::ioctl_fionread(&self.pipe).map_err(|error| error.to_string())?;
             if waiting <= PERIOD_BYTES as u64 {
+                self.full_since = None;
                 return Ok(true);
             }
-            if started.elapsed() >= Duration::from_millis(200) {
+            if self.full_since.get_or_insert_with(Instant::now).elapsed() >= UNREAD {
                 return Ok(false);
             }
             thread::sleep(Duration::from_millis(5));

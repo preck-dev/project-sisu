@@ -103,12 +103,13 @@ impl ProcessManager {
     }
 
     /// Silences, or lets be heard, the sound of every content process as `muted` says.
-    pub fn set_sound_muted(&self, muted: impl Fn(ScriptEventLoopId) -> bool) {
+    pub fn set_sound_muted(&self, muted: impl Fn(ScriptEventLoopId) -> Option<bool>) {
         for child in &self.processes {
             if let (ProcessOwner::ScriptEventLoop(event_loop), Some(sound)) =
-                (&child.owner, &child.sound)
+                (&child.owner, &child.sound) &&
+                let Some(muted) = muted(*event_loop)
             {
-                sound.set_muted(muted(*event_loop));
+                sound.set_muted(muted);
             }
         }
     }
