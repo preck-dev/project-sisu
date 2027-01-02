@@ -34,16 +34,15 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
+use boa_engine::builtins::object::OrdinaryObject;
 use boa_engine::error::RuntimeLimitError;
-use boa_engine::object::FunctionObjectBuilder;
 use boa_engine::object::builtins::JsWeakMap;
-use boa_engine::vm::RuntimeLimits;
+use boa_engine::object::{FunctionObjectBuilder, IntegrityLevel};
 use boa_engine::{
-    Context, JsArgs, JsBigInt, JsData, JsError, JsNativeError, JsObject, JsResult, JsString,
-    JsValue, NativeFunction, Source,
+    Context, JsBigInt, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsSymbol,
+    JsValue, NativeFunction,
 };
 use boa_gc::{Finalize, Gc, GcRefCell, Trace, WeakGc};
 pub use exceptions::{
@@ -62,6 +61,7 @@ use super::limits::{Limits, met};
 use super::{Kind, Module, engine, key};
 use crate::boa::context::JSContext;
 use crate::boa::dom::ContextAccess;
+use crate::boa::dom::interface::{Attributes, define_value};
 use crate::boa::object::object_to_raw;
 
 /// How many calls into Wasm may run inside each other. Boa's limit counts the frames of script,
@@ -89,113 +89,110 @@ pub(super) enum ErrorKind {
     Runtime,
 }
 
-/// Makes the error types, and takes the two intrinsics that the bridge uses, before script of
-/// the realm can have changed them. An error type is called with and without `new`, as
-/// JavaScript's own `TypeError` is. It is called with [`error_prototype`], for a `new.target`
-/// whose `prototype` is no object.
-const PRELUDE: &str = r#"(fallback => {
-    const construct = Reflect.construct, setPrototypeOf = Object.setPrototypeOf,
-        create = Object.create, defineProperty = Object.defineProperty, Base = Error,
-        object = Object;
-    const errorType = (name, kind) => {
-        const type = { [name]: function (message) {
-            const target = new.target ?? type;
-            let prototype = target.prototype;
-            if (object(prototype) !== prototype) prototype = fallback(target, kind);
-            const error = construct(Base, arguments, type);
-            setPrototypeOf(error, prototype);
-            return error;
-        } }[name];
-        setPrototypeOf(type, Base);
-        const prototype = create(Base.prototype, {
-            constructor: { value: type, writable: true, configurable: true },
-            name: { value: name, writable: true, configurable: true },
-            message: { value: "", writable: true, configurable: true },
-        });
-        defineProperty(type, "prototype", { value: prototype, writable: false });
-        return type;
+/// What an error type does, `kind` as in [`ERRORS`]. It is called with and without `new`, as
+/// JavaScript's own `TypeError` is: without it, `new_target` is undefined. A `new.target` whose
+/// `prototype` is no object gives an error of its own realm's type (`GetFunctionRealm`).
+fn error_type(
+    new_target: &JsValue,
+    args: &[JsValue],
+    kind: &usize,
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let this_type = ErrorTypes::of(context).types[*kind].clone();
+    let target = new_target.as_object().unwrap_or_else(|| this_type.clone());
+    let prototype = match target.get(key("prototype"), context)?.as_object() {
+        Some(prototype) => prototype,
+        None => {
+            let realm = target.get_function_realm(context)?;
+            let asking = context.enter_realm(realm);
+            let theirs = ErrorTypes::of(context);
+            context.enter_realm(asking);
+            theirs.prototypes[*kind].clone()
+        },
     };
-    return [errorType("CompileError", 0), errorType("LinkError", 1), errorType("RuntimeError", 2),
-        values => [...values], Object.freeze];
-})"#;
-
-/// The prototype of an error type in the realm of `new_target` (`GetFunctionRealm`): what
-/// `(new_target, kind)` gives the prelude, `kind` as in [`ERRORS`].
-fn error_prototype(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let target = args
-        .get_or_undefined(0)
-        .as_object()
-        .expect("the prelude passes `new.target`");
-    let kind = args.get_or_undefined(1).to_u32(context)? as usize;
-    let realm = target.get_function_realm(context)?;
-    let asking = context.enter_realm(realm);
-    let constructor = Prelude::of(context).errors[kind].clone();
-    context.enter_realm(asking);
-    constructor.get(JsString::from("prototype"), context)
+    let base = context.intrinsics().constructors().error().constructor();
+    let error = base.construct(args, Some(&this_type), context)?;
+    error.set_prototype(Some(prototype));
+    Ok(error.into())
 }
 
-/// What the [`PRELUDE`] made in a realm. Every realm that has the namespace has one; it needs no
-/// store.
+/// The error types of a realm. Every realm that has the namespace has them; they need no store.
+///
+/// They are made when the namespace is, which can be after any script of the realm
+/// (`js::dom::late_interfaces`). So they are made of the realm's intrinsics alone: no script
+/// runs, and nothing is read that a script can have changed.
 #[derive(Trace, Finalize)]
-pub(super) struct Prelude {
-    errors: Vec<JsObject>,
-    to_list: JsObject,
-    freeze: JsObject,
+pub(super) struct ErrorTypes {
+    types: Vec<JsObject>,
+    prototypes: Vec<JsObject>,
 }
 
 #[derive(Trace, Finalize, JsData)]
-struct RealmPrelude(Gc<Prelude>);
+struct RealmErrorTypes(Gc<ErrorTypes>);
 
-impl Prelude {
-    /// The prelude's functions of the current realm, made at the first use.
-    pub(super) fn of(context: &mut Context) -> Gc<Prelude> {
-        if let Some(prelude) = context.realm().host_defined().get::<RealmPrelude>() {
-            return prelude.0.clone();
+impl ErrorTypes {
+    /// The error types of the current realm, made at the first use.
+    pub(super) fn of(context: &mut Context) -> Gc<ErrorTypes> {
+        if let Some(types) = context.realm().host_defined().get::<RealmErrorTypes>() {
+            return types.0.clone();
         }
-        let prelude = Prelude::new(context);
+        let types = Gc::new(ErrorTypes::new(context));
         context
             .realm()
             .host_defined_mut()
-            .insert(RealmPrelude(prelude.clone()));
-        prelude
+            .insert(RealmErrorTypes(types.clone()));
+        types
     }
 
-    fn new(context: &mut Context) -> Gc<Prelude> {
-        let fallback = NativeFunction::from_fn_ptr(error_prototype).to_js_function(context.realm());
-        let made = {
-            let unstopped = Unstopped::new(context);
-            let prelude = unstopped
-                .context
-                .eval(Source::from_bytes(PRELUDE))
-                .expect("the prelude of WebAssembly runs in a new realm");
-            prelude
-                .as_callable()
-                .expect("the prelude is a function")
-                .call(&JsValue::undefined(), &[fallback.into()], unstopped.context)
-                .expect("the prelude of WebAssembly runs in a new realm")
+    fn new(context: &mut Context) -> ErrorTypes {
+        const HIDDEN: Attributes = Attributes {
+            enumerable: false,
+            configurable: true,
+            writable: true,
         };
-        let made = made.as_object().expect("the prelude gives an array");
-        let mut item = |index: u32| {
-            made.get(index, context)
-                .ok()
-                .and_then(|value| value.as_object())
-                .expect("the prelude's array holds functions")
+        const FIXED: Attributes = Attributes {
+            enumerable: false,
+            configurable: false,
+            writable: false,
         };
-        Gc::new(Prelude {
-            errors: vec![item(0), item(1), item(2)],
-            to_list: item(3),
-            freeze: item(4),
-        })
+        let base = context.intrinsics().constructors().error().clone();
+        let (mut types, mut prototypes) = (Vec::new(), Vec::new());
+        for (kind, name) in ERRORS.into_iter().enumerate() {
+            let error_type: JsObject = FunctionObjectBuilder::new(
+                context.realm(),
+                NativeFunction::from_copy_closure_with_captures(error_type, kind),
+            )
+            .name(key(name))
+            .length(1)
+            .constructor(true)
+            .build()
+            .into();
+            error_type.set_prototype(Some(base.constructor()));
+            let prototype = JsObject::from_proto_and_data(base.prototype(), OrdinaryObject);
+            define_value(
+                context,
+                &prototype,
+                "constructor",
+                error_type.clone(),
+                HIDDEN,
+            );
+            define_value(context, &prototype, "name", key(name), HIDDEN);
+            define_value(context, &prototype, "message", key(""), HIDDEN);
+            define_value(context, &error_type, "prototype", prototype.clone(), FIXED);
+            types.push(error_type);
+            prototypes.push(prototype);
+        }
+        ErrorTypes { types, prototypes }
     }
 
     pub(super) fn error_constructors(&self) -> impl Iterator<Item = (&'static str, JsObject)> {
-        ERRORS.into_iter().zip(self.errors.iter().cloned())
+        ERRORS.into_iter().zip(self.types.iter().cloned())
     }
 
     /// A new error of one of the three types.
     pub(super) fn error(&self, kind: ErrorKind, message: &str, context: &mut Context) -> JsError {
         let message = JsValue::from(JsString::from(message));
-        match self.errors[kind as usize].construct(&[message], None, context) {
+        match self.types[kind as usize].construct(&[message], None, context) {
             Ok(error) => JsError::from_opaque(error.into()),
             Err(error) => error,
         }
@@ -239,7 +236,7 @@ pub(super) struct State {
     #[unsafe_ignore_trace]
     js_tag: Cell<Option<usize>>,
     js_tag_object: GcRefCell<Option<JsObject>>,
-    prelude: Gc<Prelude>,
+    errors: Gc<ErrorTypes>,
 }
 
 #[derive(Trace, Finalize)]
@@ -256,40 +253,6 @@ struct RealmState(Gc<State>);
 /// value of script.
 #[derive(Default, Trace, Finalize, JsData)]
 struct States(GcRefCell<Vec<WeakGc<State>>>);
-
-/// A context whose script nothing stops: no interrupt and no limit on depth. For the prelude,
-/// which must run whenever a realm's state is made. The host's flag and limits are put back by
-/// the drop; a request made meanwhile is in the flag, which is not touched.
-struct Unstopped<'a> {
-    context: &'a mut Context,
-    interrupt: Arc<AtomicBool>,
-    limits: RuntimeLimits,
-}
-
-impl<'a> Unstopped<'a> {
-    fn new(context: &'a mut Context) -> Self {
-        let interrupt = context.interrupt_flag();
-        let limits = context.runtime_limits();
-        context.set_interrupt_flag(Arc::default());
-        let mut unlimited = limits;
-        unlimited.set_recursion_limit(usize::MAX);
-        unlimited.set_stack_size_limit(usize::MAX);
-        unlimited.disable_loop_iteration_limit();
-        context.set_runtime_limits(unlimited);
-        Unstopped {
-            context,
-            interrupt,
-            limits,
-        }
-    }
-}
-
-impl Drop for Unstopped<'_> {
-    fn drop(&mut self) {
-        self.context.set_interrupt_flag(self.interrupt.clone());
-        self.context.set_runtime_limits(self.limits);
-    }
-}
 
 /// One entry into Wasm. What a level of the calls between script and Wasm has of its own is here
 /// and not in the realm's state, where a second level would overwrite it.
@@ -431,7 +394,7 @@ impl State {
     }
 
     fn new(context: &mut Context) -> Gc<State> {
-        let prelude = Prelude::of(context);
+        let errors = ErrorTypes::of(context);
         let exceptions = JsWeakMap::new(context);
 
         let interrupt = context.interrupt_flag();
@@ -460,13 +423,13 @@ impl State {
             exceptions,
             js_tag: Cell::default(),
             js_tag_object: GcRefCell::new(None),
-            prelude,
+            errors,
         })
     }
 
     /// A new error of one of the three types.
     pub(super) fn error(&self, kind: ErrorKind, message: &str, context: &mut Context) -> JsError {
-        self.prelude.error(kind, message, context)
+        self.errors.error(kind, message, context)
     }
 
     /// Runs `body` with the store: through the `Caller` of the top-most entry of this realm that
@@ -710,26 +673,47 @@ fn call_script(
         [] => Ok(Vec::new()),
         [ty] => Ok(vec![to_crossing(state, &returned, ty, context)?]),
         _ => {
-            let list = state
-                .prelude
-                .to_list
-                .call(&JsValue::undefined(), &[returned], context)?;
-            let list = list.as_object().expect("a spread gives an array");
-            let length = list.get(key("length"), context)?.to_length(context)?;
-            if length != results.len() as u64 {
+            let list = to_list(&returned, context)?;
+            if list.len() != results.len() {
                 return Err(JsNativeError::typ()
                     .with_message("the imported function returned a wrong number of values")
                     .into());
             }
-            results
-                .iter()
-                .enumerate()
-                .map(|(index, ty)| {
-                    let value = list.get(index, context)?;
-                    to_crossing(state, &value, ty, context)
-                })
+            list.iter()
+                .zip(results)
+                .map(|(value, ty)| to_crossing(state, value, ty, context))
                 .collect()
         },
+    }
+}
+
+/// The values that the iterator of `values` gives, as `[...values]`.
+fn to_list(values: &JsValue, context: &mut Context) -> JsResult<Vec<JsValue>> {
+    let iterator = values
+        .to_object(context)?
+        .get(JsSymbol::iterator(), context)?
+        .as_callable()
+        .ok_or_else(|| type_error("the imported function returned no iterable"))?
+        .call(values, &[], context)?
+        .as_object()
+        .ok_or_else(|| type_error("the iterator is not an object"))?;
+    let next = iterator
+        .get(key("next"), context)?
+        .as_callable()
+        .ok_or_else(|| type_error("the iterator has no method `next`"))?;
+    let iterator = JsValue::from(iterator);
+    let mut list = Vec::new();
+    loop {
+        // `next` may be a native function, which does not look at the interrupt.
+        context.check_interrupt_every(list.len() as u64)?;
+        let step = next
+            .call(&iterator, &[], context)?
+            .as_object()
+            .ok_or_else(|| type_error("the iterator gave no object"))?;
+        if step.get(key("done"), context)?.to_boolean() {
+            return Ok(list);
+        }
+        list.push(step.get(key("value"), context)?);
     }
 }
 
@@ -1044,9 +1028,6 @@ pub(super) fn instantiate(
         };
         exports.create_data_property_or_throw(key(export.name()), object, context)?;
     }
-    state
-        .prelude
-        .freeze
-        .call(&JsValue::undefined(), &[exports.clone().into()], context)?;
+    exports.set_integrity_level(IntegrityLevel::Frozen, context)?;
     Ok(exports)
 }
