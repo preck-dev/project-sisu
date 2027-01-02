@@ -25,10 +25,11 @@ What is different from the trial, or was found while building:
 - **The names are listed without making an interface,** and `Object.keys`, `for`-`in` and the like leave a waiting name out without asking for it, also through the `WindowProxy`.
 - **The global of a worker makes all its interfaces when its names are listed.** Some names of the table are aliases that only a window has (`webkitURL`), and the table does not say which.
 - **The functions of `%Array.prototype%`** that interfaces share are taken when the realm becomes a world.
+- **The error types of `WebAssembly`** no longer depend on the page's built-ins. They were made by a script of our own, which ran with the realm; they are native functions now, made of the realm's intrinsics.
 
 **Tests:** `object/late_names/tests.rs` in the fork; the questions of the table below as a page, with a frame and a worker (`tests/boa/window-proxy/late-interfaces.html`); `a_new_window_has_made_only_the_interfaces_that_it_needs` in `tests/unit/script/glue.rs`: the window of an empty page makes 12 interfaces.
 
-**Figures.** Two programs with a recorded profile, before and after, in turns, five rounds, on a busy build machine (load 26 as they ended); the median, and the least and the most in brackets. Built with the fork at `501b67b14`, the topic before its merge. The pin holds three more changes of the fork, which these programs do not have.
+**Figures.** Two programs with a recorded profile, before and after, in turns, five rounds, on a busy build machine (load 26 as they ended); the median, and the least and the most in brackets. **The two programs differ by more than this change:** "before" has the fork at `d0f8ea41`, "after" at `501b67b14`, the topic before its merge, which also holds the fork's pull requests 242 and 243 (`Error.isError`, `Array.fromAsync`). So a small difference in the two tables below need not come from late interfaces. The pin holds three more changes of the fork, which neither program has.
 
 | | Before | After |
 | --- | --- | --- |
@@ -43,8 +44,15 @@ What is different from the trial, or was found while building:
 | `window.addEventListener`, ns | 546 (476 to 677) | 569 (567 to 634) |
 | `addEventListener`, ns | 300 (262 to 353) | 348 (274 to 474) |
 | A new property of `window`, ns | 596 (565 to 748) | 696 (632 to 1075) |
+| `window.Node`, already made, ns (four rounds) | 140 (120 to 160) | 206 (185 to 212) |
+| `window.URL`, already made, ns (four rounds) | 152 (131 to 156) | 201 (170 to 229) |
+| `window.Mine = i`, a property that is there, ns (four rounds) | 335 (318 to 363) | 465 (433 to 477) |
 
-The frames are faster beyond the spread. Of the look-ups, the 95 to 135 ns that the trial cost for a name that is not there are not seen any more; in every row of a look-up the two ranges overlap, so a smaller cost, most likely for a new property and for an inherited name, is neither shown nor ruled out. All these names begin with a small letter. One that is not there and begins with a letter of the table goes on to a search of the table, and was not measured here. Nor was the memory at position 78 measured again: the 941 MiB are the trial's.
+The frames are faster beyond the spread. Of the look-ups, the 95 to 135 ns that the trial cost for a name that is not there are not seen any more; in every row of a name that begins with a small letter the two ranges overlap, so a smaller cost, most likely for a new property and for an inherited name, is neither shown nor ruled out.
+
+**One look-up does cost more:** a property that the window has, whose name begins with a letter of the table, read or written through `window.` (the last three rows, measured apart from the others, in turns): about 50 to 130 ns. The bare name (`Node`) costs the same as before, and so does a name with such a letter that is not there (two rounds). The likely cause, from the code: the hook asks the host before it looks at the object's own property. To look there first is a change for the fork.
+
+The memory at position 78 was not measured again: the 941 MiB are the trial's.
 
 **Instructions of the script threads** of the same two programs over the replayed sites, in turns (median, and the least and the most, in thousand millions):
 
