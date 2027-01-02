@@ -23,6 +23,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use net::connections::ConnectionLimits;
 use net::connector::{CACertificates, CertificateErrorOverrideManager, Road, verifier_for};
 use net::door::ProxyConfig;
+use net_traits::ResourceThreads;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{Destination, Referrer, RequestBuilder, RequestMode};
 use net_traits::third_party::{self, Above};
@@ -34,6 +35,7 @@ use servo_base::id::{Index, PipelineId, PipelineNamespaceId, TEST_WEBVIEW_ID};
 use servo_url::{ImmutableOrigin, ServoUrl};
 use tokio::sync::Notify;
 
+use crate::resource_thread::{CLEARINGS, exit, is_answered, network_threads_that_trust_anyone};
 use crate::{fetch_with_context, new_fetch_context};
 
 const A: &str = "https://a.test/";
@@ -340,4 +342,46 @@ fn test_requests_of_nobody_keep_no_client() {
     }
     assert_eq!(site.road.clients(), 1);
     assert!(!site.connects(&[], Some(&a)));
+}
+
+/// Clearing the cookies of every site, or the cached files, closes idle connections and forgets TLS
+/// sessions, in ordinary and in private windows. Asked of the network's own threads.
+#[test]
+fn test_clearing_ends_connections_and_tls_sessions() {
+    let page = PipelineId {
+        namespace_id: PipelineNamespaceId(2742),
+        index: Index::new(1).unwrap(),
+    };
+    let (full, resumed) = (HandshakeKind::Full, HandshakeKind::Resumed);
+    // A server that keeps connections open, and one that ends each after one answer.
+    for (closes, again) in [(false, vec![]), (true, vec![resumed])] {
+        let (public, private) = network_threads_that_trust_anyone();
+        for (thread, is_private) in [(&public, false), (&private, true)] {
+            third_party::note_page(page, Above::Nothing, is_private);
+            let site = Site::new("http/1.1", closes);
+            let ask = || {
+                let request = RequestBuilder::new(
+                    None,
+                    UrlWithBlobClaim::from_url_without_having_claimed_blob(site.url.clone()),
+                    Referrer::NoReferrer,
+                )
+                .origin(origin(A))
+                .pipeline_id(Some(page))
+                .policy_container(Default::default());
+                let before = site.handshakes.lock().len();
+                assert!(is_answered(thread, request));
+                // Time for the connection to be given back to the pool.
+                thread::sleep(Duration::from_millis(100));
+                site.handshakes.lock()[before..].to_vec()
+            };
+            assert_eq!(ask(), [full]);
+            for (name, clear) in CLEARINGS {
+                let what = format!("{name}, closes: {closes}, private: {is_private}");
+                assert_eq!(ask(), again, "before clearing {what}");
+                clear(&ResourceThreads::new(thread.clone()));
+                assert_eq!(ask(), [full], "after clearing {what}");
+            }
+        }
+        exit(&public);
+    }
 }

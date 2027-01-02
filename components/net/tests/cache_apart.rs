@@ -21,6 +21,7 @@ use hyper::body::Incoming;
 use hyper::{Request as HyperRequest, Response as HyperResponse};
 use net::fetch::methods::FetchContext;
 use net::test_util::{Server, make_server};
+use net_traits::ResourceThreads;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{Destination, Referrer, RequestBuilder, RequestMode};
 use net_traits::response::Response;
@@ -29,6 +30,7 @@ use parking_lot::Mutex;
 use servo_base::id::{Index, PipelineId, PipelineNamespaceId, TEST_WEBVIEW_ID};
 use servo_url::{ImmutableOrigin, ServoUrl};
 
+use crate::resource_thread::{CLEARINGS, exit, is_answered, network_threads_that_trust_anyone};
 use crate::{fetch_with_context, new_fetch_context};
 
 const A: &str = "http://a.test/";
@@ -253,5 +255,50 @@ fn test_a_preflight_counts_only_for_the_same_sites() {
     denies.store(false, Ordering::SeqCst);
     assert_eq!(asked(A), (false, vec![Method::PUT]));
     assert_eq!(asked(B), (false, both.to_vec()));
+    let _ = site.server.close();
+}
+
+/// Clearing the cookies of every site, or the cached files, forgets the preflights, in ordinary and
+/// in private windows. Asked of the network's own threads.
+#[test]
+fn test_clearing_forgets_the_preflights() {
+    let site = Site::new();
+    let page = PipelineId {
+        namespace_id: PipelineNamespaceId(2743),
+        index: Index::new(1).unwrap(),
+    };
+    let (public, private) = network_threads_that_trust_anyone();
+    for (thread, is_private) in [(&public, false), (&private, true)] {
+        third_party::note_page(page, Above::Nothing, is_private);
+        let ask = || {
+            let request = RequestBuilder::new(
+                None,
+                UrlWithBlobClaim::from_url_without_having_claimed_blob(site.d.clone()),
+                Referrer::NoReferrer,
+            )
+            .method(Method::PUT)
+            .mode(RequestMode::CorsMode)
+            .unsafe_request(true)
+            .origin(origin(A))
+            .pipeline_id(Some(page))
+            .policy_container(Default::default());
+            site.asked.lock().clear();
+            assert!(is_answered(thread, request));
+            let asked = std::mem::take(&mut *site.asked.lock());
+            asked
+                .into_iter()
+                .map(|(method, _)| method)
+                .collect::<Vec<_>>()
+        };
+        let both = [Method::OPTIONS, Method::PUT];
+        assert_eq!(ask(), both);
+        for (name, clear) in CLEARINGS {
+            let what = format!("{name}, private: {is_private}");
+            assert_eq!(ask(), [Method::PUT], "before clearing {what}");
+            clear(&ResourceThreads::new(thread.clone()));
+            assert_eq!(ask(), both, "after clearing {what}");
+        }
+    }
+    exit(&public);
     let _ = site.server.close();
 }

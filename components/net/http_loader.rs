@@ -198,6 +198,13 @@ impl HttpState {
         self.road.read().clone()
     }
 
+    /// What goes with the cookies of every site, and with the cached files, when the person clears
+    /// either: the preflights that are kept, idle connections and TLS sessions.
+    pub(crate) fn forget_preflights_and_connections(&self) {
+        *self.cors_cache.write() = CorsCache::default();
+        self.road().forget_clients();
+    }
+
     pub(crate) fn memory_reports(&self, suffix: &str, ops: &mut MallocSizeOfOps) -> Vec<Report> {
         vec![
             Report {

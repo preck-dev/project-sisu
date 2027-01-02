@@ -216,7 +216,7 @@ The window keeps three things of sites between runs ([data-folder.md](ux/data-fo
 - The list of embedded `localStorage` is a file of its own, `localstorage-embedded.json`. An older version stops with an error at a name in `localstorage.json` that is no address (`SiteDataManager::site_data`). It leaves the folders of embedded sites lying until the data is deleted at close or the newer version is back.
 - An older version takes the value `partitioned` for `blocked`: only `allowed` allows (`settings/window.rs`, `embedded`).
 
-**Clearing.** To clear a site means: what it keeps as its own, what it keeps below others, **and** what others keep below it. Chromium clears the last, not the middle one; a person who clears a site means both. "Cookies and site data" clears all partitions. The list of sites with data (`SiteDataManager::site_data`) names a pair under both its sites.
+**Clearing.** To clear a site means: what it keeps as its own, what it keeps below others, **and** what others keep below it. Chromium clears the last, not the middle one; a person who clears a site means both. "Cookies and site data" clears all partitions. That and "Cached files" also forget the preflights and the HTTP clients, with their idle connections and TLS sessions (built, #2738: `HttpState::forget_preflights_and_connections`); the HSTS list in memory stays until the browser closes. The list of sites with data (`SiteDataManager::site_data`) names a pair under both its sites.
 
 ## The steps
 

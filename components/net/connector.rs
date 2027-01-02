@@ -1291,6 +1291,13 @@ impl Road {
         )
     }
 
+    /// Keep no client any more: their idle connections close, and their TLS sessions are not taken
+    /// up again. A request that is under way holds its own client, which goes with it.
+    pub(crate) fn forget_clients(&self) {
+        // Dropped after the lock.
+        let _gone = std::mem::take(&mut *self.clients.lock());
+    }
+
     /// How many clients are kept.
     #[cfg(feature = "test-util")]
     pub fn clients(&self) -> usize {
