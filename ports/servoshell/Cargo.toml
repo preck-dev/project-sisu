@@ -26,6 +26,13 @@ workspace = true
 [target.'cfg(windows)'.build-dependencies]
 winresource = { workspace = true }
 
+# A crash while the allocator's lock is held (issue #2863). The program has an allocator and a
+# `main` of its own: a lockdown is entered by a process with one thread.
+[[test]]
+name = "crash_while_allocating"
+path = "tests/crash_while_allocating.rs"
+harness = false
+
 [package.metadata.winresource]
 FileDescription = "ServoShell"
 LegalCopyright = "© The Servo Project Developers"
@@ -166,6 +173,9 @@ winit = { workspace = true }
 [target.'cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "macos"))'.dependencies]
 psm = { workspace = true }
 signal-hook-registry = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+preck-process = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 servo = { workspace = true, features = ["no-wgl"] }

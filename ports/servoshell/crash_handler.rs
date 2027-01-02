@@ -18,6 +18,21 @@ static FILTER_WAITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 #[cfg(target_os = "windows")]
 const TRACE_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// The longest that writing a trace may take before the process is ended all the same: a crash
+/// inside the allocator leaves its lock held, and writing would wait for it for ever.
+#[cfg(target_os = "linux")]
+const TRACE_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The bytes of the stack of the thread that holds a crashed process to [`TRACE_TIME_LIMIT`].
+#[cfg(target_os = "linux")]
+const LIMIT_STACK_SIZE: usize = 64 * 1024;
+
+/// The stack of that thread, mapped before any crash. Null until then, and if the system gave
+/// none.
+#[cfg(target_os = "linux")]
+pub(crate) static LIMIT_STACK: std::sync::atomic::AtomicPtr<u8> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
 /// Write the trace of an exception that nothing handles, such as a write to memory that is not
 /// there. What happens to the process afterwards is what would have happened without this,
 /// except that a trace which is not written within [`TRACE_TIME_LIMIT`] ends the process with
@@ -122,15 +137,25 @@ pub fn install() {
     /// if the system gave none.
     static PRINT_STACK: atomic::AtomicPtr<u8> = atomic::AtomicPtr::new(std::ptr::null_mut());
 
-    PRINT_STACK.store(map_print_stack(), atomic::Ordering::SeqCst);
+    PRINT_STACK.store(map_stack(PRINT_STACK_SIZE), atomic::Ordering::SeqCst);
     #[cfg(target_os = "linux")]
-    backtrace::remember_program();
+    {
+        LIMIT_STACK.store(map_stack(LIMIT_STACK_SIZE), atomic::Ordering::SeqCst);
+        backtrace::remember_program();
+    }
 
     fn handler(siginfo: &siginfo_t) {
         // Only print crash message and backtrace the first time, to avoid
         // infinite recursion if the printing causes another signal.
         static BEEN_HERE_BEFORE: atomic::AtomicBool = atomic::AtomicBool::new(false);
         if !BEEN_HERE_BEFORE.swap(true, atomic::Ordering::SeqCst) {
+            // Before anything that may wait for a lock. Without the limit, nothing below may
+            // allocate: this thread may have crashed inside the allocator.
+            #[cfg(target_os = "linux")]
+            let limited = start_time_limit(siginfo.si_signo);
+            #[cfg(not(target_os = "linux"))]
+            let limited = true;
+
             // stderr is unbuffered, so we won’t lose output if we crash later
             // in this handler, and the std::io::stderr() call never allocates.
             // std::io::stdout() allocates the first time it’s called, which in
@@ -138,7 +163,8 @@ pub fn install() {
             let stderr = std::io::stderr();
             let mut stderr = stderr.lock();
             let _ = write!(&mut stderr, "Caught signal {}", siginfo.si_signo);
-            if let Some(name) = thread::current().name() {
+            // A thread that Rust did not start gets its record, in memory, when first asked.
+            if limited && let Some(name) = thread::current().name() {
                 // Only the kind, the part before a colon: whatever follows it in a name is not
                 // for a log to keep.
                 let name = name.split_once(':').map_or(name, |(kind, _)| kind);
@@ -150,6 +176,12 @@ pub fn install() {
             // we’re handling a non-main-thread (e.g. layout) segfault. Strictly
             // speaking in POSIX terms, this is also undefined behaviour.
             let mut print = || {
+                #[cfg(target_os = "linux")]
+                if !limited {
+                    // Looking up a name allocates.
+                    let _ = backtrace::print_places(&mut stderr);
+                    return;
+                }
                 let _ = backtrace::print(&mut stderr);
             };
             // This handler may be running on the thread's signal stack: SpiderMonkey's handler
@@ -188,16 +220,16 @@ pub fn install() {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 const PRINT_STACK_SIZE: usize = 2 * 1024 * 1024;
 
-/// Map [`PRINT_STACK_SIZE`] bytes to use as a stack, above a page that stops what would run past
-/// them. Null if the system refuses. The memory is only taken when a crash uses it.
+/// Map `size` bytes to use as a stack, above a page that stops what would run past them. Null if
+/// the system refuses. The memory is only taken when a crash uses it.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn map_print_stack() -> *mut u8 {
+fn map_stack(size: usize) -> *mut u8 {
     // SAFETY: a new anonymous mapping, of which only the first page is changed afterwards.
     unsafe {
         let page = libc::sysconf(libc::_SC_PAGESIZE) as usize;
         let mapping = libc::mmap(
             std::ptr::null_mut(),
-            page + PRINT_STACK_SIZE,
+            page + size,
             libc::PROT_READ | libc::PROT_WRITE,
             libc::MAP_PRIVATE | libc::MAP_ANON,
             -1,
@@ -207,6 +239,72 @@ fn map_print_stack() -> *mut u8 {
             return std::ptr::null_mut();
         }
         mapping.cast::<u8>().add(page)
+    }
+}
+
+/// Start a thread that ends the process with `signal` once [`TRACE_TIME_LIMIT`] is over. False
+/// if the system refuses one, as it does in the compiler process under its lockdown.
+///
+/// The thread is made by the crash and not by [`install`], because a process must have one thread
+/// when it enters the lockdown. `pthread_create` allocates, so this is `clone` on a stack that is
+/// mapped already. It makes only calls that a locked-down process may make (`alarm` is not one).
+#[cfg(target_os = "linux")]
+fn start_time_limit(signal: i32) -> bool {
+    let stack = LIMIT_STACK.load(std::sync::atomic::Ordering::SeqCst);
+    if stack.is_null() {
+        return false;
+    }
+    // SAFETY: `stack` is the lowest address of `LIMIT_STACK_SIZE` bytes that are mapped for this
+    // alone, and the handler calls this once, so they are the stack of one thread. The sets are
+    // written before they are read. `end_after_time_limit` fits what `clone` asks for.
+    unsafe {
+        // The new thread starts with the mask of this one: no signal handler is to run on it,
+        // as it has no thread storage of its own.
+        let mut all: libc::sigset_t = std::mem::zeroed();
+        let mut before: libc::sigset_t = std::mem::zeroed();
+        libc::sigfillset(&mut all);
+        libc::pthread_sigmask(libc::SIG_SETMASK, &all, &mut before);
+        let thread = libc::clone(
+            end_after_time_limit,
+            stack.add(LIMIT_STACK_SIZE).cast(),
+            libc::CLONE_VM |
+                libc::CLONE_FS |
+                libc::CLONE_FILES |
+                libc::CLONE_SIGHAND |
+                libc::CLONE_THREAD |
+                libc::CLONE_SYSVSEM,
+            std::ptr::without_provenance_mut(signal as usize),
+        );
+        libc::pthread_sigmask(libc::SIG_SETMASK, &before, std::ptr::null_mut());
+        thread != -1
+    }
+}
+
+/// The thread of [`start_time_limit`]. It shares the crashed thread's storage, so it makes system
+/// calls and nothing else: no lock, no memory, nothing of Rust's standard library. That is also
+/// why it sends the signal with `tgkill` and not with `raise`, which works on the C library's
+/// record of the calling thread, here that of the crashed one.
+#[cfg(target_os = "linux")]
+extern "C" fn end_after_time_limit(signal: *mut std::ffi::c_void) -> i32 {
+    let signal = signal.addr() as i32;
+    let mut left = libc::timespec {
+        tv_sec: TRACE_TIME_LIMIT.as_secs() as libc::time_t,
+        tv_nsec: 0,
+    };
+    // SAFETY: every pointer is to a value on this stack, and the calls take nothing else but
+    // numbers.
+    unsafe {
+        while libc::syscall(libc::SYS_nanosleep, &raw const left, &raw mut left) != 0 {}
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = libc::SIG_DFL;
+        libc::sigaction(signal, &action, std::ptr::null_mut());
+        let mut unblocked: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut unblocked);
+        libc::sigaddset(&mut unblocked, signal);
+        libc::pthread_sigmask(libc::SIG_UNBLOCK, &unblocked, std::ptr::null_mut());
+        let thread = libc::syscall(libc::SYS_gettid);
+        libc::syscall(libc::SYS_tgkill, libc::getpid(), thread, signal);
+        libc::_exit(1)
     }
 }
 
