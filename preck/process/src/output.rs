@@ -31,14 +31,13 @@
 //! that stops in the middle of one keeps nobody else from writing.
 
 use std::fmt::Write as _;
-use std::io::{self, Read, Write};
-#[cfg(target_os = "linux")]
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::io::{self, PipeReader, Read, Write};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::crash_trace::Watched;
 use crate::kind::ChildKind;
 
 /// The most bytes of a line that is passed on, with its mark and its newline. It is `PIPE_BUF`
@@ -56,90 +55,6 @@ const PER_SECOND: u64 = 1024 * 1024;
 /// wrote to be passed on. The pipe closes with the child, so this takes no time unless the
 /// first process's own output is stuck, or something that the child started holds the pipe.
 pub(crate) const DRAIN: Duration = Duration::from_secs(1);
-
-/// How long a child that says that it is ending has to do so, before it is ended.
-#[cfg(target_os = "linux")]
-const END_LIMIT: Duration = Duration::from_millis(1500);
-
-/// Sees each line of a child's error output, before it is passed on, and `None` once the output
-/// has ended. It answers `true` for a child that says that it is ending: on Linux, one that has
-/// not done so 1.5 s later is ended (issue #2797). What a child writes is not to be trusted.
-pub type ErrorWatch = Box<dyn FnMut(Option<&[u8]>) -> bool + Send>;
-
-static WATCH: OnceLock<fn(ChildKind) -> ErrorWatch> = OnceLock::new();
-
-/// Have `watch` make an [`ErrorWatch`] for every child that is started from here on. Only the
-/// first call counts.
-pub fn watch_child_errors(watch: fn(ChildKind) -> ErrorWatch) {
-    let _ = WATCH.set(watch);
-}
-
-/// Whether [`watch_child_errors`] has been called: for the tests of who calls it.
-#[doc(hidden)]
-pub fn child_errors_watched() -> bool {
-    WATCH.get().is_some()
-}
-
-/// An [`ErrorWatch`] with the means to end the child that it watches.
-struct Watched {
-    watch: ErrorWatch,
-    /// Opened while the child's number is its own, and so never that of another process.
-    #[cfg(target_os = "linux")]
-    child: Option<OwnedFd>,
-    ending: bool,
-}
-
-impl Watched {
-    fn new(kind: ChildKind, pid: u32) -> Option<Watched> {
-        let watch = WATCH.get()?(kind);
-        #[cfg(not(target_os = "linux"))]
-        let _ = pid;
-        Some(Watched {
-            watch,
-            #[cfg(target_os = "linux")]
-            child: pidfd(pid),
-            ending: false,
-        })
-    }
-
-    fn see(&mut self, line: Option<&[u8]>) {
-        if !(self.watch)(line) || self.ending {
-            return;
-        }
-        self.ending = true;
-        #[cfg(target_os = "linux")]
-        if let Some(child) = self.child.take() {
-            // Without the thread the child ends by itself, as it does without this.
-            let _ = thread::Builder::new()
-                .name("ChildEndLimit".to_owned())
-                .spawn(move || end_after(child, END_LIMIT));
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn pidfd(pid: u32) -> Option<OwnedFd> {
-    // SAFETY: `pidfd_open` takes a number and flags and touches no memory of ours.
-    let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-    // SAFETY: the call returned a new descriptor, which nothing else owns.
-    (descriptor >= 0).then(|| unsafe { OwnedFd::from_raw_fd(descriptor as RawFd) })
-}
-
-/// End the process of `child` after `limit`, if it is still there.
-#[cfg(target_os = "linux")]
-fn end_after(child: OwnedFd, limit: Duration) {
-    thread::sleep(limit);
-    // SAFETY: the call takes numbers and a null pointer. It fails for a process that has ended.
-    unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            child.as_raw_fd(),
-            libc::SIGKILL,
-            std::ptr::null::<libc::siginfo_t>(),
-            0,
-        )
-    };
-}
 
 /// How many readers have not yet come to the end of their pipe.
 static READING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
@@ -182,12 +97,14 @@ pub(crate) struct Output {
 
 impl Output {
     /// Pass on what comes out of `output` and `error` to this process's standard output and
-    /// standard error, marked as written by process `pid`.
+    /// standard error, marked as written by process `pid`. `trace` is the pipe for its crash
+    /// trace, if it was given one: what comes out of it goes to the watch and nowhere else.
     pub(crate) fn forward(
         kind: ChildKind,
         pid: u32,
         output: impl Read + Send + 'static,
         error: impl Read + Send + 'static,
+        trace: Option<PipeReader>,
     ) -> io::Result<Output> {
         let (ends, ended) = channel();
         let mark = mark(kind, pid);
@@ -197,9 +114,19 @@ impl Output {
             PER_SECOND,
             Instant::now(),
         )));
-        read_on_a_thread(&mark, output, io::stdout(), &allowance, ends.clone(), None)?;
-        let watched = Watched::new(kind, pid);
-        read_on_a_thread(&mark, error, io::stderr(), &allowance, ends, watched)?;
+        if let Some(trace) = trace &&
+            let Some(watched) = Watched::new(kind, pid)
+        {
+            let (reading, ends) = (Reading::start(), ends.clone());
+            thread::Builder::new()
+                .name("ChildTrace".to_owned())
+                .spawn(move || {
+                    watched.read(trace);
+                    drop((reading, ends));
+                })?;
+        }
+        read_on_a_thread(&mark, output, io::stdout(), &allowance, ends.clone())?;
+        read_on_a_thread(&mark, error, io::stderr(), &allowance, ends)?;
         Ok(Output { ended })
     }
 
@@ -231,7 +158,6 @@ fn read_on_a_thread(
     to: impl Write + Send + 'static,
     allowance: &Arc<Mutex<Allowance>>,
     ends: Sender<()>,
-    watched: Option<Watched>,
 ) -> io::Result<()> {
     let mark = mark.to_owned();
     let allowance = allowance.clone();
@@ -239,20 +165,14 @@ fn read_on_a_thread(
     thread::Builder::new()
         .name("ChildOutput".to_owned())
         .spawn(move || {
-            pass_on(&mark, pipe, to, &allowance, watched);
+            pass_on(&mark, pipe, to, &allowance);
             drop((reading, ends));
         })?;
     Ok(())
 }
 
 /// Read `pipe` to its end and write it to `to`, as the module's documentation says.
-fn pass_on(
-    mark: &str,
-    mut pipe: impl Read,
-    to: impl Write,
-    allowance: &Mutex<Allowance>,
-    mut watched: Option<Watched>,
-) {
+fn pass_on(mark: &str, mut pipe: impl Read, to: impl Write, allowance: &Mutex<Allowance>) {
     let mut passing = Passing {
         mark,
         to,
@@ -271,11 +191,7 @@ fn pass_on(
         };
         for &byte in &buffer[..read] {
             if byte == b'\n' {
-                let whole = line.strip_suffix(b"\r").unwrap_or(&line);
-                if let Some(watched) = &mut watched {
-                    watched.see(Some(whole));
-                }
-                passing.line(whole);
+                passing.line(line.strip_suffix(b"\r").unwrap_or(&line));
                 line.clear();
                 continue;
             }
@@ -290,9 +206,6 @@ fn pass_on(
     }
     if !line.is_empty() {
         passing.line(&line);
-    }
-    if let Some(watched) = &mut watched {
-        watched.see(None);
     }
     // The last notice is written whatever the allowance says: one for each pipe.
     let notice = passing.notice();
@@ -437,7 +350,7 @@ mod tests {
     fn passed_on(input: &[u8], most: u64) -> String {
         let mut written = Vec::new();
         let allowance = Mutex::new(Allowance::new(most, 0, Instant::now()));
-        pass_on("[content 7] ", input, &mut written, &allowance, None);
+        pass_on("[content 7] ", input, &mut written, &allowance);
         String::from_utf8(written).expect("what is passed on is text")
     }
 
@@ -494,7 +407,7 @@ mod tests {
             let input = unit.repeat(16 * 1024 / unit.len());
             let mut writes = Writes::default();
             let allowance = Mutex::new(Allowance::new(u64::MAX, 0, Instant::now()));
-            pass_on("[content 7] ", &input[..], &mut writes, &allowance, None);
+            pass_on("[content 7] ", &input[..], &mut writes, &allowance);
             assert!(writes.0.len() > 1);
             for write in &writes.0 {
                 assert!(write.len() <= 4096, "{unit:?}: {}", write.len());
@@ -573,7 +486,7 @@ mod tests {
         let mut written = Vec::new();
         let start = Instant::now();
         let allowance = Mutex::new(Allowance::new(most, per_second, start));
-        pass_on("[content 7] ", Slowly(100), &mut written, &allowance, None);
+        pass_on("[content 7] ", Slowly(100), &mut written, &allowance);
         let gained = start.elapsed().as_secs_f64() * per_second as f64;
         let out = String::from_utf8(written).unwrap();
         assert!(out.contains("were left out"));
@@ -589,7 +502,7 @@ mod tests {
         let (pipe, end) = io::pipe().unwrap();
         let allowance = Arc::new(Mutex::new(Allowance::new(u64::MAX, 0, Instant::now())));
         let (ends, _ended) = channel();
-        read_on_a_thread("[content 7] ", pipe, io::sink(), &allowance, ends, None).unwrap();
+        read_on_a_thread("[content 7] ", pipe, io::sink(), &allowance, ends).unwrap();
 
         let limit = Duration::from_millis(100);
         let start = Instant::now();
@@ -601,59 +514,6 @@ mod tests {
         let start = Instant::now();
         drain_child_output(Duration::from_secs(60));
         assert!(start.elapsed() < Duration::from_secs(30));
-    }
-
-    #[test]
-    fn the_watch_sees_every_line_and_then_the_end() {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let record = seen.clone();
-        let watched = Watched {
-            watch: Box::new(move |line| {
-                record.lock().unwrap().push(line.map(<[u8]>::to_vec));
-                false
-            }),
-            #[cfg(target_os = "linux")]
-            child: None,
-            ending: false,
-        };
-        // Also a line that is left out of what is passed on.
-        let allowance = Mutex::new(Allowance::new(0, 0, Instant::now()));
-        pass_on(
-            "[content 7] ",
-            &b"one\r\ntwo\n"[..],
-            io::sink(),
-            &allowance,
-            Some(watched),
-        );
-        assert_eq!(
-            *seen.lock().unwrap(),
-            [Some(b"one".to_vec()), Some(b"two".to_vec()), None]
-        );
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_child_that_says_it_is_ending_and_does_not_is_ended() {
-        use std::os::unix::process::ExitStatusExt;
-
-        let mut child = std::process::Command::new("sleep")
-            .arg("60")
-            .spawn()
-            .expect("a child");
-        let mut watched = Watched {
-            watch: Box::new(|_| true),
-            child: pidfd(child.id()),
-            ending: false,
-        };
-        let started = Instant::now();
-        watched.see(Some(b"ending"));
-        let status = child.wait().expect("its end");
-        assert_eq!(status.signal(), Some(libc::SIGKILL), "{status}");
-        let took = started.elapsed();
-        assert!(
-            took >= END_LIMIT && took < Duration::from_secs(30),
-            "{took:?}"
-        );
     }
 
     #[test]

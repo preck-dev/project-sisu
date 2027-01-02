@@ -78,6 +78,7 @@ mod command_line;
     )
 ))]
 mod compiler_lockdown;
+mod crash_trace;
 #[cfg(target_os = "linux")]
 mod descriptors;
 mod environment;
@@ -129,6 +130,9 @@ pub use crate::child_signal::take_back as take_back_child_signal;
     )
 ))]
 pub use crate::compiler_lockdown::CompilerLockdown;
+#[doc(hidden)]
+pub use crate::crash_trace::{TracePipe, child_traces_watched};
+pub use crate::crash_trace::{TraceWatch, take_trace_pipe, watch_child_traces};
 #[cfg(target_os = "linux")]
 pub use crate::descriptors::{
     CHILD_DESCRIPTORS_VARIABLE, FIRST_PROCESS_DESCRIPTORS, MOST_CHILD_DESCRIPTORS, child_limit,
@@ -165,9 +169,7 @@ pub use crate::lockdown_log::LogCalls;
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub use crate::media_lockdown::{MediaLockdown, PathRule, hold_media_paths_only, media_sound_pipe};
-#[doc(hidden)]
-pub use crate::output::child_errors_watched;
-pub use crate::output::{ErrorWatch, drain_child_output, watch_child_errors};
+pub use crate::output::drain_child_output;
 pub use crate::process::{ChildProcess, EndWatch};
 #[cfg(windows)]
 pub use crate::program::start_program_with_line;

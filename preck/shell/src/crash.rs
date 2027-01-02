@@ -8,10 +8,11 @@
 //! browser crashes"). Nothing here sends anything.
 //!
 //! The window's process writes the file of its own crash, from the handler. A child process may
-//! not write files under its lockdown: its handler says the same lines on its error output, and
-//! the first process, which reads that output (`preck_process::watch_child_errors`), writes the
-//! file. A child can write anything there, so only a number and places that read as places are
-//! taken from it.
+//! not write files under its lockdown: its handler says the same lines on its error output, for
+//! the log, and on a pipe that is for nothing else. The first process reads that pipe
+//! (`preck_process::watch_child_traces`) and writes the file. Nothing is taken from the error
+//! output, which also carries panic messages and the log. A child that a page has taken over can
+//! write anything to the pipe, so only a number and places that read as places are taken from it.
 //!
 //! The file holds the version, the system, the kind of process and of crash, and where in the
 //! program each frame is (`preck-shell+0x1a2b`). `etc/crash_names.py` finds the names. No
@@ -23,13 +24,14 @@
 
 use std::ffi::c_void;
 use std::fmt::Write as _;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
-use preck_process::{ChildKind, ErrorWatch};
+use preck_process::{ChildKind, TraceWatch};
 
 /// The folder of the traces, in the profile.
 pub const FOLDER: &str = "crashes";
@@ -65,6 +67,9 @@ pub enum Process {
 }
 
 static IS_CHILD: AtomicBool = AtomicBool::new(false);
+
+/// In a child that the first process watches: the pipe for its trace.
+static TRACE_PIPE: OnceLock<File> = OnceLock::new();
 
 /// Where this run's traces go. Never set in a child, nor in a run that keeps no profile.
 static FILES: OnceLock<Files> = OnceLock::new();
@@ -150,7 +155,7 @@ pub fn keep_in(profile: &Path) {
         return;
     }
     // `install` has said this already, but not in a test that only keeps traces.
-    preck_process::watch_child_errors(watch);
+    preck_process::watch_child_traces(watch);
     watch_panics();
 }
 
@@ -224,6 +229,8 @@ impl std::fmt::Display for Kind {
 
 #[cfg(target_os = "linux")]
 mod file {
+    use std::os::fd::AsRawFd;
+
     use super::{Files, Line};
 
     pub(super) struct TraceFile(libc::c_int);
@@ -264,6 +271,10 @@ mod file {
     }
 
     pub(super) fn say(line: &Line) {
+        // The pipe first: the error output can be slow.
+        if let Some(pipe) = super::TRACE_PIPE.get() {
+            write(pipe.as_raw_fd(), line.as_bytes());
+        }
         write(libc::STDERR_FILENO, line.as_bytes());
     }
 }
@@ -292,6 +303,10 @@ mod file {
     }
 
     pub(super) fn say(line: &Line) {
+        // The pipe first, which no lock of the standard library is held for.
+        if let Some(mut pipe) = super::TRACE_PIPE.get() {
+            let _ = pipe.write_all(line.as_bytes());
+        }
         let _ = std::io::stderr().write_all(line.as_bytes());
     }
 }
@@ -343,9 +358,8 @@ static HANG: AtomicBool = AtomicBool::new(false);
 /// window's process the file. Called from a handler.
 fn trace(kind: Kind, fault: usize) {
     let child = IS_CHILD.load(Ordering::SeqCst);
-    // First, so that the first process counts the time from here. On a line of its own:
-    // another thread may have written half of one.
-    file::say(&line(format_args!("\n{MARK}{kind}")));
+    // First, so that the first process counts the time from here.
+    file::say(&line(format_args!("{MARK}{kind}")));
     #[cfg(test)]
     while HANG.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_secs(1));
@@ -417,7 +431,7 @@ struct Said {
 }
 
 impl Said {
-    /// Takes a line of the child's error output, `None` at its end. Answers the trace once it is
+    /// Takes a line of the child's trace pipe, `None` at its end. Answers the trace once it is
     /// whole.
     fn take(&mut self, said: Option<&[u8]>) -> Option<(Kind, &[String])> {
         let text = match said {
@@ -508,8 +522,8 @@ fn known_file(_name: &str) -> bool {
     false
 }
 
-/// What the first process does with the error output of a child.
-fn watch(kind: ChildKind) -> ErrorWatch {
+/// What the first process does with the trace pipe of a child.
+fn watch(kind: ChildKind) -> TraceWatch {
     let process = match kind {
         ChildKind::Content => "content",
         ChildKind::Worker => "worker",
@@ -669,10 +683,16 @@ fn write_place(buffer: &mut [u8; PLACE_CAPACITY], file: &[u8], offset: usize) ->
 #[cfg(any(target_os = "linux", windows))]
 fn set_up(process: Process) {
     IS_CHILD.store(process == Process::Child, Ordering::SeqCst);
+    // Before the lockdown and before any crash.
+    if process == Process::Child &&
+        let Some(pipe) = preck_process::take_trace_pipe()
+    {
+        let _ = TRACE_PIPE.set(pipe);
+    }
     // Also in a run that keeps no profile, where nothing is written: on Linux the first
     // process is what ends a crashed child whose handler does not come to its end.
     if process == Process::Window {
-        preck_process::watch_child_errors(watch);
+        preck_process::watch_child_traces(watch);
     }
 }
 

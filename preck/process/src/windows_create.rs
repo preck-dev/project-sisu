@@ -552,7 +552,7 @@ fn environment(command: &Command) -> io::Result<Vec<u16>> {
 }
 
 /// A copy of `handle` that a child may inherit.
-fn inheritable_copy(handle: RawHandle) -> io::Result<OwnedHandle> {
+pub(crate) fn inheritable_copy(handle: RawHandle) -> io::Result<OwnedHandle> {
     let mut copy = ptr::null_mut();
     // SAFETY: a plain call. `handle` is open for the length of this call, and `DuplicateHandle`
     // writes the new handle to `copy`.

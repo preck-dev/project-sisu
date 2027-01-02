@@ -6,6 +6,7 @@
 
 //! A test that crashes runs itself again, and that second run is the one that crashes.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::{env, fs, thread};
@@ -156,39 +157,81 @@ fn a_stack_that_runs_over_leaves_a_trace() {
     assert!(text.lines().count() > 10, "{text}");
 }
 
-/// A child writes no file: the first process does, from what the child says.
+/// Run the test `name` again as a child that the first process watches, and give how it ended
+/// and what came out of the pipe for its trace.
+fn second_run_watched(name: &str, profile: &Path) -> (Output, Vec<u8>) {
+    let mut command = command(name, profile);
+    let pipe = preck_process::TracePipe::new(&mut command).expect("a pipe");
+    let child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the second run");
+    drop(command);
+    let mut reader = pipe.into_reader();
+    let trace = thread::spawn(move || {
+        let mut trace = Vec::new();
+        reader.read_to_end(&mut trace).expect("the pipe is read");
+        trace
+    });
+    let output = child.wait_with_output().expect("its end");
+    (output, trace.join().expect("what it said"))
+}
+
+/// Whether the watch of a content process takes `said` for a crash; a file is written from it
+/// as from a child's pipe.
+fn watched(said: &[u8]) -> bool {
+    let mut watch = watch(ChildKind::Content);
+    let mut ending = false;
+    for line in said.split(|&byte| byte == b'\n') {
+        ending |= watch(Some(line));
+    }
+    watch(None);
+    ending
+}
+
+/// A child writes no file: the first process does, from what the child's handler says on the
+/// pipe for it. A panic message with the same lines says nothing there.
 #[test]
 fn a_crash_of_a_child_is_said_and_the_first_process_writes_it() {
+    const NAME: &str = "a_crash_of_a_child_is_said_and_the_first_process_writes_it";
+    // The lines of a trace, as text of a page could bring them into a log or a panic message:
+    // at the start of a line, and after more than is passed on in one piece.
+    let forged = format!(
+        "\n{MARK}{KIND}\n{MARK}at ?+0x1\n{MARK}end\n{}{MARK}{KIND}\n",
+        "x".repeat(5000)
+    );
     if let Some(profile) = second_run_profile() {
         if profile.join("crash-here").exists() {
             install(Process::Child);
-            // As another thread may leave it: the mark is not to end up behind it.
-            eprint!("half a line");
+            eprint!("{forged}");
+            let _ = std::panic::catch_unwind(|| panic!("{forged}"));
+            if profile.join("only-panic").exists() {
+                return;
+            }
             the_function_that_crashes();
             return;
         }
         keep_in(&profile);
         fs::write(profile.join("crash-here"), "").expect("a mark");
-        let output = second_run(
-            "a_crash_of_a_child_is_said_and_the_first_process_writes_it",
-            &profile,
-        );
+
+        fs::write(profile.join("only-panic"), "").expect("a mark");
+        let (output, said) = second_run_watched(NAME, &profile);
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(MARK));
+        assert!(said.is_empty(), "{}", String::from_utf8_lossy(&said));
+        assert!(!watched(&said));
+        assert!(trace_file(&profile, 1).is_none());
+        fs::remove_file(profile.join("only-panic")).expect("the mark");
+
+        let (output, said) = second_run_watched(NAME, &profile);
         assert_ended_by_the_crash(&output);
         assert!(trace_file(&profile, 1).is_none(), "the child wrote a file");
-        let mut watch = watch(ChildKind::Content);
-        let mut ending = false;
-        for line in output.stderr.split(|&byte| byte == b'\n') {
-            ending |= watch(Some(line.strip_suffix(b"\r").unwrap_or(line)));
-        }
-        assert!(ending);
-        watch(None);
+        assert!(watched(&said));
         return;
     }
     let profile = tempfile::tempdir().expect("a profile");
-    let output = second_run(
-        "a_crash_of_a_child_is_said_and_the_first_process_writes_it",
-        profile.path(),
-    );
+    let output = second_run(NAME, profile.path());
     assert!(
         output.status.success(),
         "{}",
@@ -210,9 +253,9 @@ fn a_crash_of_a_child_is_said_and_the_first_process_writes_it() {
 fn the_children_are_watched_in_a_run_without_a_profile() {
     if let Some(profile) = second_run_profile() {
         install(Process::Child);
-        assert!(!preck_process::child_errors_watched());
+        assert!(!preck_process::child_traces_watched());
         install(Process::Window);
-        assert!(preck_process::child_errors_watched());
+        assert!(preck_process::child_traces_watched());
         let mut watch = watch(ChildKind::Content);
         assert!(watch(Some(format!("{MARK}{KIND}").as_bytes())));
         watch(None);

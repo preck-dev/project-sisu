@@ -134,6 +134,12 @@ impl Inherited {
         }
     }
 
+    /// The same, with one more handle, which must be inheritable too.
+    pub(crate) fn with_handle(mut self, handle: std::os::windows::io::RawHandle) -> Inherited {
+        self.handles.push(handle);
+        self
+    }
+
     /// The same, with the handles that are the child's standard output and standard error. They
     /// need not be inheritable.
     pub(crate) fn with_output(
