@@ -21,7 +21,7 @@ use iced::keyboard::key::Named;
 use iced::widget::operation;
 use iced::widget::scrollable::{AbsoluteOffset, RelativeOffset};
 use iced::window::{self, Screenshot};
-use iced::{Element, Size, Subscription, Task, event, keyboard, system, theme};
+use iced::{Element, Point, Size, Subscription, Task, event, keyboard, system, theme};
 
 use crate::app::reveal::Reveal;
 use crate::bridge::{self, FromPlatform};
@@ -205,6 +205,15 @@ fn fitted(size: Size, monitor: Size) -> Size {
     Size::new(
         size.width.min(monitor.width),
         size.height.min(monitor.height - room),
+    )
+}
+
+/// Where the window with the corner `corner` goes after it was made smaller, from `old` to `new`,
+/// so that its middle stays where it was.
+fn recentred(corner: Point, old: Size, new: Size) -> Point {
+    Point::new(
+        corner.x + (old.width - new.width) / 2.0,
+        corner.y + (old.height - new.height) / 2.0,
     )
 }
 
@@ -556,7 +565,17 @@ impl FirstRun {
             },
             Message::Monitor(monitor) => match (monitor, self.window) {
                 (Some(monitor), Some(id)) if fitted(self.size, monitor) != self.size => {
-                    window::resize(id, fitted(self.size, monitor))
+                    let (old, new) = (self.size, fitted(self.size, monitor));
+                    // The window with the list was opened in the middle for its full size.
+                    let centred = self.screen.due.search;
+                    window::resize(id, new).chain(window::position(id).then(move |corner| {
+                        match corner {
+                            Some(corner) if centred => {
+                                window::move_to(id, recentred(corner, old, new))
+                            },
+                            _ => Task::none(),
+                        }
+                    }))
                 },
                 _ => Task::none(),
             },
@@ -700,6 +719,9 @@ mod tests {
         assert_eq!(size(true), Size::new(760.0, 800.0));
         let low = fitted(size(true), Size::new(1366.0, 768.0));
         assert_eq!(low, Size::new(760.0, 688.0));
+        // Opened in the middle of that screen, its top was above the edge.
+        let corner = recentred(Point::new(303.0, -16.0), size(true), low);
+        assert_eq!(corner, Point::new(303.0, 40.0));
         assert_eq!(fitted(size(true), Size::new(1920.0, 1080.0)), size(true));
     }
 }

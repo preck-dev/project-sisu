@@ -482,6 +482,7 @@ fn a_screen_reader_is_given_the_engines_as_in_the_settings() {
     assert!(!read(&update), "folded up");
     screen.press(Stop::How);
     assert!(read(&tree(&screen, false)), "one press opens it");
+    screen.focus = Stop::Heading;
     assert_eq!(buttons.last().expect("there").0, words::START);
     assert!(
         update
