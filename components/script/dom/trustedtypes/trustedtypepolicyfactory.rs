@@ -365,6 +365,22 @@ impl TrustedTypePolicyFactory {
         Ok((compliant_html, compliant_options))
     }
 
+    /// <https://www.w3.org/TR/trusted-types/#does-sink-type-require-trusted-types>, including policies that only
+    /// report. An isolated world needs none, whatever the page asks of its own scripts.
+    #[cfg_attr(
+        not(all(feature = "boa", not(feature = "spidermonkey"))),
+        expect(unused_variables, reason = "only Boa has isolated worlds")
+    )]
+    fn requires_trusted_types(cx: &mut JSContext, global: &GlobalScope, sink_group: &str) -> bool {
+        #[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
+        if crate::boa::isolated_world::is_running(cx) {
+            return false;
+        }
+        global.call_on_csp_list(|csp_list| {
+            csp_list.does_sink_type_require_trusted_types(sink_group, true)
+        })
+    }
+
     /// Step 1 is implemented by the caller
     /// <https://www.w3.org/TR/trusted-types/#get-trusted-type-compliant-string>
     pub(crate) fn get_trusted_type_compliant_string(
@@ -377,9 +393,7 @@ impl TrustedTypePolicyFactory {
     ) -> Fallible<DOMString> {
         // Step 2: Let requireTrustedTypes be the result of executing Does sink type require trusted types?
         // algorithm, passing global, sinkGroup, and true.
-        let require_trusted_types = global.call_on_csp_list(|csp_list| {
-            csp_list.does_sink_type_require_trusted_types(sink_group, true)
-        });
+        let require_trusted_types = Self::requires_trusted_types(cx, global, sink_group);
 
         // Step 3: If requireTrustedTypes is false, return stringified input and abort these steps.
         if !require_trusted_types {
@@ -449,9 +463,8 @@ impl TrustedTypePolicyFactory {
 
         // Step 2. Let requireTrustedTypes be the result of executing Does sink type require trusted
         // types? algorithm, passing global, "script", and true.
-        let require_trusted_types = global.call_on_csp_list(|csp_list| {
-            csp_list.does_sink_type_require_trusted_types(DEFAULT_SCRIPT_SINK_GROUP, true)
-        });
+        let require_trusted_types =
+            Self::requires_trusted_types(cx, global, DEFAULT_SCRIPT_SINK_GROUP);
 
         // Step 3. If requireTrustedTypes is false, return input.
         if !require_trusted_types {

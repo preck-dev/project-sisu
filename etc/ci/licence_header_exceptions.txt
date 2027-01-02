@@ -79,6 +79,7 @@ components/net/tests/certificates/* | certificates and a key in PEM form, made f
 preck/shell/tests/pages/download-sample.bin | a file for the page test of downloads to take (issue #348); the Windows run counts its 56 bytes and compares them with what the window says of it, so a header would change the test
 preck/headless/tests/pages/media-red-blue.webm | a video for the media test pages (issue #797): red, then blue, 64x48, made with ffmpeg; a header would not be part of a video
 preck/headless/tests/pages/media-red.webm | a video for the media test pages (issue #797): two seconds of red, 64x48, made with ffmpeg; a header would not be part of a video
+components/media/decoders/av1/testdata/*.yuv | raw pictures that ffmpeg decoded from the AV1 test videos (issue #2698), compared byte for byte with what the decoder gives; a header would change the picture
 
 # Results of a measurement.
 docs/measurements/boa-speed/*.tsv | the frozen list of scripts, the baseline and the runs of the steps of issue #561, written by bench.py beside them; tables of tab separated columns that the script reads back, so a header would be a row of them; the README there says how they are made

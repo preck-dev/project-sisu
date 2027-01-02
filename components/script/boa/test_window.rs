@@ -32,6 +32,7 @@
 
 use std::cell::Cell;
 use std::ffi::CString;
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
@@ -40,13 +41,18 @@ use background_hang_monitor_api::{
     BackgroundHangMonitor, BackgroundHangMonitorClone, BackgroundHangMonitorExitSignal,
     BackgroundHangMonitorRegister, HangAnnotation, MonitoredComponentId,
 };
+use content_security_policy::{CspList, PolicyDisposition, PolicySource};
 use embedder_traits::{
     EmbedderMsg, EventLoopWaker, JavaScriptEvaluationError, ScriptToEmbedderChan, ViewportDetails,
 };
 use euclid::{Scale, Size2D};
 use fonts::SystemFontServiceProxySender;
 use js::context::JSContext;
+use js::dom::PAGE_WORLD;
+use js::jsapi::JSObject;
 use js::jsval::{BooleanValue, ObjectValue, UndefinedValue};
+use js::panic::maybe_resume_unwind;
+use js::realm::AutoRealm;
 use js::rooted;
 use js::rust::{CompileOptionsWrapper, evaluate_script};
 use layout_api::LayoutFactory;
@@ -63,6 +69,7 @@ pub use script_bindings::interface::{
     DefinitionPhase, observe_definition_of_all_interfaces as observe_definition,
 };
 use script_bindings::js::JS_IsExceptionPending;
+use script_bindings::principals::realm_principals;
 use script_bindings::reflector::DomObject;
 use script_traits::{InitialScriptState, NewPipelineInfo, ScriptThreadMessage, WebViewState};
 use servo_base::generic_channel::{self, GenericReceiver, GenericSender};
@@ -74,7 +81,7 @@ use servo_constellation_traits::{
     BlobImpl, LoadData, MessagePortImpl, PortMessageTask, ScriptToConstellationMessage,
     StructuredSerializedData, TargetSnapshotParams, TransferableOffscreenCanvas,
 };
-use servo_url::ServoUrl;
+use servo_url::{MutableOrigin, ServoUrl};
 use storage_traits::StorageThreads;
 use storage_traits::cache_storage::CacheStorageThreadMessage;
 use storage_traits::client_storage::{ClientStorageThreadMessage, StorageKey};
@@ -83,6 +90,7 @@ use storage_traits::webstorage_thread::WebStorageThreadMsg;
 use style::thread_state::{self, ThreadState};
 
 use crate::ScriptThread;
+use crate::boa::isolated_world::new_isolated_world;
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
 use crate::dom::bindings::codegen::Bindings::MessagePortBinding::MessagePortMethods;
 use crate::dom::bindings::codegen::Bindings::NavigatorBinding::NavigatorMethods;
@@ -276,7 +284,13 @@ pub struct RealWindow<'a> {
     cx: &'a mut JSContext,
     window: DomRoot<Window>,
     document: DomRoot<Document>,
+    /// The world that the scripts of the test run in.
+    world: u32,
 }
+
+/// An isolated world of a page, which [`RealWindow::add_isolated_world`] made.
+#[derive(Clone, Copy)]
+pub struct IsolatedWorld(u32);
 
 /// The `WindowProxy` that [`RealWindow::add_remote_window`] made.
 pub struct RemoteWindow(DomRoot<WindowProxy>);
@@ -295,6 +309,49 @@ impl RealWindow<'_> {
     /// The context, entered in nothing in particular: a function that needs the window's realm enters it itself.
     pub fn cx(&mut self) -> &mut JSContext {
         self.cx
+    }
+
+    /// Makes an isolated world beside the page (`boa/isolated_world.rs`), whose scripts run for the origin of the URL
+    /// `origin` and under the content security policy `policy`.
+    pub fn add_isolated_world(&mut self, origin: &str, policy: &str) -> IsolatedWorld {
+        let origin = ServoUrl::parse(origin).expect("a URL").origin();
+        let policy = CspList::parse(policy, PolicySource::Header, PolicyDisposition::Enforce);
+        // As the set-up of a page: see `with_a_script_thread`.
+        IsolatedWorld(js::dom::without_collecting_at_every_allocation(|| {
+            new_isolated_world(self.cx, &self.window, &MutableOrigin::new(origin), policy)
+        }))
+    }
+
+    /// Runs `f` with the same window and document, where the scripts of the test run in `world`.
+    pub fn in_isolated_world<R>(
+        &mut self,
+        world: IsolatedWorld,
+        f: impl FnOnce(&mut RealWindow) -> R,
+    ) -> R {
+        f(&mut RealWindow {
+            cx: &mut *self.cx,
+            window: self.window.clone(),
+            document: self.document.clone(),
+            world: world.0,
+        })
+    }
+
+    /// The global object of the world that the scripts of the test run in. The window keeps it alive.
+    fn global_object(&self) -> NonNull<JSObject> {
+        js::dom::existing_wrapper(&*self.window, self.world)
+            .expect("the window has a global object in this world")
+    }
+
+    /// The origin that the scripts of the test run for: the one of the realm's principals.
+    pub fn origin_of_the_realm(&mut self) -> String {
+        let global = self.global_object();
+        let mut realm = AutoRealm::new(self.cx, global);
+        realm_principals(&mut realm)
+            .expect("the realm has principals")
+            .origin()
+            .immutable()
+            .ascii_serialization()
+            .into_owned()
     }
 
     /// Makes the `WindowProxy` of a browsing context of another script thread, as the script thread does for a
@@ -595,19 +652,20 @@ impl RealWindow<'_> {
         self.document.url().to_string()
     }
 
-    /// Evaluates `code` in the window's realm (the global that `Window` is the wrapper of), and gives the result,
-    /// rooted, to `read`.
+    /// Evaluates `code` in the realm of the window, or of the isolated world that [`RealWindow::in_isolated_world`]
+    /// gave, and gives the result, rooted, to `read`.
     ///
     /// # Panics
-    /// If the script throws.
+    /// If the script throws, or a native function that it calls panics.
     #[track_caller]
     fn evaluate<R>(&mut self, code: &str, read: impl FnOnce(js::jsval::JSVal) -> R) -> R {
+        let global = self.global_object();
         let cx = &mut *self.cx;
-        rooted!(&in(cx) let global = self.window.reflector().get_jsobject().get());
-        assert!(!global.get().is_null(), "the window has no global object");
+        rooted!(&in(cx) let global = global.as_ptr());
         rooted!(&in(cx) let mut rval = UndefinedValue());
         let options = CompileOptionsWrapper::new(cx, CString::new("glue-test").expect("no nul"), 1);
         if evaluate_script(cx, global.handle(), code, rval.handle_mut(), options).is_err() {
+            maybe_resume_unwind();
             rooted!(&in(cx) let mut exception = UndefinedValue());
             let message = js::rust::error_info_from_exception_stack(cx, exception.handle_mut())
                 .map_or_else(|| String::from("<no message>"), |info| info.message);
@@ -673,7 +731,8 @@ impl RealWindow<'_> {
     /// What that function gives: the script was not parsed, or threw.
     pub fn evaluate_on_global(&mut self, code: &str) -> Result<(), JavaScriptEvaluationError> {
         let window = self.window.clone();
-        let mut realm = enter_auto_realm(&mut *self.cx, &*window);
+        let global = self.global_object();
+        let mut realm = AutoRealm::new(self.cx, global);
         let cx = &mut realm.current_realm();
         window.upcast::<GlobalScope>().evaluate_js_on_global(
             cx,
@@ -849,6 +908,7 @@ impl Thread<'_> {
             cx: &mut *self.cx,
             window,
             document,
+            world: PAGE_WORLD,
         };
         f(&mut real)
     }
