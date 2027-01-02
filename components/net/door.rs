@@ -47,7 +47,7 @@ use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 use tower::Service;
 use url::{Host, Url};
 
-use crate::connections::{Asker, ConnectionLimits, Counted, site_of};
+use crate::connections::{Asker, ConnectionLimits, Counted, Target};
 use crate::connector::ConnectionError;
 use crate::hosts::replace_host;
 use crate::proxy_login::{LoginKey, Logins};
@@ -851,7 +851,7 @@ struct DirectConnector {
     limits: Arc<ConnectionLimits>,
     /// The site that the next connection counts under, when it is not that of the address: the
     /// destination, for a connection to a proxy.
-    site: Option<Arc<str>>,
+    site: Option<Target>,
     /// Told when the next connection has its place, so that what limits its time can start then.
     admitted: Option<Arc<Notify>>,
     /// Who the next connection is for.
@@ -877,9 +877,10 @@ impl DirectConnector {
 
     /// Call this while the task of the asker is being polled: what connects may run later.
     fn for_destination(&self, dest: &Destination) -> Self {
+        let asker = Asker::current();
         Self {
-            site: Some(site_of(dest.host().unwrap_or_default())),
-            asker: Asker::current(),
+            site: Some(Target::of(dest.host().unwrap_or_default(), &asker)),
+            asker,
             ..self.clone()
         }
     }
@@ -954,7 +955,7 @@ impl Service<Destination> for DirectConnector {
         let site = self
             .site
             .clone()
-            .unwrap_or_else(|| site_of(dest.host().unwrap_or_default()));
+            .unwrap_or_else(|| Target::of(dest.host().unwrap_or_default(), &self.asker));
         let limits = self.limits.clone();
 
         // Perform host replacement when making the actual TCP connection.

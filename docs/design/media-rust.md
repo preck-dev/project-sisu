@@ -6,14 +6,14 @@
 
 # Media in Rust
 
-**Status:** design for step 1 ([#2697](https://github.com/preck-dev/project-sisu/issues/2697): sound). Nothing of it is built. The published builds have no media ([licences-native.md, section 4](../licences-native.md#4-gstreamer-the-decision)), and that stays so until a change to the downloads is decided here.
+**Status:** design for step 1 ([#2697](https://github.com/preck-dev/project-sisu/issues/2697): sound). [The steps](#the-steps) 1 and 2 are built: the backend decodes and plays without a device. The published builds have no media ([licences-native.md, section 4](../licences-native.md#4-gstreamer-the-decision)), and that stays so until a change to the downloads is decided here.
 
 ## The decisions
 
 | Question | Answer |
 | --- | --- |
 | The stack | A backend of its own, `components/media/backends/rust`, behind the traits in `components/media`, beside `dummy` and GStreamer. Chosen at build time: a feature `media-rust`, and `./mach build --media-stack rust`. The default does not change. |
-| Reading files and decoding | [Symphonia](https://github.com/pdeljanov/Symphonia) 0.6 with only `mp3`, `flac`, `vorbis`, `pcm`, `adpcm`, `wav` and `ogg`. No `aac`, no `opt-simd`. |
+| Reading files and decoding | [Symphonia](https://github.com/pdeljanov/Symphonia) 0.6 with only `mp3`, `flac`, `vorbis`, `pcm`, `adpcm`, `wav`, `ogg`, `isomp4` and `mkv` (WebM). No `aac`, no `opt-simd`. |
 | Opus | `symphonia-opus`, a decoder that plugs into Symphonia. |
 | Sample rate | `rubato`, to the one format that is played: 48,000 samples a second, two channels, 32-bit floating point. |
 | Output | `cpal`: WASAPI on Windows, ALSA on Linux (which PipeWire and PulseAudio serve through their ALSA plug-ins). |
@@ -27,13 +27,13 @@ The `unsafe` column counts lines that hold the word in `src`, in the version nam
 | Crate | Licence | `unsafe` | C it brings | Upkeep |
 | --- | --- | --- | --- | --- |
 | `symphonia` 0.6.1 with the crates above | MPL 2.0 | 0 | None | Released August 2026, 56 contributors, one main author. Used widely. |
-| `symphonia-opus` 0.1.3 | MPL 2.0 | 0 (`forbid`) | None | **Young:** first released November 2026, one author. It is the code of a pull request that is open at Symphonia. Its README says that the 12 test vectors of RFC 8251 pass; we have not run them. |
+| `symphonia-opus` 0.1.3 | MPL 2.0 | 0 (`forbid`) | None | **Young:** first released November 2026, one author. It is the code of a pull request that is open at Symphonia. Its README says that the 12 test vectors of RFC 8251 pass; its own test of them passed when we ran it. |
 | `opus-pure` 0.2.7 (not taken) | BSD 3-clause | 134 (vector instructions) | None | First released August 2026, 4 contributors, last release December 2026. Also has an encoder, which we do not need. |
 | `rubato` 5.2.0 | MIT or Apache 2.0 | 102 | None | Released December 2026, one main author. |
 | `cpal` 0.18.2 | Apache 2.0 | 203 | None compiled. Windows: WASAPI through the `windows` crate, which the tree has. Linux: links the system's `libasound.so.2`. | Released August 2026, about 100 contributors. |
 | `alsa` 0.11 and `alsa-sys` 0.4 (through `cpal`, Linux) | Apache 2.0 or MIT; MIT | Bindings, all calls are `unsafe` | Bindings only | Maintained (a newer `alsa` is out). |
 
-**Opus: `symphonia-opus`, on two conditions**, both checked in the step that adds it: the RFC 8251 vectors pass in our tests, and it stands the fuzz target. It reads hostile bytes without `unsafe`, which weighs more than age here. If it fails either, `opus-pure` takes its place; the decoder is behind Symphonia's trait, so nothing else changes.
+**Opus: `symphonia-opus`, on two conditions**: the RFC 8251 vectors pass, checked in the step that adds it, and it stands the fuzz target, checked in step 6. It reads hostile bytes without `unsafe`, which weighs more than age here. If it fails either, `opus-pure` takes its place; the decoder is behind Symphonia's trait, so nothing else changes.
 
 **Linux.** `libasound.so.2` (LGPL 2.1 or later) is taken from the system and not shipped: a row in [licences-native.md, section 2.1](../licences-native.md#21-libraries-that-the-programs-load-from-the-system), in the release's list of system libraries, and `alsa-sys` on that page's list of crates with native code. `cpal` can also speak to PulseAudio in Rust, but it needs `libasound` either way, so one path is taken.
 
@@ -47,7 +47,7 @@ The `unsafe` column counts lines that hold the word in `src`, in the version nam
 | The output device | That process | The first process |
 | Between them | Nothing | A pipe of samples, content process to first process |
 
-**Why decoding stays with the page.** The media process ([454-media-process.md](process-broker/454-media-process.md)) exists because GStreamer is C that reads hostile bytes and wants files and programs that a locked-down content process is refused. This stack's readers and decoders have no `unsafe` and open nothing, so the content lockdown is enough for them, as for images. It also works where there is no media process: Windows, where pages run in content processes by default, and Linux without `--sandbox`. And Web Audio already renders in the content process. The price: a decoder bug that panics is caught per player (each decodes on its own thread), and one that exhausts memory takes the page's process.
+**Why decoding stays with the page.** The media process ([454-media-process.md](process-broker/454-media-process.md)) exists because GStreamer is C that reads hostile bytes and wants files and programs that a locked-down content process is refused. This stack's readers and decoders have no `unsafe` and open nothing, so the content lockdown is enough for them, as for images. It also works where there is no media process: Windows, where pages run in content processes by default, and Linux without `--sandbox`. And Web Audio already renders in the content process. The price: a decoder bug that panics is caught per player ([below](#broken-and-hostile-files)), and one that exhausts memory takes the page's process.
 
 **Why the device is not opened there.** A client of the sound server can also record, and can do more than that ([454-media-process.md, section 8.3](process-broker/454-media-process.md#83-what-the-media-process-may-open-and-call)). So a content process must not have it, locked down or not. It sends samples instead, as a media process does already ([The sound](process-broker/454-media-process.md#the-sound)): one fixed format, no header, nothing on the pipe is read as a message, and the first process never waits in a read. `preck/media/src/sound.rs` has the mixer, the reader and the thread that plays; it is Linux only today. The first process gets a `cpal` implementation of its `Device` trait.
 
@@ -60,9 +60,12 @@ The `unsafe` column counts lines that hold the word in `src`, in the version nam
 
 ## The player
 
-- One thread for each player reads and decodes. Symphonia reads from a source that blocks until `push_data` has brought the bytes; a seek outside what is held asks the element for them (`PlayerEvent::SeekData`).
+- Two threads for each player: one reads and decodes, up to 2 s ahead, and one hands the sound on at the pace of the device, so that what is decoded plays on while the reader waits for bytes. Symphonia reads from a source that blocks until `push_data` has brought the bytes. A place that is not held is asked of the element (`PlayerEvent::SeekData`), and so is the rest of a file when the player was full and the element has stopped fetching.
 - `buffered` is an estimate from the bytes held, the length of the file and the duration.
 - A file that breaks off plays as far as it goes, and then ends or fails as the element's rules say for a fetch that broke.
+- A known limit: a seek in an MP3 file reads every frame from the start, or from the current place when it goes forward, so a far seek in a long file downloads all that is before it.
+- A known limit: a seek in a WebM file reads it from the start, as for MP3. Symphonia's seek by cues is not used: it gives wrong times for files as FFmpeg writes them.
+- A change of speed changes the pitch too. Nothing plays backwards. Of a chain of Ogg streams only the first plays.
 - `canPlayType` answers from a fixed table of the types above: `probably` with a codec that is decoded, `maybe` for a container without one, nothing else.
 - `decodeAudioData` runs the same readers over the whole buffer.
 
@@ -75,10 +78,13 @@ The `unsafe` column counts lines that hold the word in `src`, in the version nam
 | Compressed bytes held by one player | 32 MiB; beyond that the player says that it has enough |
 | Decoded sound held ahead by one player | 2 s |
 | Result of one `decodeAudioData` | 512 MiB of samples; more rejects the promise |
-| Tags and pictures inside a file | Not read where Symphonia lets us switch it off, else at most 1 MiB |
-| Players that are live in one process | 64 |
+| Players | Those of the media element: 16 sounds and 8 videos for each script thread, and the next one waits for a place (`players.rs`). This stack has no limit of its own. |
 
 Every limit gets a test. The fuzz target takes bytes through the same readers and decoders with these limits. It is run privately, never as a GitHub job.
+
+**Tags and pictures.** ID3v2 tags at the start of a file are skipped by the length in their header and never read: Symphonia's `id3v2` feature is off, because its reader takes a whole frame whatever the limit says, and without the feature a large tag is searched byte by byte for the start of the sound. FLAC and Ogg pictures are read by Symphonia, which does not apply a limit to them; they are parts of the file, and take as much memory as their bytes in it.
+
+**A decoder that panics** ends its player, with an `error` at the element. Each player decodes on a thread of its own, inside `pixels::catch_decoder_panic`, which also tells servoshell's panic hook not to end the program.
 
 ## AAC on Windows (step 2)
 
@@ -89,7 +95,7 @@ A proposal. Symphonia reads the container (MP4 or ADTS) and hands the raw AAC fr
 
 ## What steps 2 and 3 need from step 1
 
-- **[#2698](https://github.com/preck-dev/project-sisu/issues/2698), video.** The sound's clock is the clock that pictures follow, so the player reports it. Reading the container and decoding are separate parts, so that a video decoder takes packets from the same reader. A decoder with `unsafe`, assembly or system code does not inherit the reason above for decoding in the content process; that is decided there.
+- **[#2698](https://github.com/preck-dev/project-sisu/issues/2698), video.** The sound's clock is the clock that pictures follow (`player::SoundClock`, read from any thread). Reading the container and decoding are separate parts (`reader::Reader`: bytes in, tracks and packets with their times out), so that a video decoder takes packets from the same reader. Pictures go out through the element's `VideoFrameRenderer`; there is no second path. A decoder with `unsafe`, assembly or system code does not inherit the reason above for decoding in the content process; that is decided there.
 - **[#2699](https://github.com/preck-dev/project-sisu/issues/2699), Media Source Extensions.** The player gets a second kind of source, fed with coded frames that are already taken out of their container, one queue for each track: add a track (codec and its initial data), append frames (times, duration, whether it is a key frame, bytes), remove a range of a track, end the stream. Seeking stays with the player; the buffered ranges and the quota stay with script. #2699 adds this to the `Player` trait. Step 1 keeps the way open: the part that reads a container is apart from the player (bytes in, tracks and frames out), so that script's side can use it piece by piece, first an initial segment and then media segments, and decoders take frames from a queue wherever they come from. Symphonia's readers ask for bytes themselves and their packets do not say which are key frames, so #2699 has readers of its own for fragmented MP4 and WebM, in `components/media/segments`.
 
 ## Still pictures in AVIF
@@ -115,8 +121,8 @@ Each is a pull request; the numbers of the web platform tests for media and Web 
 
 1. This page.
 2. The backend and its choice at build time: reading and decoding of the five formats, the player (without a device), `canPlayType`, the limits.
-3. The output device, with one process.
-4. The sound of content processes.
+3. The output device, with one process. A program that is linked to `libasound.so.2` does not start where the library is missing; this step either loads it at run time or says so where the system libraries are listed.
+4. The sound of content processes. To be answered before it is built: how the clock learns on Windows what the pipe has taken (there is no `FIONREAD`); that content processes on Linux are refused `F_SETPIPE_SZ` and allowed `FIONREAD`; and that a stream ends with its process, not only with its pipe. Also open: with several processes, the first process's opaque response blocking refuses a FLAC file, or an MP3 without an ID3 tag, that a media element fetches from another site or from a `file:` page, because it does not know them by their bytes. This is so with every backend.
 5. Web Audio: output and `decodeAudioData`.
 6. The fuzz target and the figures.
 
@@ -211,7 +217,7 @@ A picture costs more processor time here than at full speed. Why `vp9dec` goes f
 | A published build | One process | Several processes |
 | --- | --- | --- |
 | **Linux** | **Does not play.** The first process would have to read the media process. Waits for the window to run several processes, which it does not today (nearest issue: [#700](https://github.com/preck-dev/project-sisu/issues/700)); then the cell to the right holds. | Plays in the media process once [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there, [#460](https://github.com/preck-dev/project-sisu/issues/460) is closed (the media process on by default; today it needs a preference), `--sandbox` is on by default ([#700](https://github.com/preck-dev/project-sisu/issues/700): the media process starts only with it, [section 8 of the media process note](process-broker/454-media-process.md), so closing #460 alone does not start it) and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. |
-| **Windows** | **Does not play,** for the same reason. | Plays in the media process once [#2764](https://github.com/preck-dev/project-sisu/issues/2764) has made one, [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there, a published build starts it and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. Starting it waits for the same kind of switch as on Linux: `--sandbox` on by default on Windows (no open issue names that), unless #2764 has the process start without it. #2764 also lists what else is missing before it can be on by default. |
+| **Windows** | **Does not play,** for the same reason. | Plays in the media process once [#2764](https://github.com/preck-dev/project-sisu/issues/2764) has made one, [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there, a published build starts it and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. Starting it waits for the same kind of switch as on Linux: `--sandbox` on by default on Windows ([#2784](https://github.com/preck-dev/project-sisu/issues/2784)), unless #2764 has the process start without it. #2764 also lists what else is missing before it can be on by default. |
 
 **With one process AV1 waits for several processes.** The player would sit in the first process and read the answers of the media process, and the media process's design rules that out: the first process reads nothing from it. No reader for those answers is built there.
 
@@ -264,6 +270,14 @@ It would not bring video sooner either: that lockdown is not yet a boundary. The
 
 The lockdown for Windows' decoders is written from that table and read by the Senior before it is built.
 
+## Reading MP4 and WebM (step 2)
+
+Built for [#2698](https://github.com/preck-dev/project-sisu/issues/2698): the reader lists video tracks with their codec and size, and gives their packets with times. **Nothing decodes or shows a picture yet**, and `canPlayType` says nothing for video. The sound of such a file plays if it is Vorbis or Opus.
+
+Symphonia does not say which packet is a key frame, so the first bytes of the picture are read (`keyframe.rs`: AV1, VP9, VP8, and H.264 with lengths before its units). The limit on tags ([Broken and hostile files](#broken-and-hostile-files)) holds here too. The 32 MiB of compressed bytes held is not a limit on one packet: a WebM block or an MP4 sample is read whole, at the size that the file names, and can be larger. A limit on that is still to be added.
+
+A packet's time from WebM is when it is presented. From MP4 it is when it is decoded: Symphonia applies neither `ctts` nor edit lists, so with B-frames or an edit list the two differ. [#2828](https://github.com/preck-dev/project-sisu/issues/2828) (H.264) has to take that into account.
+
 ## Media Source Extensions (step 3)
 
 [#2699](https://github.com/preck-dev/project-sisu/issues/2699). Large video sites hand the video over in pieces: their script fetches segments and appends them through [Media Source Extensions](https://w3c.github.io/media-source/) (MSE). Nothing below is built except as the issue says. It all stays behind `dom_mediasource_enabled`, which is off until sound and pictures work together.
@@ -295,7 +309,7 @@ Today a player takes the bytes of one file (`push_data`). It gets a third `Strea
 
 `end_of_stream`, `seek`, `play` and `pause` stay. A seek starts at the last key frame before the target. Where nothing is held the player waits, says `NeedData`, and goes on when the frames arrive.
 
-The player holds the bytes. Script holds a list of each frame's times, size and key flag, from which it makes `buffered`, decides what to drop and counts the quota. Which frames an append replaces is decided by that list and sent as `remove`.
+The player holds the bytes. Script holds a list of each frame's times, size and key flag, from which it makes `buffered`, decides what to drop and counts the quota. Which frames an append replaces or cuts short is decided by that list, which says so by the number of each frame; the player is sent the same.
 
 ### Limits
 
@@ -325,5 +339,5 @@ Each is a pull request, with the results of the `media-source` web platform test
 1. The interfaces, behind the preference.
 2. Object URLs, attaching to a media element, `sourceopen`, `duration`, `endOfStream`.
 3. The segment readers for WebM and MP4, as a part of their own with its fuzz target. They are our own, in `components/media/segments`: every frame must say whether it is a key frame, and the packets of Symphonia 0.6 do not. They take the bytes as they come, so they need no thread.
-4. Buffers: `appendBuffer`, `remove`, the quota, and the frame source in the player. Sound plays. The readers do not yet do two things that the MP4 byte stream format asks for: the offset of an edit list, and several `mdat` boxes for one `moof` box.
+4. Buffers: `appendBuffer`, `remove`, the quota, and the frame source in the player. Sound plays. The readers do not yet do two things that the MP4 byte stream format asks for: the offset of an edit list, and several `mdat` boxes for one `moof` box. The list of a buffer's frames (what an append replaces, what `remove` and the quota drop, what `buffered` says) is in `components/media/segments` too, with no append window yet.
 5. Pictures, after #2698, and the change of quality.

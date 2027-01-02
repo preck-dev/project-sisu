@@ -7,3 +7,56 @@ pub fn RegisterProxyHandlers<D: DomTypes>() {}
 
 /// Boa has no static data to set up: interface objects are made in each realm (decision D7).
 pub fn InitAllStatics<D: DomTypes>() {}
+
+
+/// What makes the prototype object, and with it all the objects, of an interface in a realm.
+pub type PrototypeMaker = fn(&mut js::context::JSContext, js::rust::HandleObject, js::rust::MutableHandleObject);
+
+/// The `GetProtoObject` of the interface with the id `id`.
+///
+/// # Panics
+/// If the interface has no prototype object: an object of it cannot be wrapped by its id alone.
+pub fn prototype_maker<D: DomTypes>(id: u16) -> PrototypeMaker {
+    use crate::codegen::PrototypeList::{ID, proto_id_to_id};
+    match proto_id_to_id(id) {
+        ID::CSSStyleProperties => GenericBindings::CSSStylePropertiesBinding::CSSStyleProperties_Binding::GetProtoObject::<D>,
+        ID::DOMTokenList => GenericBindings::DOMTokenListBinding::DOMTokenList_Binding::GetProtoObject::<D>,
+        ID::Event => GenericBindings::EventBinding::Event_Binding::GetProtoObject::<D>,
+        ID::EventTarget => GenericBindings::EventTargetBinding::EventTarget_Binding::GetProtoObject::<D>,
+        ID::Headers => GenericBindings::HeadersBinding::Headers_Binding::GetProtoObject::<D>,
+        ID::HeadersIterator => GenericBindings::HeadersBinding::HeadersIterator_Binding::GetProtoObject::<D>,
+        ID::Node => GenericBindings::NodeBinding::Node_Binding::GetProtoObject::<D>,
+        ID::Storage => GenericBindings::StorageBinding::Storage_Binding::GetProtoObject::<D>,
+        ID::TestArguments => GenericBindings::TestArgumentsBinding::TestArguments_Binding::GetProtoObject::<D>,
+        ID::TestAttributeExtras => GenericBindings::TestAttributeExtrasBinding::TestAttributeExtras_Binding::GetProtoObject::<D>,
+        ID::TestBorrowedStrings => GenericBindings::TestBorrowedStringsBinding::TestBorrowedStrings_Binding::GetProtoObject::<D>,
+        ID::TestBuffers => GenericBindings::TestBuffersBinding::TestBuffers_Binding::GetProtoObject::<D>,
+        ID::TestCallbacks => GenericBindings::TestCallbacksBinding::TestCallbacks_Binding::GetProtoObject::<D>,
+        ID::TestDictionaries => GenericBindings::TestDictionariesBinding::TestDictionaries_Binding::GetProtoObject::<D>,
+        ID::TestEnums => GenericBindings::TestEnumsBinding::TestEnums_Binding::GetProtoObject::<D>,
+        ID::TestForward => GenericBindings::TestForwardBinding::TestForward_Binding::GetProtoObject::<D>,
+        ID::TestIndexed => GenericBindings::TestIndexedBinding::TestIndexed_Binding::GetProtoObject::<D>,
+        ID::TestJson => GenericBindings::TestJsonBinding::TestJson_Binding::GetProtoObject::<D>,
+        ID::TestJsonChild => GenericBindings::TestJsonChildBinding::TestJsonChild_Binding::GetProtoObject::<D>,
+        ID::TestLegacyAlias => GenericBindings::TestLegacyAliasBinding::TestLegacyAlias_Binding::GetProtoObject::<D>,
+        ID::TestMaplike => GenericBindings::TestMaplikeBinding::TestMaplike_Binding::GetProtoObject::<D>,
+        ID::TestMaplikeMaplike => GenericBindings::TestMaplikeBinding::TestMaplikeMaplike_Binding::GetProtoObject::<D>,
+        ID::TestMemberExtras => GenericBindings::TestMemberExtrasBinding::TestMemberExtras_Binding::GetProtoObject::<D>,
+        ID::TestNamed => GenericBindings::TestNamedBinding::TestNamed_Binding::GetProtoObject::<D>,
+        ID::TestNoInterfaceObject => GenericBindings::TestNoInterfaceObjectBinding::TestNoInterfaceObject_Binding::GetProtoObject::<D>,
+        ID::TestObservableArray => GenericBindings::TestObservableArrayBinding::TestObservableArray_Binding::GetProtoObject::<D>,
+        ID::TestOverloads => GenericBindings::TestOverloadsBinding::TestOverloads_Binding::GetProtoObject::<D>,
+        ID::TestOverride => GenericBindings::TestOverrideBinding::TestOverride_Binding::GetProtoObject::<D>,
+        ID::TestPromises => GenericBindings::TestPromisesBinding::TestPromises_Binding::GetProtoObject::<D>,
+        ID::TestSequences => GenericBindings::TestSequencesBinding::TestSequences_Binding::GetProtoObject::<D>,
+        ID::TestSetOfNames => GenericBindings::TestSetOfNamesBinding::TestSetOfNames_Binding::GetProtoObject::<D>,
+        ID::TestSetOfNamesSetlike => GenericBindings::TestSetOfNamesBinding::TestSetOfNamesSetlike_Binding::GetProtoObject::<D>,
+        ID::TestUnforgeable => GenericBindings::TestUnforgeableBinding::TestUnforgeable_Binding::GetProtoObject::<D>,
+        ID::TestUnions => GenericBindings::TestUnionsBinding::TestUnions_Binding::GetProtoObject::<D>,
+        ID::TestWorkerGlobalScope => GenericBindings::TestWorkerGlobalScopeBinding::TestWorkerGlobalScope_Binding::GetProtoObject::<D>,
+        ID::UIEvent => GenericBindings::UIEventBinding::UIEvent_Binding::GetProtoObject::<D>,
+        ID::URL => GenericBindings::URLBinding::URL_Binding::GetProtoObject::<D>,
+        ID::Window => GenericBindings::WindowBinding::Window_Binding::GetProtoObject::<D>,
+        _ => panic!("the interface {id} has no prototype object"),
+    }
+}

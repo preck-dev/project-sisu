@@ -40,7 +40,8 @@ use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
 use net_traits::image_cache::ImageCache;
 use net_traits::request::InternalRequest;
 use paint_api::display_list::{
-    AxesScrollSensitivity, PaintDisplayListInfo, ScriptBlocks, ScrollType, SpatialTreeNodeInfo,
+    AxesScrollSensitivity, PaintDisplayListInfo, ScriptBlocks, ScrollTree, ScrollType,
+    SpatialTreeNodeInfo,
 };
 use paint_api::{CrossProcessPaintApi, ImageUpdate};
 use parking_lot::{Mutex, RwLock};
@@ -936,8 +937,9 @@ impl Layout for LayoutThread {
             .scroll_tree
             .set_all_scroll_offsets(scroll_states);
         self.last_hit_test.take();
-        if scroll_states.contains_key(&self.id.root_scroll_id()) {
-            self.last_list.scrolled_by_renderer();
+        for id in scroll_states.keys() {
+            self.last_list
+                .scrolled_by_renderer(*id == self.id.root_scroll_id());
         }
 
         // Accessibility node bounds are relative to the viewport origin, so a renderer scroll
@@ -1205,35 +1207,49 @@ impl LayoutThread {
         }
     }
 
+    /// Whether the page or a box that is still in it is on its way somewhere. The caller holds
+    /// the stacking context tree.
+    fn is_gliding(scroll_tree: &ScrollTree, reflow_request: &ReflowRequest) -> bool {
+        reflow_request
+            .gliding
+            .iter()
+            .any(|&id| scroll_tree.node_with_external_scroll_node_id(id).is_some())
+    }
+
     /// Asks for a new list if the last one was cut and does not hold what is about to be seen.
     fn need_a_list_for_the_view(&self, reflow_request: &ReflowRequest) {
-        let Some(area) = self.last_list.area() else {
-            return;
-        };
-        // On its way somewhere the page can pass any place.
-        if reflow_request.viewport_gliding {
-            self.need_new_display_list.set(true);
+        let areas = self.last_list.areas();
+        if areas.is_empty() {
             return;
         }
         let tree = self.stacking_context_tree.borrow();
         let Some(info) = tree.as_ref().map(|tree| &tree.paint_info) else {
             return;
         };
-        let Some((mut viewport, content)) =
-            interest::view_of_page(info, reflow_request.viewport_details.size)
-        else {
+        // On its way somewhere the page or a box can pass any place.
+        if Self::is_gliding(&info.scroll_tree, reflow_request) {
+            self.need_new_display_list.set(true);
             return;
-        };
-        // A script that scrolls the page gets the list of the new place before the scroll.
-        if let ReflowGoal::UpdateScrollNode(id, to) = reflow_request.reflow_goal &&
-            id == self.id.root_scroll_id() &&
-            let Some((_, at)) = info
-                .scroll_tree
-                .reachable_offset(id, to, ScrollType::Script)
-        {
-            viewport.origin = Point2D::new(Au::from_f32_px(at.x), Au::from_f32_px(at.y));
         }
-        if !interest::holds(area, viewport, content) {
+        let holds_all = areas.iter().all(|&(external_id, area)| {
+            // A script that scrolls gets the list of the new place before the scroll.
+            let to = match reflow_request.reflow_goal {
+                ReflowGoal::UpdateScrollNode(id, to) if id == external_id => info
+                    .scroll_tree
+                    .reachable_offset(id, to, ScrollType::Script)
+                    .map(|(_, at)| at),
+                _ => None,
+            };
+            let view = info
+                .scroll_tree
+                .node_with_external_scroll_node_id(external_id)
+                .and_then(|id| {
+                    interest::view_of_node(info, reflow_request.viewport_details.size, id, to)
+                });
+            // A node that is gone comes with a new list of its own.
+            view.is_none_or(|(_, viewport, content)| interest::holds(area, viewport, content))
+        });
+        if !holds_all {
             self.need_new_display_list.set(true);
         }
     }
@@ -2163,6 +2179,10 @@ impl LayoutThread {
             )
         });
 
+        let gliding = Self::is_gliding(
+            &stacking_context_tree.paint_info.scroll_tree,
+            reflow_request,
+        );
         let mut mask_images = self.mask_images.borrow_mut();
         let built_display_list = DisplayListBuilder::build(
             stacking_context_tree,
@@ -2175,9 +2195,10 @@ impl LayoutThread {
             paint_timing_handler,
             reflow_statistics,
             reflow_request.frame_focused,
-            self.last_list.cuts_next(reflow_request.viewport_gliding),
+            self.last_list.cuts_next(gliding),
             &self.last_list,
             blocked_nodes,
+            self.is_iframe,
         );
 
         stacking_context_tree.paint_info.paint_timing_info = reflow_request.paint_timing_info;

@@ -836,7 +836,10 @@ struct Parked {
 }
 
 /// A drawn background, with the size and the choice it was drawn for.
-type DrawnBackdrop = (((u32, u32), Backdrop), iced::widget::image::Handle);
+type DrawnBackdrop = (
+    ((u32, u32), Backdrop),
+    crate::backdrop_view::BackdropPicture,
+);
 
 /// One window. What it shares with other windows of the same profile is reached through
 /// `program`, and the fields that hold the same are handles to it.

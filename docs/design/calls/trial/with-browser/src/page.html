@@ -1,0 +1,547 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>A call with a library</title>
+<body>
+<script>
+"use strict";
+// The browser's side of a call, and the conductor of both (see main.rs). Sources 1 to 9 are the
+// browser's, 11 to 19 the library's. What a source sends says its number (see media.rs).
+
+const asked = new URLSearchParams(location.search);
+const CASE = asked.get("case");
+const OFFERS = asked.get("offers");
+const SECONDS = Number(asked.get("seconds"));
+const BAD = Number(asked.get("bad"));
+
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+const notes = [];
+const faults = [];
+
+async function tell(what, body = "") {
+    const response = await fetch("/" + what, {method: "POST", body: String(body)});
+    const text = await response.text();
+    if (!response.ok) throw new Error(`${what}: ${text}`);
+    return text;
+}
+
+// ---- What the browser sends ----
+
+const checkOf = (source, number) =>
+    (source * 31 + (number & 0xFF) * 7 + (number >> 8) * 13 + 0x5A) & 0xFF;
+
+function camera(source, width = 640, height = 360) {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    let number = 0;
+    const draw = () => {
+        const bits = source << 24 | number << 8 | checkOf(source, number);
+        for (let field = 0; field < 32; field++) {
+            context.fillStyle = bits >>> (31 - field) & 1 ? "#e0e0e0" : "#202020";
+            context.fillRect(field % 8 * width / 8, (field >> 3) * height / 8, width / 8, height / 8);
+        }
+        for (let i = 0; i < 60; i++) {
+            const grey = 60 + Math.floor(Math.random() * 130);
+            context.fillStyle = `rgb(${grey},${grey},${grey})`;
+            context.fillRect(Math.floor(Math.random() * 20) * width / 20,
+                height / 2 + Math.floor(Math.random() * 6) * height / 12, width / 20, height / 12);
+        }
+        number = number + 1 & 0xFFFF;
+    };
+    draw();
+    setInterval(draw, 1000 / 30);
+    return canvas.captureStream().getVideoTracks()[0];
+}
+
+const sounds = new AudioContext({sampleRate: 48000});
+
+function microphone(source) {
+    const tone = sounds.createOscillator();
+    tone.frequency.value = 300 + 100 * source;
+    const quiet = sounds.createGain();
+    quiet.gain.value = 0.3;
+    const out = sounds.createMediaStreamDestination();
+    tone.connect(quiet).connect(out);
+    tone.start();
+    return out.stream.getAudioTracks()[0];
+}
+
+// ---- What the browser gets ----
+
+let shown = new Map();
+let since = performance.now();
+let wrongPictures = 0;
+const wrong = [];
+
+function note(name, number, more = {}) {
+    const now = performance.now();
+    const seen = shown.get(name) || {count: 0, last: since, gap: 0};
+    if (number !== undefined && seen.number === number) return;
+    seen.number = number;
+    seen.count++;
+    seen.gap = Math.max(seen.gap, now - seen.last);
+    seen.last = now;
+    Object.assign(seen, more);
+    shown.set(name, seen);
+}
+
+function watch(track, from, section) {
+    const video = document.createElement("video");
+    video.muted = video.autoplay = video.playsInline = true;
+    video.width = 160;
+    video.srcObject = new MediaStream([track]);
+    document.body.append(video);
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 32;
+    const context = canvas.getContext("2d", {willReadFrequently: true});
+    const look = () => {
+        video.requestVideoFrameCallback(look);
+        context.drawImage(video, 0, 0, 64, 32);
+        const {data} = context.getImageData(0, 0, 64, 16);
+        let bits = 0;
+        for (let field = 0; field < 32; field++) {
+            const x = field % 8 * 8 + 3, y = (field >> 3) * 4 + 1;
+            const light = data[(y * 64 + x) * 4] + data[(y * 64 + x + 1) * 4] + data[((y + 1) * 64 + x) * 4];
+            bits = bits << 1 | (light > 381 ? 1 : 0);
+        }
+        const source = bits >>> 24, number = bits >>> 8 & 0xFFFF;
+        if ((bits & 0xFF) !== checkOf(source, number)) {
+            wrongPictures++;
+            const last = [...shown].map(([name, one]) => `${name} ${one.number}`).join(" ");
+            if (wrong.length < 5) {
+                wrong.push(`${(bits >>> 0).toString(16)} at ${video.videoWidth}x${video.videoHeight} after ${last || "none"}`);
+            }
+            return;
+        }
+        const size = /^[qhf]$/.test(section) ? "/" + section : "";
+        note(`v${source}${size}`, number, {stream: from.stream, size: `${video.videoWidth}x${video.videoHeight}`});
+    };
+    video.requestVideoFrameCallback(look);
+    video.play().catch(() => {});
+}
+
+function listen(track, from) {
+    // Chromium hands the sound of a call on only if an element plays it too.
+    const element = new Audio();
+    element.muted = true;
+    element.srcObject = new MediaStream([track]);
+    element.play().catch(() => {});
+    const ear = sounds.createAnalyser();
+    ear.fftSize = 4096;
+    ear.smoothingTimeConstant = 0;
+    sounds.createMediaStreamSource(new MediaStream([track])).connect(ear);
+    const levels = new Float32Array(ear.frequencyBinCount);
+    setInterval(() => {
+        ear.getFloatFrequencyData(levels);
+        let most = 0;
+        for (let i = 1; i < levels.length; i++) if (levels[i] > levels[most]) most = i;
+        const source = (most * sounds.sampleRate / ear.fftSize - 300) / 100;
+        if (levels[most] > -40 && Math.abs(source - Math.round(source)) < 0.2) {
+            note(`s${Math.round(source)}`, undefined, {stream: from.stream});
+        }
+    }, 50);
+}
+
+// ---- The connection ----
+
+const pc = new RTCPeerConnection();
+// A section that is used again brings the same track once more, in another stream.
+const known = new Map();
+pc.ontrack = event => {
+    const stream = event.streams[0]?.id || "-";
+    if (known.has(event.track)) {
+        known.get(event.track).stream = stream;
+        return;
+    }
+    const from = {stream};
+    known.set(event.track, from);
+    if (event.track.kind === "video") watch(event.track, from, event.transceiver.mid);
+    else listen(event.track, from);
+};
+
+let waiting = [];
+let mayTell = false;
+pc.onicecandidate = ({candidate}) => {
+    if (!candidate?.candidate) return;
+    waiting.push(candidate.candidate);
+    if (mayTell) tellCandidates();
+};
+
+async function tellCandidates() {
+    mayTell = true;
+    const lines = waiting;
+    waiting = [];
+    for (const line of lines) {
+        await tell("candidate", line).catch(error => faults.push(`${error.message} (${line})`));
+    }
+}
+
+async function takeCandidates() {
+    for (const candidate of (await tell("candidates")).split("\n").filter(Boolean)) {
+        await pc.addIceCandidate({candidate, sdpMLineIndex: 0});
+    }
+}
+
+let channel, heard = 0, wrongMessages = 0;
+// As in main.rs.
+const message = number => `${number}:` +
+    String.fromCharCode(97 + number % 26).repeat(number === 20 ? 60000 : number * 997 % 8000);
+function useChannel(one) {
+    channel = one;
+    channel.onmessage = ({data}) => {
+        if (data !== message(heard)) wrongMessages++;
+        heard++;
+    };
+}
+pc.ondatachannel = event => useChannel(event.channel);
+
+// A browser offers several sizes but takes only one. Services that want to see what a sender of
+// several sizes does rewrite the offer: one section for each size, and the header that carries the
+// name of the size is announced as the one that carries the name of the section.
+const SDES = "urn:ietf:params:rtp-hdrext:sdes:";
+const header = (section, name) =>
+    section.match(new RegExp(`^a=extmap:(\\d+)\\S* ${SDES}${name}\\r$`, "m"))?.[1];
+const sections = sdp => sdp.split(/(?=^m=)/m);
+let several;
+
+function divide(sdp) {
+    const parts = sections(sdp);
+    const at = parts.findIndex(part => /^a=simulcast:send/m.test(part));
+    const one = parts[at];
+    const mid = one.match(/^a=mid:(\S+)/m)[1];
+    const sizes = one.match(/^a=simulcast:send (\S+)/m)[1].split(";");
+    several = {at, mid, sizes, midHeader: header(one, "mid"), sizeHeader: header(one, "rtp-stream-id")};
+    if (!several.midHeader || !several.sizeHeader) throw new Error("the offer has no headers for the sizes");
+    const again = one.match(/^a=rtpmap:(\d+) rtx\//m)?.[1];
+    let base = one.replace(/^a=(simulcast|rid|ssrc|ssrc-group|msid):.*\r\n/gm, "")
+        .replace(new RegExp(`^a=extmap:\\S+ ${SDES}.*\\r\\n`, "gm"), "");
+    if (again) {
+        base = base.replace(new RegExp(`^a=(rtpmap|fmtp|rtcp-fb):${again} .*\\r\\n`, "gm"), "")
+            .replace(/^m=.*/, line => line.replace(new RegExp(` ${again}\\b(?!.*RTP)`), ""));
+    }
+    parts.splice(at, 1, ...sizes.map(size => base.replace(`a=mid:${mid}\r`, `a=mid:${size}\r`) +
+        `a=extmap:${several.sizeHeader} ${SDES}mid\r\na=msid:${size} ${size}\r\n`));
+    parts[0] = parts[0].replace(/^a=group:BUNDLE.*/m, line =>
+        line.split(" ").map(name => name === mid ? sizes.join(" ") : name).join(" "));
+    return parts.join("");
+}
+
+function unite(sdp) {
+    const parts = sections(sdp);
+    const {at, mid, sizes, midHeader, sizeHeader} = several;
+    const one = parts[at].replace(/^a=mid:.*/m, `a=mid:${mid}`)
+        .replace(/^a=(msid|ssrc).*\r\n/gm, "")
+        .replace(new RegExp(`^a=extmap:\\S+ ${SDES}mid\\r\\n`, "m"),
+            `a=extmap:${midHeader} ${SDES}mid\r\na=extmap:${sizeHeader} ${SDES}rtp-stream-id\r\n`) +
+        sizes.map(size => `a=rid:${size} recv\r\n`).join("") + `a=simulcast:recv ${sizes.join(";")}\r\n`;
+    parts.splice(at, sizes.length, one);
+    parts[0] = parts[0].replace(/^a=group:BUNDLE.*/m, line =>
+        line.replace(sizes.join(" "), mid));
+    return parts.join("");
+}
+
+async function negotiate(by, {restart = false, meanwhile = () => {}} = {}) {
+    if (by === "library") {
+        let offer = await tell("offer", restart ? "restart" : "");
+        if (CASE === "sizes-out") offer = divide(offer);
+        await pc.setRemoteDescription({type: "offer", sdp: offer});
+        await takeCandidates();
+        await meanwhile();
+        await pc.setLocalDescription();
+        let answer = pc.localDescription.sdp;
+        if (CASE === "sizes-out") answer = unite(answer);
+        await tell("accept", answer);
+    } else {
+        await meanwhile();
+        if (restart) pc.restartIce();
+        await pc.setLocalDescription();
+        const answer = await tell("answer", pc.localDescription.sdp);
+        await pc.setRemoteDescription({type: "answer", sdp: answer});
+        await takeCandidates();
+    }
+    await tellCandidates();
+}
+
+// ---- Looking at both sides ----
+
+// What the library's side got: names like those in `shown`, and its counters.
+function read(report) {
+    const got = new Map();
+    let counters = {};
+    for (const line of report.split("\n")) {
+        const words = line.split(" ");
+        if (words[0] === "v") {
+            const size = words[5] === "-" ? "" : "/" + words[5];
+            got.set(`v${words[1]}${size}`, {count: +words[2], gap: +words[3], size: words[4], stream: words[6]});
+        } else if (words[0] === "s") got.set(`s${words[1]}`, {count: +words[2], gap: +words[3]});
+        else if (words[0] === "t") counters = Object.fromEntries(words.slice(1).map(word => word.split("=")));
+    }
+    return {got, counters};
+}
+
+async function look(ms, act = () => {}) {
+    await tell("seen");
+    shown = new Map();
+    since = performance.now();
+    await act();
+    await sleep(ms);
+    const now = performance.now();
+    for (const seen of shown.values()) seen.gap = Math.max(seen.gap, now - seen.last);
+    return {...read(await tell("seen")), shown, ms: now - since};
+}
+
+const names = map => [...map].filter(([name, seen]) => seen.count >= (name[0] === "v" ? 10 : 8))
+    .map(([name]) => name).sort().join(" ");
+
+// Waits until each side gets exactly these sources.
+async function flows(step, toLibrary, toBrowser, limit = 12) {
+    const wanted = [toLibrary, toBrowser].map(list => [...list].sort().join(" "));
+    const begin = performance.now();
+    let seen;
+    do {
+        seen = await look(1000);
+        if (names(seen.got) === wanted[0] && names(seen.shown) === wanted[1]) {
+            notes.push(`${step}: ok after ${((performance.now() - begin) / 1000).toFixed(0)} s`);
+            for (const [name, {stream}] of seen.shown) {
+                if (CASE !== "sizes-out" && stream !== "s" + name.slice(1)) {
+                    faults.push(`${step}: ${name} came in the stream ${stream}`);
+                }
+            }
+            return seen;
+        }
+    } while (performance.now() - begin < limit * 1000);
+    faults.push(`${step}: the library got [${names(seen.got)}], wanted [${wanted[0]}]; ` +
+        `the browser got [${names(seen.shown)}], wanted [${wanted[1]}]`);
+    return seen;
+}
+
+async function connected() {
+    const begin = performance.now();
+    while (pc.connectionState !== "connected") {
+        if (performance.now() - begin > 25000) throw new Error(`not connected: ${pc.connectionState}, ${pc.iceConnectionState}`);
+        await sleep(5);
+    }
+    notes.push(`connected after ${(performance.now() - begin).toFixed(0)} ms`);
+}
+
+async function statistics() {
+    const all = [...(await pc.getStats()).values()];
+    const sum = (type, kind, field) =>
+        all.filter(one => one.type === type && one.kind === kind).reduce((total, one) => total + (one[field] || 0), 0);
+    return {all, sum};
+}
+
+function expect(ok, fault) {
+    if (!ok) faults.push(fault);
+}
+
+// ---- The cases ----
+
+async function start() {
+    const tracks = () => {
+        for (const track of [microphone(1), camera(2)]) pc.addTrack(track, new MediaStream());
+    };
+    await tell("sound", 11);
+    await tell("video", 12);
+    if (OFFERS === "library") await tell("channel");
+    else useChannel(pc.createDataChannel("trial"));
+    await negotiate(OFFERS, {meanwhile: tracks});
+    await connected();
+    return flows("start", ["s1", "v2"], ["s11", "v12"], 20);
+}
+
+// Sound, video and messages both ways, for some time. Limits, set before the first run: without
+// loss 97 % of the sound, 85 % of the pictures and no pause of half a second; on a bad line the
+// sound that was not lost (less 5 %), half of the pictures and no pause of two seconds.
+async function whole() {
+    await start();
+    await sleep(2000);
+    // On a bad line the library's channel can come later than its pictures.
+    for (let i = 0; i < 100 && channel?.readyState !== "open"; i++) await sleep(100);
+    if (channel?.readyState !== "open") throw new Error("no channel after 10 s");
+    const before = await statistics();
+    const seen = await look(SECONDS * 1000, async () => {
+        await tell("say");
+        for (let i = 0; i < 40; i++) channel.send(message(i));
+    });
+    const after = await statistics();
+    let counters = seen.counters;
+    for (let i = 0; i < 20 && (heard < 40 || counters.heard < 40); i++) {
+        await sleep(1000);
+        ({counters} = read(await tell("seen")));
+    }
+    const change = (...what) => after.sum(...what) - before.sum(...what);
+    const seconds = seen.ms / 1000;
+    const none = {count: 0, gap: seen.ms};
+    const [s1, v2] = ["s1", "v2"].map(name => seen.got.get(name) || none);
+    const v12 = seen.shown.get("v12") || none;
+    const share = (count, rate) => 100 * count / seconds / rate;
+    const made = 100 * change("inbound-rtp", "audio", "concealedSamples") /
+        change("inbound-rtp", "audio", "totalSamplesReceived");
+    const figures = {
+        "sound to library %": share(s1.count, 50), "sound to browser %": 100 - made,
+        "pictures to library %": share(v2.count, 30), "pictures to browser %": share(v12.count, 30),
+    };
+    for (const [name, value] of Object.entries(figures)) notes.push(`${name} ${value.toFixed(1)}`);
+    notes.push(`the browser's camera made ${(change("media-source", "video", "frames") / seconds).toFixed(1)}` +
+        ` and sent ${(change("outbound-rtp", "video", "framesSent") / seconds).toFixed(1)} a second`);
+    notes.push(`longest pause ms: library ${v2.gap.toFixed(0)}, browser ${v12.gap.toFixed(0)}`);
+    notes.push(`messages: library ${counters.heard}, browser ${heard} of 40`);
+    notes.push(`key pictures: asked by library ${counters.keys_asked}, by browser ${counters.keys_wanted}`);
+    // Since the call began: what the browser says itself, and what came as far as the library.
+    const total = field => after.sum("inbound-rtp", "video", field);
+    notes.push(`the browser got ${total("framesReceived")} pictures, decoded ${total("framesDecoded")} ` +
+        `(${total("keyFramesDecoded")} key pictures), asked for a key picture ${total("pliCount") + total("firCount")} times, ` +
+        `of which ${counters.keys_came} came to the library`);
+    if (wrong.length) notes.push(`wrong pictures at the browser: ${wrong.join(", ")}`);
+    notes.push(`sent again by browser ${after.sum("outbound-rtp", "video", "retransmittedPacketsSent")}, asked again by browser ${after.sum("inbound-rtp", "video", "nackCount")}`);
+    const [sound, pictures, pause] = BAD ? [95 * (1 - BAD / 1000), 50, 2000] : [97, 85, 500];
+    for (const [name, value] of Object.entries(figures)) {
+        expect(value >= (name.startsWith("sound") ? sound : pictures), `${name} ${value.toFixed(1)}`);
+    }
+    expect(v2.gap < pause && v12.gap < pause, "a long pause");
+    expect(+counters.heard === 40 && heard === 40, "messages are missing");
+    expect(!wrongMessages && counters.wrong_messages === "0", "messages changed or out of order");
+    expect(wrongPictures + +counters.wrong_pictures === 0, `wrong pictures: library ${counters.wrong_pictures}, browser ${wrongPictures}`);
+}
+
+async function tracks() {
+    await start();
+    const toLibrary = new Set(["s1", "v2"]), toBrowser = new Set(["s11", "v12"]);
+    const senders = {};
+    const add = source => {
+        const track = source[0] === "v" ? camera(source.slice(1)|0) : microphone(source.slice(1)|0);
+        senders[source] = pc.addTrack(track, new MediaStream());
+        toLibrary.add(source);
+    };
+    const give = async source => {
+        await tell(source[0] === "v" ? "video" : "sound", source.slice(1));
+        toBrowser.add(source);
+    };
+    const step = async (name, by, act) => {
+        try {
+            await act();
+            if (by) await negotiate(by);
+        } catch (error) {
+            faults.push(`${name}: ${error.message}`);
+        }
+        await flows(name, toLibrary, toBrowser);
+    };
+    await step("browser adds 3", "browser", () => ["v3", "v4", "s5"].forEach(add));
+    await step("library adds 3", "library", async () => {
+        for (const source of ["v13", "v14", "s15"]) await give(source);
+    });
+    await step("browser removes 1", "browser", () => {
+        pc.removeTrack(senders.v3);
+        toLibrary.delete("v3");
+    });
+    await step("library removes 1", "library", async () => {
+        await tell("remove", 13);
+        toBrowser.delete("v13");
+    });
+    await step("browser adds 1 again", "browser", () => add("v6"));
+    await step("library adds 1 again", "library", () => give("v16"));
+    await step("browser stops 1", "browser", () => {
+        const transceiver = pc.getTransceivers().find(one => one.sender === senders.v4);
+        // Whatever the library sends in the same section ends too.
+        const back = [...shown].filter(([, seen]) =>
+            transceiver.receiver.track.kind === "video" && seen.stream === streamOf(transceiver)).map(([name]) => name);
+        transceiver.stop();
+        toLibrary.delete("v4");
+        back.forEach(name => toBrowser.delete(name));
+    });
+    await step("browser adds 1 in its place", "browser", () => add("v7"));
+    await step("browser swaps 1 without an offer", null, async () => {
+        const sender = pc.getSenders().find(one => one.track?.kind === "video" && one !== senders.v6 && one !== senders.v7);
+        await sender.replaceTrack(camera(8));
+        toLibrary.delete("v2");
+        toLibrary.add("v8");
+    });
+}
+const streamOf = transceiver => {
+    const section = sections(pc.remoteDescription.sdp).find(part => part.includes(`a=mid:${transceiver.mid}\r`));
+    return section?.match(/^a=msid:(\S+)/m)?.[1];
+};
+
+// The library's side gets another address. The longest pause is the time it takes.
+async function moved() {
+    await start();
+    const seen = await look(12000, async () => {
+        if (CASE === "rebind") return tell("rebind");
+        await tell("change");
+        await negotiate(OFFERS, {restart: true});
+    });
+    const pause = (map, name) => (map.get(name)?.gap ?? seen.ms).toFixed(0);
+    notes.push(`pause ms: to library ${pause(seen.got, "v2")}, to browser ${pause(seen.shown, "v12")}`);
+    const last = await flows("afterwards", ["s1", "v2"], ["s11", "v12"]);
+    if (CASE === "rebind" && (names(last.got) !== "s1 v2" || names(last.shown) !== "s11 v12")) {
+        // It stays a fault. This shows whether what services do then, a restart, mends it.
+        notes.push(`the browser says ${pc.iceConnectionState}`);
+        await negotiate("browser", {restart: true});
+        await flows("after a restart", ["s1", "v2"], ["s11", "v12"]);
+    }
+    notes.push(`states ${read(await tell("seen")).counters.states}`);
+}
+
+async function sizesIn() {
+    useChannel(pc.createDataChannel("trial"));
+    const {sender} = pc.addTransceiver(camera(2, 1280, 720), {
+        direction: "sendonly",
+        sendEncodings: [
+            {rid: "q", scaleResolutionDownBy: 4, maxBitrate: 200000},
+            {rid: "h", scaleResolutionDownBy: 2, maxBitrate: 700000},
+            {rid: "f", scaleResolutionDownBy: 1, maxBitrate: 2000000},
+        ],
+    });
+    await negotiate("browser");
+    await connected();
+    const active = async (rid, on) => {
+        const parameters = sender.getParameters();
+        parameters.encodings.find(one => one.rid === rid).active = on;
+        await sender.setParameters(parameters);
+    };
+    const seen = await flows("three sizes", ["v2/q", "v2/h", "v2/f"], [], 40);
+    notes.push([...seen.got].map(([name, one]) => `${name} ${one.size} ${one.count} a second`).join(", "));
+    await active("f", false);
+    await flows("the largest is off", ["v2/q", "v2/h"], [], 20);
+    await active("f", true);
+    await flows("the largest is on again", ["v2/q", "v2/h", "v2/f"], [], 40);
+}
+
+async function sizesOut() {
+    await tell("channel");
+    await tell("sizes", 12);
+    await negotiate("library");
+    await connected();
+    const seen = await flows("three sizes", [], ["v12/q", "v12/h", "v12/f"], 20);
+    notes.push([...seen.shown].map(([name, one]) => `${name} ${one.size} ${one.count} a second`).join(", "));
+}
+
+(async () => {
+    const cases = {
+        "whole": whole, "relay-udp": whole, "relay-tcp": whole, "tracks": tracks,
+        "rebind": moved, "change": moved, "sizes-in": sizesIn, "sizes-out": sizesOut,
+    };
+    try {
+        await sounds.resume();
+        await cases[CASE]();
+        const {all} = await statistics();
+        const transport = all.find(one => one.type === "transport");
+        const pair = all.find(one => one.id === transport?.selectedCandidatePairId) ||
+            all.find(one => one.type === "candidate-pair" && one.selected);
+        const kind = id => all.find(one => one.id === id)?.candidateType;
+        notes.push(`way ${kind(pair?.localCandidateId)} to ${kind(pair?.remoteCandidateId)}, DTLS ${transport?.tlsVersion} ${transport?.dtlsCipher}`);
+    } catch (error) {
+        faults.push(`${error.name}: ${error.message}`);
+    }
+    const line = `${faults.length ? "FAILED " + faults.join("; ") : "ok"} | ${notes.join("; ")}`;
+    await tell("done", line.replace(/\s+/g, " "));
+})();
+</script>

@@ -1026,6 +1026,15 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test animating_page
 
+      # `backdrop-filter` is on where the card draws the pages (issue #2758, docs/checks.md);
+      # Mesa's software renderer stands for the card. It needs no display.
+      - name: The blur behind bars where the card draws (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test backdrop_on_card
+
       # The page test of the requests that are easy to miss (issue #787, docs/checks.md): beacons,
       # reports, notification pictures, `keepalive` requests and requests of workers, some after
       # their tab has been closed.
@@ -1404,7 +1413,8 @@ jobs:
       # hundreds of thousands of allocations, is not under it). Each test ends with the orderly shutdown of
       # its thread and fails if a DOM object is still alive. The command builds `script` again with the
       # features of the tests (and its dependents `layout` and `net`'s image cache), since `gc-stress`
-      # changes the features of `preck-js`. Only the tests of glue.rs and of size_of.rs (whose sizes for Boa
+      # changes the features of `preck-js`. Only the tests of glue.rs, of isolated_worlds.rs (issue #2752)
+      # and of size_of.rs (whose sizes for Boa
       # no step compares with `gc-stress`, issue #848) are run: `./mach test-unit` runs the other tests of
       # the crate. Its warnings are not turned into errors, as
       # the Boa build's are not. The step prints the seconds that the build and the tests take together.
@@ -1417,7 +1427,7 @@ jobs:
         run: |
           set -euo pipefail
           started=$SECONDS
-          cargo test --locked -p script_tests --no-default-features --features boa,gc-stress -- glue:: size_of::
+          cargo test --locked -p script_tests --no-default-features --features boa,gc-stress -- glue:: isolated_worlds:: size_of::
           echo "The build of the tests and the tests of the glue took $((SECONDS - started)) s"
           echo "Peak memory in use, MiB: $(sort -n "$RUNNER_TEMP/memory-used-mib.txt" | tail -n 1)"
 

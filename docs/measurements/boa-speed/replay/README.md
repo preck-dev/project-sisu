@@ -14,6 +14,7 @@ The tools and figures of [boa-speed-against-v8.md](../../../design/boa-speed-aga
 | --- | --- |
 | `replay_proxy.py` | Records the answers of a visit, and gives them again without a network |
 | `counted_visit.py` | One visit through it: instructions, cycles, indirect jumps and time of each thread; with `PROFILE=time` samples too |
+| `whole_visits.py` | Cycles and instructions of the script threads over whole visits, pairs of programs in turns (issue 2681). A count that stops some seconds after the load is no measure where a page stays busy longer, as at position 89 |
 | `v8_sampler.py` | The samples for Chromium. Those for servoshell are taken by [`../pages/sampler.py`](../pages/sampler.py) |
 | `by_kind.py` | The samples by kind of work, for both engines |
 | `by_opcode.py` | What each opcode of Boa costs with everything it calls |

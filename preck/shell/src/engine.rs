@@ -2070,9 +2070,17 @@ impl Engine {
             // `FontFace` and `document.fonts.load`: a site's application stops while it builds
             // its page and leaves it empty (issue #2078). `preck-headless` switches it on too.
             "dom_fontface_enabled",
+            // The page's scroll bar, which can be dragged (issue #2854).
+            "gfx_scroll_bars_enabled",
         ] {
             servo.set_preference(name, PrefValue::Bool(true));
         }
+        // Bars and dialogues blur what is behind them (issue #2758), where the card draws the
+        // pages: on the processor, scrolling under a blurred bar is much slower.
+        servo.set_preference(
+            "layout_css_backdrop_filter_enabled",
+            PrefValue::Bool(context.context.draws_on_card()),
+        );
 
         let core = Rc::new(Core {
             servo,

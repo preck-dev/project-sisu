@@ -146,6 +146,32 @@ pub fn mode_of_exit(code: i32) -> Option<Mode> {
         .find(|mode| i32::from(exit_code(*mode)) == code)
 }
 
+/// The most addresses of later starts that are kept while the screen is open (rule FR12).
+pub const MOST_KEPT: usize = 20;
+
+/// What begins the line in which the screen's program gives the addresses that it kept to the
+/// program that started it: they go through memory, as nothing may be written before the screen
+/// is finished (rule FR2).
+const KEPT_LINE: &str = "preck-shell: first-run: kept ";
+
+/// Keeps the address that a later start brought, as one of the first `MOST_KEPT`.
+pub fn keep(kept: &mut Vec<String>, address: String) {
+    if !address.is_empty() && kept.len() < MOST_KEPT {
+        kept.push(address);
+    }
+}
+
+/// The line that gives `kept` to the program that started the screen; one line, whatever the
+/// addresses hold.
+pub fn kept_line(kept: &[String]) -> String {
+    format!("{KEPT_LINE}{}", serde_json::Value::from(kept))
+}
+
+/// What `kept_line` was made of; `None` for another line.
+pub fn kept_of_line(line: &str) -> Option<Vec<String>> {
+    serde_json::from_str(line.strip_prefix(KEPT_LINE)?).ok()
+}
+
 /// The one write (rule FR5), in a folder that no other window uses: the mode's settings and the
 /// record, where the mode was asked, and the search engine, where that was. A screen that asked
 /// for the engine alone writes no record: nothing was accepted.

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{Referrer, RequestBuilder, RequestMode};
+use net_traits::third_party::{self, Above, NetworkPartition};
 use net_traits::{CoreResourceMsg, FetchChannels, FetchResponseMsg};
 use preck_broker::{ProcessRecord, RELEASED_GRACE, resource};
 use servo_base::generic_channel::{self, GenericCallback};
@@ -102,11 +103,30 @@ fn check_19_a_request_names_a_page_of_the_process() {
 }
 
 #[test]
+fn check_19_a_request_without_a_page_is_not_one_of_the_browser() {
+    let tab = tab();
+    let record = content_process(tab);
+    let unknown = record.page_of_unknown_numbers();
+    assert_eq!(passed_with(&record, tab, None, false), Ok(Some(unknown)));
+    assert_eq!(record.refused(), 0, "{:?}", record.refusals());
+
+    // What the network would keep with it is not the browser's own, nor a page's of its site.
+    let origin = url().origin();
+    third_party::note_page(page(GIVEN, 1), Above::Nothing, false);
+    let partition = |page| NetworkPartition::of_page(page, Some(&origin), &url());
+    assert_ne!(partition(unknown), NetworkPartition::of_the_browser());
+    assert_ne!(partition(unknown), partition(page(GIVEN, 1)));
+    let other = content_process(tab);
+    assert_ne!(
+        partition(unknown),
+        partition(other.page_of_unknown_numbers())
+    );
+}
+
+#[test]
 fn check_19_a_keep_alive_request_names_a_page() {
     let tab = tab();
     let record = content_process(tab);
-    assert_eq!(passed_with(&record, tab, None, false), Ok(None));
-    assert_eq!(record.refused(), 0, "{:?}", record.refusals());
     assert_eq!(passed_with(&record, tab, None, true), Err(()));
     assert_eq!(record.refused(), 1, "{:?}", record.refusals());
 }
