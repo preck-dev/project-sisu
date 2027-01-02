@@ -310,6 +310,7 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
         .iter()
         .find_map(sound_of)
         .ok_or("there is no sound track")?;
+    let length = length.or_else(|| reader.length());
     let mut decoder = SoundDecoder::new(reader.track(id).ok_or("there is no sound track")?)?;
 
     let playing = {
@@ -375,6 +376,17 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
                         reader = opened;
                         reader.seek(id, to)
                     })
+                },
+                sought => sought,
+            };
+            // The WebM reader says "out of range" for a place before its first cue too. Unless
+            // the place is past the end, the sound is read from the start, and what comes
+            // before the place is dropped.
+            let sought = match sought {
+                Err(Error::SeekError(SeekErrorKind::OutOfRange))
+                    if reader.is_webm() && length.is_none_or(|length| to < length) =>
+                {
+                    open(shared).map(|opened| reader = opened)
                 },
                 sought => sought,
             };

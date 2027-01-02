@@ -273,7 +273,9 @@ The lockdown for Windows' decoders is written from that table and read by the Se
 
 Built for [#2698](https://github.com/preck-dev/project-sisu/issues/2698): the reader lists video tracks with their codec and size, and gives their packets with times. **Nothing decodes or shows a picture yet**, and `canPlayType` says nothing for video. The sound of such a file plays if it is Vorbis or Opus.
 
-Symphonia does not say which packet is a key frame, so the first bytes of the picture are read (`keyframe.rs`: AV1, VP9, VP8, and H.264 with lengths before its units). The limits on bytes held and on tags ([Broken and hostile files](#broken-and-hostile-files)) hold here too.
+Symphonia does not say which packet is a key frame, so the first bytes of the picture are read (`keyframe.rs`: AV1, VP9, VP8, and H.264 with lengths before its units). The limit on tags ([Broken and hostile files](#broken-and-hostile-files)) holds here too. The 32 MiB of compressed bytes held is not a limit on one packet: a WebM block or an MP4 sample is read whole, at the size that the file names, and can be larger. A limit on that is still to be added.
+
+A packet's time from WebM is when it is presented. From MP4 it is when it is decoded: Symphonia applies neither `ctts` nor edit lists, so with B-frames or an edit list the two differ. [#2828](https://github.com/preck-dev/project-sisu/issues/2828) (H.264) has to take that into account.
 
 ## Media Source Extensions (step 3)
 

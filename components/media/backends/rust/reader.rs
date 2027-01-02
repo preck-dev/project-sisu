@@ -31,7 +31,9 @@ pub struct Reader {
 /// One packet of one track, with its times in seconds.
 pub struct TimedPacket {
     pub packet: Packet,
-    /// When it is presented, if the track says how long its ticks are.
+    /// Its time, if the track says how long its ticks are. From WebM it is when the packet is
+    /// presented. From MP4 it is when the packet is decoded: Symphonia applies neither `ctts` nor
+    /// edit lists, so with B-frames or an edit list the packet is presented at another time.
     pub time: Option<f64>,
     pub duration: Option<f64>,
     /// Decoding can start here. True for every packet that is not a picture.
@@ -75,9 +77,26 @@ impl Reader {
     }
 
     /// Whether a seek has to start from a reader that was opened anew. The FLAC reader keeps
-    /// what it had read before, and loses sound by it.
+    /// what it had read before, and loses sound by it. The WebM reader keeps laced frames, and
+    /// without cues it searches forward only, but says that it went back.
     pub fn seeks_only_when_new(&self) -> bool {
-        self.format.format_info().short_name == "flac"
+        self.format.format_info().short_name == "flac" || self.is_webm()
+    }
+
+    /// Whether the file is WebM or Matroska.
+    pub fn is_webm(&self) -> bool {
+        self.format.format_info().short_name == "matroska"
+    }
+
+    /// The length that the file gives for all of it, in seconds. A WebM file gives no track a
+    /// length of its own.
+    pub fn length(&self) -> Option<f64> {
+        let info = self.format.media_info();
+        info.time_base
+            .zip(info.duration)
+            .and_then(|(base, duration)| base.calc_duration(duration))
+            .map(|time| time.as_secs_f64())
+            .filter(|length| *length > 0.)
     }
 
     pub fn tracks(&self) -> &[Track] {
