@@ -655,6 +655,9 @@ impl IDBTransaction {
             .dom_manipulation_task_source()
             .queue(task!(send_abort_notification: move |cx| {
                 let this = this.root();
+                if this.finished.get() {
+                    return;
+                }
                 this.active.set(false);
                 if this.mode == IDBTransactionMode::Versionchange {
                     if let Some(old_version) = this.version_change_old_version.get() {
@@ -700,6 +703,7 @@ impl IDBTransaction {
                 if this.registered_in_global.get() {
                     this.global().ensure_indexeddb_factory(cx).unregister_indexeddb_transaction(&this);
                 }
+                this.after_forced_close(cx);
             }));
     }
 
@@ -765,8 +769,22 @@ impl IDBTransaction {
                 if this.registered_in_global.get() {
                     this.global().ensure_indexeddb_factory(cx).unregister_indexeddb_transaction(&this);
                 }
+                this.after_forced_close(cx);
             }),
         );
+    }
+
+    /// What follows the end of a transaction of a connection that was closed by force.
+    fn after_forced_close(&self, cx: &mut JSContext) {
+        if !self.db.is_force_closed() {
+            return;
+        }
+        if self.mode == IDBTransactionMode::Versionchange {
+            self.global()
+                .ensure_indexeddb_factory(cx)
+                .fail_open_request(cx, &self.db);
+        }
+        self.db.fire_close_if_forced(cx);
     }
 
     fn get_idb_thread(&self) -> GenericSender<IndexedDBThreadMsg> {

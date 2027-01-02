@@ -8,6 +8,7 @@ use std::borrow::ToOwned;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use log::{debug, error, trace, warn};
@@ -23,7 +24,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use servo_base::generic_channel::{GenericReceiver, GenericSender, ReceiveError};
 use servo_base::threadpool::ThreadPool;
 use servo_url::origin::ImmutableOrigin;
-use storage_traits::client_storage::StorageProxyMap;
+use storage_traits::client_storage::{
+    ClientStorageThreadHandle, ClientStorageThreadMessage, StorageProxyMap,
+};
 use storage_traits::indexeddb::{
     AsyncOperation, AsyncReadWriteOperation, BackendError, BackendResult, ConnectionMsg,
     DatabaseInfo, DbResult, IndexedDBIndex, IndexedDBObjectStore, IndexedDBThreadMsg,
@@ -32,6 +35,7 @@ use storage_traits::indexeddb::{
 use uuid::Uuid;
 
 use crate::indexeddb::engines::{KvsEngine, KvsOperation, KvsTransaction, SqliteEngine, Writer};
+use crate::quota::{Quota, site_of};
 use crate::shared::is_sqlite_disk_full_error;
 
 pub trait IndexedDBThreadFactory {
@@ -42,6 +46,8 @@ pub trait IndexedDBThreadFactory {
             GenericSender<IndexedDBThreadMsg>,
             GenericReceiver<IndexedDBThreadMsg>,
         ),
+        quota: Arc<Quota>,
+        client_storage: ClientStorageThreadHandle,
     ) -> Self;
 }
 
@@ -53,6 +59,8 @@ impl IndexedDBThreadFactory for GenericSender<IndexedDBThreadMsg> {
             GenericSender<IndexedDBThreadMsg>,
             GenericReceiver<IndexedDBThreadMsg>,
         ),
+        quota: Arc<Quota>,
+        client_storage: ClientStorageThreadHandle,
     ) -> GenericSender<IndexedDBThreadMsg> {
         let chan2 = chan.clone();
 
@@ -62,7 +70,7 @@ impl IndexedDBThreadFactory for GenericSender<IndexedDBThreadMsg> {
             .name("IndexedDBManager".to_owned())
             .spawn(move || {
                 mem_profiler_chan.run_with_memory_reporting(
-                    || IndexedDBManager::new(port, manager_sender).start(),
+                    || IndexedDBManager::new(port, manager_sender, quota, client_storage).start(),
                     reporter_name,
                     chan2,
                     IndexedDBThreadMsg::CollectMemoryReport,
@@ -97,6 +105,29 @@ struct TxnInfo {
     abandoned: bool,
 }
 
+/// What is writing in a database. Commits and roll-backs run in the pool: the storage thread
+/// serves every site and waits for none of their transactions.
+enum WriteSlot {
+    /// A transaction writes through the `Writer`.
+    Writing(u64, Writer),
+    /// The commit or the roll-back of a transaction is under way.
+    Ending {
+        txn: u64,
+        /// Set by the pool when it is done, before anybody is told of it.
+        ended: Arc<AtomicBool>,
+        commits: bool,
+        /// What the database held before the commit, for one held in memory, which cannot be
+        /// read meanwhile.
+        before: Option<Box<Snapshot>>,
+    },
+}
+
+/// The version and the object stores of a database.
+struct Snapshot {
+    version: u64,
+    object_stores: Vec<(i64, IndexedDBObjectStore)>,
+}
+
 #[derive(MallocSizeOf)]
 struct IndexedDBEnvironment<E: KvsEngine> {
     engine: E,
@@ -110,10 +141,10 @@ struct IndexedDBEnvironment<E: KvsEngine> {
     queued_readwrite_set: FxHashSet<u64>,
     queued_readonly_set: FxHashSet<u64>,
     running_readwrite: Option<u64>,
-    /// The readwrite or upgrade transaction that has begun to run and has not committed or
-    /// rolled back, and what it writes through. There is one at a time.
+    /// The readwrite or upgrade transaction that has begun to run, until its commit or
+    /// roll-back is done. There is one at a time.
     #[ignore_malloc_size_of = "a connection of SQLite"]
-    writer: Option<(u64, Writer)>,
+    writer: Option<WriteSlot>,
     running_readonly: HashSet<u64>,
     handled_next_unhandled_request_id: FxHashMap<u64, u64>,
     handled_pending: FxHashMap<u64, HashSet<u64>>,
@@ -353,7 +384,11 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
             if transaction.requests.is_empty() {
                 continue;
             }
-            let another_writes = self.writer.as_ref().is_some_and(|(owner, _)| *owner != txn);
+            let another_writes = match &self.writer {
+                Some(WriteSlot::Writing(owner, _)) => *owner != txn,
+                Some(WriteSlot::Ending { .. }) => true,
+                None => false,
+            };
             if another_writes || !self.can_start_by_spec(txn) {
                 if self.queued_readwrite_set.insert(txn) {
                     self.queued_readwrite.push_back(txn);
@@ -406,10 +441,13 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
         }
 
         let writer = (mode != IndexedDBTxnMode::Readonly).then(|| {
-            self.writer
-                .get_or_insert_with(|| (txn, Writer::default()))
-                .1
-                .clone()
+            match self
+                .writer
+                .get_or_insert_with(|| WriteSlot::Writing(txn, Writer::default()))
+            {
+                WriteSlot::Writing(_, writer) => writer.clone(),
+                WriteSlot::Ending { .. } => unreachable!("nothing is scheduled beside an end"),
+            }
         });
         let manager_sender = self.manager_sender.clone();
         self.engine.process_transaction(
@@ -486,7 +524,14 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
     }
 
     fn can_commit_now(&self, txn: u64) -> bool {
-        self.can_start_by_spec(txn) && self.can_notify_txn_maybe_commit(txn)
+        // Not while its own end is under way, nor a new version beside the end of another.
+        let waits_for_an_end = matches!(
+            &self.writer,
+            Some(WriteSlot::Ending { txn: ending, .. })
+                if *ending == txn ||
+                    self.txn_info.get(&txn).is_some_and(|info| info.new_version.is_some())
+        );
+        !waits_for_an_end && self.can_start_by_spec(txn) && self.can_notify_txn_maybe_commit(txn)
     }
 
     fn queue_pending_commit_callback(
@@ -521,6 +566,27 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
         candidates.into_iter().map(|(txn, _)| txn).collect()
     }
 
+    /// Answers all that waits for this database and closes it, before its files are deleted.
+    fn close_for_clearing(mut self, key: &IndexedDBDescription) {
+        self.engine.wait_until_idle();
+        let transactions: Vec<u64> = self.transactions.keys().copied().collect();
+        for transaction in transactions {
+            self.drop_transaction_requests(transaction);
+        }
+        let commits = std::mem::take(&mut self.pending_commit_callbacks);
+        let aborts = std::mem::take(&mut self.pending_abort_callbacks);
+        for (txn, callbacks) in commits.into_iter().chain(aborts) {
+            for callback in callbacks {
+                let _ = callback.send(TxnCompleteMsg {
+                    origin: key.origin.clone(),
+                    db_name: key.name.clone(),
+                    txn,
+                    result: Err(BackendError::Abort),
+                });
+            }
+        }
+    }
+
     /// Forget the requests of a transaction that has ended, and answer each one that has not
     /// run: a request that no engine will see still has a page waiting for it.
     fn drop_transaction_requests(&mut self, txn: u64) {
@@ -532,11 +598,11 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
         }
     }
 
-    fn finish_transaction(&mut self, txn: u64) {
+    fn finish_transaction(&mut self, origin: &ImmutableOrigin, db_name: &str, txn: u64) {
         if let Some(info) = self.txn_info.get_mut(&txn) {
             info.live = false;
         }
-        self.roll_back(txn);
+        self.roll_back(origin, db_name, txn);
         self.txn_info.remove(&txn);
         self.drop_transaction_requests(txn);
         self.queued_readonly.retain(|queued| *queued != txn);
@@ -552,18 +618,72 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
         self.pending_commit_callbacks.remove(&txn);
     }
 
-    /// The writer of `txn`, if it has one: it is no longer the database's writer.
+    /// The writer of `txn`, if it writes: the caller ends it.
     fn take_writer(&mut self, txn: u64) -> Option<Writer> {
-        self.writer
-            .take_if(|(owner, _)| *owner == txn)
-            .map(|(_, writer)| writer)
+        match self
+            .writer
+            .take_if(|slot| matches!(slot, WriteSlot::Writing(owner, _) if *owner == txn))
+        {
+            Some(WriteSlot::Writing(_, writer)) => Some(writer),
+            _ => None,
+        }
+    }
+
+    /// Whether the commit of `txn` runs in the pool now.
+    fn is_committing(&self, txn: u64) -> bool {
+        matches!(
+            &self.writer,
+            Some(WriteSlot::Ending { txn: ending, ended, commits: true, .. })
+                if *ending == txn && !ended.load(Ordering::Acquire)
+        )
+    }
+
+    /// What the pool tells the storage thread when it has ended a writer: a batch complete, so
+    /// that the database is scheduled again.
+    fn report_end(
+        &self,
+        origin: ImmutableOrigin,
+        db_name: String,
+        txn: u64,
+    ) -> (Arc<AtomicBool>, impl FnOnce() + Send + 'static) {
+        let ended = Arc::new(AtomicBool::new(false));
+        let manager_sender = self.manager_sender.clone();
+        let flag = ended.clone();
+        let report = move || {
+            flag.store(true, Ordering::Release);
+            if let Err(error) = manager_sender.send(IndexedDBThreadMsg::EngineTxnBatchComplete {
+                origin,
+                db_name,
+                txn,
+            }) {
+                error!("Failed to report the end of an IndexedDB transaction: {error:?}");
+            }
+        };
+        (ended, report)
+    }
+
+    /// The transaction whose commit or roll-back the pool has done, once.
+    fn writer_ended(&mut self) -> Option<u64> {
+        match self.writer.take_if(
+            |slot| matches!(slot, WriteSlot::Ending { ended, .. } if ended.load(Ordering::Acquire)),
+        ) {
+            Some(WriteSlot::Ending { txn, .. }) => Some(txn),
+            _ => None,
+        }
     }
 
     /// Takes back all that `txn` has written and not committed, the numbers of key generators
     /// among it.
-    fn roll_back(&mut self, txn: u64) {
+    fn roll_back(&mut self, origin: &ImmutableOrigin, db_name: &str, txn: u64) {
         if let Some(writer) = self.take_writer(txn) {
-            writer.roll_back();
+            let (ended, report) = self.report_end(origin.clone(), db_name.to_owned(), txn);
+            self.writer = Some(WriteSlot::Ending {
+                txn,
+                ended,
+                commits: false,
+                before: None,
+            });
+            self.engine.roll_back(writer, Box::new(report));
         }
         if let Some(info) = self.txn_info.get_mut(&txn) {
             info.new_version = None;
@@ -572,43 +692,104 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
     }
 
     /// <https://w3c.github.io/IndexedDB/#commit-a-transaction>
-    fn commit_transaction(&mut self, txn: u64) -> Result<(), BackendError> {
+    ///
+    /// `callbacks` are told the outcome: at once if there is nothing to write, and else by the
+    /// pool, which is where the writing happens.
+    fn commit_transaction(
+        &mut self,
+        origin: &ImmutableOrigin,
+        db_name: &str,
+        txn: u64,
+        callbacks: Vec<GenericCallback<TxnCompleteMsg>>,
+    ) {
         let version = self
             .txn_info
             .get_mut(&txn)
             .and_then(|info| info.new_version.take());
         let writer = self.take_writer(txn);
+        let answer = {
+            let origin = origin.clone();
+            let db_name = db_name.to_owned();
+            move |result: Result<(), BackendError>| {
+                for callback in callbacks {
+                    if callback
+                        .send(TxnCompleteMsg {
+                            origin: origin.clone(),
+                            db_name: db_name.clone(),
+                            txn,
+                            result: result.clone(),
+                        })
+                        .is_err()
+                    {
+                        error!("Failed to send commit completion for db '{db_name}' txn {txn}.");
+                    }
+                }
+            }
+        };
         if writer.is_none() && version.is_none() {
-            return Ok(());
+            return answer(Ok(()));
         }
-        self.engine.commit(writer.unwrap_or_default(), version)
+        let before = self
+            .engine
+            .is_held_in_memory()
+            .then(|| self.snapshot())
+            .flatten()
+            .map(Box::new);
+        let (ended, report) = self.report_end(origin.clone(), db_name.to_owned(), txn);
+        self.writer = Some(WriteSlot::Ending {
+            txn,
+            ended,
+            commits: true,
+            before,
+        });
+        self.engine.commit(
+            writer.unwrap_or_default(),
+            version,
+            Box::new(move |result| {
+                report();
+                answer(result);
+            }),
+        );
     }
 
-    /// Commit for the callbacks that waited for it, and end the transaction if its page is
-    /// gone and will not.
-    fn commit_waited_for(&mut self, txn: u64) -> Result<(), BackendError> {
-        let result = self.commit_transaction(txn);
-        if self.txn_info.get(&txn).is_some_and(|info| info.abandoned) {
-            self.finish_transaction(txn);
+    fn snapshot(&self) -> Option<Snapshot> {
+        let snapshot = || -> DbResult<Snapshot> {
+            Ok(Snapshot {
+                version: self.version().map_err(|error| error.to_string())?,
+                object_stores: self.object_stores()?,
+            })
+        };
+        snapshot()
+            .inspect_err(|error| warn!("A database could not be read before a commit: {error}"))
+            .ok()
+    }
+
+    /// What to answer reads with while the database cannot be read.
+    fn before_the_commit(&self) -> Option<&Snapshot> {
+        match &self.writer {
+            Some(WriteSlot::Ending { ended, before, .. }) if !ended.load(Ordering::Acquire) => {
+                before.as_deref()
+            },
+            _ => None,
         }
-        result
     }
 
     /// The page is done with `txn`: it has committed or aborted, or the page is going away.
-    fn end_transaction(&mut self, txn: u64) {
-        // A page that goes away says so while its commit may still wait for requests to run.
-        if self.pending_commit_callbacks.contains_key(&txn) &&
+    fn end_transaction(&mut self, origin: &ImmutableOrigin, db_name: &str, txn: u64) {
+        // A page that goes away says so while its commit may still wait for requests to run, or
+        // run itself.
+        if (self.pending_commit_callbacks.contains_key(&txn) || self.is_committing(txn)) &&
             let Some(info) = self.txn_info.get_mut(&txn)
         {
             info.abandoned = true;
             return;
         }
-        self.finish_transaction(txn);
+        self.finish_transaction(origin, db_name, txn);
     }
 
-    fn abort_transaction(&mut self, txn: u64) {
+    fn abort_transaction(&mut self, origin: &ImmutableOrigin, db_name: &str, txn: u64) {
         // https://w3c.github.io/IndexedDB/#abort-a-transaction
-        self.roll_back(txn);
+        self.roll_back(origin, db_name, txn);
 
         // Keep scheduling metadata until script reports TransactionFinished.
         // https://w3c.github.io/IndexedDB/#transaction-lifetime
@@ -631,16 +812,32 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
             .engine
             .key_generator_current_number(store_name)
             .map_err(|err| format!("{err:?}"))?;
-        Ok(committed.map(|committed| {
+        Ok(self.with_generated(store_name, committed))
+    }
+
+    /// The number of the key generator of a store, with what transactions have not committed.
+    fn with_generated(&self, store_name: &str, committed: Option<i64>) -> Option<i64> {
+        committed.map(|committed| {
             self.txn_info
                 .values()
                 .filter_map(|info| info.generated.get(store_name))
                 .fold(committed, |number, reached| number.max(*reached))
-        }))
+        })
     }
 
     /// <https://w3c.github.io/IndexedDB/#key-generator-construct>
     fn object_store(&self, store_name: &str) -> DbResult<IndexedDBObjectStore> {
+        if let Some(before) = self.before_the_commit() {
+            let (_, store) = before
+                .object_stores
+                .iter()
+                .find(|(_, store)| store.name == store_name)
+                .ok_or_else(|| format!("No object store {store_name}"))?;
+            let mut store = store.clone();
+            store.key_generator_current_number =
+                self.with_generated(store_name, store.key_generator_current_number);
+            return Ok(store);
+        }
         // A key generator has a current number.
         let key_generator_current_number = self.key_generator_current_number(store_name)?;
         Ok(IndexedDBObjectStore {
@@ -666,6 +863,13 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
     }
 
     fn object_store_names(&self) -> DbResult<Vec<String>> {
+        if let Some(before) = self.before_the_commit() {
+            return Ok(before
+                .object_stores
+                .iter()
+                .map(|(_, store)| store.name.clone())
+                .collect());
+        }
         self.engine
             .object_store_names()
             .map_err(|err| format!("{err:?}"))
@@ -684,13 +888,10 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
     }
 
     fn version(&self) -> Result<u64, E::Error> {
-        self.engine.version()
-    }
-
-    fn set_version(&mut self, version: u64) -> DbResult<()> {
-        self.engine
-            .set_version(version)
-            .map_err(|err| format!("{err:?}"))
+        match self.before_the_commit() {
+            Some(before) => Ok(before.version),
+            None => self.engine.version(),
+        }
     }
 
     /// <https://w3c.github.io/IndexedDB/#abort-a-transaction>
@@ -718,7 +919,7 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
         // The waiting requests are answered here, before the transaction is reported as
         // aborted: the standard has their errors first.
         let commit_callbacks = self.take_pending_commit_callbacks(transaction);
-        self.abort_transaction(transaction);
+        self.abort_transaction(origin, database_name, transaction);
 
         for callback in commit_callbacks.into_iter().chain(abort_callbacks) {
             if callback.send(message()).is_err() {
@@ -774,6 +975,19 @@ fn delete_stored_database(
         .map_err(|error| format!("Failed to communicate with client storage: {error:?}"))?
         .map_err(|error| format!("Client storage error: {error:?}"))?;
     Ok(version)
+}
+
+/// Has client storage delete every database of the `sites`, and waits for it.
+fn delete_databases_of_sites(client_storage: &ClientStorageThreadHandle, sites: Vec<String>) {
+    let Some((sender, receiver)) = servo_base::generic_channel::channel() else {
+        return warn!("Databases are not deleted: no channel could be made");
+    };
+    if client_storage
+        .send(ClientStorageThreadMessage::DeleteDatabasesOfSites { sites, sender })
+        .is_ok()
+    {
+        let _ = receiver.recv();
+    }
 }
 
 /// <https://w3c.github.io/IndexedDB/#request-open-request>
@@ -979,6 +1193,13 @@ struct IndexedDBManager {
     databases: HashMap<IndexedDBDescription, IndexedDBEnvironment<SqliteEngine>>,
     thread_pool: Arc<ThreadPool>,
 
+    /// What each site may keep.
+    quota: Arc<Quota>,
+
+    /// The client storage thread of the same group, as the first process reaches it: a handle
+    /// that came with a page's request speaks for the page.
+    client_storage: ClientStorageThreadHandle,
+
     /// A global counter to produce unique transaction ids.
     /// TODO: remove once db connections lifecyle is managed.
     /// A global counter is only necessary because of how deleting a db currently
@@ -996,6 +1217,8 @@ impl IndexedDBManager {
     fn new(
         port: GenericReceiver<IndexedDBThreadMsg>,
         manager_sender: GenericSender<IndexedDBThreadMsg>,
+        quota: Arc<Quota>,
+        client_storage: ClientStorageThreadHandle,
     ) -> IndexedDBManager {
         debug!("New indexedDBManager");
 
@@ -1004,6 +1227,8 @@ impl IndexedDBManager {
             manager_sender,
             databases: HashMap::new(),
             thread_pool: ThreadPool::global(),
+            quota,
+            client_storage,
             serial_number_counter: 0,
             connection_queues: Default::default(),
             connections: Default::default(),
@@ -1032,6 +1257,14 @@ impl IndexedDBManager {
                     self.connection_queues.clear();
                     self.connections.clear();
                     self.databases.clear();
+                },
+                IndexedDBThreadMsg::ClearDataForSites {
+                    sites,
+                    client_storage,
+                    sender,
+                } => {
+                    self.clear_data_for_sites(sites, client_storage);
+                    let _ = sender.send(());
                 },
                 IndexedDBThreadMsg::Sync(SyncOperation::Exit(sender)) => {
                     let _ = sender.send(());
@@ -1062,6 +1295,14 @@ impl IndexedDBManager {
                     db_name,
                     txn,
                 } => {
+                    // Before the transaction can commit, so that a page that hears of that
+                    // finds the limit of all sites kept.
+                    self.evict_doomed();
+                    // The pool reports the end of a writer in the same way.
+                    if self.handle_writer_ended(&origin, &db_name, txn) {
+                        self.note_sites_in_use();
+                        continue;
+                    }
                     let should_notify = self
                         .get_database_mut(origin.clone(), db_name.clone())
                         .is_some_and(|db| {
@@ -1126,7 +1367,37 @@ impl IndexedDBManager {
                     }
                 },
             }
+            self.note_sites_in_use();
+            self.evict_doomed();
         }
+    }
+
+    /// Goes on with a database whose commit or roll-back the pool has done, if it has. True if
+    /// that was of `reported`: then there is no batch of it to note.
+    fn handle_writer_ended(
+        &mut self,
+        origin: &ImmutableOrigin,
+        db_name: &str,
+        reported: u64,
+    ) -> bool {
+        let Some(db) = self.get_database_mut(origin.clone(), db_name.to_owned()) else {
+            return false;
+        };
+        let Some(txn) = db.writer_ended() else {
+            return false;
+        };
+        // An abort that came while the commit ran.
+        db.abort(origin, db_name, txn);
+        if db.txn_info.get(&txn).is_some_and(|info| info.abandoned) {
+            db.finish_transaction(origin, db_name, txn);
+        }
+        db.schedule_transactions(origin.clone(), db_name);
+        for candidate in db.maybe_commit_candidates() {
+            if candidate != txn {
+                self.handle_txn_maybe_commit(origin.clone(), db_name.to_owned(), candidate);
+            }
+        }
+        txn == reported
     }
 
     fn dispatch_txn_maybe_commit(&self, origin: ImmutableOrigin, db_name: String, txn: u64) {
@@ -1170,30 +1441,20 @@ impl IndexedDBManager {
                 continue;
             }
 
-            let result = db.commit_waited_for(txn);
+            db.commit_transaction(&origin, &db_name, txn, callbacks);
+            // A transaction that wrote goes on in `handle_writer_ended`. One that had nothing
+            // to write has committed here: end it if its page is gone and will not.
+            let ended =
+                !db.is_committing(txn) && db.txn_info.get(&txn).is_some_and(|info| info.abandoned);
+            if ended {
+                db.finish_transaction(&origin, &db_name, txn);
+            }
             db.schedule_transactions(origin.clone(), &db_name);
             // An abandoned transaction has ended here, so no TransactionFinished will come for
             // those whose commit waited for it. The new list holds all that is left of the old
             // one, and takes its place.
-            if !db.txn_info.contains_key(&txn) {
+            if ended {
                 waiting = db.maybe_commit_candidates().into();
-            }
-
-            for callback in callbacks {
-                if callback
-                    .send(TxnCompleteMsg {
-                        origin: origin.clone(),
-                        db_name: db_name.clone(),
-                        txn,
-                        result: result.clone(),
-                    })
-                    .is_err()
-                {
-                    error!(
-                        "Failed to send deferred commit completion for db '{}' txn {}.",
-                        db_name, txn
-                    );
-                }
             }
         }
     }
@@ -1212,11 +1473,12 @@ impl IndexedDBManager {
         };
 
         if committed {
+            // Nothing is here if the data was cleared meanwhile.
             let Some(queue) = self.connection_queues.get_mut(&key) else {
-                return debug_assert!(false, "A connection queue should exist.");
+                return;
             };
             let Some(front) = queue.front() else {
-                return debug_assert!(false, "A pending open request should exist.");
+                return;
             };
             let OpenRequest::Open {
                 pending_upgrade: Some(pending_upgrade),
@@ -1271,10 +1533,10 @@ impl IndexedDBManager {
 
         let (request_id, proxy_map) = {
             let Some(queue) = self.connection_queues.get_mut(&key) else {
-                return debug_assert!(false, "A connection queue should exist.");
+                return;
             };
             let Some(front) = queue.front() else {
-                return debug_assert!(false, "A pending open request should exist.");
+                return;
             };
             let OpenRequest::Open {
                 pending_upgrade: Some(pending_upgrade),
@@ -1404,7 +1666,7 @@ impl IndexedDBManager {
         let Some(db) = self.databases.get_mut(key) else {
             return debug_assert!(false, "Db should have been created");
         };
-        db.finish_transaction(upgrade.transaction);
+        db.finish_transaction(&key.origin, &key.name, upgrade.transaction);
     }
 
     /// Aborting the current upgrade for an origin.
@@ -1682,11 +1944,12 @@ impl IndexedDBManager {
             origin,
         };
         let (can_upgrade, version) = {
+            // Nothing is here if the data was cleared meanwhile.
             let Some(queue) = self.connection_queues.get_mut(&key) else {
-                return debug_assert!(false, "A connection queue should exist.");
+                return;
             };
             let Some(open_request) = queue.front_mut() else {
-                return debug_assert!(false, "An open request should be in the queue.");
+                return;
             };
             let OpenRequest::Open {
                 sender,
@@ -1705,12 +1968,10 @@ impl IndexedDBManager {
                     "An request to open a connection should be in the queue."
                 );
             };
-            debug_assert!(
-                pending_versionchange.contains(&from_id),
-                "The open request should be pending on the versionchange event for the connection sending the message."
-            );
-
-            pending_versionchange.remove(&from_id);
+            // The event may have been that of a connection to data that was cleared.
+            if !pending_versionchange.remove(&from_id) {
+                return;
+            }
 
             // Step 10.3: Wait for all of the events to be fired.
             if !pending_versionchange.is_empty() {
@@ -1759,6 +2020,10 @@ impl IndexedDBManager {
     /// <https://w3c.github.io/IndexedDB/#open-a-database-connection>
     /// The part where the open request is ready for processing.
     fn open_database(&mut self, key: IndexedDBDescription) {
+        // In this order: from here on no write chooses this site to be deleted, and if one has,
+        // it is deleted before it is opened.
+        self.note_sites_in_use();
+        self.evict_doomed();
         let Some(queue) = self.connection_queues.get_mut(&key) else {
             return debug_assert!(false, "A connection queue should exist.");
         };
@@ -1825,22 +2090,44 @@ impl IndexedDBManager {
                         return;
                     },
                 };
-                let engine = match SqliteEngine::new(path, created, &key, self.thread_pool.clone())
-                {
-                    Ok(engine) => engine,
-                    Err(err) => {
-                        let error = backend_error_from_sqlite_error(err);
-                        if let Err(e) = sender.send(ConnectionMsg::DatabaseError {
-                            id: *id,
-                            name: db_name.clone(),
-                            error,
-                        }) {
-                            debug!("Script exit during indexeddb database open {:?}", e);
-                        }
-                        *processed = true;
-                        return;
-                    },
-                };
+                let directory = path.clone();
+                let mut engine =
+                    match SqliteEngine::new(path, created, &key, self.thread_pool.clone()) {
+                        Ok(engine) => engine,
+                        Err(err) => {
+                            let error = backend_error_from_sqlite_error(err);
+                            if let Err(e) = sender.send(ConnectionMsg::DatabaseError {
+                                id: *id,
+                                name: db_name.clone(),
+                                error,
+                            }) {
+                                debug!("Script exit during indexeddb database open {:?}", e);
+                            }
+                            *processed = true;
+                            return;
+                        },
+                    };
+                let size = engine.size().unwrap_or(0);
+                if !created {
+                    self.quota.record(&directory, size);
+                } else if !self.quota.admit(&directory, size) {
+                    // Closed before its directory is deleted.
+                    drop(engine);
+                    let _ = proxy_map
+                        .handle
+                        .delete_database(proxy_map.bottle_id, db_name.clone())
+                        .recv();
+                    if let Err(e) = sender.send(ConnectionMsg::DatabaseError {
+                        id: *id,
+                        name: db_name.clone(),
+                        error: BackendError::QuotaExceeded,
+                    }) {
+                        debug!("Script exit during indexeddb database open {:?}", e);
+                    }
+                    *processed = true;
+                    return;
+                }
+                engine.set_quota(self.quota.clone(), directory);
                 let created_db_path = engine.created_db_path();
                 let db = IndexedDBEnvironment::new(engine, self.manager_sender.clone());
                 let db_version = match db.version() {
@@ -1890,6 +2177,9 @@ impl IndexedDBManager {
                 db_version
             },
         };
+        if let Some(database) = self.databases.get(&key) {
+            database.engine.opened();
+        }
 
         let Some(version) = *version else {
             return debug_assert!(
@@ -2227,6 +2517,7 @@ impl IndexedDBManager {
                 let info_list: Vec<DatabaseInfo> = self
                     .databases
                     .iter()
+                    .filter(|(description, _)| description.origin == origin)
                     .filter_map(|(description, info)| {
                         // Step 4.3: For each db of databases:
                         if let Ok(version) = info.version() {
@@ -2238,14 +2529,10 @@ impl IndexedDBManager {
                                 // Step 4.3.6: Set info’s name dictionary member to db’s name.
                                 // Step 4.3.7: Set info’s version dictionary member to db’s version.
                                 // Step 4.3.8: Append info to result.
-                                if description.origin == origin {
-                                    Some(DatabaseInfo {
-                                        name: description.name.clone(),
-                                        version,
-                                    })
-                                } else {
-                                    None
-                                }
+                                Some(DatabaseInfo {
+                                    name: description.name.clone(),
+                                    version,
+                                })
                             }
                         } else {
                             None
@@ -2295,21 +2582,7 @@ impl IndexedDBManager {
                 // https://w3c.github.io/IndexedDB/#commit-a-transaction
                 if let Some(db) = self.get_database_mut(origin.clone(), db_name.clone()) {
                     if db.can_commit_now(txn) {
-                        let result = db.commit_transaction(txn);
-                        if callback
-                            .send(TxnCompleteMsg {
-                                origin: origin.clone(),
-                                db_name: db_name.clone(),
-                                txn,
-                                result,
-                            })
-                            .is_err()
-                        {
-                            error!(
-                                "Failed to send immediate commit completion for db '{}' txn {}.",
-                                db_name, txn
-                            );
-                        }
+                        db.commit_transaction(&origin, &db_name, txn, vec![callback]);
                     } else {
                         db.queue_pending_commit_callback(txn, callback);
                     }
@@ -2383,7 +2656,7 @@ impl IndexedDBManager {
             } => {
                 let maybe_commit_txns =
                     if let Some(db) = self.get_database_mut(origin.clone(), db_name.clone()) {
-                        db.end_transaction(txn);
+                        db.end_transaction(&origin, &db_name, txn);
                         db.schedule_transactions(origin.clone(), &db_name);
                         db.maybe_commit_candidates()
                     } else {
@@ -2414,17 +2687,9 @@ impl IndexedDBManager {
                     let _ = sender.send(Err(BackendError::DbNotFound));
                 }
             },
-            SyncOperation::UpgradeVersion(sender, origin, db_name, _txn, version) => {
-                if let Some(db) = self.get_database_mut(origin, db_name) {
-                    if version > db.version().unwrap_or(0) {
-                        let _ = db.set_version(version);
-                    }
-                    // erroring out if the version is not upgraded can be and non-replicable
-                    let _ = sender.send(db.version().map_err(backend_error_from_sqlite_error));
-                } else {
-                    let _ = sender.send(Err(BackendError::DbNotFound));
-                }
-            },
+            // No script sends `UpgradeVersion`. A version is written when an upgrade commits and
+            // nowhere else, so both answer with the one that is stored.
+            SyncOperation::UpgradeVersion(sender, origin, db_name, ..) |
             SyncOperation::Version(sender, origin, db_name) => {
                 if let Some(db) = self.get_database(origin, db_name) {
                     let _ = sender.send(db.version().map_err(backend_error_from_sqlite_error));
@@ -2483,12 +2748,109 @@ impl IndexedDBManager {
         // If the transaction is running wait to abort until after it finishes to actually
         // abort.
         if database.running_readwrite == Some(transaction) ||
-            database.running_readonly.contains(&transaction)
+            database.running_readonly.contains(&transaction) ||
+            database.is_committing(transaction)
         {
             return;
         }
 
         database.abort(&origin, &database_name, transaction);
+    }
+
+    /// Tells the quota which sites stay: those with a connection, a waiting request or a
+    /// transaction.
+    fn note_sites_in_use(&self) {
+        let waiting = self
+            .connection_queues
+            .iter()
+            .filter(|(_, queue)| !queue.is_empty())
+            .map(|(key, _)| key);
+        let busy = self
+            .databases
+            .iter()
+            .filter(|(_, database)| !database.transactions.is_empty())
+            .map(|(key, _)| key);
+        self.quota.set_in_use(
+            self.connections
+                .keys()
+                .chain(waiting)
+                .chain(busy)
+                .map(|key| key.origin.ascii_serialization().into_owned()),
+        );
+    }
+
+    /// Deletes the sites that a write has made room with. None of them was in use then.
+    fn evict_doomed(&mut self) {
+        let sites = self.quota.doomed();
+        if sites.is_empty() {
+            return;
+        }
+        // Closed before their files are deleted. Nothing waits for any of them.
+        self.databases.retain(|key, database| {
+            let evicted = sites.contains(&site_of(&key.origin.ascii_serialization()));
+            if evicted {
+                database.engine.wait_until_idle();
+            }
+            !evicted
+        });
+        delete_databases_of_sites(&self.client_storage, sites);
+    }
+
+    /// The person clears the data of the `sites`. Every connection to it is closed as the
+    /// standard says for a forced close
+    /// (<https://w3c.github.io/IndexedDB/#close-a-database-connection>): its transactions are
+    /// aborted and it gets a `close` event. Requests to open or delete that still wait fail.
+    fn clear_data_for_sites(
+        &mut self,
+        sites: Vec<String>,
+        client_storage: ClientStorageThreadHandle,
+    ) {
+        let keys: HashSet<IndexedDBDescription> = self
+            .databases
+            .keys()
+            .chain(self.connections.keys())
+            .chain(self.connection_queues.keys())
+            .filter(|key| sites.contains(&site_of(&key.origin.ascii_serialization())))
+            .cloned()
+            .collect();
+        for key in keys {
+            let connections = self.connections.remove(&key).unwrap_or_default();
+            for (id, connection) in &connections {
+                if connection
+                    .sender
+                    .send(ConnectionMsg::ForceClose {
+                        name: key.name.clone(),
+                        id: *id,
+                    })
+                    .is_err()
+                {
+                    debug!("Script exit before its connection was closed");
+                }
+            }
+            for request in self.connection_queues.remove(&key).into_iter().flatten() {
+                match request {
+                    // One that has a connection hears of it through that.
+                    OpenRequest::Open {
+                        sender,
+                        db_name,
+                        id,
+                        ..
+                    } if !connections.contains_key(&id) => {
+                        let _ = sender.send(ConnectionMsg::AbortError { name: db_name, id });
+                    },
+                    OpenRequest::Open { .. } => {},
+                    OpenRequest::Delete { sender, .. } => {
+                        let _ = sender.send(Err(BackendError::Abort));
+                    },
+                }
+            }
+            if let Some(database) = self.databases.remove(&key) {
+                database.close_for_clearing(&key);
+            }
+        }
+
+        // Also the databases that nothing has opened since the browser started.
+        delete_databases_of_sites(&client_storage, sites);
     }
 
     fn collect_memory_reports(&self) -> Vec<Report> {
@@ -2508,7 +2870,8 @@ impl IndexedDBManager {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
 
     use profile_traits::generic_callback::GenericCallback;
     use servo_base::generic_channel;
@@ -2591,7 +2954,7 @@ mod tests {
         let base_dir = tempfile::tempdir().expect("Failed to create temp dir");
         let mut env = test_environment(&base_dir);
         env.register_transaction(1, IndexedDBTxnMode::Readwrite, vec![]);
-        env.finish_transaction(1);
+        env.finish_transaction(&test_origin(), "test_db", 1);
 
         env.mark_request_handled(1, 0);
         env.mark_request_handled(1, 5);
@@ -2641,6 +3004,28 @@ mod tests {
             .unwrap()
     }
 
+    /// Starts the commit of `txn`, and gives where its outcome arrives.
+    fn commit(
+        env: &mut IndexedDBEnvironment<SqliteEngine>,
+        txn: u64,
+    ) -> mpsc::Receiver<Result<(), BackendError>> {
+        let (sender, receiver) = mpsc::channel();
+        let callback = GenericCallback::new(move |answer: Result<TxnCompleteMsg, _>| {
+            let _ = sender.send(answer.expect("an answer").result);
+        })
+        .expect("Could not create callback");
+        env.commit_transaction(&test_origin(), "test_db", txn, vec![callback]);
+        receiver
+    }
+
+    fn wait_for_commit(env: &mut IndexedDBEnvironment<SqliteEngine>, txn: u64) {
+        commit(env, txn)
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the commit")
+            .unwrap();
+        assert_eq!(env.writer_ended(), Some(txn));
+    }
+
     #[test]
     fn test_writes_are_in_the_database_only_once_committed() {
         let base_dir = tempfile::tempdir().expect("Failed to create temp dir");
@@ -2650,8 +3035,8 @@ mod tests {
         assert_eq!(env.key_generator_current_number("books"), Ok(Some(2)));
         assert_eq!(committed(&base_dir), (0, 1));
 
-        env.commit_transaction(1).unwrap();
-        env.finish_transaction(1);
+        wait_for_commit(&mut env, 1);
+        env.finish_transaction(&test_origin(), "test_db", 1);
 
         assert_eq!(committed(&base_dir), (1, 2));
         assert_eq!(env.key_generator_current_number("books"), Ok(Some(2)));
@@ -2662,7 +3047,8 @@ mod tests {
         let base_dir = tempfile::tempdir().expect("Failed to create temp dir");
         let mut env = environment_with_a_written_record(&base_dir);
 
-        env.abort_transaction(1);
+        env.abort_transaction(&test_origin(), "test_db", 1);
+        env.engine.wait_until_idle();
 
         assert_eq!(committed(&base_dir), (0, 1));
         assert_eq!(env.key_generator_current_number("books"), Ok(Some(1)));
@@ -2675,10 +3061,16 @@ mod tests {
         let callback = GenericCallback::new(|_| {}).expect("Could not create callback");
         env.queue_pending_commit_callback(1, callback);
 
-        env.end_transaction(1);
+        env.end_transaction(&test_origin(), "test_db", 1);
         assert_eq!(committed(&base_dir), (0, 1));
 
-        env.commit_waited_for(1).unwrap();
+        let callbacks = env.take_pending_commit_callbacks(1);
+        env.commit_transaction(&test_origin(), "test_db", 1, callbacks);
+        // The page says again that it is going while the commit runs.
+        env.engine.wait_until_idle();
+        assert_eq!(env.writer_ended(), Some(1));
+        assert!(env.txn_info.get(&1).is_some_and(|info| info.abandoned));
+        env.finish_transaction(&test_origin(), "test_db", 1);
         assert_eq!(committed(&base_dir), (1, 2));
         assert!(env.txn_info.is_empty());
     }
@@ -2727,8 +3119,59 @@ mod tests {
         };
         assert_eq!(env.object_store_names(), Ok(vec!["books".to_string()]));
         assert_eq!(records(), 0);
-        env.commit_transaction(1).unwrap();
+        wait_for_commit(&mut env, 1);
         assert_eq!(records(), 1);
+    }
+
+    /// A database in memory cannot be read while a commit puts the writes into it. The thread
+    /// that commits is not the one that reads, so the reads must not wait for it.
+    #[test]
+    fn test_a_database_in_memory_is_answered_for_while_its_commit_runs() {
+        let directory = std::path::PathBuf::from("/vedro-memory/test-read-during-commit");
+        let description = IndexedDBDescription {
+            name: "test_db".to_string(),
+            origin: test_origin(),
+        };
+        let engine =
+            SqliteEngine::new(directory.clone(), true, &description, ThreadPool::global()).unwrap();
+        let (sender, _receiver) = generic_channel::channel().unwrap();
+        let mut env = IndexedDBEnvironment::new(engine, sender);
+        env.engine.create_store("books", None, true).unwrap();
+        env.register_transaction(1, IndexedDBTxnMode::Readwrite, vec!["books".to_string()]);
+        env.queue_operation(
+            "books",
+            1,
+            IndexedDBTxnMode::Readwrite,
+            AsyncOperation::ReadWrite(AsyncReadWriteOperation::PutItem {
+                callback: GenericCallback::new(|_| {}).expect("Could not create callback"),
+                key: Some(IndexedDBKeyType::Number(1.0)),
+                value: vec![1],
+                should_overwrite: false,
+                key_generator_current_number: Some(2),
+                index_keys: vec![],
+            }),
+        );
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        env.start_transaction(test_origin(), "test_db".to_string(), 1, Some(sender));
+        receiver.recv().unwrap().unwrap();
+
+        // Holds the commit where it is about to write into the database.
+        let holder =
+            rusqlite::Connection::open(vedro::database_in(&directory, vedro::DATABASE_FILE))
+                .unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let committed = commit(&mut env, 1);
+
+        assert_eq!(env.version().unwrap(), 0);
+        assert_eq!(env.object_store_names(), Ok(vec!["books".to_string()]));
+        let store = env.object_store("books").unwrap();
+        assert_eq!(store.key_generator_current_number, Some(2));
+
+        holder.execute_batch("ROLLBACK;").unwrap();
+        committed
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the commit")
+            .unwrap();
     }
 
     #[test]

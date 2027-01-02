@@ -358,6 +358,25 @@ fn test_closing_a_webview_removes_its_pipelines_from_the_scene() {
 }
 
 #[test]
+fn test_a_refresh_with_a_long_time_waits() {
+    let servo_test = ServoTest::new();
+    for time in ["2147483", "18446744073709551615", "18446744073709551616"] {
+        let delegate = Rc::new(WebViewDelegateImpl::default());
+        let url = format!(
+            "data:text/html,<!DOCTYPE html><meta http-equiv=refresh content='{time};url=data:,'>page"
+        );
+        let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+            .delegate(delegate.clone())
+            .url(Url::parse(&url).unwrap())
+            .build();
+        servo_test.spin(move || !delegate.load_status_changed.get());
+
+        let result = evaluate_javascript(&servo_test, webview, "document.body.textContent");
+        assert_eq!(result, Ok(JSValue::String("page".into())), "{time}");
+    }
+}
+
+#[test]
 fn test_theme_change() {
     let servo_test = ServoTest::new();
     let delegate = Rc::new(WebViewDelegateImpl::default());
@@ -3639,6 +3658,210 @@ fn servo_test_keeping_documents(length: i64) -> ServoTest {
     })
 }
 
+/// The bytes that Boa's heaps hold, over all script threads. The engine tests are built with Boa.
+fn script_heap_bytes(servo_test: &ServoTest) -> usize {
+    let report: Arc<Mutex<Option<MemoryReportResult>>> = Arc::default();
+    let report_from_callback = report.clone();
+    let callback = GenericCallback::new(move |result| {
+        if let Ok(result) = result {
+            *report_from_callback.lock().unwrap() = Some(result);
+        }
+    })
+    .expect("Should be able to create a memory report callback");
+    servo_test.servo().create_memory_report(callback);
+
+    let waiting = report.clone();
+    servo_test.spin(move || waiting.lock().unwrap().is_none());
+
+    let result = report.lock().unwrap().take().unwrap();
+    result
+        .results
+        .iter()
+        .flat_map(|process| process.reports.iter())
+        .filter(|report| {
+            let path: Vec<&str> = report.path.iter().map(String::as_str).collect();
+            matches!(path[..], [.., "js", "boa-heap"])
+        })
+        .map(|report| report.size)
+        .sum()
+}
+
+/// What a discarded page of a hidden tab held is collected soon, also while the page after it
+/// does nothing (issue #2638).
+#[test]
+fn test_a_discarded_page_of_a_hidden_tab_is_collected() {
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        preferences.session_history_max_kept_pages = 0;
+        builder.preferences(preferences)
+    });
+    let (server, url, _) = page_server();
+    let webview = web_view_showing(&servo_test, &url.join("/a").unwrap());
+    let empty = script_heap_bytes(&servo_test);
+    run_script(
+        &servo_test,
+        &webview,
+        "window.kept = Array.from({length: 200000}, (_, i) => ({i}))",
+    );
+    let full = script_heap_bytes(&servo_test);
+
+    webview.hide();
+    let next = url.join("/b").unwrap();
+    webview.load(next.clone());
+    wait_for_page(&servo_test, &webview, &next);
+    spin_for(&servo_test, "the discarded page's garbage to go", || {
+        script_heap_bytes(&servo_test) < empty + (full - empty) / 2
+    });
+    server.close();
+}
+
+/// Spins until `done` while the pointer moves over the page all the time.
+fn spin_with_the_pointer_moving(
+    servo_test: &ServoTest,
+    webview: &WebView,
+    what: &str,
+    done: impl Fn() -> bool,
+) {
+    let last = Cell::new(Instant::now());
+    spin_for(servo_test, what, || {
+        if last.get().elapsed() >= Duration::from_millis(100) {
+            last.set(Instant::now());
+            webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(
+                DevicePoint::new(10., 10.).into(),
+            )));
+        }
+        done()
+    });
+}
+
+/// A page with much in its heap, shown by a tab that keeps no page it has left.
+fn large_page_in_a_tab_that_keeps_none() -> (ServoTest, Server, Url, WebView, usize, usize) {
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        preferences.session_history_max_kept_pages = 0;
+        builder.preferences(preferences)
+    });
+    // The server comes second: it would start the network's runtime before the engine does.
+    let (server, url, _) = page_server();
+    let page = url.join("/a").unwrap();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(page.clone())
+        .build();
+    wait_for_page(&servo_test, &webview, &page);
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+    let empty = script_heap_bytes(&servo_test);
+    run_script(
+        &servo_test,
+        &webview,
+        "window.kept = Array.from({length: 200000}, (_, i) => ({i}))",
+    );
+    let full = script_heap_bytes(&servo_test);
+    (servo_test, server, url, webview, empty, full)
+}
+
+/// The collection stops the pages, so a page on view is left alone until it has been at rest
+/// for a long while, or until its tab is hidden (issue #2638).
+#[test]
+fn test_a_page_on_view_is_not_collected_soon() {
+    let (servo_test, server, url, webview, empty, full) = large_page_in_a_tab_that_keeps_none();
+
+    let next = url.join("/b").unwrap();
+    webview.load(next.clone());
+    wait_for_page(&servo_test, &webview, &next);
+    let loaded = Instant::now();
+    spin_for(&servo_test, "five seconds", || {
+        loaded.elapsed() >= Duration::from_secs(5)
+    });
+    assert!(script_heap_bytes(&servo_test) > empty + (full - empty) / 2);
+
+    webview.hide();
+    spin_for(&servo_test, "the discarded page's garbage to go", || {
+        script_heap_bytes(&servo_test) < empty + (full - empty) / 2
+    });
+    server.close();
+}
+
+/// A script thread that holds nothing but kept pages shows nothing, also in a tab on view
+/// (issue #2638).
+#[test]
+fn test_a_thread_of_kept_pages_only_is_collected() {
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        preferences.session_history_max_kept_pages = 1;
+        builder.preferences(preferences)
+    });
+    let (server, url, _) = page_server();
+    // The same server under another name is another site, with a script thread of its own.
+    let mut other_site = url.join("/other").unwrap();
+    other_site.set_host(Some("127.0.0.1")).unwrap();
+
+    let webview = web_view_showing(&servo_test, &url.join("/a").unwrap());
+    let empty = script_heap_bytes(&servo_test);
+    run_script(
+        &servo_test,
+        &webview,
+        "window.kept = Array.from({length: 200000}, (_, i) => ({i}))",
+    );
+    let full = script_heap_bytes(&servo_test);
+
+    // /a is kept, and then discarded when /b is left for the other site and takes its place.
+    for next in [url.join("/b").unwrap(), other_site] {
+        webview.load(next.clone());
+        wait_for_page(&servo_test, &webview, &next);
+    }
+    spin_for(&servo_test, "the discarded page's garbage to go", || {
+        script_heap_bytes(&servo_test) < empty + (full - empty) / 2
+    });
+    server.close();
+}
+
+/// Leaves the large page and nine after it while the pointer moves.
+fn leave_ten_pages_with_the_pointer_moving(servo_test: &ServoTest, webview: &WebView, url: &Url) {
+    for n in 0..10 {
+        let next = url.join(&format!("/{n}")).unwrap();
+        webview.load(next.clone());
+        spin_with_the_pointer_moving(servo_test, webview, next.as_str(), || {
+            webview.url().as_ref() == Some(&next) && webview.load_status() == LoadStatus::Complete
+        });
+    }
+}
+
+/// Also with so many pages waiting that they are collected under a page in use, the collection
+/// waits for a moment without input, not to begin in the middle of a scroll (issue #2638).
+#[test]
+fn test_many_discarded_pages_wait_for_a_pause_in_the_input() {
+    let (servo_test, server, url, webview, empty, full) = large_page_in_a_tab_that_keeps_none();
+
+    leave_ten_pages_with_the_pointer_moving(&servo_test, &webview, &url);
+    let left = Instant::now();
+    spin_with_the_pointer_moving(&servo_test, &webview, "three seconds", || {
+        left.elapsed() >= Duration::from_secs(3)
+    });
+    assert!(script_heap_bytes(&servo_test) > empty + (full - empty) / 2);
+
+    spin_for(&servo_test, "the discarded page's garbage to go", || {
+        script_heap_bytes(&servo_test) < empty + (full - empty) / 2
+    });
+    server.close();
+}
+
+/// Input without an end does not keep the discarded pages for ever (issue #2638).
+#[test]
+fn test_many_discarded_pages_are_collected_while_a_page_is_in_use() {
+    let (servo_test, server, url, webview, empty, full) = large_page_in_a_tab_that_keeps_none();
+
+    leave_ten_pages_with_the_pointer_moving(&servo_test, &webview, &url);
+    spin_with_the_pointer_moving(&servo_test, &webview, "the garbage to go", || {
+        script_heap_bytes(&servo_test) < empty + (full - empty) / 2
+    });
+    server.close();
+}
+
 fn web_view_showing(servo_test: &ServoTest, url: &Url) -> WebView {
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .delegate(Rc::new(WebViewDelegateImpl::default()))
@@ -6632,8 +6855,10 @@ fn test_a_new_body_does_not_make_a_stopped_page_load_again() {
     slow.wait_for_requests(&servo_test, "/b", 1);
     slow.answer_headers("/b", start.len() + 100);
     slow.send_part("/b", &start);
-    spin_for(&servo_test, "the title of the held page", || {
-        webview.page_title().as_deref() == Some("held")
+    // The page says its title itself, so that may arrive before the engine has said that the
+    // page has taken the place of the one shown (issue #2867). The new address comes after it.
+    spin_for(&servo_test, "the held page", || {
+        webview.url() == Some(slow.url("/b")) && webview.page_title().as_deref() == Some("held")
     });
     assert_eq!(webview.load_status(), LoadStatus::Started);
 

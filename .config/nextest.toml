@@ -85,6 +85,11 @@ slow-timeout = { period = "15s", terminate-after = 4 }
 filter = 'test(test_sandboxed_page_with_many_workers)'
 slow-timeout = { period = "15s", terminate-after = 4 }
 
+# It waits out ten seconds of input without a pause, after ten pages (issue #2638).
+[[profile.default.overrides]]
+filter = 'package(servo) & binary(=engine) & test(=engine::webview::test_many_discarded_pages_are_collected_while_a_page_is_in_use)'
+slow-timeout = { period = "15s", terminate-after = 4 }
+
 # It waits out the ten seconds before freed memory is given back (issue #2528).
 [[profile.default.overrides]]
 filter = 'package(servo) & binary(=engine) & test(/^engine::memory_trim::/)'

@@ -13,8 +13,8 @@
 mod registry;
 
 pub use registry::{
-    DATABASE_FILE, RegistryEngine, Shed, SqliteEngine, database_in, is_held_in_memory,
-    keep_in_memory,
+    DATABASE_FILE, RegistryEngine, Shed, SqliteEngine, StoredDatabase, database_in,
+    is_held_in_memory, keep_in_memory,
 };
 
 #[derive(Debug)]

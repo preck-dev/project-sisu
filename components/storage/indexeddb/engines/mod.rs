@@ -44,6 +44,9 @@ pub trait KvsEngine: MallocSizeOf {
     #[cfg(test)]
     fn delete_store(&self, store_name: &str) -> Result<(), Self::Error>;
 
+    /// Returns when no batch of requests is running.
+    fn wait_until_idle(&self);
+
     #[expect(dead_code)]
     fn close_store(&self, store_name: &str) -> Result<(), Self::Error>;
 
@@ -55,8 +58,22 @@ pub trait KvsEngine: MallocSizeOf {
     );
 
     /// Make what was written through `writer` part of the database, together with a new version
-    /// of the database if there is one. On an error nothing of either is kept.
-    fn commit(&self, writer: Writer, version: Option<u64>) -> Result<(), BackendError>;
+    /// of the database if there is one. On an error nothing of either is kept. Returns at once:
+    /// `done` is told the outcome by another thread.
+    fn commit(
+        &self,
+        writer: Writer,
+        version: Option<u64>,
+        done: Box<dyn FnOnce(Result<(), BackendError>) + Send + 'static>,
+    );
+
+    /// Take back what was written through `writer`. Returns at once, also while a batch of
+    /// requests runs: `done` is called by another thread once the database can be written again.
+    fn roll_back(&self, writer: Writer, done: Box<dyn FnOnce() + Send + 'static>);
+
+    /// Whether the database is held in memory. Such a database cannot be read while a commit
+    /// puts what was written into it.
+    fn is_held_in_memory(&self) -> bool;
 
     fn key_generator_current_number(&self, store_name: &str) -> Result<Option<i64>, Self::Error>;
     fn key_path(&self, store_name: &str) -> Result<Option<KeyPath>, Self::Error>;
@@ -65,5 +82,6 @@ pub trait KvsEngine: MallocSizeOf {
     fn indexes(&self, store_name: &str) -> Result<Vec<IndexedDBIndex>, Self::Error>;
 
     fn version(&self) -> Result<u64, Self::Error>;
+    #[cfg(test)]
     fn set_version(&self, version: u64) -> Result<(), Self::Error>;
 }

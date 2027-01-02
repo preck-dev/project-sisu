@@ -87,7 +87,7 @@ impl std::ops::Add for ApproxDuration {
     type Output = Self;
 
     fn add(self, rhs: Self) -> Self::Output {
-        Self(self.0 + rhs.0)
+        Self(self.0.saturating_add(rhs.0))
     }
 }
 
@@ -95,7 +95,7 @@ impl std::ops::Sub for ApproxDuration {
     type Output = Self;
 
     fn sub(self, rhs: Self) -> Self::Output {
-        Self(self.0 - rhs.0)
+        Self(self.0.saturating_sub(rhs.0))
     }
 }
 
@@ -1686,6 +1686,28 @@ mod tests {
                 .insert(header::RANGE, HeaderValue::from_static(range));
         }
         request
+    }
+
+    #[test]
+    fn the_times_of_a_request_stay_within_their_limits() {
+        let url = ServoUrl::parse("https://example.org/").unwrap();
+        for (directive, expires, adjusted) in [
+            ("max-stale=0", 60, 60),
+            ("max-stale=60", 60, 120),
+            ("max-stale=18446744073709551615", 60, u64::MAX),
+            ("max-age=60", 10, 0),
+            ("max-age=18446744073709551615", 60, 0),
+        ] {
+            let mut request = request(&url, None);
+            request
+                .headers
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static(directive));
+            let result = get_expiry_adjustment_from_request_headers(
+                &request,
+                ApproxDuration::from_secs(expires),
+            );
+            assert!(result == ApproxDuration::from_secs(adjusted), "{directive}");
+        }
     }
 
     #[test]

@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crossbeam_channel::{Receiver, unbounded};
+use std::time::Duration;
+
+use crossbeam_channel::{Receiver, Sender, unbounded};
 use profile::mem as profile_mem;
 use profile_traits::generic_callback::GenericCallback as IdbCallback;
 use profile_traits::time::ProfilerChan;
@@ -88,6 +90,18 @@ fn private_threads() -> (DataDirectory, StorageThreads, StorageThreads) {
 }
 
 fn bottle(threads: &StorageThreads, identifier: StorageIdentifier) -> StorageProxyMap {
+    bottle_for(threads, identifier, origin())
+}
+
+fn bottle_of(threads: &StorageThreads, origin: ImmutableOrigin) -> StorageProxyMap {
+    bottle_for(threads, StorageIdentifier::IndexedDB, origin)
+}
+
+fn bottle_for(
+    threads: &StorageThreads,
+    identifier: StorageIdentifier,
+    origin: ImmutableOrigin,
+) -> StorageProxyMap {
     if PIPELINE_NAMESPACE.get().is_none() {
         PipelineNamespace::install(PipelineNamespaceId(1));
     }
@@ -96,7 +110,7 @@ fn bottle(threads: &StorageThreads, identifier: StorageIdentifier) -> StoragePro
             StorageType::Local,
             Some(WebViewId::new(TEST_PAINTER_ID)),
             identifier,
-            origin(),
+            origin,
         )
         .recv()
         .unwrap()
@@ -485,6 +499,300 @@ fn test_an_index_operation_on_a_database_that_is_gone_is_answered() {
         assert!(matches!(error, BackendError::DbNotFound), "{error:?}");
     }
 
+    shutdown_storage_group(&threads);
+    shutdown_storage_group(&public_threads);
+}
+
+fn site(name: &str) -> ImmutableOrigin {
+    ServoUrl::parse(&format!("https://{name}.example"))
+        .unwrap()
+        .origin()
+}
+
+const DEADLINE: Duration = Duration::from_secs(10);
+
+/// A database "db" of a site with an object store "books", through the messages of a page.
+struct Database<'a> {
+    threads: &'a StorageThreads,
+    origin: ImmutableOrigin,
+}
+
+impl<'a> Database<'a> {
+    fn open(threads: &'a StorageThreads, origin: ImmutableOrigin) -> Database<'a> {
+        let database = Database { threads, origin };
+        let (callback, opened) = idb_callback();
+        database.sync(SyncOperation::OpenDatabase(
+            callback,
+            database.origin.clone(),
+            "db".to_string(),
+            Some(1),
+            Uuid::new_v4(),
+            bottle_of(threads, database.origin.clone()),
+        ));
+        let ConnectionMsg::Upgrade { transaction, .. } =
+            opened.recv_timeout(DEADLINE).expect("an upgrade")
+        else {
+            panic!("a new database is upgraded");
+        };
+        let (callback, _errors) = idb_callback();
+        database.send(IndexedDBThreadMsg::AsyncSchemaOperation {
+            origin: database.origin.clone(),
+            database_name: "db".to_string(),
+            store_name: "books".to_string(),
+            operation: AsyncSchemaOperation::CreateObjectStore {
+                callback,
+                key_path: None,
+                auto_increment: true,
+            },
+            transaction_serial_number: transaction,
+        });
+        database
+            .commit(transaction)
+            .recv_timeout(DEADLINE)
+            .expect("the upgrade")
+            .result
+            .unwrap();
+        database.sync(SyncOperation::UpgradeTransactionFinished {
+            origin: database.origin.clone(),
+            db_name: "db".to_string(),
+            txn: transaction,
+            committed: true,
+        });
+        database.finished(transaction);
+        opened.recv_timeout(DEADLINE).expect("a connection");
+        database
+    }
+
+    fn send(&self, message: IndexedDBThreadMsg) {
+        GenericSend::send(self.threads, message).unwrap();
+    }
+
+    fn sync(&self, operation: SyncOperation) {
+        self.send(IndexedDBThreadMsg::Sync(operation));
+    }
+
+    fn create_transaction(&self) -> u64 {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        self.sync(SyncOperation::CreateTransaction {
+            sender,
+            origin: self.origin.clone(),
+            db_name: "db".to_string(),
+            mode: IndexedDBTxnMode::Readwrite,
+            scope: vec!["books".to_string()],
+        });
+        receiver
+            .try_recv_timeout(DEADLINE)
+            .expect("a transaction")
+            .unwrap()
+    }
+
+    /// Puts a record; `answered` runs in the batch, which goes on once it has returned.
+    fn put(&self, txn: u64, answered: impl FnMut() + Send + 'static) {
+        let mut answered = answered;
+        let callback = IdbCallback::new(move |_| answered()).unwrap();
+        self.send(IndexedDBThreadMsg::Async(
+            self.origin.clone(),
+            "db".to_string(),
+            "books".to_string(),
+            txn,
+            0,
+            IndexedDBTxnMode::Readwrite,
+            AsyncOperation::ReadWrite(AsyncReadWriteOperation::PutItem {
+                callback,
+                key: None,
+                value: vec![1],
+                should_overwrite: false,
+                key_generator_current_number: None,
+                index_keys: vec![],
+            }),
+        ));
+    }
+
+    fn commit(&self, txn: u64) -> Receiver<TxnCompleteMsg> {
+        let (callback, committed) = idb_callback();
+        self.sync(SyncOperation::Commit(
+            callback,
+            self.origin.clone(),
+            "db".to_string(),
+            txn,
+        ));
+        committed
+    }
+
+    fn finished(&self, txn: u64) {
+        self.sync(SyncOperation::TransactionFinished {
+            origin: self.origin.clone(),
+            db_name: "db".to_string(),
+            txn,
+        });
+    }
+
+    /// Writes a record and commits it.
+    fn write(&self) {
+        let txn = self.create_transaction();
+        self.put(txn, || {});
+        self.commit(txn)
+            .recv_timeout(DEADLINE)
+            .expect("a commit")
+            .result
+            .unwrap();
+        self.finished(txn);
+    }
+
+    /// The number that the key generator of "books" has reached.
+    fn generated(&self) -> i64 {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        self.sync(SyncOperation::GetObjectStore(
+            sender,
+            self.origin.clone(),
+            "db".to_string(),
+            "books".to_string(),
+        ));
+        receiver
+            .try_recv_timeout(DEADLINE)
+            .expect("the object store")
+            .unwrap()
+            .key_generator_current_number
+            .unwrap()
+    }
+}
+
+/// A closure that says that it has been reached, and waits to be let go.
+fn held() -> (impl FnMut() + Send + 'static, Receiver<()>, Sender<()>) {
+    let (reached_sender, reached) = unbounded();
+    let (release, released) = unbounded::<()>();
+    let hold = move || {
+        let _ = reached_sender.send(());
+        let _ = released.recv_timeout(3 * DEADLINE);
+    };
+    (hold, reached, release)
+}
+
+/// The storage thread serves every site: it must not wait while a transaction is rolled back
+/// beside a batch of requests that still runs.
+fn a_page_that_goes_holds_up_no_other_site(threads: &StorageThreads) {
+    let first = Database::open(threads, site("first"));
+    let other = Database::open(threads, site("other"));
+
+    let txn = first.create_transaction();
+    let (hold, reached, release) = held();
+    first.put(txn, hold);
+    reached.recv_timeout(DEADLINE).expect("the batch");
+    // The page is gone.
+    first.finished(txn);
+
+    other.write();
+    assert_eq!(other.generated(), 2);
+
+    release.send(()).unwrap();
+    // What the page wrote is taken back, and the next one can write.
+    first.write();
+    assert_eq!(first.generated(), 2);
+}
+
+#[test]
+fn test_a_page_that_goes_holds_up_no_other_site() {
+    let (_directory, threads, public_threads) = private_threads();
+    a_page_that_goes_holds_up_no_other_site(&threads);
+    a_page_that_goes_holds_up_no_other_site(&public_threads);
+    shutdown_storage_group(&threads);
+    shutdown_storage_group(&public_threads);
+}
+
+/// With one process the answer to a commit runs in the thread that committed: holding it shows
+/// that this is not the thread that serves the sites.
+fn a_commit_holds_up_no_other_site(threads: &StorageThreads) {
+    let first = Database::open(threads, site("first"));
+    let other = Database::open(threads, site("other"));
+
+    let txn = first.create_transaction();
+    first.put(txn, || {});
+    let (mut hold, reached, release) = held();
+    let callback = IdbCallback::new(move |_| hold()).unwrap();
+    first.sync(SyncOperation::Commit(
+        callback,
+        first.origin.clone(),
+        "db".to_string(),
+        txn,
+    ));
+    reached.recv_timeout(DEADLINE).expect("the commit");
+
+    other.write();
+
+    release.send(()).unwrap();
+}
+
+#[test]
+fn test_a_commit_holds_up_no_other_site() {
+    let (_directory, threads, public_threads) = private_threads();
+    a_commit_holds_up_no_other_site(&threads);
+    a_commit_holds_up_no_other_site(&public_threads);
+    shutdown_storage_group(&threads);
+    shutdown_storage_group(&public_threads);
+}
+
+/// No page sends `UpgradeVersion`, and it writes nothing: not beside a writer, and not later.
+fn upgrade_version_writes_nothing(threads: &StorageThreads) {
+    let database = Database::open(threads, site("first"));
+    let txn = database.create_transaction();
+    let (answered, done) = unbounded();
+    database.put(txn, move || {
+        let _ = answered.send(());
+    });
+    done.recv_timeout(DEADLINE).expect("the writer has begun");
+
+    let upgrade = || {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        database.sync(SyncOperation::UpgradeVersion(
+            sender,
+            database.origin.clone(),
+            "db".to_string(),
+            txn,
+            7,
+        ));
+        receiver
+    };
+    let version = || {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        database.sync(SyncOperation::Version(
+            sender,
+            database.origin.clone(),
+            "db".to_string(),
+        ));
+        receiver
+    };
+    let soon = Duration::from_secs(3);
+    assert_eq!(
+        upgrade().try_recv_timeout(soon).expect("at once").unwrap(),
+        1
+    );
+    assert_eq!(
+        version().try_recv_timeout(soon).expect("at once").unwrap(),
+        1
+    );
+
+    database
+        .commit(txn)
+        .recv_timeout(DEADLINE)
+        .expect("a commit")
+        .result
+        .unwrap();
+    database.finished(txn);
+    assert_eq!(
+        upgrade().try_recv_timeout(soon).expect("at once").unwrap(),
+        1
+    );
+    assert_eq!(
+        version().try_recv_timeout(soon).expect("at once").unwrap(),
+        1
+    );
+}
+
+#[test]
+fn test_upgrade_version_writes_nothing() {
+    let (_directory, threads, public_threads) = private_threads();
+    upgrade_version_writes_nothing(&threads);
+    upgrade_version_writes_nothing(&public_threads);
     shutdown_storage_group(&threads);
     shutdown_storage_group(&public_threads);
 }

@@ -1026,6 +1026,15 @@ jobs:
         timeout-minutes: 10
         run: cargo test --locked -p preck-shell --test animating_page
 
+      # `backdrop-filter` is on where the card draws the pages (issue #2758, docs/checks.md);
+      # Mesa's software renderer stands for the card. It needs no display.
+      - name: The blur behind bars where the card draws (cargo test)
+        if: ${{ !cancelled() && github.job == 'pages' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 10
+        run: cargo test --locked -p preck-shell --test backdrop_on_card
+
       # The page test of the requests that are easy to miss (issue #787, docs/checks.md): beacons,
       # reports, notification pictures, `keepalive` requests and requests of workers, some after
       # their tab has been closed.
