@@ -278,6 +278,18 @@ fn test_a_file_with_a_long_path_is_replaced() {
     );
 }
 
+/// A scanner or an indexer may be reading the file just when it is to be replaced. The standard
+/// library opens a file so that others may still delete it, as those do.
+#[test]
+fn test_a_file_that_is_being_read_is_replaced() {
+    let directory = TempDir::new().unwrap();
+    assert!(write_json_to_file(&"first", directory.path(), "file.json"));
+    let reader = fs::File::open(directory.path().join("file.json")).unwrap();
+    assert!(write_json_to_file(&"second", directory.path(), "file.json"));
+    assert_eq!(read(&directory, "file.json"), "\"second\"");
+    drop(reader);
+}
+
 /// A folder that may not be read cannot be synced, but a file in it is still written and renamed.
 /// For root nothing is forbidden, and the test shows nothing then.
 #[cfg(unix)]

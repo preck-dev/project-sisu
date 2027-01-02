@@ -112,7 +112,9 @@ fn rename_into_place(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// `std::fs::rename` does not wait for the disk on Windows: after a power cut the old file could
-/// be back.
+/// be back. But it can replace a file that another program holds open and lets be deleted, as
+/// scanners and indexers do, where `MoveFileExW` is refused. So a refusal falls back to it, and
+/// the file is synced afterwards.
 #[cfg(windows)]
 #[expect(unsafe_code)]
 fn rename_into_place(from: &Path, to: &Path) -> io::Result<()> {
@@ -120,20 +122,26 @@ fn rename_into_place(from: &Path, to: &Path) -> io::Result<()> {
         MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
     };
 
-    let from = wide_path(from)?;
-    let to = wide_path(to)?;
+    let wide_from = wide_path(from)?;
+    let wide_to = wide_path(to)?;
     // SAFETY: both are strings of UTF-16 that end in a zero and live across the call.
     let moved = unsafe {
         MoveFileExW(
-            from.as_ptr(),
-            to.as_ptr(),
+            wide_from.as_ptr(),
+            wide_to.as_ptr(),
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
         )
     };
-    if moved == 0 {
-        return Err(io::Error::last_os_error());
+    if moved != 0 {
+        return Ok(());
     }
-    Ok(())
+    let why = io::Error::last_os_error();
+    if why.kind() != io::ErrorKind::PermissionDenied {
+        return Err(why);
+    }
+    std::fs::rename(from, to)?;
+    // Syncing needs a handle that may write.
+    File::options().write(true).open(to)?.sync_all()
 }
 
 /// The path as the system's calls take it. A long one needs the prefix that the standard
