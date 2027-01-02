@@ -1,0 +1,102 @@
+// Copyright (c) Preck.Dev
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Reading a container: bytes in, tracks and packets out. It knows nothing of the player, so
+//! that a video decoder and Media Source Extensions can take packets from it too.
+
+use symphonia::core::common::Limit;
+use symphonia::core::formats::probe::{Hint, Probe};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Track};
+use symphonia::core::io::{MediaSource, MediaSourceStream};
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::packet::Packet;
+use symphonia::core::units::Time;
+
+/// What a tag or a picture inside a file may take, where Symphonia looks at a limit.
+const TAG_LIMIT: usize = 1024 * 1024;
+
+pub struct Reader {
+    format: Box<dyn FormatReader>,
+}
+
+/// One packet of one track, with its times in seconds.
+pub struct TimedPacket {
+    pub packet: Packet,
+    /// When it is presented, if the track says how long its ticks are.
+    pub time: Option<f64>,
+    pub duration: Option<f64>,
+}
+
+fn probe() -> Probe {
+    let mut probe = Probe::new();
+    symphonia::default::register_enabled_formats(&mut probe);
+    probe
+}
+
+impl Reader {
+    pub fn open(source: Box<dyn MediaSource>) -> symphonia::core::errors::Result<Self> {
+        let stream = MediaSourceStream::new(source, Default::default());
+        let format = probe().probe(
+            &Hint::new(),
+            stream,
+            FormatOptions::default(),
+            MetadataOptions::default()
+                .limit_tag_bytes(Limit::Maximum(TAG_LIMIT))
+                .limit_visual_bytes(Limit::Maximum(TAG_LIMIT)),
+        )?;
+        Ok(Self { format })
+    }
+
+    /// Whether a seek has to start from a reader that was opened anew. The FLAC reader keeps
+    /// what it had read before, and loses sound by it.
+    pub fn seeks_only_when_new(&self) -> bool {
+        self.format.format_info().short_name == "flac"
+    }
+
+    pub fn tracks(&self) -> &[Track] {
+        self.format.tracks()
+    }
+
+    pub fn track(&self, id: u32) -> Option<&Track> {
+        self.tracks().iter().find(|track| track.id == id)
+    }
+
+    /// The next packet of any track. `None` at the end.
+    pub fn next_packet(&mut self) -> symphonia::core::errors::Result<Option<TimedPacket>> {
+        let Some(packet) = self.format.next_packet()? else {
+            return Ok(None);
+        };
+        // A chain of streams adds to the log of tags with each link: keep the latest only.
+        self.format.metadata().skip_to_latest();
+        let base = self
+            .track(packet.track_id)
+            .and_then(|track| track.time_base);
+        let time = base
+            .and_then(|base| base.calc_time(packet.pts))
+            .map(|time| time.as_secs_f64());
+        let duration = base
+            .and_then(|base| base.calc_duration(packet.dur))
+            .map(|time| time.as_secs_f64());
+        Ok(Some(TimedPacket {
+            packet,
+            time,
+            duration,
+        }))
+    }
+
+    /// Goes to a packet of `track` at or before `seconds`.
+    pub fn seek(&mut self, track: u32, seconds: f64) -> symphonia::core::errors::Result<()> {
+        let time = Time::try_from_secs_f64(seconds).unwrap_or(Time::ZERO);
+        self.format.seek(
+            SeekMode::Accurate,
+            SeekTo::Time {
+                time,
+                track_id: Some(track),
+            },
+        )?;
+        Ok(())
+    }
+}

@@ -67,6 +67,9 @@ crown = ["window", "servo/crown"]
 # published: a published build carries no GStreamer, as decided on issue #191 (docs/licences-native.md,
 # section 4). Without it the engine has the dummy media backend, and `canPlayType` answers "".
 media-gstreamer = ["servo?/media-gstreamer"]
+# Sound through the engine's backend that is written in Rust (docs/design/media-rust.md). Off by
+# default: nothing changes in what is published until that is decided there.
+media-rust = ["servo?/media-rust"]
 
 [dependencies]
 # The tree the window describes itself with (`src/access.rs`). AccessKit is what Servo describes
