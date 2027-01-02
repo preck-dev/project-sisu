@@ -24,7 +24,6 @@ use embedder_traits::{
     EmbedderControlId, EmbedderControlResponse, InputEventAndId, InputEventId,
     JavaScriptEvaluationId, MediaSessionActionType, NewWebViewDetails, PaintHitTestResult,
     PermissionFeature, Theme, TraversalId, UrlRequest, ViewportDetails, WebDriverCommandMsg,
-    route_for_processes,
 };
 pub use from_script_message::*;
 use malloc_size_of_derive::MallocSizeOf;
@@ -344,5 +343,6 @@ pub fn service_worker_manager_channel(
     RoutedReceiver<ServiceWorkerManagerMsg>,
 )> {
     let (sender, receiver) = generic_channel::channel()?;
-    Some((sender, route_for_processes(receiver, several_processes)?))
+    let receiver = embedder_traits::route_for_processes(receiver, several_processes)?;
+    Some((sender, receiver))
 }
