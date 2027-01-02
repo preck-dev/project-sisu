@@ -59,7 +59,10 @@ fn one_run(run: &str, folder: &Path) {
             let asked: Vec<String> = (0..app.tabs.len())
                 .flat_map(|index| engine.requested_of(index))
                 .collect();
-            assert!(!asked.iter().any(|url| url.contains("qwant")), "{asked:?}");
+            assert!(
+                !asked.iter().any(|url| url.contains("search.brave.com")),
+                "{asked:?}"
+            );
         },
         // Issue #2666: the page menu searches with the chosen engine, and only the link of an
         // engine opens its policy. The run has a proxy that nobody answers, so that nothing
@@ -73,6 +76,7 @@ fn one_run(run: &str, folder: &Path) {
             assert_eq!(app.tabs.len(), tabs, "choosing opens nothing");
             let page = app.settings.as_mut().expect("the page of settings");
             page.show_category(Cat::Search);
+            page.click(Stop::Details("google"));
             page.click(Stop::Policy("google"));
             let _ = app.settings_changed();
             assert_eq!(app.tabs.len(), tabs + 1);

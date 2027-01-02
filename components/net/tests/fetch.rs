@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::iter::FromIterator;
 use std::net::TcpListener;
@@ -37,7 +38,7 @@ use net::connector::CACertificates;
 use net::fetch::cors_cache::CorsCache;
 use net::fetch::methods::{self, FetchContext};
 use net::filemanager_thread::FileManager;
-use net::hsts::HstsEntry;
+use net::hsts::{HstsEntry, HstsPreloadList};
 use net::protocols::ProtocolRegistry;
 use net::request_interceptor::RequestInterceptor;
 use net_traits::blob_url_store::{BlobTokenCommunicator, UrlWithBlobClaim};
@@ -63,7 +64,7 @@ use crate::http_loader::{devtools_response_with_body, expect_devtools_http_reque
 use crate::{
     DEFAULT_USER_AGENT, create_generic_embedder_proxy, create_generic_embedder_proxy_and_receiver,
     create_http_state, fetch, fetch_with_context, fetch_with_cors_cache, make_body, make_server,
-    make_ssl_server, mock_origin, new_fetch_context,
+    make_ssl_server, mock_origin, new_fetch_context, replace_host_table,
 };
 
 // TODO write a struct that impls Handler for storing test values
@@ -2473,4 +2474,125 @@ fn a_file_answers_ranges_as_fetch_says() {
 
     let context = new_fetch_context(None, None, None);
     assert_local_ranges(&context, url.clone(), url.origin());
+}
+
+/// Fetches a navigation to `host` from a TLS server on this machine and returns the
+/// `Upgrade-Insecure-Requests` header that the server received.
+fn upgrade_insecure_requests_header_of_navigation(
+    host: &str,
+    scheme: &str,
+    destination: Destination,
+    learned_from_header: bool,
+) -> Option<String> {
+    let received = Arc::new(Mutex::new(None));
+    let received_by_server = received.clone();
+    let handler =
+        move |request: HyperRequest<Incoming>,
+              response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            *received_by_server.lock().unwrap() = Some(
+                request
+                    .headers()
+                    .get("Upgrade-Insecure-Requests")
+                    .map(|value| value.to_str().unwrap().to_owned()),
+            );
+            *response.body_mut() = make_body(b"Yay!".to_vec());
+        };
+    let (server, server_url) = make_ssl_server(handler);
+
+    let ip = "127.0.0.1".parse().unwrap();
+    replace_host_table(HashMap::from([(host.to_owned(), ip)]));
+    let port = server_url.port().unwrap();
+    let url = ServoUrl::parse(&format!("{scheme}://{host}:{port}/")).unwrap();
+
+    let mut context = new_fetch_context(None, None, None);
+    for certificate in server.certificates.as_ref().unwrap().iter() {
+        context.state.override_manager.add_override(certificate);
+    }
+    if learned_from_header {
+        context
+            .state
+            .hsts_list
+            .write()
+            .push(HstsEntry::new(host.to_owned(), IncludeSubdomains::NotIncluded, None).unwrap());
+    }
+
+    let origin = url.origin();
+    let request = RequestBuilder::new(
+        Some(TEST_WEBVIEW_ID),
+        UrlWithBlobClaim::from_url_without_having_claimed_blob(url),
+        Referrer::NoReferrer,
+    )
+    .method(Method::GET)
+    .destination(destination)
+    .origin(origin)
+    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .policy_container(Default::default())
+    .build();
+    let response = fetch_with_context(request, &mut context);
+    let _ = server.close();
+
+    assert!(
+        response.get_network_error().is_none(),
+        "{:?}",
+        response.get_network_error()
+    );
+    received
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the server got no request")
+}
+
+const PRELOADED_HOST: &str = "accounts.google.com";
+
+#[test]
+fn test_upgrade_insecure_requests_header_is_not_sent_to_a_preloaded_host() {
+    assert!(HstsPreloadList::from_servo_preload().is_host_secure(PRELOADED_HOST));
+    for destination in [Destination::Document, Destination::IFrame] {
+        let header = upgrade_insecure_requests_header_of_navigation(
+            PRELOADED_HOST,
+            "https",
+            destination,
+            false,
+        );
+        assert_eq!(header, None, "{destination:?}");
+    }
+}
+
+#[test]
+fn test_upgrade_insecure_requests_header_is_sent_to_an_http_address_of_a_preloaded_host() {
+    // The header is set while the address is still `http`; HSTS upgrades it afterwards.
+    let header = upgrade_insecure_requests_header_of_navigation(
+        PRELOADED_HOST,
+        "http",
+        Destination::Document,
+        false,
+    );
+    assert_eq!(header.as_deref(), Some("1"));
+}
+
+#[test]
+fn test_upgrade_insecure_requests_header_is_sent_to_a_host_that_is_not_preloaded() {
+    for destination in [Destination::Document, Destination::IFrame] {
+        let header = upgrade_insecure_requests_header_of_navigation(
+            "unlisted.test",
+            "https",
+            destination,
+            false,
+        );
+        assert_eq!(header.as_deref(), Some("1"), "{destination:?}");
+    }
+}
+
+#[test]
+fn test_upgrade_insecure_requests_header_is_sent_to_a_host_learned_from_a_header() {
+    for destination in [Destination::Document, Destination::IFrame] {
+        let header = upgrade_insecure_requests_header_of_navigation(
+            "learned.test",
+            "https",
+            destination,
+            true,
+        );
+        assert_eq!(header.as_deref(), Some("1"), "{destination:?}");
+    }
 }

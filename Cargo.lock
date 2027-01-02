@@ -5666,7 +5666,7 @@ dependencies = [
 [[package]]
 name = "ipc-channel"
 version = "0.23.1"
-source = "git+https://github.com/Preckster/ipc-channel?rev=5d1d9943b48f0c0d1332c352a3bff732d8d021d1#5d1d9943b48f0c0d1332c352a3bff732d8d021d1"
+source = "git+https://github.com/Preckster/ipc-channel?rev=b422f93433f58c544829976c49ada1a120c7b061#b422f93433f58c544829976c49ada1a120c7b061"
 dependencies = [
  "crossbeam-channel",
  "libc",
@@ -8285,6 +8285,7 @@ dependencies = [
  "log",
  "mime",
  "postcard",
+ "preck-blocker",
  "preck-media",
  "preck-process",
  "preck-wasm-requests",
@@ -11110,6 +11111,7 @@ dependencies = [
  "ipc-channel",
  "itertools 0.16.0",
  "jiff 1.1.1",
+ "jiff-tzdb 1.0.0",
  "keyboard-types",
  "libc",
  "log",

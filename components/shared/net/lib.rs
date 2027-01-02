@@ -46,7 +46,7 @@ use servo_url::{ImmutableOrigin, ServoUrl};
 use uuid::Uuid;
 
 use crate::response::RedirectTaint;
-use crate::third_party::BlobPartition;
+use crate::third_party::Partition;
 pub use crate::turns::{MOST_FETCHES_AHEAD, MOST_FETCHES_AT_ONCE};
 use crate::turns::{Turns, goes_ahead};
 
@@ -733,7 +733,7 @@ impl ResourceThreads {
         rel_pos: RelativePos,
         type_string: String,
         origin: ImmutableOrigin,
-        partition: BlobPartition,
+        partition: Partition,
         time_profiler: ProfilerChan,
     ) -> Option<Uuid> {
         let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
@@ -758,7 +758,7 @@ impl ResourceThreads {
         &self,
         id: Uuid,
         origin: ImmutableOrigin,
-        partition: BlobPartition,
+        partition: Partition,
         time_profiler: ProfilerChan,
     ) -> bool {
         let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
@@ -775,7 +775,7 @@ impl ResourceThreads {
         &self,
         id: Uuid,
         origin: ImmutableOrigin,
-        partition: BlobPartition,
+        partition: Partition,
         time_profiler: ProfilerChan,
     ) {
         let Some((sender, receiver)) = profile_generic_channel::channel(time_profiler) else {
@@ -2001,14 +2001,24 @@ pub fn ends_with_ignore_ascii_case(string: &str, suffix: &str) -> bool {
         string.as_bytes()[string.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
 }
 
-/// Returns the cached current system locale, or en-US by default.
+/// The system's language, which only the first process asks for (issue #1976): on Windows that
+/// reads the user's settings in the registry. The others are told it in their options.
+pub fn system_locale() -> Option<String> {
+    sys_locale::get_locale()
+}
+
+/// Returns the locale of the preference `intl_locale_override`, or else the system's as the
+/// options hold it, or en-US. Cached.
 pub fn get_current_locale() -> &'static (String, HeaderValue) {
     static CURRENT_LOCALE: OnceLock<(String, HeaderValue)> = OnceLock::new();
 
     CURRENT_LOCALE.get_or_init(|| {
         let locale_override = servo_config::pref!(intl_locale_override);
         let locale = if locale_override.is_empty() {
-            sys_locale::get_locale().unwrap_or_else(|| "en-US".into())
+            servo_config::opts::get()
+                .system_locale
+                .clone()
+                .unwrap_or_else(|| "en-US".into())
         } else {
             locale_override
         };

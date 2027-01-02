@@ -327,11 +327,7 @@ impl<T: Deref<Target = str>> FromInputValueString for T {
         }
 
         // Step 5, 6
-        let week = iterator.next()?;
-        let (week_first, week_last) = week.split_at(1);
-        if week_first != "W" {
-            return None;
-        }
+        let week_last = iterator.next()?.strip_prefix('W')?;
 
         // Step 7
         let week_int = week_last.parse::<u32>().ok()?;
