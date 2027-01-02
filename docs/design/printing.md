@@ -6,7 +6,7 @@
 
 # Printing a page
 
-- **Status:** a plan. Step 1 is built (`WebView::save_as_pdf` gives a PDF with one empty sheet; no menu offers it yet), and step 10, the trial on Windows, is done ([what it showed](#what-the-trial-on-windows-showed))
+- **Status:** a plan. Steps 1 and 2 are built (`WebView::save_as_pdf` gives a PDF with one sheet that holds the page's text; no boxes or pictures yet, and no menu offers it), and step 10, the trial on Windows, is done ([what it showed](#what-the-trial-on-windows-showed))
 - **Date:** 1 January 2027, read on `dev` at `8db3d4e4b0`
 - **Issue:** [#555](https://github.com/preck-dev/project-sisu/issues/555)
 - **Builds on:** [the menu](ux/menu.md) (MN2 and MN4: "Print" is left out until it works), [the process broker](process-broker.md), [fonts through the first process](process-fonts.md)
