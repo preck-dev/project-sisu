@@ -364,7 +364,8 @@ fn the_question_about_the_sites_data_is_gone_when_its_tab_is_shown_again() {
     let mut app = window(WindowKind::Ordinary);
     show(&mut app, "https://www.example.org/");
     let first = app.tabs.active().id;
-    let _ = app.open_tab(None, false);
+    // This window has no engine, so `open_tab` would open nothing.
+    app.tabs.open(Tab::default());
     let _ = app.toggle_site_panel();
     let _ = app.panel_press(Control::ClearData);
     let _ = app.show_tab(1);
