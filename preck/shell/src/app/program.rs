@@ -127,6 +127,7 @@ impl Program {
                 self.site.forget_private();
             }
             self.private_windows.set(self.private_windows.get() + 1);
+            crate::crash::private_windows(self.private_windows.get());
         }
         self.opened.set(self.opened.get() + 1);
         self.opened.get()
@@ -165,6 +166,7 @@ impl Program {
         if kind.is_private() {
             self.private_windows
                 .set(self.private_windows.get().saturating_sub(1));
+            crate::crash::private_windows(self.private_windows.get());
         }
         self.windows.set(self.windows.get().saturating_sub(1));
         self.windows.get() == 0

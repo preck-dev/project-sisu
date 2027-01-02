@@ -105,6 +105,9 @@ ROWS = [
     # The second playlist of the HLS video: only an HTTP client inside GStreamer would fetch it (XP13).
     Row("hls-second.invalid", looked_up=False, asked=False, why="GStreamer fetches nothing by itself (XP13)"),
     Row("webrtc.invalid", looked_up=False, asked=False, why="WebRTC gathers nothing (M10 of the design, XP12)"),
+    # The datagrams of calls (net::datagrams). Step 2 of docs/design/calls.md lets a page ask; until then this row
+    # cannot fail, and components/net/tests/datagrams.rs tests the refusal with a proxy.
+    Row("datagram.invalid", looked_up=False, asked=False, why="no page can ask for a datagram socket yet"),
     Row("preconnect.invalid", looked_up=False, asked=False, why=PRECONNECT_WHY),
     Row("dns-prefetch.invalid", looked_up=False, asked=False, why=PRECONNECT_WHY),
     Row("frame.onion", looked_up=False, why=ONION_WHY),

@@ -113,6 +113,7 @@ The test for all of it is one page that records every event, size, scroll positi
 | Blurred shadows, `filter`, `backdrop-filter` | Left out; the box itself is drawn |
 | Shadows without blur, `mix-blend-mode`, masks, `clip-path` with a path or polygon | Left out too, for now: what they would cut or blend is drawn whole |
 | `border-image` | The box's plain border, until step 4 |
+| `background-clip: text` | The background is left out until step 4. Text with a transparent fill colour is drawn in its box's `color`, or else in the background colour; with neither, as with a gradient alone, it does not show |
 | 3D transforms | Flattened |
 | Frames, canvas, WebGL, video | An empty box until step 15 |
 | Backgrounds | Drawn. Other browsers leave them out unless asked; then white text on a dark box must be darkened to be read, which is a second feature. A switch comes with the dialog |

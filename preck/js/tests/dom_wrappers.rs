@@ -42,17 +42,18 @@ use boa_engine::{
     Context, JsArgs, JsNativeError, JsResult, JsString, JsValue, NativeFunction, Source, js_string,
 };
 use js::context::JSContext;
-use js::dom::interface::{InterfaceSpec, PrototypeBase, create_interface};
+use js::dom::interface::{Arguments, InterfaceSpec, PrototypeBase, create_interface, native_call};
 use js::dom::{
     AssociatedMemory, Dom, DomObject, DomRoot, DomStruct, HasPrototype, Inherits,
     MaybeUnreflectedDom, PrototypeInitializer, Reflector, WeakReferenceable,
     collect_at_every_allocation, install_world, live_objects, live_wrappers, reflect_dom_object,
-    set_world_document, set_world_prototype, testing, unwrap_dom, unwrap_dom_value, world_document,
-    world_number, wrap, wrap_object, wrapper_realm, wrapper_world,
+    set_world_document, set_world_prototype, testing, unwrap_dom, unwrap_dom_value,
+    value_for_script, world_document, world_number, wrap, wrap_object, wrapper_realm,
+    wrapper_world,
 };
-use js::jsapi::{JSObject, OnNewGlobalHookOption};
+use js::jsapi::{ExceptionStackBehavior, JSObject, OnNewGlobalHookOption};
 use js::realm::AutoRealm;
-use js::rust::wrappers2::JS_NewGlobalObject;
+use js::rust::wrappers2::{JS_NewGlobalObject, JS_SetPendingException};
 use js::rust::{JSEngine, JSEngineHandle, RealmOptions, Runtime, SIMPLE_GLOBAL_CLASS};
 
 // --- The model --------------------------------------------------------------------------------
@@ -1238,5 +1239,71 @@ fn an_object_of_an_exception_interface_is_an_error() {
             "!Error.isError(getDocument()) && !Error.isError(DOMException.prototype) \
              && !Error.isError({ __proto__: failure })"
         ));
+    });
+}
+
+// --- What is handed to script is of its world (debug builds) -----------------------------------
+
+/// Lets a native function of world `to` return, or throw, `value`, and gives the message of the panic if it stopped.
+#[cfg(debug_assertions)]
+fn hand_over(
+    worlds: &Worlds,
+    cx: &mut JSContext,
+    to: usize,
+    value: &JsValue,
+    throws: bool,
+) -> Option<String> {
+    let result = worlds.run(cx, to, |context| {
+        native_call(context, |cx| {
+            let rooted = Arguments::new(cx, std::slice::from_ref(value), 1).expect("one value");
+            if throws {
+                // SAFETY: `rooted` holds the value.
+                unsafe {
+                    JS_SetPendingException(cx, rooted.get(0), ExceptionStackBehavior::Capture);
+                }
+                JsValue::undefined()
+            } else {
+                value_for_script(cx, rooted.get(0))
+            }
+        })
+    });
+    let stopped = catch_unwind(AssertUnwindSafe(js::panic::maybe_resume_unwind)).err();
+    // A function that stopped gives its script an error, and never the value.
+    assert_eq!(result.is_err(), throws || stopped.is_some());
+    stopped.map(|payload| *payload.downcast::<String>().expect("a message"))
+}
+
+/// A wrapper and a function of each world, and two values that no world can be told of.
+#[cfg(debug_assertions)]
+#[test]
+fn a_native_function_hands_no_wrapper_and_no_function_to_another_world() {
+    on_a_thread_of_its_own(|cx| {
+        let worlds = Worlds::new(cx, 3);
+        for from in 0..3 {
+            let wrapper = JsValue::from(worlds.document_wrapper(cx, from));
+            let function = worlds.run(cx, from, |context| {
+                context
+                    .eval(Source::from_bytes("(() => {})"))
+                    .expect("a function")
+            });
+            let plain = worlds.run(cx, from, |context| {
+                context.eval(Source::from_bytes("({})")).expect("an object")
+            });
+            for to in 0..3 {
+                for (throws, what) in [
+                    (false, "the value of a native function"),
+                    (true, "what a native function throws"),
+                ] {
+                    let expected = (from != to)
+                        .then(|| format!("{what} is of world {from} and is handed to world {to}"));
+                    for value in [&wrapper, &function] {
+                        assert_eq!(hand_over(&worlds, cx, to, value, throws), expected);
+                    }
+                    for value in [&plain, &JsValue::from(1)] {
+                        assert_eq!(hand_over(&worlds, cx, to, value, throws), None);
+                    }
+                }
+            }
+        }
     });
 }

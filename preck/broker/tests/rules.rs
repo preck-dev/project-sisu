@@ -39,8 +39,9 @@ use net_traits::{
     ResourceTimingType,
 };
 use preck_broker::{
-    ProcessRecord, RELEASED_GRACE, UserInput, admit_worker, constellation, embedder, fonts,
-    may_start_worker, resource, storage, worker_origin,
+    MOST_WAITING_REDIRECT_BYTES, MOST_WAITING_REDIRECTS, ProcessRecord, RELEASED_GRACE,
+    RedirectPlace, UserInput, admit_worker, constellation, embedder, fonts, may_start_worker,
+    resource, storage, worker_origin,
 };
 use servo_base::generic_channel::{GenericCallback, channel};
 use servo_base::id::{
@@ -1288,7 +1289,7 @@ fn check_8_the_gate_reads_a_redirect_as_the_network_does() {
 fn check_8_the_constellation_hears_the_status_of_a_redirect_within_the_site() {
     let record = holding_one_site();
     let (tell, told) = mpsc::channel();
-    record.on_redirect_within_the_site(move |page, status| {
+    record.on_redirect_within_the_site(move |page, status, _| {
         let _ = tell.send((page, status));
     });
     let page = "http://www.own.example/redirect.html";
@@ -1724,7 +1725,7 @@ fn check_8_a_redirect_to_another_site_is_told_to_the_constellation_and_not_to_th
     for status in [302, 307, 308] {
         let record = holding_one_site();
         let (tell, told) = mpsc::channel();
-        record.on_redirect_to_another_site(move |page, redirect| {
+        record.on_redirect_to_another_site(move |page, redirect, _| {
             let _ = tell.send((page, redirect));
         });
         let page = "http://www.own.example/redirect.html";
@@ -1772,7 +1773,7 @@ fn check_8_a_redirect_to_another_site_is_told_to_the_constellation_and_not_to_th
 
     // A redirect within the site is the process's to follow, as before.
     let record = holding_one_site();
-    record.on_redirect_to_another_site(|_, _| panic!("this redirect stays"));
+    record.on_redirect_to_another_site(|_, _, _| panic!("this redirect stays"));
     let page = "http://www.own.example/redirect.html";
     let next = url("https://login.own.example/next");
     record.name_page(PAGE, &url(page));
@@ -1782,6 +1783,105 @@ fn check_8_a_redirect_to_another_site_is_told_to_the_constellation_and_not_to_th
     assert!(answered.recv_timeout(Duration::from_secs(10)).is_ok());
     assert!(record.holds_site_of_url(&next));
     assert!(record.is_answered_with(PAGE, &url(page), &next));
+}
+
+/// The network answers a navigation of `record`'s page with a redirect to `to`: where the
+/// process is answered.
+fn navigation_redirected(
+    record: &Arc<ProcessRecord>,
+    to: &ServoUrl,
+) -> mpsc::Receiver<FetchResponseMsg> {
+    let page = "http://www.own.example/redirect.html";
+    record.name_page(PAGE, &url(page));
+    let (message, answered) = watched_fetch(page, RequestMode::Navigate);
+    let network = network_side(resource::rule(record, message).expect("the named page"));
+    network_redirects(&network, page, to, 302);
+    answered
+}
+
+/// Whether the process is answered with the network error of a redirect that cannot wait.
+fn ends_in_a_network_error(answered: mpsc::Receiver<FetchResponseMsg>) -> bool {
+    matches!(
+        answered.recv_timeout(Duration::from_secs(10)),
+        Ok(FetchResponseMsg::ProcessResponse(
+            _,
+            Err(NetworkError::ConnectionFailure)
+        ))
+    )
+}
+
+/// A process's record, and what waits for a constellation that takes nothing.
+fn unread_redirects() -> (Arc<ProcessRecord>, mpsc::Receiver<RedirectPlace>) {
+    let record = holding_one_site();
+    let (tell, waiting) = mpsc::channel();
+    let within = tell.clone();
+    record.on_redirect_to_another_site(move |_, _, place| {
+        let _ = tell.send(place);
+    });
+    record.on_redirect_within_the_site(move |_, _, place| {
+        let _ = within.send(place);
+    });
+    (record, waiting)
+}
+
+/// Redirect `number` navigations of the process to `to`, each of which the constellation is
+/// told of and does not take.
+fn leave_waiting(
+    (record, waiting): &(Arc<ProcessRecord>, mpsc::Receiver<RedirectPlace>),
+    number: usize,
+    to: &ServoUrl,
+) -> Vec<RedirectPlace> {
+    (0..number)
+        .map(|_| {
+            navigation_redirected(record, to);
+            waiting
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the constellation is told")
+        })
+        .collect()
+}
+
+/// Check 8, what the constellation has not taken is bounded for each process (#719): a
+/// constellation that takes nothing is told of no more than so many redirects, and of so many
+/// bytes of them. The rest are answered with a network error.
+#[test]
+fn check_8_redirects_that_wait_for_the_constellation_are_bounded() {
+    let next = url("https://login.own.example/next");
+    let from = url("http://www.own.example/redirect.html");
+
+    // In number.
+    let full = unread_redirects();
+    let held = leave_waiting(&full, MOST_WAITING_REDIRECTS, &other());
+    assert!(ends_in_a_network_error(navigation_redirected(
+        &full.0,
+        &other()
+    )));
+    assert_eq!(full.0.refused(), 1);
+    // A redirect within the site is not the process's to follow either: the constellation
+    // has not heard of it.
+    assert!(ends_in_a_network_error(navigation_redirected(
+        &full.0, &next
+    )));
+    assert!(!full.0.is_answered_with(PAGE, &from, &next));
+    assert!(full.1.try_recv().is_err(), "the constellation was told");
+
+    // Another process's redirects are its own.
+    leave_waiting(&unread_redirects(), 1, &other());
+
+    // Those are taken now: there is room again.
+    drop(held);
+    leave_waiting(&full, 1, &next);
+
+    // In bytes: each holds its address twice, as an address and as a header.
+    let long = url(&format!(
+        "https://shop.other.example/{}",
+        "a".repeat(1 << 20)
+    ));
+    let full = unread_redirects();
+    let _held = leave_waiting(&full, MOST_WAITING_REDIRECT_BYTES / (2 << 20) - 1, &long);
+    assert!(ends_in_a_network_error(navigation_redirected(
+        &full.0, &long
+    )));
 }
 
 /// Check 8, the other end of a redirect to another site (#941): the process that the

@@ -212,6 +212,14 @@ jobs:
           python3 etc/ci/check_channel_unwraps.py --self-test
           python3 etc/ci/check_channel_unwraps.py
 
+      # Reads source files only: a DOM type that keeps a value of a script remembers the world it is of
+      # (issue #2752), so a new field uses `KeptValue`.
+      - name: No new bare value of a script (etc/ci/check_kept_values.py)
+        timeout-minutes: 5
+        run: |
+          python3 etc/ci/check_kept_values.py --self-test
+          python3 etc/ci/check_kept_values.py
+
       # Reads Cargo.toml files and source files only: a `#[test]` in a target that says
       # `test = false` is never compiled. The first command tries the check on made-up crates.
       - name: No test that never runs (etc/ci/check_unit_tests_run.py)

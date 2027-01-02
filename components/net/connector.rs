@@ -1356,7 +1356,7 @@ impl Road {
         };
         // Nothing comes back to such a client, and keeping it would push out another.
         if partition.is_of_nobody() {
-            return choose(&self.new_clients());
+            return self.client_of_its_own();
         }
         let key = (partition.top().clone(), partition.inner().is_some());
         // Dropped after the lock.
@@ -1373,6 +1373,11 @@ impl Road {
         let client = choose(&found);
         clients.push((key, found));
         client
+    }
+
+    /// A client that is not kept: its connections and TLS sessions go with the request.
+    pub(crate) fn client_of_its_own(&self) -> ServoClient {
+        self.new_clients().usual
     }
 
     fn new_clients(&self) -> Clients {

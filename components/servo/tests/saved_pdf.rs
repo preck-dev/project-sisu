@@ -370,7 +370,7 @@ const GROUND: [u8; 3] = [250, 240, 230];
 
 /// One cell for each thing that is painted of a box: what it is, and its content. In a cell,
 /// `b` is a box of 80 by 80 pixels with 10 around it.
-const BOXES: [(&str, &str); 24] = [
+const BOXES: [(&str, &str); 25] = [
     (
         "background clip",
         "<div class=b style='background: rgb(0,100,200); background-clip: content-box; \
@@ -488,6 +488,21 @@ const BOXES: [(&str, &str); 24] = [
         "clip path with large radii",
         "<div class=b style='height: 40px; background: rgb(0,60,160); \
          clip-path: inset(0 round 999px)'></div>",
+    ),
+    // The last cell that the viewport has room for. Its lines: a colour of the words' own;
+    // none for their fill, in an inner box; none at all; and a table's row without words.
+    (
+        "background cut to text",
+        "<div style='position: absolute; left: 8px; font: bold 28px/30px sans-serif; \\
+         --blue: rgb(0,100,200)'>\\
+         <div style='background: var(--blue); background-clip: text; color: var(--blue)'>HHH</div>\\
+         <div style='background: var(--blue); background-clip: text; color: var(--blue); \\
+         -webkit-text-fill-color: transparent'><span>HHH</span></div>\\
+         <div style='background: var(--blue); background-clip: text; color: transparent'>HHH</div>\\
+         </div>\\
+         <table style='position: absolute; left: 10px; top: 91px; border-spacing: 0'>\\
+         <tr style='background: red; background-clip: text'>\\
+         <td style='height: 8px'></td><td style='height: 8px'></td></tr></table>",
     ),
 ];
 

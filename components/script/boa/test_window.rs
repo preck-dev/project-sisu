@@ -336,6 +336,12 @@ impl RealWindow<'_> {
         })
     }
 
+    /// Lets listeners of an isolated world run in a debug build, which otherwise stops when one is given the page's
+    /// event (row 7 of section 2.3 of `docs/design/extensions.md`, until step B3).
+    pub fn leave_listeners_unchecked(&self) {
+        js::dom::leave_calls_unchecked();
+    }
+
     /// The global object of the world that the scripts of the test run in. The window keeps it alive.
     fn global_object(&self) -> NonNull<JSObject> {
         js::dom::existing_wrapper(&*self.window, self.world)

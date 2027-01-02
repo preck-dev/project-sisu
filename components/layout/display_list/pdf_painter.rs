@@ -32,7 +32,9 @@ use style::Zero;
 use style::computed_values::background_clip::single_value::T as BackgroundClip;
 use style::computed_values::text_decoration_style::T as TextDecorationStyle;
 use style::computed_values::visibility::T as Visibility;
+use style::properties::ComputedValues;
 use style::values::computed::TextDecorationLine;
+use webrender_api::ColorF;
 use webrender_api::units::LayoutSideOffsets;
 
 use super::background::get_cyclic;
@@ -45,7 +47,8 @@ use super::{
 };
 use crate::flow::inline::TypesetOrientation;
 use crate::fragment_tree::{
-    BackgroundMode, BoxFragment, BoxFragmentWithStyle, FragmentFlags, FragmentTree, TextFragment,
+    BackgroundMode, BoxFragment, BoxFragmentWithStyle, Fragment, FragmentFlags, FragmentTree,
+    TextFragment,
 };
 use crate::geom::{PhysicalPoint, PhysicalRect, PhysicalSides};
 use crate::style_ext::{BorderStyleColor, ComputedValuesExt};
@@ -72,6 +75,7 @@ pub(crate) fn paint_pdf_page(
         open_clip_hides: false,
         fonts: Default::default(),
         character_offsets: Default::default(),
+        readable_colors: Default::default(),
     };
     PaintTraversal::traverse(&stacking_context_tree.root_stacking_context, &mut painter);
     painter.close_clips();
@@ -95,6 +99,20 @@ struct PdfPainter<'a, 'surface> {
     /// For each text of an inline formatting context, the byte offset of each of its
     /// characters and of its end.
     character_offsets: FxHashMap<*const String, Vec<usize>>,
+    /// For each text that a background is cut to (`background-clip: text`), which the PDF leaves
+    /// out: the colour to draw it in if its fill colour lets it not be seen.
+    readable_colors: FxHashMap<*const TextFragment, ColorF>,
+}
+
+/// The `background-clip` of the bottom-most layer of pictures, which clips the colour too.
+fn bottom_clip(style: &ComputedValues) -> &BackgroundClip {
+    let background = style.get_background();
+    let last_layer = background.background_image.0.len() - 1;
+    get_cyclic(&background.background_clip.0, last_layer)
+}
+
+fn is_cut_to_text(clip: &BackgroundClip) -> bool {
+    matches!(clip, BackgroundClip::Text | BackgroundClip::BorderAreaText)
 }
 
 /// A glyph and where it is along the line, from the start of the fragment's glyphs.
@@ -277,6 +295,9 @@ impl PdfPainter<'_, '_> {
         if let BackgroundMode::Extra(ref extra_backgrounds) = fragment.background_mode {
             for extra_background in extra_backgrounds {
                 let style = extra_background.style.borrow();
+                if is_cut_to_text(bottom_clip(&style)) {
+                    continue;
+                }
                 let color = style.resolve_color(&style.get_background().background_color);
                 fill_rounded_rect(
                     self.surface,
@@ -290,9 +311,21 @@ impl PdfPainter<'_, '_> {
         let style = fragment.style();
         let background = style.get_background();
         let color = style.resolve_color(&background.background_color);
-        // The colour is clipped as the bottom-most layer of pictures is.
-        let last_layer = background.background_image.0.len() - 1;
-        let (rect, radii) = match get_cyclic(&background.background_clip.0, last_layer) {
+        let clip = bottom_clip(style);
+        if is_cut_to_text(clip) {
+            // Filled, the box would hide the words or stand there without them.
+            let readable = [style.get_inherited_text().color, color]
+                .into_iter()
+                .map(rgba)
+                .find(|color| color.a > 0.);
+            if let Some(readable) = readable {
+                for child in &fragment.children {
+                    self.keep_readable(child, readable);
+                }
+            }
+            return;
+        }
+        let (rect, radii) = match clip {
             BackgroundClip::ContentBox => (
                 *builder.content_rect(),
                 offset_radii(
@@ -304,9 +337,36 @@ impl PdfPainter<'_, '_> {
                 *builder.padding_rect(),
                 offset_radii(builder.border_radius(), -fragment.border().to_webrender()),
             ),
-            _ => (builder.border_rect, builder.border_radius()),
+            BackgroundClip::BorderBox |
+            BackgroundClip::BorderArea |
+            BackgroundClip::Text |
+            BackgroundClip::BorderAreaText => (builder.border_rect, builder.border_radius()),
         };
         fill_rounded_rect(self.surface, rect, radii, rgba(color));
+    }
+
+    /// Notes `color` for all text in `fragment`. An inner box that is cut to its text is
+    /// painted later and so has the last word.
+    fn keep_readable(&mut self, fragment: &Fragment, color: ColorF) {
+        match fragment {
+            Fragment::LayoutRoot(layout_root) => self.keep_readable(&layout_root.inner(), color),
+            Fragment::Box(box_fragment) | Fragment::Float(box_fragment) => {
+                for child in &box_fragment.children {
+                    self.keep_readable(child, color);
+                }
+            },
+            Fragment::Positioning(positioning) => {
+                for child in &positioning.children {
+                    self.keep_readable(child, color);
+                }
+            },
+            Fragment::Text(text) => {
+                self.readable_colors.insert(Arc::as_ptr(text), color);
+            },
+            Fragment::AbsoluteOrFixedPositionedPlaceholder(..) |
+            Fragment::Image(..) |
+            Fragment::IFrame(..) => {},
+        }
     }
 
     fn font(&mut self, font: &FontRef) -> Option<krilla::text::Font> {
@@ -440,7 +500,12 @@ impl PdfPainter<'_, '_> {
         }
 
         let style = fragment.style();
-        let color = rgba(style.resolve_color(style.get__webkit_text_fill_color()));
+        let mut color = rgba(style.resolve_color(style.get__webkit_text_fill_color()));
+        if color.a == 0. &&
+            let Some(&readable) = self.readable_colors.get(&std::ptr::from_ref(fragment))
+        {
+            color = readable;
+        }
         let (paint, opacity) = paint_of(color);
         self.surface.set_fill(Some(Fill {
             paint: paint.into(),

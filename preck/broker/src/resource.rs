@@ -26,8 +26,8 @@ use net_traits::request::{
 };
 use net_traits::response::{PendingRedirect, ResponseInit};
 use net_traits::{
-    CookieSource, CoreResourceMsg, FetchChannels, FetchResponseMsg, NetworkError,
-    ResourceFetchTiming, ResourceTimingType, WebSocketNetworkEvent, third_party,
+    CookieSource, CoreResourceMsg, DatagramEvent, DatagramRefusal, FetchChannels, FetchResponseMsg,
+    NetworkError, ResourceFetchTiming, ResourceTimingType, WebSocketNetworkEvent, third_party,
 };
 use profile_traits::generic_callback::GenericCallback as ProfileCallback;
 use servo_base::generic_channel::{
@@ -38,10 +38,13 @@ use servo_base::id::{CookieStoreId, HistoryStateId, PipelineId};
 use servo_url::{ImmutableOrigin, ServoUrl};
 
 use crate::answers::broken_off;
-use crate::budget::{DESCRIPTORS_OF_A_CHANNEL, DESCRIPTORS_OF_A_SENDER, MOST_WEBSOCKETS};
+use crate::budget::{
+    DESCRIPTORS_OF_A_CHANNEL, DESCRIPTORS_OF_A_SENDER, MOST_DATAGRAM_SOCKETS, MOST_WEBSOCKETS,
+};
 use crate::gate::{Owed, gate_answering_notify};
 use crate::orb::OpaqueResponseBlocking;
 use crate::record::{LiveRequest, ProcessRecord, navigation_key};
+use crate::redirects::Told;
 use crate::{Refused, files};
 
 /// The channel's name in the log.
@@ -1513,6 +1516,11 @@ fn check_using(
         CoreResourceMsg::FileManagerForProcess(..) => first_process_only("FileManagerForProcess"),
         CoreResourceMsg::ProcessFilesEnded(_) => first_process_only("ProcessFilesEnded"),
 
+        // **Check 76.** A datagram socket is for a page that the process holds: it ends with
+        // that page, and the network counts its limits for that page.
+        CoreResourceMsg::OpenDatagrams { page, .. } => {
+            pipeline_of_the_process(record, "OpenDatagrams", *page)
+        },
         // The identifiers that a process made (F1): the requests, the history states and the pages'
         // keep-alive records. The cookie listeners are with the cookies, above.
         CoreResourceMsg::Cancel(ids) => requests_of_the_process(record, "Cancel", ids),
@@ -1574,6 +1582,8 @@ fn note_late(record: &ProcessRecord, message: &CoreResourceMsg) {
 fn may_be_passed_on(record: &ProcessRecord, message: &CoreResourceMsg) -> bool {
     let builder = match message {
         CoreResourceMsg::Fetch(builder, _) | CoreResourceMsg::FetchRedirect(builder, ..) => builder,
+        // A socket would outlive the process that asked for it.
+        CoreResourceMsg::OpenDatagrams { .. } => return !record.is_closed(),
         _ => return true,
     };
     let answered_into_a_callback = matches!(
@@ -1675,6 +1685,10 @@ fn refusal(message: CoreResourceMsg, reason: &str) -> Option<Owed> {
             Some(Owed::new(reply, [0]))
         },
         CoreResourceMsg::ToFileManager(message) => files::refusal(message),
+        CoreResourceMsg::OpenDatagrams { events, .. } => Some(Owed::new(
+            events,
+            [DatagramEvent::Closed(DatagramRefusal::Broker)],
+        )),
         _ => None,
     }
 }
@@ -1720,22 +1734,22 @@ fn is_to_another_site(from: &ServoUrl, to: &ServoUrl) -> bool {
 
 /// **A redirect to another site** (#941). The page of that site runs in another process, which
 /// follows the redirect: this process is not told of it, does not come to hold the site and may
-/// not follow. `true` if someone takes the page over. If the answer is no such redirect, or no one
-/// does, it goes on to the process, which may not follow it all the same.
+/// not follow. If the answer is no such redirect, or no one takes the page over, it goes on to the
+/// process, which may not follow it all the same.
 fn leaves_for_another_site(
     record: &ProcessRecord,
     navigation: &Navigation,
     response: &FetchResponseMsg,
-) -> bool {
+) -> Told {
     let FetchResponseMsg::ProcessResponse(_, Ok(metadata)) = response else {
-        return false;
+        return Told::NoOne;
     };
     let metadata = metadata.metadata();
     let Some(Ok(location)) = &metadata.location_url else {
-        return false;
+        return Told::NoOne;
     };
     if !is_to_another_site(&metadata.final_url, location) {
-        return false;
+        return Told::NoOne;
     }
     // The network reads the address to go to from the header, not from `location_url`.
     let mut headers = HeaderMap::new();
@@ -1769,8 +1783,10 @@ fn leaves_for_another_site(
 /// for a redirect that the process follows itself (`redirect_mode` is `Manual`), the one that it
 /// leads to (`location_url`). The process holds the site of each from the moment the answer is on
 /// its way, and may follow the redirect to the second. The network is where this is read, not the
-/// process: a process that says it was sent somewhere has not been.
-fn note_answer(record: &ProcessRecord, pipeline: PipelineId, response: &FetchResponseMsg) {
+/// process: a process that says it was sent somewhere has not been. `false` for a redirect that
+/// the constellation cannot be told of because too many of the process wait (#719): nothing is
+/// noted, and the process must not be given the answer.
+fn note_answer(record: &ProcessRecord, pipeline: PipelineId, response: &FetchResponseMsg) -> bool {
     if let FetchResponseMsg::ProcessResponse(_, Ok(metadata)) = response {
         let metadata = metadata.metadata();
         let location = match &metadata.location_url {
@@ -1779,14 +1795,15 @@ fn note_answer(record: &ProcessRecord, pipeline: PipelineId, response: &FetchRes
             },
             _ => None,
         };
-        record.hold_answer(pipeline, &metadata.final_url, location);
         // What the redirect does to the method and the body of the load is for the
         // constellation to keep, from the network's status.
         if location.is_some() &&
-            let Some(status) = metadata.status.try_code()
+            let Some(status) = metadata.status.try_code() &&
+            !record.redirected_within_the_site(pipeline, status.as_u16())
         {
-            record.redirected_within_the_site(pipeline, status.as_u16());
+            return false;
         }
+        record.hold_answer(pipeline, &metadata.final_url, location);
         if location.is_none() {
             record.page_answered(pipeline, &metadata.final_url);
         }
@@ -1798,6 +1815,7 @@ fn note_answer(record: &ProcessRecord, pipeline: PipelineId, response: &FetchRes
             record.hold_answer_for_pipeline(pipeline, location);
         }
     }
+    true
 }
 
 /// The answer to a watched request, as far as its process has been given it. If the network's
@@ -1882,13 +1900,30 @@ fn watching(
                 if navigation.taken_away {
                     return;
                 }
-                note_answer(&record, navigation.pipeline, &response);
-                if leaves_for_another_site(&record, navigation, &response) {
-                    navigation.taken_away = true;
-                    answer.let_go(accepted);
-                    return;
+                let told = if note_answer(&record, navigation.pipeline, &response) {
+                    leaves_for_another_site(&record, navigation, &response)
+                } else {
+                    Told::TooMany
+                };
+                match told {
+                    Told::NoOne => answer.send(response),
+                    Told::Taken => {
+                        navigation.taken_away = true;
+                        answer.let_go(accepted);
+                    },
+                    // This thread is shared by all processes and cannot wait.
+                    Told::TooMany => {
+                        navigation.taken_away = true;
+                        record.refuse_asked(
+                            CHANNEL,
+                            "(redirect)",
+                            "too many of its redirects wait for the constellation".to_owned(),
+                        );
+                        let (response, end) = broken_off(answer.id);
+                        answer.send(response);
+                        answer.send(end);
+                    },
                 }
-                answer.send(response);
             },
             Watching::Opaque(blocking) => {
                 for out in blocking.feed(response) {
@@ -1946,6 +1981,28 @@ fn websocket(
         .hold_descriptors(DESCRIPTORS_OF_A_CHANNEL + 1)?;
     ProfileCallback::new(move |event: Result<WebSocketNetworkEvent, SendError>| {
         let _held = (&slot, &descriptors, &live);
+        if let Ok(event) = event {
+            let _ = target.send(event);
+        }
+    })
+    .map_err(|error| format!("its events could not be passed on ({error:?})"))
+}
+
+/// As [`websocket`], for the events of a datagram socket.
+fn datagrams(
+    record: &ProcessRecord,
+    target: GenericCallback<DatagramEvent>,
+) -> Result<GenericCallback<DatagramEvent>, String> {
+    let slot = record
+        .answers()
+        .datagram_slot()
+        .ok_or_else(|| format!("it has {MOST_DATAGRAM_SOCKETS} datagram sockets open already"))?;
+    // The callback's channel, the receiver of what the page sends, and the socket.
+    let descriptors = record
+        .answers()
+        .hold_descriptors(DESCRIPTORS_OF_A_CHANNEL + 2)?;
+    GenericCallback::new(move |event: Result<DatagramEvent, SendError>| {
+        let _held = (&slot, &descriptors);
         if let Ok(event) = event {
             let _ = target.send(event);
         }
@@ -2131,6 +2188,27 @@ fn watch(record: &Arc<ProcessRecord>, message: CoreResourceMsg) -> Option<CoreRe
                     ),
                     &reason,
                 );
+                None
+            },
+        },
+        CoreResourceMsg::OpenDatagrams {
+            page,
+            ipv6,
+            events,
+            actions,
+            unreadable_report: _,
+        } => match datagrams(record, events.clone()) {
+            Ok(events) => Some(CoreResourceMsg::OpenDatagrams {
+                page,
+                ipv6,
+                events,
+                actions,
+                // What the page says is read on the router, in the group of its process.
+                unreadable_report: record.unreadable_report(),
+            }),
+            Err(reason) => {
+                record.refuse_asked(CHANNEL, "OpenDatagrams", reason);
+                let _ = events.send(DatagramEvent::Closed(DatagramRefusal::TooManySockets));
                 None
             },
         },

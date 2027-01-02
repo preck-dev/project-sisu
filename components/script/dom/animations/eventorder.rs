@@ -54,9 +54,12 @@ impl CompositeOrder {
 }
 
 /// Times are compared in microseconds, so that the rounding of sums does not part what is due
-/// at the same time.
-fn microseconds(seconds: f64) -> i64 {
-    (seconds * 1_000_000.).round() as i64
+/// at the same time. The clocks count whole nanoseconds, and a sum is first taken back to
+/// those: else a time on the edge between two microseconds, such as 1.2345675 s, could fall to
+/// either side.
+pub fn microseconds(seconds: f64) -> i64 {
+    let nanoseconds = (seconds * 1_000_000_000.).round() as i64;
+    (nanoseconds + 500).div_euclid(1_000)
 }
 
 /// An event that waits to be sent.

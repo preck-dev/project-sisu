@@ -877,6 +877,43 @@ const CURSOR_HTML: &str = "data:text/html,<!DOCTYPE html>\
     <body><div></div></body>\
 ";
 
+/// The cursor follows a change of the page under a pointer that does not move (issue #2831).
+#[test]
+fn test_cursor_follows_a_change_under_a_still_pointer() {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .url(
+            Url::parse(
+                "data:text/html,<!DOCTYPE html><style>div { width: 100px; height: 100px; \
+                 cursor: crosshair; }</style><body style=\"margin: 0\"><div></div></body>",
+            )
+            .unwrap(),
+        )
+        .build();
+
+    show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
+
+    webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(
+        DevicePoint::new(50., 50.).into(),
+    )));
+    let captured_delegate = delegate.clone();
+    servo_test.spin(move || !captured_delegate.cursor_changed.get());
+    assert_eq!(webview.cursor(), Cursor::Named(NamedCursor::Crosshair));
+
+    delegate.cursor_changed.set(false);
+    let _ = evaluate_javascript(
+        &servo_test,
+        webview.clone(),
+        "const style = document.querySelector('div').style; \
+         style.cursor = 'text'; style.background = 'green';",
+    );
+    let captured_delegate = delegate.clone();
+    servo_test.spin(move || !captured_delegate.cursor_changed.get());
+    assert_eq!(webview.cursor(), Cursor::Named(NamedCursor::Text));
+}
+
 /// This test tests that moving a cursor into a custom cursor area will change to a custom cursor.
 /// It then confirms that moving out of the area will revert to the default cursor.
 #[test]
