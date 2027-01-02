@@ -2905,6 +2905,9 @@ where
             ScriptToConstellationMessage::AbortLoadUrl => {
                 self.handle_abort_load_url_msg(webview_id, source_pipeline_id);
             },
+            ScriptToConstellationMessage::StopNavigationForDocumentOpen => {
+                self.handle_stop_navigation_for_document_open(webview_id, source_pipeline_id);
+            },
             ScriptToConstellationMessage::LoadFinished {
                 aborted,
                 initial_about_blank,
@@ -8331,19 +8334,7 @@ where
             return;
         }
 
-        let is_top_level_pipeline = self.is_top_level_pipeline_in_webview(webview_id, pipeline_id);
-        if is_top_level_pipeline {
-            self.finish_webview_navigation_if_idle(webview_id, true /* aborted */);
-        } else {
-            // If the navigation is refused, and this concerns an iframe,
-            // we need to take it out of it's "delaying-load-events-mode".
-            // https://html.spec.whatwg.org/multipage/#delaying-load-events-mode
-            self.send_message_to_pipeline(
-                pipeline_id,
-                ScriptThreadMessage::StopDelayingLoadEventsMode(pipeline_id),
-                "Attempted to navigate after closure",
-            );
-        }
+        self.end_navigation_not_made(webview_id, pipeline_id);
     }
 
     #[servo_tracing::instrument(skip_all)]
@@ -8836,6 +8827,118 @@ where
             {
                 warn!("Could not tell an event loop that a tab has left it ({error}).");
             }
+        }
+    }
+
+    /// `document.open()` was called on the document of `pipeline_id`, which stops a navigation
+    /// of its browsing context (the HTML standard's "document open steps"): the page that was on
+    /// its way would take the written document's place (issue #1946). What the person or the
+    /// history asked for goes on, so that a page cannot hold on to its tab.
+    fn handle_stop_navigation_for_document_open(
+        &mut self,
+        webview_id: WebViewId,
+        pipeline_id: PipelineId,
+    ) {
+        let Some(frame) = self
+            .pipelines
+            .get(&pipeline_id)
+            .map(|pipeline| pipeline.browsing_context_id)
+        else {
+            return;
+        };
+        // A page that the frame has left stops nothing.
+        let Some(parent_pipeline_id) = self
+            .browsing_contexts
+            .get(&frame)
+            .filter(|context| context.pipeline_id == pipeline_id)
+            .map(|context| context.parent_pipeline_id)
+        else {
+            return;
+        };
+
+        // What the frame asked for and its parent has not answered yet.
+        let asked = self
+            .asked_frame_loads
+            .get(&frame)
+            .is_some_and(|asked| !asked.overtaken);
+        // The question about a redirect of a load that no page asked for stays: its answer is
+        // what goes on with that load (issue #941).
+        #[cfg(feature = "multiprocess")]
+        let asked = asked && {
+            let redirected = self.asked_frame_loads[&frame]
+                .redirected
+                .as_ref()
+                .map(|(pending, _)| *pending);
+            !self.webviews.get(&webview_id).is_some_and(|webview| {
+                webview.pending_changes.iter().any(|change| {
+                    Some(change.new_pipeline_id) == redirected &&
+                        !matches!(change.asked_by, LoadAskedBy::Page(_))
+                })
+            })
+        };
+        if asked {
+            self.asked_frame_loads.remove(&frame);
+        }
+
+        let stopped: Vec<PipelineId> = self
+            .webviews
+            .get(&webview_id)
+            .into_iter()
+            .flat_map(|webview| &webview.pending_changes)
+            .filter(|change| {
+                change.browsing_context_id == frame &&
+                    change.new_pipeline_id != pipeline_id &&
+                    matches!(change.asked_by, LoadAskedBy::Page(_))
+            })
+            .map(|change| change.new_pipeline_id)
+            .collect();
+        for &new_pipeline_id in &stopped {
+            // Before the `<iframe>` hears that the load has ended: it keeps holding back the
+            // `load` of its page until the written document is there.
+            if let Some(parent_pipeline_id) = parent_pipeline_id {
+                let msg = ScriptThreadMessage::UpdatePipelineId(
+                    parent_pipeline_id,
+                    frame,
+                    webview_id,
+                    pipeline_id,
+                    UpdatePipelineIdReason::StoppedByDocumentOpen(new_pipeline_id),
+                );
+                self.send_message_to_pipeline(
+                    parent_pipeline_id,
+                    msg,
+                    "Load stopped by document.open()",
+                );
+            }
+            self.handle_abort_load_url_msg(webview_id, new_pipeline_id);
+        }
+        if asked {
+            self.settle_frame_if_no_load_is_coming(webview_id, frame);
+        }
+
+        // What waits for the embedder's answer is not made either: the answer finds nothing.
+        if self
+            .pending_approval_navigations
+            .get(&pipeline_id)
+            .is_some_and(|navigation| matches!(navigation.asked_by, LoadAskedBy::Page(_)))
+        {
+            self.pending_approval_navigations.remove(&pipeline_id);
+            self.end_navigation_not_made(webview_id, pipeline_id);
+        }
+    }
+
+    /// Ends the wait for a navigation of `pipeline_id` that needed approval and is not made.
+    fn end_navigation_not_made(&mut self, webview_id: WebViewId, pipeline_id: PipelineId) {
+        if self.is_top_level_pipeline_in_webview(webview_id, pipeline_id) {
+            self.finish_webview_navigation_if_idle(webview_id, true /* aborted */);
+        } else {
+            // If the navigation is refused, and this concerns an iframe,
+            // we need to take it out of it's "delaying-load-events-mode".
+            // https://html.spec.whatwg.org/multipage/#delaying-load-events-mode
+            self.send_message_to_pipeline(
+                pipeline_id,
+                ScriptThreadMessage::StopDelayingLoadEventsMode(pipeline_id),
+                "Attempted to navigate after closure",
+            );
         }
     }
 

@@ -8,7 +8,7 @@
 
 The main documents of this folder. A document says what is proposed or specified; what is built is in [docs/shell.md](../shell.md), [docs/headless.md](../headless.md) and the [README](../../README.md#what-works-today).
 
-- [kept-apart.md](kept-apart.md): the HTTP cache, connections, cookies, storage and workers kept apart by the site in the address field: what the others do, every store with its key today, the cost, and the steps. Nothing of it is built. What is built, the refusal, is in [third-party.md](third-party.md).
+- [kept-apart.md](kept-apart.md): the HTTP cache, connections, cookies, storage and workers kept apart by the site in the address field: what the others do, every store with its key today, the cost, and the steps. Only the first step is built, which changes nothing for pages. What is built, the refusal, is in [third-party.md](third-party.md).
 - [device-loss.md](device-loss.md): how the engine would go on when the graphics device that draws the pages is lost, in parts. Nothing of it is built.
 - [wheel-without-script.md](wheel-without-script.md): when a wheel or a finger scrolls a page without waiting for its script, and the time limit where it waits.
 - [printing.md](printing.md): the plan for printing a page and for saving it as a PDF: what the engine has, where a page is cut into sheets, the crate that writes the PDF, what Windows' print window needs, and the steps. Nothing of it is built.
@@ -32,6 +32,7 @@ The main documents of this folder. A document says what is proposed or specified
 - [blocker-lists.md](blocker-lists.md): the specification of the blocker's lists: which lists, what each publisher says about passing its list on, the form of the lists file, what the browser checks before it uses one, the job that builds it, and what the blocker is asked about the requests the engine adds to a page.
 - [updater.md](updater.md): the specification of the updater: the threats, the three kinds of key and how each is kept and replaced, the signed index and what the browser checks before it uses one, how it can be found out that somebody was given another index, the package and how a version is put in place, and what the host must serve.
 - [relay.md](relay.md): a research note on a relay between the browser and its makers' host, so that the makers would not see internet addresses: five options, who could run a relay, what it costs, and a recommendation. Nothing of it is built.
+- [extensions.md](extensions.md): a study of extensions: what a second JavaScript world for a page still needs and where it leaks today, the functions that three password managers and a content blocker call, where an extension runs under the process split and in private windows, and the steps with their sizes. Nothing of it is built.
 - [user-agent.md](user-agent.md): what the engine says about itself to sites, the five strings tried on the 200 target sites, and where the string is set.
 - [broken-answers.md](broken-answers.md): what an answer that breaks off gives a page, here and in Chromium and Firefox.
 - [ux/settings.md](ux/settings.md): the specification of Settings: the seven categories, what each setting says, its usual value in each protection mode and what leaves the computer because of it, how the search finds a setting, and how everything is put back.

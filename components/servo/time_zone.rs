@@ -5,8 +5,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The system's time zone, which the first process finds out at its start and gives to the content
-//! processes in their options (issue #1932): one that is locked down is to read no file and no
-//! registry key for it.
+//! processes in their options (issues #1932 and #1976): one that is locked down is to read no file
+//! and no registry key for it.
 
 /// The IANA name of the system's zone, such as `Europe/Stockholm`: the one of the variable `TZ` if it
 /// is set, which is what `Date` of the C library and of SpiderMonkey go by, else the system's. `None`
@@ -88,4 +88,16 @@ mod tests {
     fn the_system_tells_its_zone() {
         assert!(of_the_system().is_some_and(|name| !name.is_empty()));
     }
+}
+
+#[test]
+fn only_a_name_of_the_zone_data_is_given_on() {
+    assert_eq!(
+        checked(Some("posix/Europe/Stockholm".to_owned())).as_deref(),
+        Some("Europe/Stockholm")
+    );
+    assert_eq!(checked(Some("Etc/UTC".to_owned())).as_deref(), Some("UTC"));
+    assert_eq!(checked(Some("CET-1CEST,M3.5.0,M10.5.0/3".to_owned())), None);
+    assert_eq!(checked(Some("../../etc/passwd".to_owned())), None);
+    assert_eq!(checked(None), None);
 }

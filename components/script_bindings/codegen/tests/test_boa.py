@@ -788,10 +788,11 @@ class ProxyTests(unittest.TestCase):
             for path, text in self.real.items()
             if path.startswith("Bindings/") and "pub const PROXY:" in text
         }
-        # 31 interfaces that declare indexed or named operations and 5 that inherit them (the real set has 37
+        # 32 interfaces that declare indexed or named operations and 5 that inherit them (the real set has 38
         # descriptors that are proxies; `Location` is the cross-origin one).
-        self.assertEqual(36, len(proxies))
+        self.assertEqual(37, len(proxies))
         for name in (
+            "SourceBufferList",
             "NodeList",
             "HTMLCollection",
             "DOMTokenList",

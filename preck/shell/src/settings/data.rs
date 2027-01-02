@@ -34,7 +34,7 @@ const PROXY_WORDS: &[&str] = &[
     "firewall",
 ];
 
-pub static THINGS: [Thing; 55] = [
+pub static THINGS: [Thing; 56] = [
     Thing {
         id: "startup.open",
         cat: Cat::General,
@@ -152,6 +152,28 @@ pub static THINGS: [Thing; 55] = [
         leaves: "Nothing",
         sent: false,
         words: &["count", "counter", "statistics", "hide"],
+        back: Back::Usual,
+        hidden: false,
+        check: false,
+    },
+    Thing {
+        id: "new_tab.sites_often",
+        cat: Cat::General,
+        group: "New tab page",
+        kind: Kind::Setting,
+        control: Control::Switch,
+        name: "Add sites I visit often",
+        says: "The new tab page shows, after the sites you pinned, the ones you visit often, read from the history on this computer.",
+        extra: &[],
+        always: &[],
+        folded: &[],
+        values: &[("on", "On"), ("off", "Off")],
+        usual: Usual::Same("on"),
+        no_usual: false,
+        free: false,
+        leaves: "Nothing",
+        sent: false,
+        words: &["sites", "tiles", "visited", "often"],
         back: Back::Usual,
         hidden: false,
         check: false,

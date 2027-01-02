@@ -118,6 +118,7 @@ use crate::dom::bindings::str::{DOMString, USVString};
 use crate::dom::bindings::trace::JSTraceable;
 #[cfg(feature = "spidermonkey")]
 use crate::dom::bindings::utils::get_array_index_from_id;
+use crate::dom::console::Console;
 use crate::dom::dissimilaroriginwindow::DissimilarOriginWindow;
 use crate::dom::document::Document;
 use crate::dom::element::Element;
@@ -1152,6 +1153,14 @@ impl WindowProxy {
         if sandboxing_flag_set
             .contains(SandboxingFlagSet::SANDBOXED_AUXILIARY_NAVIGATION_BROWSING_CONTEXT_FLAG)
         {
+            if let Some(document) = current_navigable.document() {
+                Console::internal_warn(
+                    cx,
+                    document.window().upcast(),
+                    "Blocked a new window: this document is sandboxed without allow-popups."
+                        .to_owned(),
+                );
+            }
             return (None, WindowOpenType::ExistingOrNone);
         }
         // ↪ If the user agent has been configured such that in this instance it
