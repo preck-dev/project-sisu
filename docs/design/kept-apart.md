@@ -6,7 +6,7 @@
 
 # Storage, the HTTP cache and connections kept apart by site (#2391, with #2126)
 
-**State, 1 January 2027:** a design. Nothing of it is built. The code was read on `dev` at `0d0436f9f0`, not run. What is built, the refusal, is in [third-party.md](third-party.md).
+**State, 1 January 2027:** a design. Of [the steps](#the-steps), step 1 is built (#2737): each request has its partition, and nothing uses it yet, so nothing is kept apart by it. The code was read on `dev` at `0d0436f9f0`, not run. What is built, the refusal, is in [third-party.md](third-party.md).
 
 **In short.**
 

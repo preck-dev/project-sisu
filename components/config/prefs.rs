@@ -515,6 +515,10 @@ pub struct Preferences {
     pub media_process_enabled: bool,
     /// Enable a non-standard event handler for verifying behavior of media elements during tests.
     pub media_testing_enabled: bool,
+    /// What the network keeps is kept apart by site (`docs/design/kept-apart.md`). Off, every
+    /// request has the same partition. It is there to measure one build both ways, and is not in
+    /// Settings.
+    pub network_apart_enabled: bool,
     /// The default timeout set for establishing a network connection in seconds. This amount
     /// if for the entire process of connecting to an address. For instance, if a particular host is
     /// associated with multiple IP addresses, this timeout will be divided equally among
@@ -790,6 +794,7 @@ impl Preferences {
             media_process_audio_sink: String::new(),
             media_process_enabled: false,
             media_testing_enabled: false,
+            network_apart_enabled: true,
             network_connection_timeout: 15,
             network_cookies_third_party_blocked: true,
             network_cookies_third_party_allowed_sites: Vec::new(),
