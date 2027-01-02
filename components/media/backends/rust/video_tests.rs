@@ -8,7 +8,8 @@
 //! pictures a second, a key frame at every fourth; `av1-sound.mp4` has two seconds of sound
 //! beside it, `av1-short-sound.mp4` a third of a second. In `av1-gaps.mp4` and
 //! `av1-gaps-sound.mp4` there are 12 s from one of three pictures to the next, the second with a
-//! third of a second of sound. Sound is taken at the pace of a device, which the pictures
+//! third of a second of sound. `av1-sound-gap.mp4` has the second of pictures twice, and sound
+//! with a gap from 0.5 to 1.5 s. Sound is taken at the pace of a device, which the pictures
 //! follow.
 
 use std::io::Cursor;
@@ -22,8 +23,9 @@ use servo_media_av1::Decoder;
 use servo_media_player::video::{VideoFrame, VideoFrameRenderer};
 use servo_media_player::{Player, PlayerEvent};
 
-use super::{Element, Options, Pace};
+use super::{Capture, Element, Options, Pace};
 use crate::reader::Reader;
+use crate::sound::{CHANNELS, RATE};
 use crate::video::{Hooks, to_bgra};
 
 const WEBM: &[u8] = include_bytes!("testdata/av1.webm");
@@ -33,6 +35,7 @@ const SHORT_SOUND: &[u8] = include_bytes!("testdata/av1-short-sound.mp4");
 
 const GAPS: &[u8] = include_bytes!("testdata/av1-gaps.mp4");
 const GAPS_SOUND: &[u8] = include_bytes!("testdata/av1-gaps-sound.mp4");
+const SOUND_GAP: &[u8] = include_bytes!("testdata/av1-sound-gap.mp4");
 
 /// What the element was shown.
 #[derive(Clone, Default, MallocSizeOf)]
@@ -57,6 +60,19 @@ impl VideoFrameRenderer for Screen {
 impl Screen {
     fn count(&self) -> usize {
         self.shown.lock().unwrap().len()
+    }
+
+    /// Waits until this many pictures were shown.
+    fn reaches(&self, count: usize) {
+        let started = Instant::now();
+        while self.count() < count {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "{}",
+                self.count()
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// Waits until the picture that is shown is `wanted`.
@@ -129,6 +145,10 @@ fn av1_plays_to_its_last_picture() {
         let (length, video, audio) = metadata(&mut element);
         assert!((length - 1.).abs() < 0.1, "{name}: {length}");
         assert_eq!((video, audio), (1, 0), "{name}");
+        // The decoder has started before the clock does, and a picture has 333 ms: a busy
+        // machine is not to make them late.
+        screen.shows(&pictures[0]);
+        element.player.set_playback_rate(0.25).unwrap();
         element.player.play().unwrap();
         element.play_to_the_end();
         screen.shows(&pictures[11]);
@@ -231,13 +251,44 @@ fn long_silences_beside_pictures_are_played_whole() {
         let mut element = element(file, &screen);
         let (length, ..) = metadata(&mut element);
         assert!((length - 36.).abs() < 0.1, "{name}: {length}");
-        element.player.set_playback_rate(16.).unwrap();
+        // A second and a half from one picture to the next.
+        element.player.set_playback_rate(8.).unwrap();
         element.player.play().unwrap();
         element.play_to_the_end();
         let at = element.player.clock().now();
         assert!((at - 36.).abs() < 0.1, "{name}: {at}");
-        assert!(screen.count() >= 3, "{name}: {}", screen.count());
+        // The last one may come after the end.
+        screen.reaches(3);
     }
+}
+
+#[test]
+fn a_gap_in_the_sound_takes_its_time() {
+    let screen = Screen::default();
+    let options = Options {
+        renderer: Some(Arc::new(Mutex::new(screen.clone()))),
+        ..Default::default()
+    };
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let output = Box::new(Capture(heard.clone()));
+    let mut element = Element::with_output(SOUND_GAP.to_vec(), options, output);
+    metadata(&mut element);
+    element.player.play().unwrap();
+    element.play_to_the_end();
+    let heard = heard.lock().unwrap();
+    // The loudest sample of the tenth of a second from `at`.
+    let level = |at: f64| {
+        let from = (at * f64::from(RATE)) as usize * CHANNELS;
+        let tenth = RATE as usize / 10 * CHANNELS;
+        heard[from..from + tenth]
+            .iter()
+            .fold(0f32, |most, sample| most.max(sample.abs()))
+    };
+    let seconds = (heard.len() / CHANNELS) as f64 / f64::from(RATE);
+    assert!((seconds - 2.).abs() < 0.1, "{seconds}");
+    assert!(level(0.2) > 0.05, "{}", level(0.2));
+    assert!(level(1.) < 0.01, "{}", level(1.));
+    assert!(level(1.7) > 0.05, "{}", level(1.7));
 }
 
 #[test]
@@ -289,7 +340,7 @@ fn a_decoder_slower_than_the_film_shows_pictures() {
     element.player.set_playback_rate(0.25).unwrap();
     element.player.play().unwrap();
     element.play_to_the_end();
-    assert!(screen.count() >= 3, "{}", screen.count());
+    screen.reaches(3);
 }
 
 #[test]

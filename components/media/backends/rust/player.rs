@@ -27,7 +27,7 @@ use symphonia::core::codecs::CodecParameters;
 use symphonia::core::errors::{Error, SeekErrorKind};
 use symphonia::core::formats::Track;
 
-use crate::reader::Reader;
+use crate::reader::{Reader, TimedPacket};
 use crate::sound::{CHANNELS, RATE, SoundDecoder};
 use crate::source::{ByteQueue, ByteSource, Fetcher, HELD_LIMIT};
 use crate::video::{self, VideoQueue};
@@ -49,6 +49,9 @@ const LENGTH_SLACK: f64 = 0.05;
 const SILENCE_PIECE: f64 = 0.5;
 /// Pictures that are read this far past the sound show that the sound is over, or has a gap.
 const SOUND_LEAD: f64 = 10.;
+/// A gap in the sound beside pictures that is longer than this is played as silence. A shorter
+/// one is not told apart from the sound that the resampler still holds.
+const SOUND_GAP: f64 = 0.5;
 
 /// Where the sound goes.
 pub trait Output: Send {
@@ -407,12 +410,19 @@ fn decode(shared: &Arc<Shared>, options: &mut Options) -> Result<(), String> {
     let mut video_end: f64 = 0.;
     // All of the file has been read.
     let mut ended = false;
+    // A sound packet that comes after a gap: the silence of the gap is made before it.
+    let mut held: Option<TimedPacket> = None;
+    // Where the last sound packet ends, by what was decoded of it: a file may count the gap
+    // after a packet to its length.
+    let mut sound_end: Option<f64> = None;
     let mut broken = 0;
     let mut samples = Vec::new();
     loop {
         // The frames of silence that are to be made before anything more is read: up to the end
         // of the pictures, once the sound is over.
+        // Or up to the sound packet after a gap.
         let due = match sound_id {
+            _ if held.is_some() => held.as_ref().and_then(|read| read.time).unwrap_or(0.),
             Some(_) if !ended => video_end - SOUND_LEAD,
             _ => video_end,
         };
@@ -448,6 +458,8 @@ fn decode(shared: &Arc<Shared>, options: &mut Options) -> Result<(), String> {
             passed = None;
             video_end = 0.;
             ended = false;
+            held = None;
+            sound_end = None;
             target = Some(to);
             let sought = if behind || reader.seeks_only_when_new() || video.is_some() {
                 Err(Error::SeekError(SeekErrorKind::ForwardOnly))
@@ -515,7 +527,11 @@ fn decode(shared: &Arc<Shared>, options: &mut Options) -> Result<(), String> {
         } else if ended {
             last = true;
         } else {
-            match reader.next_packet() {
+            let next = match held.take() {
+                Some(read) => Ok(Some(read)),
+                None => reader.next_packet(),
+            };
+            match next {
                 Ok(Some(read)) => {
                     let track = read.packet.track_id;
                     let pictures = video.as_ref().is_some_and(|video| video.id == track);
@@ -548,6 +564,15 @@ fn decode(shared: &Arc<Shared>, options: &mut Options) -> Result<(), String> {
                         passed = read.time;
                         continue;
                     }
+                    // The pictures follow the sound's clock, so a gap takes its time.
+                    if !pictures &&
+                        video.is_some() &&
+                        let Some((time, next)) = read.time.zip(next_time) &&
+                        time - sound_end.map_or(next, |end| end.max(next)) > SOUND_GAP
+                    {
+                        held = Some(read);
+                        continue;
+                    }
                     #[cfg(test)]
                     assert!(!options.panic_in_decoder, "wanted");
                     if next_time.is_none() {
@@ -555,7 +580,10 @@ fn decode(shared: &Arc<Shared>, options: &mut Options) -> Result<(), String> {
                     }
                     match &mut decoder {
                         Some(decoder) if !pictures => {
-                            if decoder.decode(&read.packet, &mut samples)? {
+                            let decoded = decoder.decode(&read.packet, &mut samples)?;
+                            let length = (samples.len() / CHANNELS) as f64 / f64::from(RATE);
+                            sound_end = read.time.map(|time| time + length);
+                            if decoded {
                                 broken = 0;
                             } else {
                                 broken += 1;
