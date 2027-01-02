@@ -7,12 +7,14 @@
 //! The media backend that is written in Rust (`docs/design/media-rust.md`).
 //!
 //! It plays the sound of media elements: on the output device where the backend is made
-//! [with it](RustBackend::with_device), and else taken at the pace of one and dropped. With the
-//! feature `media-video-in-page-process`, for development only, it shows AV1 pictures too.
+//! [with it](RustBackend::with_device); into a pipe to the process that has the device where it
+//! is [made with one](RustBackend::with_pipe); and else taken at the pace of one and dropped. With
+//! the feature `media-video-in-page-process`, for development only, it shows AV1 pictures too.
 //! Everything else (Web Audio, media streams, WebRTC) is as in the backend that decodes nothing.
 
 #![forbid(unsafe_code)]
 
+pub mod content;
 pub mod device;
 mod keyframe;
 mod mp4;
@@ -29,6 +31,7 @@ mod video;
 mod video;
 
 use std::collections::{HashMap, HashSet};
+use std::io::PipeWriter;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_base::generic_channel::GenericCallback;
@@ -73,7 +76,7 @@ impl Contexts {
 #[derive(Default)]
 pub struct RustBackend {
     contexts: Mutex<Contexts>,
-    /// `None`: this process does not open the device.
+    /// `None`: this process has no way to a device.
     sound: Option<Arc<Mixer>>,
 }
 
@@ -82,7 +85,19 @@ impl RustBackend {
     /// that runs as one. **Never a content process**, which gets the backend of [`Self::init`]: a
     /// client of the sound server can do more than play.
     pub fn with_device() -> Self {
-        let sound = Mixer::start(device::open)
+        Self::playing_into(Mixer::start(device::open))
+    }
+
+    /// The backend of a content process: its sound goes into `pipe`, and the process at the other
+    /// end plays it.
+    pub fn with_pipe(pipe: Arc<PipeWriter>) -> Self {
+        Self::playing_into(Mixer::start(move || {
+            content::PipeDevice::open(pipe.clone())
+        }))
+    }
+
+    fn playing_into(mixer: std::io::Result<Arc<Mixer>>) -> Self {
+        let sound = mixer
             .inspect_err(|error| log::warn!("No thread for the sound: {error}"))
             .ok();
         Self {

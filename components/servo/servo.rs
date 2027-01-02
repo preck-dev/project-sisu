@@ -162,6 +162,17 @@ mod media_platform {
         init();
     }
 
+    /// The library's players in a content process do not send their sound to the first process.
+    #[cfg(feature = "multiprocess")]
+    pub fn content_sound() -> Option<servo_constellation::ContentSoundPipes> {
+        None
+    }
+
+    #[cfg(feature = "multiprocess")]
+    pub fn init_with_sound() {
+        init();
+    }
+
     /// What the first process makes before any media process: the registry, by way of the
     /// library's scanner, and the table of `canPlayType`. No plug-in is loaded into it.
     #[cfg(feature = "multiprocess")]
@@ -254,6 +265,16 @@ mod media_platform {
     }
 
     #[cfg(feature = "multiprocess")]
+    pub fn content_sound() -> Option<servo_constellation::ContentSoundPipes> {
+        None
+    }
+
+    #[cfg(feature = "multiprocess")]
+    pub fn init_with_sound() {
+        init();
+    }
+
+    #[cfg(feature = "multiprocess")]
     pub fn media_process_setup() -> Result<servo_constellation::MediaProcessSetup, String> {
         Err("this build has no media library for a media process".to_owned())
     }
@@ -288,6 +309,54 @@ mod media_platform {
         #[cfg(feature = "media-rust")]
         ServoMedia::init_with_backend(|| Box::new(servo_media_rust::RustBackend::with_device()));
         #[cfg(not(feature = "media-rust"))]
+        init();
+    }
+
+    /// In the first process of several: the device that the sound of the content processes is
+    /// played on, and a pipe to it for each of them.
+    #[cfg(feature = "multiprocess")]
+    pub fn content_sound() -> Option<servo_constellation::ContentSoundPipes> {
+        #[cfg(feature = "media-rust")]
+        {
+            use servo_media_rust::content::Feeding;
+            use servo_media_rust::device;
+            use servo_media_rust::output::Mixer;
+
+            struct Sound(Feeding);
+
+            impl servo_constellation::ContentSound for Sound {
+                fn set_muted(&self, muted: bool) {
+                    self.0.set_muted(muted);
+                }
+            }
+
+            let mixer = Mixer::start(device::open)
+                .inspect_err(|error| log::warn!("No thread for the sound: {error}"))
+                .ok()?;
+            Some(std::sync::Arc::new(move || {
+                let (reader, writer) = std::io::pipe()?;
+                let sound = Box::new(Sound(mixer.feed(reader)?));
+                Ok((writer, sound as Box<dyn servo_constellation::ContentSound>))
+            }))
+        }
+        #[cfg(not(feature = "media-rust"))]
+        None
+    }
+
+    /// In a content process that was given a pipe for its sound.
+    #[cfg(feature = "multiprocess")]
+    pub fn init_with_sound() {
+        #[cfg(feature = "media-rust")]
+        match preck_process::content_sound_pipe() {
+            Ok(pipe) => {
+                let pipe = std::sync::Arc::new(pipe);
+                ServoMedia::init_with_backend(move || {
+                    Box::new(servo_media_rust::RustBackend::with_pipe(pipe.clone()))
+                });
+                return;
+            },
+            Err(error) => log::warn!("No pipe for the sound: {error}"),
+        }
         init();
     }
 
@@ -1881,6 +1950,11 @@ fn create_constellation(
         #[cfg(feature = "multiprocess")]
         media_process: media_process_setup(),
         #[cfg(feature = "multiprocess")]
+        content_sound: opts
+            .multiprocess
+            .then(media_platform::content_sound)
+            .flatten(),
+        #[cfg(feature = "multiprocess")]
         wasm_compiler,
     };
 
@@ -1963,7 +2037,7 @@ fn set_logger(script_to_constellation_sender: ScriptToConstellationSender) {
 /// not there (issue #454). Upstream Servo starts the library in every content process; where media
 /// decoding should live is in `docs/design/process-broker/454-media-process.md`.
 #[cfg(feature = "multiprocess")]
-fn init_media_in_content_process(media: Option<MediaProcessInfo>) {
+fn init_media_in_content_process(media: Option<MediaProcessInfo>, sound: bool) {
     if let Some(media) = media {
         // The players run in a media process, which the first process starts at the first one.
         let requests = Mutex::new(media.requests);
@@ -1984,6 +2058,8 @@ fn init_media_in_content_process(media: Option<MediaProcessInfo>) {
         });
     } else if opts::get().sandbox && !MEDIA_RUNS_LOCKED_DOWN {
         ServoMedia::init::<servo_media_dummy::DummyBackend>();
+    } else if sound {
+        media_platform::init_with_sound();
     } else {
         media_platform::init();
     }
@@ -2132,7 +2208,10 @@ pub fn run_content_process(token: String, parameters: ContentProcessParameters) 
     match unprivileged_content {
         UnprivilegedContent::ScriptEventLoop(mut new_event_loop_info) => {
             install_wasm_compiler(new_event_loop_info.wasm_compiler.take());
-            init_media_in_content_process(new_event_loop_info.media.take());
+            init_media_in_content_process(
+                new_event_loop_info.media.take(),
+                new_event_loop_info.sound,
+            );
 
             set_logger(
                 new_event_loop_info
@@ -2193,7 +2272,7 @@ pub fn run_content_process(token: String, parameters: ContentProcessParameters) 
             // thread is here, through which it could go to the first process.
             init_env_logger();
             // A shared worker manager is given no media process.
-            init_media_in_content_process(None);
+            init_media_in_content_process(None, false);
             content
                 .start::<script::ScriptThread>(Arc::new(ImageCacheFactoryImpl::new(
                     parameters.image_decoder,

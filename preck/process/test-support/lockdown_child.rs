@@ -27,9 +27,25 @@ mod linux {
     };
 
     use crate::lockdown_probe::{
-        FORBID_VARIABLE, Look, NO_LANDLOCK, RULE_VARIABLE, Reach, THREAD_VARIABLE, Tries,
-        WITHOUT_FILTER,
+        FORBID_VARIABLE, Look, NO_LANDLOCK, RULE_VARIABLE, Reach, SOUND_VARIABLE, THREAD_VARIABLE,
+        Tries, WITHOUT_FILTER,
     };
+
+    /// What is at standard input, and what a write into the pipe of the sound gives.
+    fn try_the_sound() -> Vec<String> {
+        let pipe = preck_process::content_sound_pipe().expect("standard input can be copied");
+        let mut input = std::fs::File::from(std::os::fd::OwnedFd::from(pipe));
+        let is_a_pipe = input
+            .metadata()
+            .is_ok_and(|metadata| std::os::unix::fs::FileTypeExt::is_fifo(&metadata.file_type()));
+        vec![
+            format!("a pipe: {is_a_pipe}"),
+            result(
+                "write",
+                std::io::Write::write_all(&mut input, b"the sound of the child"),
+            ),
+        ]
+    }
 
     fn result<T>(what: &str, result: std::io::Result<T>) -> String {
         match result {
@@ -666,6 +682,12 @@ mod linux {
                 .into(),
             ));
 
+            // A content process cannot make the pipe of its sound hold more.
+            report.push(call(
+                "fcntl F_SETPIPE_SZ",
+                libc::fcntl(pair[0], libc::F_SETPIPE_SZ, 1 << 20).into(),
+            ));
+
             let mut waiting: libc::c_int = 0;
             report.push(call(
                 "ioctl FIONREAD",
@@ -819,6 +841,11 @@ mod linux {
         };
         let tries = bootstrap.started().expect("the launcher is still there");
 
+        if std::env::var_os(SOUND_VARIABLE).is_some() {
+            let report = try_the_sound();
+            tries.reply.send(report).expect("the test is still there");
+            return;
+        }
         if tries.unlisted {
             let report = make_unlisted_calls(&tries.path, tries.signals_blocked);
             tries.reply.send(report).expect("the test is still there");

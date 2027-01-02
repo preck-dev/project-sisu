@@ -164,6 +164,10 @@ impl MediaProcesses {
         self.muted.remove(&webview);
     }
 
+    pub(crate) fn is_muted(&self, webview: WebViewId) -> bool {
+        self.muted.contains(&webview)
+    }
+
     pub(crate) fn set_muted(&mut self, webview: WebViewId, muted: bool) {
         if muted {
             self.muted.insert(webview);

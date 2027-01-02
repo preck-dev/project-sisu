@@ -12,6 +12,7 @@ use profile_traits::mem::ProfilerChan;
 use servo_base::generic_channel::GenericReceiver;
 use servo_base::id::ScriptEventLoopId;
 
+use crate::content_sound::ContentSound;
 use crate::serviceworker_updates::ServiceWorkerManagerKey;
 
 /// Says once that a process has ended and has been collected.
@@ -30,8 +31,15 @@ pub(crate) enum ProcessOwner {
     },
 }
 
+struct Child {
+    ended: ProcessReceiver,
+    owner: ProcessOwner,
+    /// The first process's end of the sound of a content process, which ends with this entry.
+    sound: Option<Box<dyn ContentSound>>,
+}
+
 pub(crate) struct ProcessManager {
-    processes: Vec<(ProcessReceiver, ProcessOwner)>,
+    processes: Vec<Child>,
     mem_profiler_chan: ProfilerChan,
 }
 
@@ -78,25 +86,48 @@ impl ProcessManager {
                 let _ = ended_sender.send(());
             },
         );
-        self.processes.push((ended_receiver, owner));
+        self.processes.push(Child {
+            ended: ended_receiver,
+            owner,
+            sound: None,
+        });
+    }
+
+    /// The sound of the content process of `event_loop`, to be ended when the process has.
+    pub fn set_sound(&mut self, event_loop: ScriptEventLoopId, sound: Box<dyn ContentSound>) {
+        if let Some(child) = self.processes.iter_mut().find(
+            |child| matches!(child.owner, ProcessOwner::ScriptEventLoop(id) if id == event_loop),
+        ) {
+            child.sound = Some(sound);
+        }
+    }
+
+    /// Silences, or lets be heard, the sound of every content process as `muted` says.
+    pub fn set_sound_muted(&self, muted: impl Fn(ScriptEventLoopId) -> Option<bool>) {
+        for child in &self.processes {
+            if let (ProcessOwner::ScriptEventLoop(event_loop), Some(sound)) =
+                (&child.owner, &child.sound) &&
+                let Some(muted) = muted(*event_loop)
+            {
+                sound.set_muted(muted);
+            }
+        }
     }
 
     pub fn register<'a>(&'a self, select: &mut Select<'a>) {
-        for (receiver, _) in &self.processes {
-            select.recv(receiver);
+        for child in &self.processes {
+            select.recv(&child.ended);
         }
     }
 
     pub fn receiver_at(&self, index: usize) -> &ProcessReceiver {
-        let (receiver, _) = &self.processes[index];
-        receiver
+        &self.processes[index].ended
     }
 
     /// Take a process that has ended off the list. Returns what it was started for, so that the
     /// caller can tell whose work was lost.
     #[servo_tracing::instrument(skip_all)]
     pub fn remove(&mut self, index: usize) -> ProcessOwner {
-        let (_, owner) = self.processes.swap_remove(index);
-        owner
+        self.processes.swap_remove(index).owner
     }
 }

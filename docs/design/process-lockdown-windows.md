@@ -80,7 +80,7 @@ The default of `start`, which is also the start of a child with no lockdown, mak
 
 - is made **suspended**: not one instruction of it runs until the lockdown has looked at it from outside and resumed its first thread;
 - inherits **only the handles that are listed** (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), whatever else in the first process happens to be inheritable at that moment;
-- has **no console** and no standard input. Its standard output and standard error are pipes of its own ([process-launch.md, section 3.1](process-launch.md#31-what-a-child-writes)), never handles of the first process's.
+- has **no console** and no standard input (but the pipe that a content process writes its sound into, [media-rust.md](media-rust.md#where-each-part-runs)). Its standard output and standard error are pipes of its own ([process-launch.md, section 3.1](process-launch.md#31-what-a-child-writes)), never handles of the first process's.
 
 Because the process is no longer made by `Command`, two things that `Command` did are now ours. The command line is one string on Windows, and a program takes it apart by the rules of Microsoft's C runtime; `preck/process/src/command_line.rs` writes it by those rules, refuses what cannot be written (a zero, a quote in a program's name), and has tests that take the line apart again. And `ChildProcess` no longer always holds a `std::process::Child`, which cannot be made from a handle; it holds one or the process that the lockdown made, and the hooks take a `ChildProcess`.
 

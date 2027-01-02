@@ -21,6 +21,9 @@ pub const NO_LANDLOCK: &str = "no-landlock-";
 /// Set to have the child start a thread before it enters the lockdown.
 pub const THREAD_VARIABLE: &str = "PRECK_PROCESS_TEST_SECOND_THREAD";
 
+/// Set to have the child try the pipe of its sound, instead of the other tries.
+pub const SOUND_VARIABLE: &str = "PRECK_PROCESS_TEST_SOUND";
+
 /// What the child is asked to try, after it has entered the lockdown.
 #[derive(Deserialize, Serialize)]
 pub struct Tries {

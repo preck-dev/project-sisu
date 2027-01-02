@@ -500,7 +500,9 @@ pub(crate) fn limit(resource: libc::__rlimit_resource_t, value: u64) -> io::Resu
 /// Put `/dev/null` in the place of every descriptor that is not one of the two outputs or one of
 /// the channels to the launcher (`ipc-channel` makes those as `SOCK_SEQPACKET` sockets). The
 /// numbers stay taken, so that whoever holds one does not come to hold something else. The pipe
-/// for the crash trace stays too, and in a media process the writing end of the sound's pipe.
+/// for the crash trace stays too, and the writing end of a sound's pipe: a media process has its
+/// number in the environment, and a content process has it as standard input
+/// ([`Launcher::sound`](crate::Launcher::sound)).
 pub(crate) fn drop_descriptors() -> io::Result<()> {
     let sound: Option<c_int> = std::env::var(SOUND_VARIABLE)
         .ok()
@@ -533,7 +535,8 @@ pub(crate) fn drop_descriptors() -> io::Result<()> {
             let directory = status.st_mode & libc::S_IFMT == libc::S_IFDIR;
             let pipe = status.st_mode & libc::S_IFMT == libc::S_IFIFO;
             let kept = match descriptor {
-                0 => false,
+                // Only a pipe that is written: there is nothing to read from it.
+                0 => pipe && libc::fcntl(0, libc::F_GETFL) & libc::O_ACCMODE == libc::O_WRONLY,
                 1 | 2 => !directory,
                 _ if Some(descriptor) == trace => pipe,
                 _ if Some(descriptor) == sound => {

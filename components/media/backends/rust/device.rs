@@ -113,8 +113,20 @@ impl Buffer {
 
 /// A device that takes from a [`Buffer`] for as long as `stream` lives.
 pub(crate) struct Buffered<S> {
-    pub(crate) buffer: Arc<Buffer>,
-    pub(crate) _stream: S,
+    buffer: Arc<Buffer>,
+    _stream: S,
+}
+
+impl<S> Buffered<S> {
+    /// `stream` has begun to play. How long the device has not asked counts from here: opening it
+    /// may have taken longer than [`STALLED`].
+    pub(crate) fn started(buffer: Arc<Buffer>, stream: S) -> Self {
+        buffer.lock().took = Instant::now();
+        Buffered {
+            buffer,
+            _stream: stream,
+        }
+    }
 }
 
 impl<S: Send> Device for Buffered<S> {
@@ -158,10 +170,7 @@ pub fn open() -> Result<Box<dyn Device>, String> {
             None,
         )?;
         stream.play()?;
-        Ok::<_, cpal::Error>(Buffered {
-            buffer,
-            _stream: stream,
-        })
+        Ok::<_, cpal::Error>(Buffered::started(buffer, stream))
     };
     // Periods of 20 ms where the device can, else what it likes.
     let opened = build(cpal::BufferSize::Fixed(crate::output::PERIOD_FRAMES as u32))
@@ -198,6 +207,22 @@ mod tests {
         let mut out = [1.; 4];
         buffer.give(&mut out);
         assert_eq!(out, [0.5; 4]);
+    }
+
+    #[test]
+    fn a_device_that_was_slow_to_open_is_not_given_up_for_that() {
+        let buffer = Arc::new(Buffer::default());
+        // A second, so that a busy machine does not use it up between the two calls below.
+        let stalled = Duration::from_secs(1);
+        buffer.put(&[0.5; PERIOD_SAMPLES]);
+        thread::sleep(stalled);
+        let device = Buffered::started(buffer, ());
+        assert_eq!(
+            device
+                .buffer
+                .wait_for_room(Duration::from_millis(10), stalled),
+            Ok(false)
+        );
     }
 
     #[test]

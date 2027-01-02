@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<title>sound, looped</title>
+<script>
+const audio = new Audio("sound_5.mp3");
+audio.loop = true;
+audio.onerror = () => console.log(`PAGE error ${audio.error.code} ${audio.error.message}`);
+audio.play();
+// `played` counts on over the ends of the loop, beside the real time.
+let n = 0, last = 0, played = 0, start = null;
+setInterval(() => {
+  const now = audio.currentTime;
+  if (start !== null) played += now >= last ? now - last : now - last + audio.duration;
+  else if (now > 0) start = performance.now();
+  last = now;
+  const real = start === null ? 0 : (performance.now() - start) / 1000;
+  console.log(`PAGE at ${++n}: ${now.toFixed(2)} played ${played.toFixed(2)} real ${real.toFixed(2)}`);
+}, 500);
+</script>

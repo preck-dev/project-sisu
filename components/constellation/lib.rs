@@ -22,6 +22,8 @@ mod broadcastchannel;
 mod browsingcontext;
 mod constellation;
 mod constellation_webview;
+#[cfg(feature = "multiprocess")]
+mod content_sound;
 mod crash;
 mod embedder;
 mod event_loop;
@@ -62,6 +64,8 @@ mod ties;
 mod webdriver_cookies;
 
 pub use crate::constellation::{Constellation, InitialConstellationState};
+#[cfg(feature = "multiprocess")]
+pub use crate::content_sound::{ContentSound, ContentSoundPipes};
 pub use crate::embedder::ConstellationToEmbedderMsg;
 pub use crate::event_loop::EventLoop;
 #[cfg(feature = "multiprocess")]

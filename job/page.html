@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<title>sound</title>
+<script>
+const log = text => console.log(`PAGE ${text}`);
+const wait = (audio, done) => new Promise((resolve, reject) => {
+  const started = performance.now();
+  const timer = setInterval(() => {
+    if (done()) { clearInterval(timer); resolve(); }
+    else if (audio.error || performance.now() - started > 15000) {
+      clearInterval(timer);
+      reject(audio.error ? `error ${audio.error.code} ${audio.error.message}` : `timed out at ${audio.currentTime}`);
+    }
+  }, 20);
+});
+(async () => {
+  for (const file of ["sound_5.mp3", "sound_5.oga", "sfx.flac"]) {
+    try {
+      const audio = new Audio(file);
+      await audio.play();
+      await wait(audio, () => audio.currentTime > 0);
+      log(`${file} plays, duration ${audio.duration.toFixed(2)}`);
+      let seeked = false;
+      audio.onseeked = () => seeked = true;
+      audio.currentTime = audio.duration / 2;
+      await wait(audio, () => seeked);
+      log(`${file} seeked to ${audio.currentTime.toFixed(2)}`);
+      audio.loop = true;
+      let last = audio.currentTime, wraps = 0;
+      await wait(audio, () => {
+        if (audio.currentTime < last) wraps++;
+        last = audio.currentTime;
+        return wraps >= 2;
+      });
+      audio.loop = false;
+      await wait(audio, () => audio.ended);
+      log(`${file} looped twice and ended at ${audio.currentTime.toFixed(2)}`);
+    } catch (problem) {
+      log(`${file} FAILED ${problem}`);
+    }
+  }
+  log("done");
+})();
+</script>
