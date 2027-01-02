@@ -268,6 +268,7 @@ impl TransmitBodyConnectHandler {
             source: BodySource::Null,
             stream,
             task_source,
+            ..
         } = &self.body
         {
             let stream = stream.clone();
