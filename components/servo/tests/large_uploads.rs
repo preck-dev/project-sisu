@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use servo::{JSValue, WebView, WebViewBuilder};
 use url::Url;
 
+use crate::common::slow_upload::upload_to_a_slow_server;
 use crate::common::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -190,4 +191,14 @@ fn test_a_large_body_whose_server_stops_reading_holds_nothing_up() {
 #[test]
 fn test_a_large_body_whose_server_goes_away_holds_nothing_up() {
     upload_that_is_not_read("/goes");
+}
+
+#[test]
+fn test_a_streamed_body_waits_for_a_slow_server_over_http1() {
+    upload_to_a_slow_server(false, false);
+}
+
+#[test]
+fn test_a_streamed_body_waits_for_a_slow_server_over_http2() {
+    upload_to_a_slow_server(false, true);
 }

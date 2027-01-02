@@ -264,3 +264,123 @@ pub fn make_body(bytes: Vec<u8>) -> BoxBody<Bytes, hyper::Error> {
 pub fn make_never_ending_body() -> BoxBody<Bytes, hyper::Error> {
     StreamBody::new(futures::stream::pending()).boxed()
 }
+
+/// What a [`SlowUploadServer`] got of the body of one upload.
+#[derive(Debug, PartialEq)]
+pub struct Upload {
+    pub bytes: u64,
+    /// Each byte is the number of its MiB, modulo 251.
+    pub in_order: bool,
+    pub http2: bool,
+}
+
+/// A server of one page, which takes the head of a `POST` and reads none of its body until
+/// [`release`](Self::release). It runs on a thread and a runtime of its own.
+pub struct SlowUploadServer {
+    pub url: ServoUrl,
+    pub uploads: crossbeam_channel::Receiver<Upload>,
+    released: tokio::sync::watch::Sender<bool>,
+}
+
+impl SlowUploadServer {
+    pub fn release(&self) {
+        let _ = self.released.send(true);
+    }
+
+    /// HTTP/2 over TLS with the certificate of the tests, or HTTP/1.1 without TLS.
+    pub fn new(http2: bool) -> SlowUploadServer {
+        let acceptor = http2.then(|| {
+            #[cfg(feature = "aws-lc-rs")]
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+            let certificates = load_certificates_from_pem().expect("Invalid certificate");
+            let key = load_private_key_from_file().expect("Invalid key");
+            let mut config = rustls::ServerConfig::builder()
+                .with_no_client_auth()
+                .with_single_cert(certificates, key)
+                .expect("Could not create rustls ServerConfig");
+            config.alpn_protocols = vec![b"h2".to_vec()];
+            TlsAcceptor::from(Arc::new(config))
+        });
+        let listener = StdTcpListener::bind("127.0.0.1:0").expect("a port");
+        listener.set_nonblocking(true).expect("not blocking");
+        let port = listener.local_addr().expect("an address").port();
+        let scheme = if http2 { "https" } else { "http" };
+        let (released, release) = tokio::sync::watch::channel(false);
+        let (got, uploads) = unbounded();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime");
+            runtime.block_on(async move {
+                let listener = TcpListener::from_std(listener).expect("a listener");
+                while let Ok((stream, _)) = listener.accept().await {
+                    let service = slow_upload_service(release.clone(), got.clone());
+                    let acceptor = acceptor.clone();
+                    tokio::spawn(async move {
+                        let Some(acceptor) = acceptor else {
+                            let _ = http1::Builder::new()
+                                .serve_connection(TokioIo::new(stream), service)
+                                .await;
+                            return;
+                        };
+                        let Ok(stream) = acceptor.accept(stream).await else {
+                            return;
+                        };
+                        let _ = hyper::server::conn::http2::Builder::new(
+                            hyper_util::rt::TokioExecutor::new(),
+                        )
+                        .serve_connection(TokioIo::new(stream), service)
+                        .await;
+                    });
+                }
+            });
+        });
+        SlowUploadServer {
+            url: ServoUrl::parse(&format!("{scheme}://localhost:{port}/")).expect("an address"),
+            uploads,
+            released,
+        }
+    }
+}
+
+fn slow_upload_service(
+    release: tokio::sync::watch::Receiver<bool>,
+    got: crossbeam_channel::Sender<Upload>,
+) -> impl hyper::service::Service<
+    HyperRequest<Incoming>,
+    Response = HyperResponse<Full<Bytes>>,
+    Error = Infallible,
+    Future = impl Future<Output = Result<HyperResponse<Full<Bytes>>, Infallible>> + Send,
+> {
+    service_fn(move |request: HyperRequest<Incoming>| {
+        let mut release = release.clone();
+        let got = got.clone();
+        async move {
+            if request.method() != hyper::Method::POST {
+                let mut page = HyperResponse::new(Full::new(Bytes::from("<!DOCTYPE html>")));
+                page.headers_mut().insert(
+                    hyper::header::CONTENT_TYPE,
+                    hyper::header::HeaderValue::from_static("text/html"),
+                );
+                return Ok(page);
+            }
+            let mut upload = Upload {
+                bytes: 0,
+                in_order: true,
+                http2: request.version() == hyper::Version::HTTP_2,
+            };
+            if release.wait_for(|released| *released).await.is_ok() {
+                let mut body = request.into_body();
+                while let Some(Ok(frame)) = body.frame().await {
+                    for byte in frame.data_ref().into_iter().flatten() {
+                        upload.in_order &= u64::from(*byte) == (upload.bytes >> 20) % 251;
+                        upload.bytes += 1;
+                    }
+                }
+            }
+            let _ = got.send(upload);
+            Ok(HyperResponse::new(Full::new(Bytes::from("taken"))))
+        }
+    })
+}
