@@ -855,6 +855,7 @@ struct LazySizeData<'a> {
     stretch_size: Option<Au>,
     is_table: bool,
     ratio_dependent_block_size: Option<Au>,
+    content_based_minimum: bool,
 }
 
 /// Represents a size that can't be fully resolved until the intrinsic size
@@ -885,8 +886,19 @@ impl<'a> LazySize<'a> {
                 stretch_size,
                 is_table,
                 ratio_dependent_block_size,
+                content_based_minimum: false,
             }),
         }
+    }
+
+    /// Lets the content enlarge a size that comes from the preferred aspect ratio. This is
+    /// the automatic minimum size of a box that is neither replaced nor a scroll container.
+    /// <https://drafts.csswg.org/css-sizing-4/#aspect-ratio-minimum>
+    pub(crate) fn with_content_based_minimum(mut self, applies: bool) -> Self {
+        if let Some(data) = self.data.as_mut() {
+            data.content_based_minimum = applies;
+        }
+        self
     }
 
     /// Creates a [`LazySize`] that will resolve to the intrinsic size.
@@ -912,15 +924,36 @@ impl<'a> LazySize<'a> {
             let Some(ref data) = self.data else {
                 return get_content_size();
             };
-            data.sizes.resolve(
-                data.axis,
-                data.automatic_size,
-                data.get_automatic_minimum_size,
+            let resolve = |get_content_size: &dyn Fn() -> Au| {
+                data.sizes.resolve(
+                    data.axis,
+                    data.automatic_size,
+                    data.get_automatic_minimum_size,
+                    data.stretch_size,
+                    || get_content_size().into(),
+                    data.is_table,
+                    || data.ratio_dependent_block_size,
+                )
+            };
+            let content_size = LazyCell::new(get_content_size);
+            let size = resolve(&|| *content_size);
+            // Only an `auto` size is taken from the ratio, and only an `auto` minimum is
+            // the content's.
+            let ratio_size = data.ratio_dependent_block_size.filter(|_| {
+                data.content_based_minimum &&
+                    matches!(data.automatic_size, Size::FitContent) &&
+                    data.sizes.preferred.is_initial() &&
+                    data.sizes.min.is_initial()
+            });
+            let Some(ratio_size) = ratio_size else {
+                return size;
+            };
+            let max = data.sizes.max.resolve_for_max(
                 data.stretch_size,
-                || get_content_size().into(),
-                data.is_table,
-                || data.ratio_dependent_block_size,
-            )
+                &LazyCell::new(|| ContentSizes::from(ratio_size)),
+            );
+            let content_size = *content_size;
+            size.max(max.map_or(content_size, |max| content_size.min(max)))
         })
     }
 }

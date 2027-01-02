@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>A box takes its height from aspect-ratio, and no less than its content needs</title>
+<link rel="help" href="https://drafts.csswg.org/css-sizing-4/#aspect-ratio-minimum">
+<link rel="match" href="aspect-ratio-auto-minimum-ref.html">
+<style>
+body { margin: 0 }
+.case { display: flow-root; position: relative; width: 100px; height: 100px; margin: 0 0 10px 10px; line-height: 0 }
+.box { background: green; aspect-ratio: 2 / 1 }
+.tall { height: 80px }
+.row { display: inline-block; width: 110px; vertical-align: top }
+</style>
+
+<!-- A picture that fills its box: nothing in the flow gives the box a height. -->
+<div class="row">
+  <div class="case">
+    <div style="padding: 8px; background: silver">
+      <div style="position: relative; aspect-ratio: 1 / 1; max-width: 226px; height: auto">
+        <picture><div style="position: absolute; inset: 0; background: green"></div></picture>
+      </div>
+    </div>
+  </div>
+  <!-- In the flow: taller content, a scroll container, min-height, max-height. -->
+  <div class="case"><div class="box"><div class="tall"></div></div></div>
+  <div class="case"><div class="box" style="overflow: hidden"><div class="tall"></div></div></div>
+  <div class="case"><div class="box" style="min-height: 0"><div class="tall"></div></div></div>
+  <div class="case"><div class="box" style="max-height: 60px"><div class="tall"></div></div></div>
+  <div class="case"><div class="box" style="height: 40px"><div class="tall"></div></div></div>
+</div>
+<!-- Boxes with a formatting context of their own. -->
+<div class="row">
+  <div class="case"><div class="box" style="display: flow-root"><div class="tall"></div></div></div>
+  <div class="case" style="width: 120px"><div style="float: left; width: 20px; height: 10px"></div><div class="box" style="display: flow-root"><div class="tall"></div></div></div>
+  <div class="case"><div class="box" style="float: left; width: 100px"><div class="tall"></div></div></div>
+  <div class="case"><div class="box" style="display: inline-block; width: 100px; vertical-align: top"><div class="tall"></div></div></div>
+  <div class="case"><div class="box" style="position: absolute; width: 100px"><div class="tall"></div></div></div>
+</div>
