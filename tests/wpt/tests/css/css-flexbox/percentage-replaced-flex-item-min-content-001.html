@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>A replaced flex item with a percentage size adds nothing to the min-content width of its container</title>
+<link rel="help" href="https://drafts.csswg.org/css-sizing-3/#replaced-percentage-min-contribution">
+<link rel="help" href="https://drafts.csswg.org/css-flexbox/#min-size-auto">
+<style>
+  .min-content { width: min-content; }
+  .max-content { width: max-content; }
+  .flex { display: flex; }
+  svg { display: block; }
+</style>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="/resources/check-layout-th.js"></script>
+<body onload="checkLayout('.test')">
+
+<!-- width: 100% and no natural size -->
+<div class="min-content test" data-expected-width="0">
+  <div class="flex"><svg style="width: 100%"></svg></div>
+</div>
+
+<!-- max-width: 100% with a natural width -->
+<div class="min-content test" data-expected-width="0">
+  <div class="flex"><svg width="50" height="20" style="max-width: 100%"></svg></div>
+</div>
+
+<!-- The max-content width keeps the default of 300px -->
+<div class="max-content test" data-expected-width="300">
+  <div class="flex"><svg style="width: 100%"></svg></div>
+</div>
+
+<!-- Without a percentage nothing changes -->
+<div class="min-content test" data-expected-width="300">
+  <div class="flex"><svg></svg></div>
+</div>
+
+<!-- In a container of a definite width the automatic minimum is still there -->
+<div class="flex" style="width: 100px">
+  <svg class="test" data-expected-width="100" style="width: 100%"></svg>
+  <div style="flex: none; width: 50px"></div>
+</div>
+
+<!-- A box that is not replaced keeps its content -->
+<div class="min-content test" data-expected-width="80">
+  <div class="flex">
+    <div style="width: 100%; flex: 0 1 0px"><div style="width: 80px; height: 10px"></div></div>
+  </div>
+</div>

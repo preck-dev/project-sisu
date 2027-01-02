@@ -2506,12 +2506,36 @@ impl FlexItemBox {
 
             let is_replaced = self.independent_formatting_context.is_replaced();
 
+            // <https://drafts.csswg.org/css-sizing-3/#replaced-percentage-min-contribution>
+            // > If the box is replaced, a cyclic percentage in the value of any max size property
+            // > or preferred size property (width/max-width/height/max-height), is resolved against
+            // > zero when calculating the min-content contribution in the corresponding axis.
+            //
+            // The inline size of a row's container is only indefinite while the intrinsic sizes
+            // of the container are computed, and then the automatic minimum must not undo this.
+            let is_compressed = is_replaced &&
+                flex_axis == FlexAxis::Row &&
+                stretch_size.main.is_none() &&
+                {
+                    let writing_mode = containing_block.style.writing_mode;
+                    let has_percentage = |size: Size<LengthPercentage>| matches!(size, Size::Numeric(numeric) if numeric.has_percentage());
+                    has_percentage(style.box_size(writing_mode).inline) ||
+                        has_percentage(style.max_box_size(writing_mode).inline)
+                };
+            let min_content_main_size = || {
+                if is_compressed {
+                    Au::zero()
+                } else {
+                    main_content_sizes.min_content
+                }
+            };
+
             // > **content size suggestion**
             // > The content size suggestion is the min-content size in the main axis, clamped, if it has a
             // > preferred aspect ratio, by any definite minimum and maximum cross sizes converted through the
             // > aspect ratio.
             let content_size_suggestion = match preferred_aspect_ratio {
-                Some(ratio) => main_content_sizes.min_content.clamp_between_extremums(
+                Some(ratio) => min_content_main_size().clamp_between_extremums(
                     ratio.compute_dependent_size(
                         main_axis_in_container_writing_mode,
                         min_cross_size,
@@ -2520,7 +2544,7 @@ impl FlexItemBox {
                         ratio.compute_dependent_size(main_axis_in_container_writing_mode, l)
                     }),
                 ),
-                None => main_content_sizes.min_content,
+                None => min_content_main_size(),
             };
 
             // > The content-based minimum size of a flex item is the smaller of its specified size
