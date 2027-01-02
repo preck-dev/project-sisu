@@ -439,7 +439,7 @@ impl GlobalScope {
     }
 
     /// Which `blob:` URLs the ones that this global makes and revokes belong to.
-    pub(crate) fn blob_partition(&self) -> third_party::BlobPartition {
+    pub(crate) fn blob_partition(&self) -> third_party::Partition {
         third_party::blob_partition(self.pipeline_id(), self.origin().immutable())
     }
 
@@ -570,7 +570,7 @@ impl GlobalScope {
     }
 
     /// Is this global managing a given port?
-    pub(super) fn is_managing_port(&self, port_id: &MessagePortId) -> bool {
+    pub(crate) fn is_managing_port(&self, port_id: &MessagePortId) -> bool {
         if let MessagePortState::Managed(_router_id, message_ports) =
             &*self.message_port_state.borrow()
         {
@@ -1155,17 +1155,14 @@ impl GlobalScope {
         let (message_buffer, dom_port) = if let MessagePortState::Managed(_id, message_ports) =
             &mut *self.message_port_state.borrow_mut()
         {
-            let (message_buffer, dom_port) = match message_ports.get_mut(port_id) {
-                None => panic!("start_message_port called on a unknown port."),
-                Some(managed_port) => {
-                    if let Some(port_impl) = managed_port.port_impl.as_mut() {
-                        (port_impl.start(), managed_port.dom_port.as_rooted())
-                    } else {
-                        panic!("managed-port has no port-impl.");
-                    }
-                },
+            // The answer that starts a port can come after the port has left this global.
+            let Some(managed_port) = message_ports.get_mut(port_id) else {
+                return;
             };
-            (message_buffer, dom_port)
+            let Some(port_impl) = managed_port.port_impl.as_mut() else {
+                panic!("managed-port has no port-impl.");
+            };
+            (port_impl.start(), managed_port.dom_port.as_rooted())
         } else {
             return warn!("start_message_port called on a global not managing any ports.");
         };
@@ -1205,15 +1202,14 @@ impl GlobalScope {
     pub(crate) fn post_messageport_msg(&self, port_id: MessagePortId, task: PortMessageTask) {
         let entangled_port = match &mut *self.message_port_state.borrow_mut() {
             MessagePortState::Managed(_id, message_ports) => {
-                match message_ports.get_mut(&port_id) {
-                    None => panic!("post_messageport_msg called on an unknown port."),
-                    Some(managed_port) => {
-                        if let Some(port_impl) = managed_port.port_impl.as_mut() {
-                            port_impl.entangled_port_id()
-                        } else {
-                            panic!("managed-port has no port-impl.");
-                        }
-                    },
+                // As for `start_message_port`: a port that is not here does nothing.
+                let Some(managed_port) = message_ports.get_mut(&port_id) else {
+                    return;
+                };
+                if let Some(port_impl) = managed_port.port_impl.as_mut() {
+                    port_impl.entangled_port_id()
+                } else {
+                    panic!("managed-port has no port-impl.");
                 }
             },
             MessagePortState::UnManaged => {

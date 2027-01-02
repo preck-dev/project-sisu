@@ -277,6 +277,8 @@ pub struct Preferences {
     pub dom_geolocation_test_speed: f64,
     // feature: Screen Wake Lock API | #43615 | Web/API/Screen_Wake_Lock_API
     pub dom_wakelock_enabled: bool,
+    /// Media Source Extensions (issue #2699). Off until sound and pictures work together.
+    pub dom_mediasource_enabled: bool,
     // feature: IndexedDB | #6963 | Web/API/IndexedDB_API
     pub dom_indexeddb_enabled: bool,
     // feature: IntersectionObserver | #35767 | Web/API/Intersection_Observer_API
@@ -322,6 +324,8 @@ pub struct Preferences {
     pub dom_testutils_enabled: bool,
     /// <https://w3c.github.io/touch-events/#conditionally-exposing-legacy-touch-event-apis>
     pub dom_touch_events_legacy_apis_enabled: bool,
+    /// Set at the start if the computer has a touch screen (`docs/design/idle-and-touch.md`).
+    pub dom_touch_screen_present: bool,
     /// <https://html.spec.whatwg.org/multipage/#transient-activation-duration>
     pub dom_transient_activation_duration_ms: i64,
     // feature: Web Animations | #36950 | Web/API/Web_Animations_API
@@ -513,6 +517,10 @@ pub struct Preferences {
     pub media_process_enabled: bool,
     /// Enable a non-standard event handler for verifying behavior of media elements during tests.
     pub media_testing_enabled: bool,
+    /// What the network keeps is kept apart by site (`docs/design/kept-apart.md`). Off, every
+    /// request has the same partition. It is there to measure one build both ways, and is not in
+    /// Settings.
+    pub network_apart_enabled: bool,
     /// The default timeout set for establishing a network connection in seconds. This amount
     /// if for the entire process of connecting to an address. For instance, if a particular host is
     /// associated with multiple IP addresses, this timeout will be divided equally among
@@ -643,6 +651,7 @@ impl Preferences {
             dom_geolocation_test_longitude: -12.3111,
             dom_geolocation_test_speed: 0.0,
             dom_wakelock_enabled: false,
+            dom_mediasource_enabled: false,
             dom_indexeddb_enabled: false,
             dom_intersection_observer_enabled: false,
             dom_microdata_testing_enabled: false,
@@ -678,6 +687,7 @@ impl Preferences {
             // Additionally, enabling it in ohos for compatibility as well.
             dom_touch_events_legacy_apis_enabled: cfg!(target_os = "android") |
                 cfg!(target_env = "ohos"),
+            dom_touch_screen_present: false,
             dom_transient_activation_duration_ms: 5000,
             dom_web_animations_enabled: false,
             dom_webassembly_boa_enabled: true,
@@ -703,7 +713,7 @@ impl Preferences {
             dom_worklet_enabled: false,
             dom_worklet_testing_enabled: false,
             dom_worklet_timeout_ms: 10,
-            dom_visual_viewport_enabled: false,
+            dom_visual_viewport_enabled: true,
             accessibility_enabled: false,
             expensive_accessibility_test_assertions_enabled: false,
             fonts_default: String::new(),
@@ -787,6 +797,7 @@ impl Preferences {
             media_process_audio_sink: String::new(),
             media_process_enabled: false,
             media_testing_enabled: false,
+            network_apart_enabled: true,
             network_connection_timeout: 15,
             network_cookies_third_party_blocked: true,
             network_cookies_third_party_allowed_sites: Vec::new(),

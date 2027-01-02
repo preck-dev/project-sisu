@@ -113,6 +113,7 @@ use crate::dom::iterators::{
     ShadowIncluding, UnrootedAncestorIterator, UnrootedFollowingFlatTreeNodesTraversal,
     UnrootedFollowingNodeIterator, UnrootedPrecedingNodeIterator,
 };
+use crate::dom::mouseevent::MouseEvent;
 use crate::dom::mutationobserver::{Mutation, MutationObserver, RegisteredObserver};
 use crate::dom::node::iterators::{
     FollowingNodeIterator, PrecedingNodeIterator, SimpleNodeIterator, TreeIterator,
@@ -849,6 +850,7 @@ impl Node {
 
         // Step 5. If the not trusted flag is set, initialize event's isTrusted attribute to false.
         pointer_event.upcast::<Event>().set_trusted(false);
+        pointer_event.upcast::<MouseEvent>().set_without_position();
 
         // Step 6,8. TODO keyboard modifiers
 

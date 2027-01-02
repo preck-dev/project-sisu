@@ -11,6 +11,9 @@
 //! The screen runs as a program of its own, before the window (rule FR2): the program that was
 //! started writes nothing, starts no engine and sends nothing until that one has ended with a
 //! mode ([`exit_code`]).
+//!
+//! Its last step is the choice of the search engine (issue #2667). While the two steps before it
+//! wait for approved texts, an ordinary first start shows that step alone ([`due`]).
 
 use std::io;
 use std::path::Path;
@@ -19,8 +22,10 @@ use std::time::Duration;
 use accesskit::{Action, Node, NodeId, Role, Toggled, TreeId, TreeInfo, TreeUpdate};
 use serde_json::{Value, json};
 
+use crate::cli::Options;
 use crate::data_folder::{self, Opened};
-use crate::settings::profile::{Context, choose_mode};
+use crate::search_engines::{self, ENGINES};
+use crate::settings::profile::{Context, change, choose_mode};
 use crate::settings::store::Store;
 use crate::settings::tree::Mode;
 use crate::settings::window as settings_window;
@@ -49,6 +54,84 @@ pub fn is_finished(folder: &Path) -> bool {
         })
 }
 
+/// The list and every "Details" after it, as in Settings, "How we decide", then the buttons.
+const fn search_order<const N: usize>(buttons: &[Stop]) -> [Stop; N] {
+    let mut order = [Stop::Engines; N];
+    let mut at = 0;
+    while at < ENGINES.len() {
+        order[at + 1] = Stop::Details(at);
+        at += 1;
+    }
+    order[at + 1] = Stop::How;
+    let mut button = 0;
+    while button < buttons.len() {
+        order[at + 2 + button] = buttons[button];
+        button += 1;
+    }
+    order
+}
+
+const SEARCH_ALONE: [Stop; ENGINES.len() + 3] = search_order(&[Stop::Start]);
+const SEARCH_STEP: [Stop; ENGINES.len() + 5] = search_order(&[Stop::Quit, Stop::Back, Stop::Start]);
+
+/// What the screen asks at this start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Due {
+    /// The privacy notice and the terms, then the protection mode.
+    pub legal: bool,
+    /// The search engine.
+    pub search: bool,
+}
+
+/// Whether nothing was ever kept in this folder. A folder of an older version holds at least its
+/// lock, and so is not new.
+pub fn is_new_profile(folder: &Path) -> bool {
+    match std::fs::read_dir(folder) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+/// What the screen asks at a start with these options, if anything. `folder` is the one that the
+/// run would keep things in; `engine_fixed`, that the file beside the program sets the engine.
+///
+/// The search engine is asked once, for a new profile: at a start as a person starts the browser,
+/// which names no folder and does not end by itself, or together with the two steps before it. A
+/// start that names its folder, as the tests and scripts do, is not asked.
+pub fn due(options: &Options, folder: Option<&Path>, engine_fixed: bool) -> Option<Due> {
+    // The check of the screen goes through all of it.
+    if options.check_first_run {
+        return Some(Due {
+            legal: true,
+            search: true,
+        });
+    }
+    if options.check_location ||
+        options.check_system_location ||
+        options.write_licences.is_some() ||
+        options.has_time_limit()
+    {
+        return None;
+    }
+    let legal = (options.first_run || SHOWN_BY_DEFAULT) && !folder.is_some_and(is_finished);
+    let as_a_person_starts = options.profile.is_none() && !options.stays_here();
+    // A run that keeps nothing has no profile, new or old.
+    let search = !options.no_profile &&
+        !engine_fixed &&
+        (legal || as_a_person_starts) &&
+        folder.is_some_and(is_new_profile);
+    (legal || search).then_some(Due { legal, search })
+}
+
+/// The sentence that names the engine that is set when nothing else is chosen.
+pub fn default_note() -> String {
+    let name = search_engines::engine(search_engines::DEFAULT).name;
+    crate::strings::settings::fill(words::SEARCH_DEFAULT, &[("engine", name)])
+}
+
+/// The exit code of a screen that asked for the search engine alone and is done with it.
+pub const SEARCH_ONLY_CODE: u8 = 12;
+
 /// The exit code of the screen's program. Every other code, and 0, is "nothing was finished".
 pub fn exit_code(mode: Mode) -> u8 {
     match mode {
@@ -63,9 +146,16 @@ pub fn mode_of_exit(code: i32) -> Option<Mode> {
         .find(|mode| i32::from(exit_code(*mode)) == code)
 }
 
-/// The one write (rule FR5): the mode's settings and the record, in a folder that no other
-/// window uses.
-pub fn finish(folder: &Path, mode: Mode, context: &Context, date: &str) -> io::Result<()> {
+/// The one write (rule FR5), in a folder that no other window uses: the mode's settings and the
+/// record, where the mode was asked, and the search engine, where that was. A screen that asked
+/// for the engine alone writes no record: nothing was accepted.
+pub fn finish(
+    folder: &Path,
+    mode: Option<Mode>,
+    engine: Option<&str>,
+    context: &Context,
+    date: &str,
+) -> io::Result<()> {
     let Opened::Use(_held) = data_folder::open(folder, None, Duration::ZERO) else {
         return Err(io::Error::other("the folder cannot be used"));
     };
@@ -74,7 +164,17 @@ pub fn finish(folder: &Path, mode: Mode, context: &Context, date: &str) -> io::R
     if let Some(why) = opened.unreadable {
         return Err(io::Error::other(why));
     }
-    store.write(&choose_mode(&opened.profile, mode).after)?;
+    let mut profile = opened.profile;
+    if let Some(mode) = mode {
+        profile = choose_mode(&profile, mode).after;
+    }
+    if let Some(engine) = engine {
+        profile = change(context, &profile, "search.engine", engine).after;
+    }
+    store.write(&profile)?;
+    let Some(mode) = mode else {
+        return Ok(());
+    };
     let record = json!({
         "form": 1,
         "mode": mode.id(),
@@ -131,6 +231,7 @@ pub enum View {
     FullTerms,
     Protection,
     Comparison,
+    Search,
 }
 
 /// What can have the keyboard.
@@ -145,6 +246,12 @@ pub enum Stop {
     /// The group of the two modes: one stop.
     Modes,
     Compare,
+    /// The group of the search engines: one stop.
+    Engines,
+    /// "Details" of the engine at this place in the list.
+    Details(usize),
+    /// "How we decide", which opens the questions behind the levels.
+    How,
     Quit,
     Accept,
     Back,
@@ -176,7 +283,17 @@ pub enum Arrow {
 pub enum Outcome {
     Stay,
     Quit,
-    Finish(Mode),
+    /// The screen is done: with a mode, where one was asked.
+    Finish(Option<Mode>),
+}
+
+/// What a press or an assistive tool reaches: a button, a mode, or an engine by its place in the
+/// list.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Target {
+    Stop(Stop),
+    Mode(Mode),
+    Engine(usize),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -186,20 +303,73 @@ pub struct Screen {
     pub mode: Option<Mode>,
     /// The line above the buttons: what is missing, or that the profile was not written.
     pub line: Option<String>,
+    pub due: Due,
+    /// The chosen search engine, by its place in [`ENGINES`].
+    pub engine: usize,
+    /// The engine whose details are shown: one at a time.
+    pub open: Option<usize>,
+    /// The questions behind the levels are shown.
+    pub how: bool,
 }
 
+/// The two steps, without the search engine.
 impl Default for Screen {
     fn default() -> Self {
-        Screen {
-            view: View::Terms1,
-            focus: Stop::Heading,
-            mode: None,
-            line: None,
-        }
+        Screen::new(Due {
+            legal: true,
+            search: false,
+        })
     }
 }
 
 impl Screen {
+    pub fn new(due: Due) -> Screen {
+        Screen {
+            view: if due.legal {
+                View::Terms1
+            } else {
+                View::Search
+            },
+            focus: Stop::Heading,
+            mode: None,
+            line: None,
+            due,
+            // The default is chosen in advance.
+            engine: ENGINES
+                .iter()
+                .position(|engine| engine.id == search_engines::DEFAULT)
+                .expect("the default engine is in the list"),
+            open: None,
+            how: false,
+        }
+    }
+
+    /// The value of the setting for the chosen engine, where the screen asks for one.
+    pub fn engine_id(&self) -> Option<&'static str> {
+        self.due.search.then(|| ENGINES[self.engine].id)
+    }
+
+    /// The number of the step, where there is more than one.
+    pub fn step(&self) -> Option<&'static str> {
+        match (self.view, self.due.search) {
+            (View::Terms1, false) => Some(words::STEP_1),
+            (View::Protection, false) => Some(words::STEP_2),
+            (View::Terms1, true) => Some(words::STEP_1_OF_3),
+            (View::Protection, true) => Some(words::STEP_2_OF_3),
+            (View::Search, _) if self.due.legal => Some(words::STEP_3_OF_3),
+            _ => None,
+        }
+    }
+
+    /// The words of the button that goes on from the choice of mode, or ends the screen.
+    pub fn start_words(&self) -> &'static str {
+        if self.view == View::Protection && self.due.search {
+            words::CONTINUE
+        } else {
+            words::START
+        }
+    }
+
     /// The stops of the view, in the order of Tab (section 10.2).
     pub fn order(&self) -> &'static [Stop] {
         match self.view {
@@ -212,6 +382,9 @@ impl Screen {
                 Stop::Back,
                 Stop::Start,
             ],
+            // Alone, the step has no "Quit": closing it keeps the default and goes on.
+            View::Search if self.due.legal => &SEARCH_STEP,
+            View::Search => &SEARCH_ALONE,
         }
     }
 
@@ -223,9 +396,17 @@ impl Screen {
         )
     }
 
-    /// Up and Down scroll a view that scrolls; on a step they move between the two modes.
+    /// Whether the paging keys scroll the view: a text that scrolls, and the long list of
+    /// engines.
+    pub fn pages(&self) -> bool {
+        self.scrolls() || self.view == View::Search
+    }
+
+    /// Up and Down scroll a view that scrolls; on a step they move between the choices. On the
+    /// list of engines they do so only while the list has the keyboard.
     pub fn arrow(&self, down: bool) -> Arrow {
-        match (self.scrolls(), down) {
+        let scrolls = self.scrolls() || (self.view == View::Search && self.focus != Stop::Engines);
+        match (scrolls, down) {
             (true, true) => Arrow::Scroll(1),
             (true, false) => Arrow::Scroll(-1),
             (false, true) => Arrow::Key(Key::Next),
@@ -257,16 +438,33 @@ impl Screen {
             Stop::Accept => self.go(View::Protection, Stop::Heading),
             Stop::Compare => self.go(View::Comparison, Stop::Heading),
             Stop::Back => self.back(),
-            Stop::Start => match self.mode {
-                Some(mode) => return Outcome::Finish(mode),
-                None => {
+            Stop::Details(at) => self.open = (self.open != Some(at)).then_some(at),
+            Stop::How => self.how = !self.how,
+            Stop::Start => match (self.view, self.mode) {
+                (View::Search, mode) => return Outcome::Finish(mode),
+                (_, Some(_)) if self.due.search => self.go(View::Search, Stop::Heading),
+                (_, Some(mode)) => return Outcome::Finish(Some(mode)),
+                (_, None) => {
                     self.line = Some(words::NO_CHOICE.to_owned());
                     self.focus = Stop::Modes;
                 },
             },
-            Stop::Heading | Stop::Region | Stop::Modes => {},
+            Stop::Heading | Stop::Region | Stop::Modes | Stop::Engines => {},
         }
         Outcome::Stay
+    }
+
+    /// Expand and Collapse of an assistive tool: "Details" or "How we decide" is pressed only
+    /// where that gives what was asked for.
+    pub fn expand(&mut self, stop: Stop, open: bool) {
+        let is = match stop {
+            Stop::Details(engine) => self.open == Some(engine),
+            Stop::How => self.how,
+            _ => return,
+        };
+        if is != open {
+            self.press(stop);
+        }
     }
 
     /// A press on one of the two modes.
@@ -277,6 +475,15 @@ impl Screen {
         }
     }
 
+    /// A press on one of the engines.
+    pub fn press_engine(&mut self, engine: usize) {
+        if self.view == View::Search && engine < ENGINES.len() {
+            self.focus = Stop::Engines;
+            self.engine = engine;
+            self.line = None;
+        }
+    }
+
     fn back(&mut self) {
         match self.view {
             View::Terms1 => {},
@@ -284,6 +491,7 @@ impl Screen {
             View::FullTerms => self.go(View::Terms1, Stop::ShowTerms),
             View::Comparison => self.go(View::Protection, Stop::Compare),
             View::Protection => self.go(View::Terms1, Stop::Heading),
+            View::Search => self.go(View::Protection, Stop::Heading),
         }
     }
 
@@ -305,6 +513,14 @@ impl Screen {
             Key::Next | Key::Previous if self.focus == Stop::Modes => {
                 self.choose(self.mode.map_or(Mode::PrivacyFirst, Mode::other));
             },
+            Key::Next | Key::Previous if self.focus == Stop::Engines => {
+                let step = if key == Key::Next {
+                    1
+                } else {
+                    ENGINES.len() - 1
+                };
+                self.press_engine((self.engine + step) % ENGINES.len());
+            },
             Key::Next | Key::Previous => {},
             // On a step it neither quits nor accepts.
             Key::Escape => {
@@ -324,6 +540,7 @@ impl Screen {
             View::FullTerms => words::TERMS_HEADING,
             View::Protection => words::MODE_HEADING,
             View::Comparison => words::COMPARE_HEADING,
+            View::Search => words::SEARCH_HEADING,
         }
     }
 }
@@ -339,6 +556,11 @@ const REGION: NodeId = NodeId(3);
 const MODES: NodeId = NodeId(4);
 const MODE: [NodeId; 2] = [NodeId(5), NodeId(6)];
 const LINE: NodeId = NodeId(7);
+const ENGINES_GROUP: NodeId = NodeId(8);
+/// The engines are this and the numbers after it.
+const FIRST_ENGINE: u64 = 200;
+/// Their "Details" likewise.
+const FIRST_DETAILS: u64 = 300;
 
 fn node_of(screen: &Screen, stop: Stop) -> NodeId {
     match stop {
@@ -353,20 +575,26 @@ fn node_of(screen: &Screen, stop: Stop) -> NodeId {
         Stop::Accept => NodeId(14),
         Stop::Back => NodeId(15),
         Stop::Start => NodeId(16),
+        Stop::How => NodeId(17),
+        Stop::Engines => NodeId(FIRST_ENGINE + screen.engine as u64),
+        Stop::Details(at) => NodeId(FIRST_DETAILS + at as u64),
     }
 }
 
-/// What an assistive tool asks to press: a button, or a mode.
-pub fn target_of(screen: &Screen, node: NodeId) -> Option<Result<Stop, Mode>> {
+/// What an assistive tool asks to press.
+pub fn target_of(screen: &Screen, node: NodeId) -> Option<Target> {
     if let Some(at) = MODE.iter().position(|mode| *mode == node) {
-        return Some(Err(Mode::ALL[at]));
+        return Some(Target::Mode(Mode::ALL[at]));
+    }
+    if let Some(at) = (0..ENGINES.len()).find(|at| node.0 == FIRST_ENGINE + *at as u64) {
+        return Some(Target::Engine(at));
     }
     screen
         .order()
         .iter()
         .chain([&Stop::Heading])
         .find(|stop| node_of(screen, **stop) == node)
-        .map(|stop| Ok(*stop))
+        .map(|stop| Target::Stop(*stop))
 }
 
 /// The tree of the window (section 11).
@@ -410,10 +638,8 @@ pub fn tree(screen: &Screen, https_only: bool) -> TreeUpdate {
     let mut heading = Node::new(Role::Heading);
     heading.set_label(screen.heading());
     heading.set_level(1);
-    match screen.view {
-        View::Terms1 => heading.set_description(words::STEP_1),
-        View::Protection => heading.set_description(words::STEP_2),
-        _ => {},
+    if let Some(step) = screen.step() {
+        heading.set_description(step);
     }
     heading.add_action(Action::Focus);
     into.add(HEADING, heading);
@@ -478,7 +704,81 @@ pub fn tree(screen: &Screen, https_only: bool) -> TreeUpdate {
             }
             push(&mut into, Stop::Quit, words::QUIT, Some(words::QUIT_NOTE));
             push(&mut into, Stop::Back, words::BACK, None);
-            push(&mut into, Stop::Start, words::START, None);
+            push(&mut into, Stop::Start, screen.start_words(), None);
+        },
+        View::Search => {
+            into.words(41, Role::Label, &default_note());
+            into.words(30, Role::Label, words::SEARCH_NOTE);
+            into.words(40, Role::Label, search_engines::SHORT_SOURCE);
+            let mut group = Node::new(Role::RadioGroup);
+            group.set_label(words::SEARCH_GROUP);
+            let ids = |at: usize| {
+                [
+                    NodeId(FIRST_ENGINE + at as u64),
+                    node_of(screen, Stop::Details(at)),
+                ]
+            };
+            group.set_children((0..ENGINES.len()).flat_map(ids).collect::<Vec<_>>());
+            into.add(ENGINES_GROUP, group);
+            for (at, engine) in ENGINES.iter().enumerate() {
+                let [id, details_id] = ids(at);
+                let open = screen.open == Some(at);
+                let mut says = vec![format!("{} {}", engine.level_line(), engine.short)];
+                if open {
+                    says.extend(engine.details());
+                }
+                let mut radio = Node::new(Role::RadioButton);
+                radio.set_label(engine.name);
+                radio.set_description(says.join(" "));
+                radio.set_toggled(if screen.engine == at {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                });
+                radio.add_action(Action::Click);
+                radio.add_action(Action::Focus);
+                into.nodes.push((id, radio));
+                let mut details = Node::new(Role::Button);
+                details.set_label(crate::strings::settings::fill(
+                    crate::strings::settings::DETAILS_NAME,
+                    &[("engine", engine.name)],
+                ));
+                details.set_expanded(open);
+                details.add_action(Action::Click);
+                details.add_action(Action::Focus);
+                details.add_action(if open {
+                    Action::Collapse
+                } else {
+                    Action::Expand
+                });
+                into.nodes.push((details_id, details));
+            }
+            let mut how = button(search_engines::HOW_HEADING, None);
+            how.set_expanded(screen.how);
+            how.add_action(if screen.how {
+                Action::Collapse
+            } else {
+                Action::Expand
+            });
+            into.add(node_of(screen, Stop::How), how);
+            if screen.how {
+                let lines = search_engines::QUESTIONS
+                    .into_iter()
+                    .chain([search_engines::HOW_LEVELS, search_engines::HOW_SOURCE]);
+                for (id, text) in (32..).zip(lines) {
+                    into.words(id, Role::Label, text);
+                }
+            }
+            if let Some(line) = &screen.line {
+                let mut alert = Node::new(Role::Alert);
+                alert.set_value(line.as_str());
+                into.add(LINE, alert);
+            }
+            if screen.due.legal {
+                push(&mut into, Stop::Quit, words::QUIT, Some(words::QUIT_NOTE));
+                push(&mut into, Stop::Back, words::BACK, None);
+            }
+            push(&mut into, Stop::Start, screen.start_words(), None);
         },
         View::Comparison => {
             let mut table = Node::new(Role::Table);

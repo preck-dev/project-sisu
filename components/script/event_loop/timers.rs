@@ -221,6 +221,8 @@ pub(crate) enum OneshotTimerCallback {
     /// The last display list held only what is near the visible area, and no other has
     /// followed it for a while.
     WholeDisplayListDue,
+    /// The `timeout` of a `requestIdleCallback` is over.
+    IdleCallbackTimeout(u32),
     /// <https://html.spec.whatwg.org/multipage/#run-steps-after-a-timeout>
     RunStepsAfterTimeout {
         /// Step 1. timerKey
@@ -253,6 +255,14 @@ impl OneshotTimerCallback {
             OneshotTimerCallback::WholeDisplayListDue => {
                 if let Some(window) = global.downcast::<Window>() {
                     window.Document().whole_display_list_due();
+                }
+            },
+            OneshotTimerCallback::IdleCallbackTimeout(handle) => {
+                if let Some(window) = global.downcast::<Window>() {
+                    window
+                        .Document()
+                        .idle_callbacks()
+                        .run_timed_out(cx, global, handle);
                 }
             },
             OneshotTimerCallback::RunStepsAfterTimeout { completion, .. } => {

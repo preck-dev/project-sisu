@@ -109,6 +109,41 @@ tried("it is of the frame's realm", () =>
   Object.getPrototypeOf(new inner.Event("x")) === inner.Event.prototype);
 tried("a name that the frame's own code uses", () => inner.eval("typeof Selection + ' ' + (Selection === window.Selection)") === "function true");
 
+// What the error types of WebAssembly are made of is the realm's own, whatever the page did to its built-ins before. Each
+// in a frame of its own. `CompileError` is looked at with the functions of this window.
+const changed = (name, change, more = () => true) => tried("WebAssembly after " + name, () => {
+  const other = document.createElement("iframe");
+  document.body.append(other);
+  const w = other.contentWindow;
+  const error = w.Error, prototype = w.Error.prototype, objects = w.Object.prototype;
+  w.eval(change);
+  const type = w.WebAssembly.CompileError;
+  const made = new type("x"), called = type("y"), d = own(type, "prototype");
+  const ok = Object.getPrototypeOf(type) === error && Object.getPrototypeOf(type.prototype) === prototype &&
+    Object.getPrototypeOf(w.WebAssembly) === objects &&
+    Object.getPrototypeOf(made) === type.prototype && Object.getPrototypeOf(called) === type.prototype &&
+    own(made, "message").value === "x" && own(called, "message").value === "y" && Error.isError(made) &&
+    own(type.prototype, "constructor").value === type && own(type.prototype, "name").value === "CompileError" &&
+    own(type.prototype, "message").value === "" && type.name === "CompileError" && type.length === 1 &&
+    !d.writable && !d.enumerable && !d.configurable;
+  return ok && more(w);
+});
+changed("nothing", "");
+changed("Reflect", "Reflect = undefined");
+changed("a getter of descriptors", "Object.prototype.__defineGetter__('get', () => 1)");
+changed("Object.create", "Object.create = () => ({ mine: 1 })");
+changed("Error", "Error = function Mine() {}");
+changed("Object.setPrototypeOf", "var calls = 0; Object.setPrototypeOf = () => { calls++; }", w => w.calls === 0);
+changed("Object.defineProperty", "var calls = 0; Object.defineProperty = () => { calls++; }", w => w.calls === 0);
+tried("an error type with another new.target", () => {
+  const { CompileError, LinkError } = WebAssembly;
+  class Mine extends CompileError {}
+  const bare = new inner.Function();
+  bare.prototype = 1;
+  return new Mine("z") instanceof Mine && new Mine("z").message === "z" &&
+    Object.getPrototypeOf(Reflect.construct(LinkError, [], bare)) === inner.WebAssembly.LinkError.prototype;
+});
+
 // Listing
 const names = Object.getOwnPropertyNames(inner);
 tried("the names", () =>

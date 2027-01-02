@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html class="reftest-wait">
+<meta charset="utf-8">
+<title>A mask attribute that a script sets after a frame masks the box</title>
+<script src="/common/reftest-wait.js"></script>
+<script src="/common/rendering-utils.js"></script>
+<link rel="match" href="mask-attribute-outer-ref.html">
+<style>
+  body { margin: 0; }
+  svg { display: block; }
+</style>
+<svg width="100" height="100">
+  <rect width="100" height="100" fill="#00aa00"/>
+</svg>
+<script>
+  waitForAtLeastOneFrame().then(() => {
+    document.querySelector("svg").setAttribute(
+      "mask", "linear-gradient(to right, black 50%, transparent 50%)");
+    takeScreenshot();
+  });
+</script>

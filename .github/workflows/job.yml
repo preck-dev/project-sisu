@@ -94,8 +94,8 @@ jobs:
     permissions:
       actions: read
       contents: read
-    # At most 32 of these jobs at once, over all runs, so that the checks of pull requests keep their
-    # places: 32 groups, one running job in each, and the others wait in the group. Jobs on Linux arm64
+    # At most 16 of these jobs at once, over all runs, so that the checks of pull requests keep their
+    # places: 16 groups, one running job in each, and the others wait in the group. Jobs on Linux arm64
     # have one group of their own beside these, so one of them runs at a time.
     concurrency:
       group: job-slot-${{ matrix.slot }}

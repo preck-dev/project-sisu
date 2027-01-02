@@ -1106,6 +1106,7 @@ impl ServoInner {
                     match &mut control {
                         EmbedderControl::FilePicker(picker) => picker.activation = activation,
                         EmbedderControl::ContextMenu(menu) => menu.activation = activation,
+                        EmbedderControl::ColorPicker(picker) => picker.activation = activation,
                         _ => {},
                     }
                     webview.delegate().show_embedder_control(webview, control);
@@ -1256,7 +1257,9 @@ impl Servo {
         // Set the preferences globally.
         // TODO: It would be better to make these private to a particular Servo instance.
         let preferences = builder.preferences.map(|opts| *opts);
-        servo_config::prefs::set(preferences.unwrap_or_default());
+        let mut preferences = preferences.unwrap_or_default();
+        preferences.dom_touch_screen_present |= crate::touch_screen::present();
+        servo_config::prefs::set(preferences);
 
         use std::sync::atomic::Ordering;
 
