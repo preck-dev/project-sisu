@@ -39,7 +39,8 @@ pub fn install() {
     /// The filter that was set before this one.
     static FORMER: OnceLock<LPTOP_LEVEL_EXCEPTION_FILTER> = OnceLock::new();
 
-    /// The code of the exception whose trace is being written, and zero before there is one.
+    /// The code of the exception whose trace is being written, and zero before there is one and
+    /// once it is written.
     static CODE: atomic::AtomicU32 = atomic::AtomicU32::new(0);
 
     /// The thread that ends the process if the filter takes too long.
@@ -71,6 +72,8 @@ pub fn install() {
                 thread::sleep(TRACE_TIME_LIMIT);
             }
             let _ = crate::backtrace::print(&mut stderr);
+            // The trace is written: what comes after this filter may take as long as it likes.
+            CODE.store(0, atomic::Ordering::SeqCst);
         }
         match FORMER.get() {
             // SAFETY: the filter that the system would have called, with what it gave us.
@@ -88,8 +91,11 @@ pub fn install() {
                 thread::park();
             }
             thread::sleep(TRACE_TIME_LIMIT);
-            // SAFETY: ends this process, without calling into any library that it has loaded.
-            unsafe { TerminateProcess(GetCurrentProcess(), CODE.load(atomic::Ordering::SeqCst)) };
+            let code = CODE.load(atomic::Ordering::SeqCst);
+            if code != 0 {
+                // SAFETY: ends this process, without calling into any library that it has loaded.
+                unsafe { TerminateProcess(GetCurrentProcess(), code) };
+            }
         })
     else {
         // Without the time limit, no filter: the process then ends as it did without one.
@@ -386,7 +392,7 @@ mod tests {
             .expect("the second run");
         let started = Instant::now();
         while child.try_wait().expect("its state").is_none() {
-            if started.elapsed() > Duration::from_secs(60) {
+            if started.elapsed() > Duration::from_secs(45) {
                 let _ = child.kill();
                 let _ = child.wait();
                 panic!("the crashed process did not end");
@@ -403,5 +409,36 @@ mod tests {
         );
         assert!(error.contains("Caught exception 0xc0000005"), "{error}");
         assert!(took >= super::TRACE_TIME_LIMIT, "{took:?}\n{error}");
+    }
+
+    /// Once the trace is written the time limit is over: a filter that was set before this one,
+    /// and takes longer than the limit, ends the process the way it chooses.
+    #[cfg(windows)]
+    #[test]
+    fn a_former_filter_that_outlasts_the_limit_is_not_cut_off() {
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            EXCEPTION_POINTERS, SetUnhandledExceptionFilter,
+        };
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+
+        unsafe extern "system" fn outlasts_the_limit(_: *const EXCEPTION_POINTERS) -> i32 {
+            thread::sleep(super::TRACE_TIME_LIMIT + Duration::from_secs(2));
+            // SAFETY: ends this process.
+            unsafe { TerminateProcess(GetCurrentProcess(), 7) };
+            0
+        }
+
+        if env::var_os(CRASH).is_some() {
+            // SAFETY: a function of the type that the system calls.
+            unsafe { SetUnhandledExceptionFilter(Some(outlasts_the_limit)) };
+            crash();
+            return;
+        }
+        let output = second_run("a_former_filter_that_outlasts_the_limit_is_not_cut_off")
+            .output()
+            .expect("the second run");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(7), "{error}");
+        assert!(error.contains("the_function_that_crashes"), "{error}");
     }
 }
