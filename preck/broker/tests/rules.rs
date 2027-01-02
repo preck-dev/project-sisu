@@ -775,16 +775,6 @@ fn check_2_no_handle_to_a_cache_is_given_while_the_cache_api_is_off() {
 #[test]
 fn check_3_a_bottle_that_the_first_process_did_not_give_is_refused() {
     let record = holding_one_site();
-    let (reply, _a) = channel().expect("a channel");
-    let create = ClientStorageThreadMessage::CreateDatabase {
-        bottle_id: 41,
-        name: "d".to_owned(),
-        sender: reply,
-    };
-    let refused =
-        storage::check_client_storage(&record, &create).expect_err("a bottle it was not given");
-    assert!(refused.reason.contains("41"), "{}", refused.reason);
-
     let callback =
         profile_traits::generic_callback::GenericCallback::new(|_| {}).expect("a callback");
     let open = IndexedDBThreadMsg::Sync(SyncOperation::OpenDatabase(
@@ -795,10 +785,9 @@ fn check_3_a_bottle_that_the_first_process_did_not_give_is_refused() {
         Uuid::nil(),
         proxy(41),
     ));
-    assert!(
-        storage::check_indexed_db(&record, &open).is_err(),
-        "its own origin, a bottle it was not given"
-    );
+    let refused = storage::check_indexed_db(&record, &open)
+        .expect_err("its own origin, a bottle it was not given");
+    assert!(refused.reason.contains("41"), "{}", refused.reason);
 
     let (callback, _c) = GenericCallback::new_blocking().expect("a callback");
     let has = CacheStorageThreadMessage::HasCache {
@@ -809,15 +798,9 @@ fn check_3_a_bottle_that_the_first_process_did_not_give_is_refused() {
     };
     assert!(storage::check_cache_storage(&record, &has).is_err());
 
-    // Once the first process has given it the bottle, all three pass.
+    // Once the first process has given it the bottle, both pass.
     record.grant_bottle(41);
-    let (reply, _d) = channel().expect("a channel");
-    let create = ClientStorageThreadMessage::CreateDatabase {
-        bottle_id: 41,
-        name: "d".to_owned(),
-        sender: reply,
-    };
-    assert!(storage::check_client_storage(&record, &create).is_ok());
+    assert!(storage::check_indexed_db(&record, &open).is_ok());
     let (callback, _e) = GenericCallback::new_blocking().expect("a callback");
     let has = CacheStorageThreadMessage::HasCache {
         storage_key: key(&own()),

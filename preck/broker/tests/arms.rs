@@ -349,8 +349,7 @@ fn arms_with_an_origin(of: &ImmutableOrigin, bottle: i64) -> Vec<Arm> {
         ),
     ]);
 
-    // Client storage: one (`CreateDatabase` and `DeleteDatabase` name a bottle only, and the
-    // others are the first process's).
+    // Client storage: one (the others are the first process's).
     arms.push(named(
         "client-storage",
         "ObtainBottleMap",
@@ -410,32 +409,10 @@ fn arms_with_a_bottle(bottle: i64) -> Vec<Arm> {
                 "cache-storage::DeleteCache"
         )
     };
-    let mut arms: Vec<Arm> = arms_with_an_origin(&own(), bottle)
+    arms_with_an_origin(&own(), bottle)
         .into_iter()
         .filter(with_bottle)
-        .collect();
-    // The two that name a bottle and no origin.
-    arms.extend([
-        named(
-            "client-storage",
-            "CreateDatabase",
-            Message::Client(ClientStorageThreadMessage::CreateDatabase {
-                bottle_id: bottle,
-                name: "d".to_owned(),
-                sender: sender(),
-            }),
-        ),
-        named(
-            "client-storage",
-            "DeleteDatabase",
-            Message::Client(ClientStorageThreadMessage::DeleteDatabase {
-                bottle_id: bottle,
-                name: "d".to_owned(),
-                sender: sender(),
-            }),
-        ),
-    ]);
-    arms
+        .collect()
 }
 
 /// Every message of the storage channels that only the first process sends.
@@ -494,6 +471,24 @@ fn storage_arms_of_the_first_process() -> Vec<Arm> {
             Message::IndexedDb(IndexedDBThreadMsg::ClearDataForSites {
                 sites: vec!["own.example".to_owned()],
                 client_storage: ClientStorageThreadHandle::new(sender()),
+                sender: sender(),
+            }),
+        ),
+        named(
+            "client-storage",
+            "CreateDatabase",
+            Message::Client(ClientStorageThreadMessage::CreateDatabase {
+                bottle_id: 41,
+                name: "d".to_owned(),
+                sender: sender(),
+            }),
+        ),
+        named(
+            "client-storage",
+            "DeleteDatabase",
+            Message::Client(ClientStorageThreadMessage::DeleteDatabase {
+                bottle_id: 41,
+                name: "d".to_owned(),
                 sender: sender(),
             }),
         ),
@@ -655,8 +650,8 @@ fn check_2_every_arm_that_carries_an_origin_is_refused_for_another_site() {
 fn check_3_every_arm_that_names_a_bottle_is_refused_for_one_that_was_not_given() {
     let record = holding_one_site();
 
-    // 3 of IndexedDB, 2 of the Cache API, 2 of client storage.
-    assert_eq!(arms_with_a_bottle(41).len(), 2 + 2 + 2);
+    // 2 of IndexedDB, 2 of the Cache API.
+    assert_eq!(arms_with_a_bottle(41).len(), 2 + 2);
     for (name, message) in &arms_with_a_bottle(41) {
         let refused = message.check(&record).expect_err(&format!(
             "{name} for a bottle it was not given must be refused"
@@ -694,8 +689,8 @@ fn check_6_every_arm_that_only_the_first_process_sends_is_refused() {
     record.grant_bottle(41);
 
     let storage = storage_arms_of_the_first_process();
-    // 5 of web storage, 4 of IndexedDB, 5 of client storage, 2 of the Cache API.
-    assert_eq!(storage.len(), 5 + 4 + 5 + 2);
+    // 5 of web storage, 4 of IndexedDB, 7 of client storage, 2 of the Cache API.
+    assert_eq!(storage.len(), 5 + 4 + 7 + 2);
     for (name, message) in &storage {
         let refused = message
             .check(&record)
