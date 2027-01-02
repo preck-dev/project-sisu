@@ -144,6 +144,9 @@ impl SourceBuffer {
             buffer.remove(0., f64::INFINITY);
         }
         self.tell_player();
+        if let Some(element) = self.source.get().and_then(|source| source.element()) {
+            element.media_source_track_removed(self.track);
+        }
         self.source.set(None);
     }
 
@@ -192,7 +195,12 @@ impl SourceBuffer {
             source.first_init_segment(self, duration);
         }
         source.frames_appended(self.highest_end());
+        let generation = self.generation.get();
         self.tell_player_of_append(cx);
+        // The element may fail at once, and a listener of that may break this append off.
+        if self.generation.get() != generation {
+            return;
+        }
         self.updating.set(Updating::No);
         match result {
             Ok(()) => {

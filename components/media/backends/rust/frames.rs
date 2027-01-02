@@ -20,7 +20,7 @@ use servo_media_player::{
 use symphonia::core::packet::Packet;
 use symphonia::core::units::{Duration as Ticks, Timestamp};
 
-use crate::player::{Chunk, Shared, finish};
+use crate::player::{Chunk, Shared};
 use crate::sound::{CHANNELS, RATE, SoundDecoder};
 
 /// Decoded frames that are held ahead: 2 s.
@@ -46,15 +46,16 @@ struct Held {
     duration: i64,
     /// Its end was moved: what is decoded beyond it is not played.
     cut: bool,
-    /// Which of the configurations it is decoded by.
-    config: usize,
+    /// What it is decoded by. The frames that came under one share it.
+    config: Arc<TrackConfig>,
     data: Arc<[u8]>,
 }
 
 #[derive(Default)]
 pub(crate) struct Coded {
     track: Option<u32>,
-    configs: Vec<TrackConfig>,
+    /// For the frames appended next. An old one goes with the last frame that holds it.
+    config: Option<Arc<TrackConfig>>,
     /// By presentation time and number.
     frames: BTreeMap<(i64, u64), Held>,
     times: HashMap<u64, i64>,
@@ -74,10 +75,9 @@ impl Coded {
 
     /// `false` if the frames are of a track that the player does not have.
     pub(crate) fn append(&mut self, track: u32, frames: Vec<CodedFrame>) -> bool {
-        if self.track != Some(track) {
+        let Some(config) = self.config.clone().filter(|_| self.track == Some(track)) else {
             return false;
-        }
-        let config = self.configs.len().saturating_sub(1);
+        };
         for frame in frames {
             let time = microseconds(frame.time);
             self.remove(frame.number);
@@ -88,7 +88,7 @@ impl Coded {
                 Held {
                     duration: microseconds(frame.duration).max(0),
                     cut: false,
-                    config,
+                    config: config.clone(),
                     data: frame.data.into(),
                 },
             );
@@ -102,6 +102,15 @@ impl Coded {
         {
             self.bytes -= held.data.len();
         }
+    }
+
+    /// Frees the track and its frames. `false` if the player does not have it.
+    pub(crate) fn remove_track(&mut self, track: u32) -> bool {
+        if self.track != Some(track) {
+            return false;
+        }
+        *self = Self::default();
+        true
     }
 
     /// `false` if the changes are of a track that the player does not have.
@@ -130,20 +139,19 @@ impl Coded {
     /// it.
     fn next(&self, at: i64, target: Option<i64>) -> Option<(i64, Held)> {
         let from = (at.saturating_sub(LONGEST), 0);
-        let (&(time, _), held) = self
-            .frames
-            .range(from..)
-            .find(|((time, _), held)| time.saturating_add(held.duration) > at + GAP / 2)?;
+        let (&(time, _), held) = self.frames.range(from..).find(|((time, _), held)| {
+            time.saturating_add(held.duration) > at.saturating_add(GAP / 2)
+        })?;
         let reached = at.max(target.unwrap_or(at));
-        (time <= reached + GAP).then(|| (time, held.clone()))
+        (time <= reached.saturating_add(GAP)).then(|| (time, held.clone()))
     }
 
     /// Whether any frame ends after `at`.
     fn has_after(&self, at: i64) -> bool {
         let from = (at.saturating_sub(LONGEST), 0);
-        self.frames
-            .range(from..)
-            .any(|((time, _), held)| time.saturating_add(held.duration) > at + GAP / 2)
+        self.frames.range(from..).any(|((time, _), held)| {
+            time.saturating_add(held.duration) > at.saturating_add(GAP / 2)
+        })
     }
 }
 
@@ -172,8 +180,8 @@ pub(crate) fn add_track(
         }
         let first = state.coded.track.is_none();
         state.coded.track = Some(track);
-        if state.coded.configs.last() != Some(&config) {
-            state.coded.configs.push(config);
+        if state.coded.config.as_deref() != Some(&config) {
+            state.coded.config = Some(Arc::new(config));
         }
         state.opened = true;
         shared.changed.notify_all();
@@ -197,8 +205,8 @@ pub(crate) fn add_track(
 
 enum Job {
     Closed,
-    /// A frame, its presentation time, and what it is decoded by.
-    Decode(i64, Held, TrackConfig),
+    /// A frame and its presentation time.
+    Decode(i64, Held),
     /// All that there is has been decoded, and no more comes.
     End,
 }
@@ -209,7 +217,7 @@ fn next_job(
     at: &mut i64,
     target: &mut Option<i64>,
     seeking: &mut bool,
-    decoder_of: &mut Option<(usize, SoundDecoder)>,
+    decoder_of: &mut Option<(Arc<TrackConfig>, SoundDecoder)>,
 ) -> Job {
     let mut state = shared.lock();
     loop {
@@ -225,8 +233,7 @@ fn next_job(
         }
         if state.end.is_none() && state.queued < AHEAD {
             if let Some((time, held)) = state.coded.next(*at, *target) {
-                let config = state.coded.configs[held.config].clone();
-                return Job::Decode(time, held, config);
+                return Job::Decode(time, held);
             }
             if state.coded.ended && !state.coded.has_after(*at) {
                 return Job::End;
@@ -237,7 +244,7 @@ fn next_job(
 }
 
 pub(crate) fn decode_frames(shared: &Arc<Shared>) -> Result<(), String> {
-    let mut decoder_of: Option<(usize, SoundDecoder)> = None;
+    let mut decoder_of: Option<(Arc<TrackConfig>, SoundDecoder)> = None;
     // What is before this is decoded, in microseconds.
     let mut at = 0;
     // Where a seek goes, until the first sound from there is there. The start is such a place.
@@ -248,9 +255,9 @@ pub(crate) fn decode_frames(shared: &Arc<Shared>) -> Result<(), String> {
     let mut samples = Vec::new();
     loop {
         let job = next_job(shared, &mut at, &mut target, &mut seeking, &mut decoder_of);
-        let (time, held, config) = match job {
+        let (time, held) = match job {
             Job::Closed => return Ok(()),
-            Job::Decode(time, held, config) => (time, held, config),
+            Job::Decode(time, held) => (time, held),
             Job::End => {
                 let end = shared.lock().duration.unwrap_or_else(|| seconds(at));
                 if let Some(to) = target.take() &&
@@ -259,21 +266,27 @@ pub(crate) fn decode_frames(shared: &Arc<Shared>) -> Result<(), String> {
                     seeking = false;
                     shared.send(PlayerEvent::SeekDone(seconds(to)));
                 }
-                finish(shared, end);
+                let mut state = shared.lock();
+                // An append since the decision has opened the stream again, and its frames
+                // are to be decoded first, also if it was ended once more.
+                if state.seek.is_none() && state.coded.ended && !state.coded.has_after(at) {
+                    state.end = Some(end);
+                    shared.changed.notify_all();
+                }
                 continue;
             },
         };
 
         if decoder_of
             .as_ref()
-            .is_none_or(|(index, _)| *index != held.config)
+            .is_none_or(|(config, _)| *config != held.config)
         {
-            decoder_of = Some((held.config, decoder(&config)?));
+            decoder_of = Some((held.config.clone(), decoder(&held.config)?));
         }
         let end = time.saturating_add(held.duration);
         samples.clear();
         if let Some((_, decoder)) = &mut decoder_of {
-            let length = held.duration as u64 * u64::from(RATE) / 1_000_000;
+            let length = (held.duration as u64).saturating_mul(u64::from(RATE)) / 1_000_000;
             let packet = Packet::new(
                 0,
                 Timestamp::from(0u32),
@@ -284,8 +297,8 @@ pub(crate) fn decode_frames(shared: &Arc<Shared>) -> Result<(), String> {
             decoder.decode(&packet, &mut samples)?;
         }
         if held.cut {
-            let length = held.duration as u64 * u64::from(RATE) / 1_000_000;
-            samples.truncate(length as usize * CHANNELS);
+            let length = (held.duration as u64).saturating_mul(u64::from(RATE)) / 1_000_000;
+            samples.truncate((length as usize).saturating_mul(CHANNELS));
         }
         // What is before the place of a seek, or was played already, is left out.
         let from = match target {
@@ -293,8 +306,12 @@ pub(crate) fn decode_frames(shared: &Arc<Shared>) -> Result<(), String> {
             None if time < at - GAP => at,
             None => time,
         };
-        let before = (from - time) as u64 * u64::from(RATE) / 1_000_000;
-        samples.drain(..samples.len().min(before as usize * CHANNELS));
+        let before = ((from - time) as u64).saturating_mul(u64::from(RATE)) / 1_000_000;
+        samples.drain(
+            ..samples
+                .len()
+                .min((before as usize).saturating_mul(CHANNELS)),
+        );
         at = end.max(at);
 
         if samples.is_empty() {

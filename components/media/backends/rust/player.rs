@@ -525,7 +525,7 @@ fn decode(shared: &Arc<Shared>, options: &mut Options) -> Result<(), String> {
     }
 }
 
-pub(crate) fn finish(shared: &Shared, end: f64) {
+fn finish(shared: &Shared, end: f64) {
     let mut state = shared.lock();
     if state.seek.is_none() {
         state.end = Some(end);
@@ -858,6 +858,12 @@ impl Player for RustPlayer {
         crate::frames::add_track(&self.shared, track, config)
     }
 
+    fn remove_track(&self, track: u32) {
+        self.change(|state| {
+            state.coded.remove_track(track);
+        });
+    }
+
     fn append_frames(&self, track: u32, frames: Vec<CodedFrame>) {
         self.change(|state| {
             if state.coded.append(track, frames) {
@@ -876,7 +882,8 @@ impl Player for RustPlayer {
 
     fn set_duration(&self, duration: Option<f64>) {
         self.change(|state| {
-            state.duration = duration.filter(|length| length.is_finite() && *length >= 0.);
+            // A page or a file may name a length that no `Duration` holds.
+            state.duration = duration.filter(|length| Duration::try_from_secs_f64(*length).is_ok());
         });
     }
 

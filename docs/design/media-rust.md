@@ -305,6 +305,7 @@ A player takes the bytes of one file (`push_data`). A third `StreamType`, `Frame
 | New | Meaning |
 | --- | --- |
 | `add_track(track, config)` | Codec and its initial data. Called again for a new quality: it holds for the frames appended after it. |
+| `remove_track(track)` | The track and its frames are gone, and another may be added. |
 | `append_frames(track, frames)` | For each frame: its number, presentation time, duration, whether it is a key frame, its bytes. Decode times come with pictures. |
 | `change_frames(track, changes)` | Frames, by number, that are gone or now end sooner. |
 | `set_duration(duration)` | The length, or that there is no end. |

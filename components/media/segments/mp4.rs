@@ -506,8 +506,39 @@ fn trak(trak: &[u8]) -> Result<(u32, Option<Track>), Error> {
         _ => return Ok((id, Some(track))),
     };
     track.codec = codec;
-    track.codec_data = child(boxes, config)?.unwrap_or_default().to_vec();
+    let data = child(boxes, config)?.unwrap_or_default();
+    track.codec_data = match track.codec {
+        Codec::Opus => opus_head(data).unwrap_or_default(),
+        _ => data.to_vec(),
+    };
     Ok((id, Some(track)))
+}
+
+/// The `OpusHead` of RFC 7845, which is what WebM holds, made of the body of a `dOps` box
+/// ("Encapsulation of Opus in ISO Base Media File Format"). The box has its numbers big end
+/// first.
+fn opus_head(dops: &[u8]) -> Option<Vec<u8>> {
+    let mut fields = Fields(dops);
+    // The version of the box.
+    if fields.u8().ok()? != 0 {
+        return None;
+    }
+    let channels = fields.u8().ok()?;
+    let pre_skip = fields.u16().ok()?;
+    let rate = fields.u32().ok()?;
+    let gain = fields.u16().ok()?;
+    // The mapping family and its table are the same bytes in both.
+    let mapping = fields.0;
+    if mapping.is_empty() {
+        return None;
+    }
+    let mut head = b"OpusHead\x01".to_vec();
+    head.push(channels);
+    head.extend(pre_skip.to_le_bytes());
+    head.extend(rate.to_le_bytes());
+    head.extend(gain.to_le_bytes());
+    head.extend(mapping);
+    Some(head)
 }
 
 /// One descriptor of ISO/IEC 14496-1: its tag and its payload.

@@ -215,10 +215,8 @@ impl SegmentBuffer {
                     // What the frame replaced comes before it.
                     self.note_changes();
                     added.map(|number| {
-                        let sound = self
-                            .tracks
-                            .iter()
-                            .any(|track| track.id == frame.track && track.kind == TrackKind::Audio);
+                        // Two tracks of sound would go to one decoder.
+                        let sound = self.sound().is_some_and(|track| track.id == frame.track);
                         if let Some(number) = number.filter(|_| sound) {
                             let (time, duration) = self.list.last_added();
                             self.updates.push(Update::Frame {
@@ -284,12 +282,15 @@ impl SegmentBuffer {
     }
 
     /// The first sound track: one is played.
-    fn note_sound(&mut self) {
-        let sound = self
-            .tracks
+    fn sound(&self) -> Option<&Track> {
+        self.tracks
             .iter()
-            .find(|track| track.kind == TrackKind::Audio);
-        self.updates.extend(sound.cloned().map(Update::Sound));
+            .find(|track| track.kind == TrackKind::Audio)
+    }
+
+    fn note_sound(&mut self) {
+        let sound = self.sound().cloned();
+        self.updates.extend(sound.map(Update::Sound));
     }
 }
 

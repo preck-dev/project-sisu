@@ -40,7 +40,12 @@ fn boxed(kind: &str, body: &[u8]) -> Vec<u8> {
 }
 
 fn trak(id: u32, format: &str) -> Vec<u8> {
-    let entry = boxed(format, &[0; 28]);
+    trak_of(id, format, &[])
+}
+
+/// `inside` is the boxes in the sample entry.
+fn trak_of(id: u32, format: &str, inside: &[u8]) -> Vec<u8> {
+    let entry = boxed(format, &cat(&[&[0; 28], inside]));
     let stsd = boxed("stsd", &cat(&[&words(&[0, 1]), &entry]));
     let minf = boxed("minf", &boxed("stbl", &stsd));
     let hdlr = boxed("hdlr", &cat(&[&words(&[0, 0]), b"soun"]));
@@ -66,8 +71,12 @@ fn moov(formats: &[&str]) -> Vec<u8> {
 /// A movie fragment of track 1 and its data. `tfhd` is the flags of that box, `offsets` is added
 /// to the true offset of the data, `sizes` are the frames.
 fn fragment(tfhd: u32, offsets: i32, sizes: &[u32], data: usize) -> Vec<u8> {
+    fragment_of(1, tfhd, offsets, sizes, data)
+}
+
+fn fragment_of(track: u32, tfhd: u32, offsets: i32, sizes: &[u32], data: usize) -> Vec<u8> {
     let build = |offset: u32| {
-        let tfhd = boxed("tfhd", &words(&[tfhd, 1]));
+        let tfhd = boxed("tfhd", &words(&[tfhd, track]));
         let tfdt = boxed("tfdt", &words(&[0, 500]));
         let mut trun = words(&[0x201, sizes.len() as u32, offset]);
         trun.extend(words(sizes));
@@ -623,5 +632,33 @@ fn two_tracks_of_one_kind_keep_their_ids() {
         Err(Error::Broken(
             "the tracks differ from the first initialization segment"
         ))
+    );
+}
+
+#[test]
+fn a_buffer_plays_one_track_of_sound() {
+    let mut sound = buffer("audio/mp4; codecs=opus");
+    append(&mut sound, &moov(&["Opus", "Opus"])).unwrap();
+    sound.take_updates();
+    append(&mut sound, &fragment_of(2, 0x02_0000, 0, &[3], 7)).unwrap();
+    assert_eq!(sound.take_updates(), []);
+    append(&mut sound, &fragment_of(1, 0x02_0000, 0, &[3], 7)).unwrap();
+    assert!(matches!(sound.take_updates()[..], [Update::Frame { .. }]));
+}
+
+#[test]
+fn opus_in_mp4_gives_the_head_that_webm_holds() {
+    // Version 0, 2 channels, pre-skip 312, 48,000 Hz, gain -2, mapping family 0.
+    let dops = boxed("dOps", &[0, 2, 1, 56, 0, 0, 0xbb, 0x80, 0xff, 0xfe, 0]);
+    let mut body = trak_of(1, "Opus", &dops);
+    body.extend(boxed("mvex", &boxed("trex", &words(&[0, 1, 1, 20, 0, 0]))));
+    let (result, out) = read(Container::Mp4, &boxed("moov", &body));
+    assert_eq!(result, Ok(()));
+    let [Segment::Init(ref init)] = out[..] else {
+        panic!("{out:?}");
+    };
+    assert_eq!(
+        init.tracks[0].codec_data,
+        b"OpusHead\x01\x02\x38\x01\x80\xbb\0\0\xfe\xff\0"
     );
 }

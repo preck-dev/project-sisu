@@ -1837,6 +1837,13 @@ impl HTMLMediaElement {
         }
     }
 
+    /// A `SourceBuffer` is removed: another may bring the sound.
+    pub(crate) fn media_source_track_removed(&self, track: u32) {
+        if let Some(ref player) = *self.player.borrow() {
+            player.lock().unwrap().remove_track(track);
+        }
+    }
+
     /// What the list of a `SourceBuffer`'s frames did, for the player that holds their bytes.
     pub(crate) fn media_source_frames(&self, track: u32, updates: Vec<Update>) {
         let player = self.player.borrow();
@@ -3086,11 +3093,14 @@ impl HTMLMediaElement {
         // in principle infinite), update the duration attribute to the value positive Infinity.
         // Note: The user agent will queue a media element task given the media element to fire an
         // event named durationchange at the element at this point.
-        self.duration.set(
-            metadata
+        // A `MediaSource` says its duration itself: the player's is rounded, or none where it
+        // cannot hold it.
+        self.duration.set(match self.media_source.get() {
+            Some(source) => source.Duration(),
+            None => metadata
                 .duration
                 .map_or(f64::INFINITY, |duration| duration.as_secs_f64()),
-        );
+        });
         self.queue_media_element_task_to_fire_event(atom!("durationchange"));
 
         // Step 5. For video elements, set the videoWidth and videoHeight attributes, and queue a
@@ -3161,6 +3171,10 @@ impl HTMLMediaElement {
     }
 
     fn playback_duration_changed(&self, duration: Option<Duration>) {
+        // See `playback_metadata_updated`.
+        if self.media_source.get().is_some() {
+            return;
+        }
         self.change_duration(duration.map_or(f64::INFINITY, |duration| duration.as_secs_f64()));
     }
 

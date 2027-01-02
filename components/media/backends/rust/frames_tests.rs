@@ -58,6 +58,16 @@ fn silence(packets: std::ops::Range<u64>) -> Vec<CodedFrame> {
         .collect()
 }
 
+fn events() -> (GenericCallback<PlayerEvent>, Receiver<PlayerEvent>) {
+    let (sender, events) = mpsc::channel();
+    let callback = GenericCallback::new(move |event| {
+        // The test may be over.
+        let _ = sender.send(event.expect("an event"));
+    })
+    .unwrap();
+    (callback, events)
+}
+
 struct Source {
     player: RustPlayer,
     events: Receiver<PlayerEvent>,
@@ -67,12 +77,7 @@ struct Source {
 impl Source {
     /// A player of one second with its track, told to play.
     fn new() -> Self {
-        let (sender, events) = mpsc::channel();
-        let callback = GenericCallback::new(move |event| {
-            // The test may be over.
-            let _ = sender.send(event.expect("an event"));
-        })
-        .unwrap();
+        let (callback, events) = events();
         let heard = Arc::new(Mutex::new(0));
         let player = RustPlayer::new(
             StreamType::Frames,
@@ -227,9 +232,49 @@ fn one_track_is_played() {
         codec_data: b"OpusHead".to_vec(),
     };
     assert!(source.player.add_track(7, bad).is_err());
+    let mut long = head();
+    long.resize(21 + 256, 0);
+    let long = TrackConfig {
+        codec: FrameCodec::Opus,
+        codec_data: long,
+    };
+    assert!(source.player.add_track(7, long).is_err());
     // Frames of another track are passed over.
     source.player.append_frames(8, silence(0..50));
     source.player.end_of_stream().unwrap();
     source.to_the_end();
     source.heard_about(0.);
+}
+
+#[test]
+fn a_removed_track_makes_room_for_another() {
+    let source = Source::new();
+    source.player.pause().unwrap();
+    source.player.append_frames(7, silence(0..50));
+    source.player.remove_track(7);
+    source.player.add_track(8, config()).unwrap();
+    source.player.append_frames(8, silence(0..25));
+    source.player.end_of_stream().unwrap();
+    source.player.seek(0.).unwrap();
+    source.player.play().unwrap();
+    source.to_the_end();
+    source.heard_about(0.5);
+}
+
+#[test]
+fn a_duration_that_cannot_be_held_is_none() {
+    let (callback, events) = events();
+    let player = RustPlayer::new(
+        StreamType::Frames,
+        callback,
+        Box::new(Count(Arc::default())),
+        Options::default(),
+    );
+    player.set_duration(Some(1e300));
+    player.add_track(7, config()).unwrap();
+    let event = events.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(
+        matches!(&event, PlayerEvent::MetadataUpdated(metadata) if metadata.duration.is_none()),
+        "{event:?}"
+    );
 }

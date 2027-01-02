@@ -79,7 +79,8 @@ impl SoundDecoder {
     /// A decoder of Opus packets that come without their container. `head` is the `OpusHead`
     /// of RFC 7845.
     pub fn opus(head: &[u8]) -> Result<Self, String> {
-        if head.len() < 19 || !head.starts_with(b"OpusHead") {
+        // The longest has a channel table of 255 entries.
+        if !(19..=21 + 255).contains(&head.len()) || !head.starts_with(b"OpusHead") {
             return Err("not an OpusHead".to_owned());
         }
         check_format(RATE, usize::from(head[9]))?;

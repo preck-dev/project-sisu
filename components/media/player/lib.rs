@@ -165,6 +165,9 @@ pub trait Player: Send + MediaInstance + MallocSizeOf {
     fn add_track(&self, _track: u32, _config: TrackConfig) -> Result<(), PlayerError> {
         Err(PlayerError::SetTrackFailed)
     }
+    /// Forgets the track and its frames, and makes room for another. What is decoded already
+    /// may still be played.
+    fn remove_track(&self, _track: u32) {}
     /// Frames of a track that was not added are passed over. Appending after `end_of_stream`
     /// opens the stream again.
     fn append_frames(&self, _track: u32, _frames: Vec<CodedFrame>) {}
