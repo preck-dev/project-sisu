@@ -709,7 +709,7 @@ fn history_arms() -> [HistoryArm; 3] {
     }
     fn set(id: HistoryStateId) -> (CoreResourceMsg, mpsc::Receiver<Option<Vec<u8>>>) {
         (
-            CoreResourceMsg::SetHistoryState(id, vec![1, 2, 3]),
+            CoreResourceMsg::SetHistoryState(id, vec![1, 2, 3], watched::<()>().0),
             mpsc::channel().1,
         )
     }
@@ -774,6 +774,12 @@ fn check_21_a_history_state_that_another_process_set_is_not_the_processs_to_use(
     assert_eq!(second.refused(), 1);
     assert_eq!(answer.recv_timeout(PATIENCE).expect("an answer"), None);
 
+    // So is its setting of the number: a page waits for that answer too (#2923).
+    let (stored, answer) = watched::<()>();
+    let set = CoreResourceMsg::SetHistoryState(id, Vec::new(), stored);
+    assert!(resource::rule(&second, set).is_none());
+    answer.recv_timeout(PATIENCE).expect("an answer");
+
     // Two processes that set one number at once both pass the check; the claim decides, and the
     // one that comes second does not get it.
     assert!(!second.claim_history_state(id));
@@ -803,7 +809,7 @@ fn check_21_a_process_cannot_take_the_history_state_or_cookie_store_numbers_of_a
     let attacker = holding_one_site();
     attacker.set_own_namespace(PipelineNamespaceId(victims_history.namespace_id.0 + 1));
 
-    let set = |id| CoreResourceMsg::SetHistoryState(id, vec![1, 2, 3]);
+    let set = |id| CoreResourceMsg::SetHistoryState(id, vec![1, 2, 3], watched::<()>().0);
     let listen = |id| {
         let listener = GenericCallback::new(|_| {}).expect("a callback");
         CoreResourceMsg::NewCookieListener(id, listener, own())

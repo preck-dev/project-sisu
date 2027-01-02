@@ -1118,8 +1118,10 @@ pub enum CoreResourceMsg {
     ListCookies(GenericSender<Vec<SiteDescriptor>>),
     /// Get a history state by a given history state id
     GetHistoryState(HistoryStateId, GenericSender<Option<Vec<u8>>>),
-    /// Set a history state for a given history state id
-    SetHistoryState(HistoryStateId, Vec<u8>),
+    /// Set a history state for a given history state id, and answer once it is stored. The
+    /// constellation hears of the id on another channel, and reads the state for a document that
+    /// is loaded again: a page names the id to it only after this answer (issue #2923).
+    SetHistoryState(HistoryStateId, Vec<u8>, GenericSender<()>),
     /// Removes history states for the given ids
     RemoveHistoryStates(Vec<HistoryStateId>),
     /// Gets a list of origin descriptors derived from entries in the cache

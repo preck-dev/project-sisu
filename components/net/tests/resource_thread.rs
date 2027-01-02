@@ -96,7 +96,12 @@ fn test_a_deleted_history_state_is_not_stored_again() {
         std::sync::Arc::new(ProtocolRegistry::default()),
     );
     let send = |message| resource_thread.send(message).unwrap();
-    let set = |id| send(CoreResourceMsg::SetHistoryState(id, vec![1, 2, 3]));
+    // Returns once the answer says that the state was taken, as a page waits for it.
+    let set = |id| {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        send(CoreResourceMsg::SetHistoryState(id, vec![1, 2, 3], sender));
+        receiver.recv().unwrap()
+    };
     let remove = |id| send(CoreResourceMsg::RemoveHistoryStates(vec![id]));
     let get = |id| {
         let (sender, receiver) = generic_channel::channel().unwrap();

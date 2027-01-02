@@ -199,14 +199,21 @@ async function stillThere() {
 async function keep(base, count) {
     const db = await open();
     for (let i = 0; i < count; i++) {
-        await done(values(db, 'readwrite').put(BIG, base + i));
+        const store = values(db, 'readwrite');
+        const over = new Promise(resolve => store.transaction.oncomplete = resolve);
+        await done(store.put(BIG, base + i));
+        await over;
     }
     window.held = db;
 }
 
+// The site is in use until its last transaction is over, which the storage thread hears after
+// the page's `complete` handlers have run: wait for a task, then for an answer of that thread.
 async function keepAndClose() {
     await keep(0, 4);
     window.held.close();
+    await new Promise(resolve => setTimeout(resolve));
+    await indexedDB.databases();
 }
 
 // Writes until a write fails, which it does while nothing can be deleted to make room.

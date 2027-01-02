@@ -1522,7 +1522,7 @@ fn check_using(
         CoreResourceMsg::GetHistoryState(id, _) => {
             history_state_of_the_process(record, "GetHistoryState", id)
         },
-        CoreResourceMsg::SetHistoryState(id, _) => {
+        CoreResourceMsg::SetHistoryState(id, ..) => {
             history_state_that_is_free(record, "SetHistoryState", id)
         },
         CoreResourceMsg::RemoveHistoryStates(ids) => ids
@@ -1669,8 +1669,9 @@ fn refusal(message: CoreResourceMsg, reason: &str) -> Option<Owed> {
         CoreResourceMsg::GetCookiesForUrl(_, reply, _) => Some(Owed::new(reply, [Vec::new()])),
         CoreResourceMsg::SetCookieForUrl(_, _, _, Some(reply)) => Some(Owed::new(reply, [()])),
         // A history state that is not the process's is no state, as for a page that has none; a
-        // page is waiting for each of these two.
+        // page is waiting for each of these three.
         CoreResourceMsg::GetHistoryState(_, reply) => Some(Owed::new(reply, [None])),
+        CoreResourceMsg::SetHistoryState(_, _, stored) => Some(Owed::new(stored, [()])),
         CoreResourceMsg::TotalSizeOfInFlightKeepAliveRecords(_, reply) => {
             Some(Owed::new(reply, [0]))
         },
@@ -2152,7 +2153,7 @@ fn note_passed(record: &ProcessRecord, message: &CoreResourceMsg) {
             record.claim_cookie_listener(*id);
         },
         CoreResourceMsg::RemoveCookieListener(id) => record.release_cookie_listener(id),
-        CoreResourceMsg::SetHistoryState(id, _) => {
+        CoreResourceMsg::SetHistoryState(id, ..) => {
             record.claim_history_state(*id);
         },
         CoreResourceMsg::RemoveHistoryStates(ids) => {
