@@ -259,13 +259,13 @@ impl WebViewRenderer {
         self.hidden
     }
 
-    /// Set whether this [`WebViewRenderer`] is in the hidden state or not. Return `true` if the
-    /// value changed or `false` otherwise.
     /// Forget the press that stands: its release will not come.
     pub(crate) fn cancel_press(&mut self) {
         self.pressed_buttons.clear();
     }
 
+    /// Set whether this [`WebViewRenderer`] is in the hidden state or not. Return `true` if the
+    /// value changed or `false` otherwise.
     pub(crate) fn set_hidden(&mut self, new_value: bool) -> bool {
         let old_value = std::mem::replace(&mut self.hidden, new_value);
         if new_value == old_value {

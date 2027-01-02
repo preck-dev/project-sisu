@@ -275,7 +275,7 @@ fn drag_out_of_the_frame(multiprocess: bool) -> Result<(), String> {
         }
         // The capture has ended, and the next press is a new one.
         move_to(&webview, 150., 190.);
-        take_log(&servo_test, &webview, "pointermove html 150 90")
+        take_log(&servo_test, &webview, "pointermove body 150 90")
             .map_err(|error| format!("{case}: {error}"))?;
         button(&webview, MouseButtonAction::Down, 50., 150.);
         take_log(&servo_test, &webview, "got").map_err(|error| format!("{case}: {error}"))?;
