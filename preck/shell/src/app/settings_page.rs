@@ -9,7 +9,7 @@
 use super::reveal::Reveal;
 use super::*;
 use crate::data_folder::Nothing;
-use crate::settings::describe::Region;
+use crate::settings::describe::{Kind as SettingsKind, Region};
 use crate::settings::proxy;
 use crate::sidebar::Stands;
 use crate::{download_manager, search_engines};
@@ -217,6 +217,16 @@ impl App {
         note!("{}", node_action_line(request.action, &item));
         match request.action {
             AccessAction::Click if item.act != SettingsAct::None => self.settings_act(item.act),
+            // "Details" is pressed only where that gives what was asked for.
+            AccessAction::Expand | AccessAction::Collapse
+                if matches!(
+                    item.kind,
+                    SettingsKind::Disclosure { open }
+                        if open != (request.action == AccessAction::Expand)
+                ) =>
+            {
+                self.settings_act(item.act)
+            },
             AccessAction::Focus => {
                 if let (Some(stop), Some(page)) = (item.stop, self.settings.as_mut()) {
                     page.focus_stop(stop);
@@ -372,12 +382,31 @@ impl App {
         };
         // An engine is measured where it is: the proportion below counts items, and the
         // engines are much taller than the lines under them (issue #2666).
-        if let Some(at) = settings_describe::engine_keyboard(&self.settings_items, page) {
+        if let Some((first, last)) = settings_describe::engine_keyboard(&self.settings_items, page)
+        {
             return self.reveal(
                 Stands::Main,
-                settings_view::item_id(at),
-                settings_view::item_id(at),
+                settings_view::item_id(first),
+                settings_view::item_id(last),
             );
+        }
+        // Search has just been opened: the engine in use is in view, and so is the category
+        // that has the keyboard, in its column. A narrow window scrolls as one, and shows the
+        // category only.
+        if !self.is_narrow() &&
+            let Some(engine) = settings_describe::engine_in_use(&self.settings_items, page)
+        {
+            let category = settings_describe::drawn_keyboard(page, &self.settings_items)
+                .map(|at| (Stands::Column, at));
+            return Task::batch(std::iter::once((Stands::Main, engine)).chain(category).map(
+                |(stands, at)| {
+                    self.reveal(
+                        stands,
+                        settings_view::item_id(at),
+                        settings_view::item_id(at),
+                    )
+                },
+            ));
         }
         // A category or what stands under them is measured where it is, and so is anything in a
         // narrow window, where the whole page scrolls.
@@ -715,6 +744,57 @@ mod tests {
                 let _ = window.submit_address();
                 assert_eq!(window.tabs.active().address, address);
             }
+        }
+    }
+
+    /// Issue #2689: when Search opens, the engine in use and the category that has the
+    /// keyboard are both brought into view, each in its own part (rule EO5).
+    #[test]
+    fn search_opens_with_the_engine_in_use_and_the_category_in_view() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut app = on_a_site(folder.path());
+        let _ = app.open_settings(OpenAt::Menu);
+        app.window_width = 1200.0;
+        page(&mut app).show_category(crate::settings::tree::Cat::Search);
+        app.refresh_settings();
+        assert!(!app.is_narrow());
+        let shown = app.settings.as_ref().expect("the page of settings");
+        assert!(settings_describe::engine_in_use(&app.settings_items, shown).is_some());
+        assert_eq!(app.scroll_settings_to_keyboard().units(), 2);
+    }
+
+    /// Expand and Collapse of an assistive tool do what they say to "Details", and nothing
+    /// where it is so already.
+    #[test]
+    fn an_assistive_tool_expands_and_collapses_the_details_of_an_engine() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut app = on_a_site(folder.path());
+        let _ = app.open_settings(OpenAt::Menu);
+        page(&mut app).show_category(crate::settings::tree::Cat::Search);
+        app.refresh_settings();
+        for (action, open) in [
+            (AccessAction::Collapse, false),
+            (AccessAction::Expand, true),
+            (AccessAction::Expand, true),
+            (AccessAction::Collapse, false),
+        ] {
+            let at = app
+                .settings_items
+                .iter()
+                .position(|item| item.stop == Some(SettingsStop::Details("brave")))
+                .expect("Details of Brave");
+            // By the window's own way in, which lets only some actions through.
+            let _ = app.access_action(ActionRequest {
+                action,
+                target_tree: TreeId::ROOT,
+                target_node: access::settings_node(at),
+                data: None,
+            });
+            assert_eq!(
+                page(&mut app).details,
+                open.then_some("brave"),
+                "{action:?}"
+            );
         }
     }
 

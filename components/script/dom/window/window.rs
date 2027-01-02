@@ -408,10 +408,14 @@ pub(crate) struct Window {
     viewport_details: Cell<ViewportDetails>,
 
     /// The scroll nodes that were sent gliding, where painting may still have them on their
-    /// way. A scroll of one of them that is not smooth has to stop that.
+    /// way, each with the number of the last glide that was asked for it. A scroll of one of
+    /// them that is not smooth has to stop that.
     #[no_trace]
     #[ignore_malloc_size_of = "a few numbers"]
-    gliding: RefCell<HashSet<ExternalScrollId>>,
+    gliding: RefCell<FxHashMap<ExternalScrollId, u32>>,
+
+    /// The number of the last glide that was asked for.
+    last_glide: Cell<u32>,
 
     /// How many stops of a glide painting has yet to answer, for each node that has any.
     #[no_trace]
@@ -2916,7 +2920,7 @@ impl Window {
             !self
                 .gliding
                 .borrow()
-                .contains(&self.pipeline_id().root_scroll_id())
+                .contains_key(&self.pipeline_id().root_scroll_id())
         {
             return;
         }
@@ -2973,18 +2977,13 @@ impl Window {
         // A smooth scroll is made where the page is drawn, which reports the offsets and so
         // fires the scroll events. With less motion every scroll is instant.
         if self.scrolls_smoothly(cx, behavior, element) {
-            self.prepare_to_glide(cx, scroll_id);
-            // A list that was cut does not hold all that a gliding page passes: with the page
-            // marked as gliding, this builds a whole one before the glide starts.
-            if scroll_id.is_root() && self.layout().whole_list_due_in().is_some() {
-                let here = self.scroll_offset(cx);
-                self.reflow_for_scroll(cx, scroll_id, here);
-            }
+            let glide = self.prepare_to_glide(cx, scroll_id);
             self.paint_api().smooth_scroll_node(
                 self.webview_id(),
                 self.pipeline_id(),
                 scroll_id,
                 Vector2D::new(x, y),
+                glide,
             );
             return;
         }
@@ -2992,7 +2991,7 @@ impl Window {
         let reflow_phases_run = self.reflow_for_scroll(cx, scroll_id, Vector2D::new(x, y));
         // Painting may have the node on its way somewhere else, also when the offset that
         // script knows did not change.
-        let was_gliding = self.gliding.borrow_mut().remove(&scroll_id);
+        let was_gliding = self.gliding.borrow_mut().remove(&scroll_id).is_some();
         if was_gliding || self.stops_unanswered.borrow().contains_key(&scroll_id) {
             *self
                 .stops_unanswered
@@ -3043,8 +3042,20 @@ impl Window {
 
     /// Wait for no answer to a stop any more. One that was asked for while the page was being
     /// left may have been dropped, and then none comes.
-    pub(crate) fn forget_scroll_stops(&self) {
+    /// The same for the end of a glide.
+    pub(crate) fn forget_scroll_glides(&self) {
         self.stops_unanswered.borrow_mut().clear();
+        self.gliding.borrow_mut().clear();
+    }
+
+    /// A report of painting says whether a node is still on its way, and which glide of it
+    /// was the last that painting had heard of. A node that stands after the last one that
+    /// was asked for glides no more.
+    pub(crate) fn hear_of_glide(&self, scroll_id: ExternalScrollId, glide: u32, unfinished: bool) {
+        let mut gliding = self.gliding.borrow_mut();
+        if !unfinished && gliding.get(&scroll_id) == Some(&glide) {
+            gliding.remove(&scroll_id);
+        }
     }
 
     /// Whether to take in a report of painting about this node. One that was made before
@@ -3067,10 +3078,20 @@ impl Window {
     }
 
     /// Give painting the page as it is now, before it is asked to move a node of it.
-    fn prepare_to_glide(&self, cx: &mut JSContext, scroll_id: ExternalScrollId) {
+    /// Returns the number of the glide, which the request to painting has to carry.
+    fn prepare_to_glide(&self, cx: &mut JSContext, scroll_id: ExternalScrollId) -> u32 {
         let offset = self.scroll_offset_query_with_external_scroll_id(cx, scroll_id);
         self.reflow_for_scroll(cx, scroll_id, offset);
-        self.gliding.borrow_mut().insert(scroll_id);
+        let glide = self.last_glide.get().wrapping_add(1);
+        self.last_glide.set(glide);
+        self.gliding.borrow_mut().insert(scroll_id, glide);
+        // A list that was cut does not hold all that a gliding page passes: with the page
+        // marked as gliding, this builds a whole one before the glide starts.
+        if scroll_id.is_root() && self.layout().whole_list_due_in().is_some() {
+            let here = self.scroll_offset(cx);
+            self.reflow_for_scroll(cx, scroll_id, here);
+        }
+        glide
     }
 
     /// Whether a scroll of the box of `element`, or of the viewport, with this behavior
@@ -3094,7 +3115,7 @@ impl Window {
     /// its way.
     pub(crate) fn is_gliding(&self, element: Option<&Element>) -> bool {
         let scroll_id = self.scroll_id_of_box(element);
-        self.gliding.borrow().contains(&scroll_id)
+        self.gliding.borrow().contains_key(&scroll_id)
     }
 
     /// The way that a box has yet to go after it was just asked to scroll to `position`:
@@ -3138,21 +3159,21 @@ impl Window {
         repeat: bool,
     ) {
         let scroll_id = self.scroll_id_of_box(element);
-        self.prepare_to_glide(cx, scroll_id);
+        let glide = self.prepare_to_glide(cx, scroll_id);
         self.paint_api().scroll_node_by_key(
             self.webview_id(),
             self.pipeline_id(),
             scroll_id,
             delta,
             repeat,
+            glide,
         );
     }
 
-    /// The viewport of this `WebView` was sent gliding by a key.
-    pub(crate) fn viewport_scrolled_by_key(&self) {
-        self.gliding
-            .borrow_mut()
-            .insert(self.pipeline_id().root_scroll_id());
+    /// The viewport of this `WebView` is about to be sent gliding by a key. Returns the
+    /// number of the glide, as [`Self::prepare_to_glide`].
+    pub(crate) fn prepare_viewport_key_glide(&self, cx: &mut JSContext) -> u32 {
+        self.prepare_to_glide(cx, self.pipeline_id().root_scroll_id())
     }
 
     /// The scroll node of the box of `element`, or of the viewport.
@@ -3332,7 +3353,7 @@ impl Window {
             viewport_gliding: self
                 .gliding
                 .borrow()
-                .contains(&self.pipeline_id().root_scroll_id()),
+                .contains_key(&self.pipeline_id().root_scroll_id()),
             animation_timeline_value: document.current_animation_timeline_value(),
             animations: document.animation_manager().sets(),
             animating_images: document.animation_manager().animating_images(),
@@ -4958,6 +4979,7 @@ impl Window {
             viewport_details_at_last_resize_steps: Cell::new(viewport_details),
             viewport_details: Cell::new(viewport_details),
             gliding: Default::default(),
+            last_glide: Default::default(),
             stops_unanswered: Default::default(),
             layout_blocker: Cell::new(LayoutBlocker::WaitingForParse),
             current_state: Cell::new(WindowState::Alive),

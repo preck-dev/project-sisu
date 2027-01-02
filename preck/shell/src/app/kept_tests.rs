@@ -73,6 +73,7 @@ fn one_run(run: &str, folder: &Path) {
             assert_eq!(app.tabs.len(), tabs, "choosing opens nothing");
             let page = app.settings.as_mut().expect("the page of settings");
             page.show_category(Cat::Search);
+            page.click(Stop::Details("google"));
             page.click(Stop::Policy("google"));
             let _ = app.settings_changed();
             assert_eq!(app.tabs.len(), tabs + 1);

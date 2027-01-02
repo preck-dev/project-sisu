@@ -106,15 +106,14 @@ static CHILD_KIND: AtomicU8 = AtomicU8::new(0);
 /// start time (`/proc/self/stat`) by SpiderMonkey's `mozglue`; from
 /// Servo's own thread booster, the capacity of each core
 /// (`/sys/devices/system/cpu/cpuN/cpu_capacity`, below); from the allocator, the kernel's setting
-/// for overcommitting memory; and from `jiff`, which a page's `Last-Modified` goes through, the
-/// time zone of the machine (`/etc/localtime` and the directories of [`TIME_ZONE_DATABASES`]).
+/// for overcommitting memory. The files of the time zone are apart, in [`TIME_ZONE_SETTING`] and
+/// [`TIME_ZONE_DATABASES`]: not every engine needs them.
 /// The limit of the control group and the table of mounts are not among them: the first process
 /// tells a content process how many threads to use (issue #938). No directory of `/proc` is on
 /// the rule: `/proc/self/task` holds each thread's table of mounts, control group and
 /// environment.
 /// The paths are written out in `docs/design/process-other-files.md`.
 pub const MACHINE_INFORMATION: &[&str] = &[
-    "/etc/localtime",
     "/proc/sys/vm/overcommit_memory",
     "/proc/stat",
     "/proc/self/stat",
@@ -122,10 +121,13 @@ pub const MACHINE_INFORMATION: &[&str] = &[
     "/sys/devices/system/cpu/possible",
 ];
 
-/// The directories of the time zone database that `jiff` looks in, on the systems that it knows:
-/// the files in them are read to work out the local time. They are public data of the system, and
-/// a path under one of them is read as well as the directory itself (some of them do not exist on
-/// a given system, and then the answer is "not found", not a refusal).
+/// The machine's setting of its time zone.
+pub const TIME_ZONE_SETTING: &[&str] = &["/etc/localtime"];
+
+/// The directories of the time zone database, on the systems that `jiff` knows: the files in them
+/// are read to work out the local time. They are public data of the system, and a path under one
+/// of them is read as well as the directory itself (some of them do not exist on a given system,
+/// and then the answer is "not found", not a refusal).
 pub const TIME_ZONE_DATABASES: &[&str] = &[
     "/usr/share/zoneinfo",
     "/usr/share/lib/zoneinfo",
@@ -134,7 +136,23 @@ pub const TIME_ZONE_DATABASES: &[&str] = &[
     "/data/misc/zoneinfo/current/tzdata",
 ];
 
-/// Whether `path` is one of [`MACHINE_INFORMATION`], or in a directory of [`TIME_ZONE_DATABASES`];
+/// [`TIME_ZONE_SETTING`] and [`TIME_ZONE_DATABASES`] as a content or worker process has them.
+/// SpiderMonkey reads the system's zone itself, for `Date`, and a build with it says so (the
+/// feature `engine-reads-the-time-zone`). Else the zone comes with the options (issue #1976) and
+/// these files are refused.
+const CONTENT_TIME_ZONE_SETTING: &[&str] = if cfg!(feature = "engine-reads-the-time-zone") {
+    TIME_ZONE_SETTING
+} else {
+    &[]
+};
+const CONTENT_TIME_ZONE_DATABASES: &[&str] = if cfg!(feature = "engine-reads-the-time-zone") {
+    TIME_ZONE_DATABASES
+} else {
+    &[]
+};
+
+/// Whether `path` is one of [`MACHINE_INFORMATION`], or a file of the time zone where the engine
+/// reads it;
 /// or the capacity of one core
 /// (`/sys/devices/system/cpu/cpu<number>/cpu_capacity`). A path with `..` or `//` in it is none of
 /// them. The mode that writes the calls down names every other file that a child opens.
@@ -145,11 +163,12 @@ pub(crate) fn is_machine_information(path: &[u8]) -> bool {
     }
     if MACHINE_INFORMATION
         .iter()
+        .chain(CONTENT_TIME_ZONE_SETTING)
         .any(|allowed| allowed.as_bytes() == path)
     {
         return true;
     }
-    if TIME_ZONE_DATABASES.iter().any(|directory| {
+    if CONTENT_TIME_ZONE_DATABASES.iter().any(|directory| {
         path.strip_prefix(directory.as_bytes())
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"))
     }) {
@@ -457,7 +476,7 @@ pub fn hold_content_paths_only(rule: PathRule) -> io::Result<()> {
 /// What the kernel rule over paths leaves a content or worker process to read (issue #621), and
 /// nothing of another process. The files that have the number of a core in their name are worked
 /// out here, before the rule is set, so that the list holds no directory of `/sys`. The time zone
-/// databases are the only directories on it.
+/// databases, where the engine reads them, are the only directories on it.
 fn readable_paths() -> Vec<PathBuf> {
     let cores: Vec<String> = std::fs::read_dir("/sys/devices/system/cpu")
         .into_iter()
@@ -472,7 +491,8 @@ fn readable_paths() -> Vec<PathBuf> {
 fn paths_for(cores: &[String]) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = MACHINE_INFORMATION
         .iter()
-        .chain(TIME_ZONE_DATABASES)
+        .chain(CONTENT_TIME_ZONE_SETTING)
+        .chain(CONTENT_TIME_ZONE_DATABASES)
         .map(PathBuf::from)
         .collect();
     for core in cores {
@@ -1067,9 +1087,9 @@ mod tests {
     use std::sync::atomic::AtomicU64;
 
     use super::{
-        Held, MACHINE_INFORMATION, TIME_ZONE_DATABASES, counts_threads_per_namespace, first_time,
-        is_a_refused_thread_stat, is_machine_information, paths_for, readable_paths,
-        threads_are_counted_alone,
+        CONTENT_TIME_ZONE_DATABASES, CONTENT_TIME_ZONE_SETTING, Held, MACHINE_INFORMATION,
+        counts_threads_per_namespace, first_time, is_a_refused_thread_stat, is_machine_information,
+        paths_for, readable_paths, threads_are_counted_alone,
     };
 
     #[test]
@@ -1206,7 +1226,8 @@ mod tests {
         let listed = paths_for(&["cpu3".to_owned()]);
         for path in MACHINE_INFORMATION
             .iter()
-            .chain(TIME_ZONE_DATABASES)
+            .chain(CONTENT_TIME_ZONE_SETTING)
+            .chain(CONTENT_TIME_ZONE_DATABASES)
             .chain(&["/sys/devices/system/cpu/cpu3/cpu_capacity"])
         {
             assert!(is_machine_information(path.as_bytes()), "{path}");
@@ -1228,8 +1249,16 @@ mod tests {
             "/sys/devices/system/cpu/possible",
             "/sys/devices/system/cpu/cpu0/cpu_capacity",
             "/sys/devices/system/cpu/cpu127/cpu_capacity",
-            "/etc/localtime",
             "/proc/sys/vm/overcommit_memory",
+        ] {
+            assert!(is_machine_information(path.as_bytes()), "{path}");
+        }
+    }
+
+    #[test]
+    fn the_time_zone_files_are_on_the_list_only_for_an_engine_that_reads_them() {
+        for path in [
+            "/etc/localtime",
             "/usr/share/zoneinfo",
             "/usr/share/zoneinfo/Europe/Berlin",
             "/usr/share/lib/zoneinfo/UTC",
@@ -1237,7 +1266,11 @@ mod tests {
             "/system/usr/share/zoneinfo/tzdata",
             "/data/misc/zoneinfo/current/tzdata",
         ] {
-            assert!(is_machine_information(path.as_bytes()), "{path}");
+            assert_eq!(
+                is_machine_information(path.as_bytes()),
+                cfg!(feature = "engine-reads-the-time-zone"),
+                "{path}"
+            );
         }
     }
 

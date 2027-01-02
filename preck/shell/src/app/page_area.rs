@@ -14,6 +14,7 @@ use iced::{Element, Fill, Padding};
 
 use crate::look;
 use crate::paint::Paint;
+use crate::start_page::StartPage;
 use crate::tab::Content;
 
 /// The room that the window's own pages, and what hangs over the page, keep from the edges of
@@ -25,10 +26,11 @@ pub(super) fn inset() -> Padding {
     Padding::new(PAGE_INSET)
 }
 
-/// The room that what fills the page area keeps: none for a page of the web, which goes to the
-/// edges, and `inset` for a page of the window's own, `ours` (a load that failed) among them.
+/// The room that what fills the page area keeps: none for a page of the web and for the new
+/// tab page, whose background goes to the edges, and `inset` for the other pages of the
+/// window's own, `ours` (a load that failed) among them.
 pub(super) fn room(content: Content, ours: bool, inset: Padding) -> Padding {
-    if content == Content::Web && !ours {
+    if content == Content::Start(StartPage::NewTab) || content == Content::Web && !ours {
         Padding::ZERO
     } else {
         inset
@@ -413,6 +415,10 @@ mod tests {
         assert_eq!(room(Content::Web, false, inset), Padding::ZERO);
         assert_eq!(room(Content::Web, true, inset), inset);
         assert_eq!(room(Content::Settings, false, inset), inset);
+        let new_tab = Content::Start(StartPage::NewTab);
+        assert_eq!(room(new_tab, false, inset), Padding::ZERO);
+        let welcome = Content::Start(StartPage::Welcome);
+        assert_eq!(room(welcome, false, inset), inset);
     }
 
     #[test]
