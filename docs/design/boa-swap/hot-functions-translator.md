@@ -19,7 +19,7 @@
 - **No difference from the interpreter** in 205 processor hours of random programs. Of 13 mistakes that were built in, the tests found all 13.
 - **The second case fails.** The ten hottest functions at position 14 cannot live in a module of numbers; at most 6 % of the opcodes' time could be saved there, not 31 to 34 %.
 - **A page can lose a lot.** Three random programs took 12 to 24 times as long with the translator, because it copied large arrays at every call.
-- **Step 3: yes, but for pages like 89 alone,** with a replay of 89 as its first task, which can still end it, and not without a rule against such losses.
+- **Step 3 is not decided by this page.** The only next step is a gate: a replay of 89 in the browser with the translator for this hash alone, off by default, two days' work at most. Under 5 % fewer cycles ends it. At most 34 to 39 % can be expected there (section 6).
 
 ## 1. What it does
 
@@ -134,25 +134,26 @@ Number 8 needed 31,138 programs: the comparison is weak near that limit.
 
 ## 6. Yes or no for step 3?
 
-**Yes, for pages that calculate, and for nothing else.** The page of the study set this rule before the trial: if only the group of 14 fails, step 3 is for pages like 89 alone.
+**Not decided yet. Only its first gate comes next,** a replay of 89 in the browser. The trial helps one of our sites and can make others 12 to 24 times slower, so what it gains in the browser has to be known before anything else is built. If step 3 comes at all, it is for pages like 89 alone: the study set that rule before the trial, for the case that only the group of 14 fails.
 
 **For it:**
 
 - The kinds in the hash can be proved or checked, which was the condition for going on.
-- The gain at 89 is large by the study's replays: 53 % fewer cycles of the script thread with the compiler's optimisations, some 45 % calculated without them. The translated module needs about as many cycles for a block as the hand-written one did without them. Boa itself was faster in this measurement than in the study's, so the gain may be somewhat smaller.
+- **The gain at 89 can be large, at most 34 to 39 % of the script thread's cycles.** In the browser of 2 January 2027 the hash function alone is 43 % of them, and 65 % with the function that reads the text. At 2.13 to 2.48 times as fast, both together save 34 to 39 %; the hash function alone, at 1.99 to 2.42 times, 21 to 25 %. This is calculated: the calls counted in one replay, times the cycles for a block in the same program, against the cycles of a whole visit (three replays, load 8 to 12). Five workers of the page do the same hash and are not in these shares.
+- The study had more: 53 % fewer cycles in its replays, with the compiler's optimisations and the hand-written module, and some 45 % calculated without them. The bound above takes the place of the 45 %. Why the two differ was not looked into; Boa itself needs fewer cycles for a block now than in the study.
 - A mistake of the translator gives a wrong result and not a memory fault, as long as the conditions of section 3 hold. Each of them now has a test.
 
 **Against it:**
 
 - **It is one position of the 14 that were measured.** 95 and 57 were the smaller hopes, and both hang on the same question as 14: whether arrays and outer variables can live in the module. They were not tried; after 14 nobody should count on them.
 - **Short texts gain 1.6 to 1.7 times, not twice.** A page that hashes many short texts gets less than 89 does.
-- **A page can lose.** A short function that is called a million times by the interpreter made the script take 2.4 times as long (section 5), and three random programs that copy large arrays at each call took 12 to 24 times as long (section 4). Step 3 needs a rule that gives such a function back. It has to weigh what is copied against what the function does, not only count the calls.
+- **A page can lose.** A short function that is called a million times by the interpreter made the script take 2.4 times as long (section 5), and three random programs that copy large arrays at each call took 12 to 24 times as long (section 4). Step 3 would need a rule that gives such a function back. It would have to weigh what is copied against what the function does, not only count the calls.
 - It is some 6,000 lines that have to be kept in step with Boa's bytecode, and each new opcode needs a decision.
 
-**So step 3 in this order:**
+**So the only next step is the gate:** a replay of 89 in the browser with the translator for this hash alone, off by default, two days' work at most. **If the page's script thread needs less than 5 % fewer cycles, it ends there.**
 
-1. **Step 1 is done:** the browser's optimised builds have the tail loop since 2 January 2027. It matters because of the study's replays of 89, not because of the small loops: 14 and 33 % fewer cycles with the other loop, 53 and 54 % with the tail loop, all with the compiler's optimisations. In the small loops long texts are 2.0 to 2.2 times as fast with the other loop too, short ones 1.4 to 1.6.
-2. **First a replay of 89 with this translator in a trial build, before anything else is written.** If the script thread does not need at least 30 % fewer cycles in two builds, it ends there. The limit is a proposal: two thirds of what was calculated.
-3. Then the rule against functions that lose (short ones, and those that copy much), and the conditions that the study names for step 3: off by default, only with content processes and their lockdown, and read by the Senior.
+Everything else waits for the gate and for a new decision after it: the rule against functions that lose (short ones, and those that copy much), and the conditions that the study names for step 3, which are off by default, only with content processes and their lockdown, and read by the Senior.
+
+Step 1 is done: the browser's optimised builds have the tail loop since 2 January 2027. In the study's replays of 89 it made the difference between 14 and 33 % fewer cycles with the other loop and 53 and 54 % with the tail loop, all with the compiler's optimisations. In the small loops here long texts are 2.0 to 2.2 times as fast with the other loop too, short ones 1.4 to 1.6.
 
 **No case for machine code (step 4) comes out of this.** The study said that proved kinds in the group of 14 would speak for it; they could not be proved.
