@@ -223,6 +223,13 @@ impl CorsCache {
         self.0.push(entry);
     }
 
+    /// Forget what is kept for the sites that are named `names`
+    /// ([`NetworkPartition::is_of_sites`]).
+    pub(crate) fn clear_sites(&mut self, names: &[String]) {
+        self.0
+            .retain(|entry| !entry.network_partition_key.is_of_sites(names));
+    }
+
     /// <https://fetch.spec.whatwg.org/#concept-cache-clear>
     pub(crate) fn clear_entries_for_origin_and_url(
         &mut self,

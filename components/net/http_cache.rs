@@ -1371,6 +1371,19 @@ impl HttpCache {
         }
     }
 
+    /// Drop the answers that are kept for the sites that are named `names`
+    /// ([`NetworkPartition::is_of_sites`]), in memory and on disk. One that a page of such a site
+    /// waits for now can still be stored, as the cookies that come with it are.
+    ///
+    /// Blocks, as [`Self::clear`] does.
+    pub fn clear_sites(&self, names: &[String]) {
+        self.entries
+            .retain(|key, _| !key.partition.is_of_sites(names));
+        if let Some(disk_cache) = &self.disk_cache {
+            disk_cache.clear_sites(names);
+        }
+    }
+
     /// Insert a response for `request` into the cache.
     #[cfg(feature = "test-util")]
     pub async fn store(&self, request: &Request, response: &Response) {

@@ -234,4 +234,13 @@ impl Site {
             },
         }
     }
+
+    /// Whether the name of this site, which is its host without the scheme, is one of `names`. An
+    /// opaque site has no name.
+    pub fn is_named(&self, names: &[String]) -> bool {
+        let Site::Tuple { host, .. } = self else {
+            return false;
+        };
+        names.contains(&host.to_string())
+    }
 }

@@ -512,6 +512,16 @@ impl NetworkPartition {
         self.inner.as_ref()
     }
 
+    /// Whether what is kept here goes when the person clears the sites that are named `names`: what
+    /// such a site, and all that it embeds, keeps while it is in the address field, and what it
+    /// keeps embedded below another one.
+    pub fn is_of_sites(&self, names: &[String]) -> bool {
+        self.top.is_named(names) ||
+            self.inner
+                .as_ref()
+                .is_some_and(|inner| inner.is_named(names))
+    }
+
     /// The two sites with a space between them, for a key on disk. No site has a space in it, and
     /// nothing stands for the second one if there is none. `None` if a site is opaque, as the
     /// browser's own is: it is none outside this run.
@@ -1076,6 +1086,26 @@ mod tests {
         assert_eq!(partition("data:,x", None).in_words(), None);
         assert_eq!(partition(A, Some("data:,x")).in_words(), None);
         assert_eq!(NetworkPartition::of_the_browser().in_words(), None);
+    }
+
+    #[test]
+    fn a_partition_is_of_the_sites_that_it_names() {
+        let names = ["a.com".to_owned(), "127.0.0.1".to_owned()];
+        for (partition, is_of_them) in [
+            (partition(A, None), true),
+            (partition("http://www.a.com:8000/", None), true),
+            (partition(A, Some(B)), true),
+            (partition(B, Some(A)), true),
+            (partition("http://127.0.0.1:8000/", None), true),
+            (partition(B, None), false),
+            (partition(B, Some(C)), false),
+            (partition("https://nota.com/", None), false),
+            (partition("data:,x", None), false),
+            (NetworkPartition::of_the_browser(), false),
+        ] {
+            assert_eq!(partition.is_of_sites(&names), is_of_them, "{partition:?}");
+        }
+        assert!(!partition(A, None).is_of_sites(&[]));
     }
 
     #[test]

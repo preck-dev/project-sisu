@@ -350,6 +350,49 @@ impl DiskCache {
         inner.size = 0;
     }
 
+    /// Deletes what is kept for the sites that are named `names`, by the rule that
+    /// `NetworkPartition::is_of_sites` has for the keys in memory.
+    /// Should only be called in sync context and will panic.
+    #[servo_tracing::instrument(skip(self))]
+    pub(crate) fn clear_sites(&self, names: &[String]) {
+        /// SQLite bounds the values that one statement can have.
+        const KEYS_AT_ONCE: usize = 500;
+
+        // A key begins with its two sites ([`CacheKey::on_disk`]).
+        let is_of_sites = |key: &str| {
+            key.split(' ')
+                .take(2)
+                .filter_map(|site| site.split_once("://"))
+                .any(|(_, host)| names.iter().any(|name| name == host))
+        };
+        let mut guard = self.inner.blocking_lock();
+        let inner = &mut *guard;
+        let mut keys = Vec::new();
+        inner.entries.retain(|metadata| {
+            let goes = is_of_sites(&metadata.key);
+            if goes {
+                keys.push(metadata.key.clone());
+            }
+            !goes
+        });
+        for keys in keys.chunks(KEYS_AT_ONCE) {
+            let (query, params) = Query::delete()
+                .from_table(DiskCacheTable::Table)
+                .and_where(Expr::col(DiskCacheTable::Key).is_in(keys.iter().map(String::as_str)))
+                .build_rusqlite(SqliteQueryBuilder);
+            if inner
+                .db
+                .execute(query.as_str(), &*params.as_params())
+                .is_err()
+            {
+                error!("Could not delete the answers of a site from the disk cache");
+            }
+        }
+        if let Some(size) = self.get_disk_cache_total_size(&inner.db) {
+            inner.size = size;
+        }
+    }
+
     /// The keys in the database, as [`CacheKey::on_disk`] gives them.
     #[cfg(feature = "test-util")]
     pub fn keys_in_database(&self) -> Vec<String> {

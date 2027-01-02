@@ -21,9 +21,10 @@ use net::test_util::{make_body, make_server};
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{CacheMode, Referrer, RequestBuilder};
 use net_traits::response::{Response, ResponseBody};
-use net_traits::third_party::NetworkPartition;
+use net_traits::third_party::{self, Above, NetworkPartition};
 use net_traits::{ResourceFetchTiming, ResourceTimingType};
 use parking_lot::Mutex;
+use servo_base::id::{Index, PipelineId, PipelineNamespaceId};
 use servo_config::prefs::Preferences;
 use servo_url::{ImmutableOrigin, ServoUrl};
 
@@ -105,6 +106,81 @@ fn only_what_a_later_run_can_ask_for_is_written_to_disk() {
         disk_cache.keys_in_database(),
         ["https://servo.org  https://www.servo.org/kept"]
     );
+}
+
+/// Clearing one site deletes what it keeps as its own, with what it embeds, and what it keeps
+/// embedded below another one. What another site has of its address stays.
+#[test]
+fn clearing_a_site_deletes_what_it_has_on_disk() {
+    const A: &str = "https://www.a.test/";
+    const B: &str = "https://b.test/";
+
+    let _runtime = async_runtime::init_async_runtime();
+    let folder = tempfile::tempdir().unwrap();
+    servo_config::prefs::set(Preferences {
+        network_http_disk_cache_enabled: true,
+        ..Default::default()
+    });
+    let path = folder.path().to_owned();
+    let state = new_fetch_context_with_cache(None, None, None, Some(path)).state;
+    let disk_cache = state.http_cache.disk_cache().expect("a disk cache");
+
+    // Who asks for a file of a: a page of a and one of b, and a frame of each below the other.
+    let url = ServoUrl::parse("https://www.a.test/file").unwrap();
+    let origin = |address| ServoUrl::parse(address).unwrap().origin();
+    let requests = [
+        (Above::Nothing, A),
+        (Above::Nothing.with(&origin(A)), B),
+        (Above::Nothing, B),
+        (Above::Nothing.with(&origin(B)), A),
+    ]
+    .into_iter()
+    .zip(1..)
+    .map(|((above, document), index)| {
+        let page = PipelineId {
+            namespace_id: PipelineNamespaceId(2869),
+            index: Index::new(index).unwrap(),
+        };
+        third_party::note_page(page, above, false);
+        RequestBuilder::new(
+            None,
+            UrlWithBlobClaim::new(url.clone(), None),
+            Referrer::NoReferrer,
+        )
+        .pipeline_id(Some(page))
+        .origin(origin(document))
+        .build()
+    })
+    .collect::<Vec<_>>();
+    let cache = state.clone();
+    spawn_blocking_task(async move {
+        for request in requests {
+            let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
+            let mut response = Response::new(request.current_url(), timing);
+            response
+                .headers
+                .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
+            *response.body.lock() = ResponseBody::Done(vec![0; 100]);
+            cache.http_cache.store(&request, &response).await;
+        }
+        cache.http_cache.drain_to_disk().await;
+    });
+    let keys = || {
+        let mut keys = disk_cache.keys_in_database();
+        keys.sort();
+        keys
+    };
+    let all = [
+        "https://a.test  https://www.a.test/file",
+        "https://a.test https://b.test https://www.a.test/file",
+        "https://b.test  https://www.a.test/file",
+        "https://b.test https://a.test https://www.a.test/file",
+    ];
+    assert_eq!(keys(), all);
+    state.http_cache.clear_sites(&["test".to_owned()]);
+    assert_eq!(keys(), all);
+    state.http_cache.clear_sites(&["a.test".to_owned()]);
+    assert_eq!(keys(), [all[2]]);
 }
 
 #[test]

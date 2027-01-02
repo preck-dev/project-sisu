@@ -1399,6 +1399,18 @@ impl Road {
         let _gone = std::mem::take(&mut *self.clients.lock());
     }
 
+    /// [`Self::forget_clients`], only for what is asked with one of the sites that are named
+    /// `names` in the address field. What such a site asked embedded below another one shares a
+    /// client with all that is embedded there, and that one stays.
+    pub(crate) fn forget_clients_of_sites(&self, names: &[String]) {
+        // Dropped after the lock.
+        let _gone: Vec<_>;
+        let mut clients = self.clients.lock();
+        _gone = clients
+            .extract_if(.., |((top, _), _)| top.is_named(names))
+            .collect();
+    }
+
     /// How many clients are kept.
     #[cfg(feature = "test-util")]
     pub fn clients(&self) -> usize {

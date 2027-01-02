@@ -21,11 +21,11 @@ use hyper::body::Incoming;
 use hyper::{Request as HyperRequest, Response as HyperResponse};
 use net::fetch::methods::FetchContext;
 use net::test_util::{Server, make_server};
-use net_traits::ResourceThreads;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{Destination, Referrer, RequestBuilder, RequestMode};
 use net_traits::response::Response;
 use net_traits::third_party::{self, Above};
+use net_traits::{CoreResourceThread, ResourceThreads};
 use parking_lot::Mutex;
 use servo_base::id::{Index, PipelineId, PipelineNamespaceId, TEST_WEBVIEW_ID};
 use servo_url::{ImmutableOrigin, ServoUrl};
@@ -152,6 +152,35 @@ impl Site {
         assert!(!response.is_network_error(), "{response:?}");
         !asked.is_empty()
     }
+
+    /// The methods that the server sees when a document in `page`, which is noted already, asks a
+    /// network thread for `url`.
+    fn ask_thread(
+        &self,
+        thread: &CoreResourceThread,
+        method: Method,
+        page: PipelineId,
+        document: &ImmutableOrigin,
+        url: &ServoUrl,
+    ) -> Vec<Method> {
+        let needs_preflight = method == Method::PUT;
+        let mut request = RequestBuilder::new(
+            None,
+            UrlWithBlobClaim::from_url_without_having_claimed_blob(url.clone()),
+            Referrer::NoReferrer,
+        )
+        .method(method)
+        .origin(document.clone())
+        .pipeline_id(Some(page))
+        .policy_container(Default::default());
+        if needs_preflight {
+            request = request.mode(RequestMode::CorsMode).unsafe_request(true);
+        }
+        self.asked.lock().clear();
+        assert!(is_answered(thread, request));
+        let asked = std::mem::take(&mut *self.asked.lock());
+        asked.into_iter().map(|(method, _)| method).collect()
+    }
 }
 
 #[test]
@@ -270,26 +299,7 @@ fn test_clearing_forgets_the_preflights() {
     let (public, private) = network_threads_that_trust_anyone();
     for (thread, is_private) in [(&public, false), (&private, true)] {
         third_party::note_page(page, Above::Nothing, is_private);
-        let ask = || {
-            let request = RequestBuilder::new(
-                None,
-                UrlWithBlobClaim::from_url_without_having_claimed_blob(site.d.clone()),
-                Referrer::NoReferrer,
-            )
-            .method(Method::PUT)
-            .mode(RequestMode::CorsMode)
-            .unsafe_request(true)
-            .origin(origin(A))
-            .pipeline_id(Some(page))
-            .policy_container(Default::default());
-            site.asked.lock().clear();
-            assert!(is_answered(thread, request));
-            let asked = std::mem::take(&mut *site.asked.lock());
-            asked
-                .into_iter()
-                .map(|(method, _)| method)
-                .collect::<Vec<_>>()
-        };
+        let ask = || site.ask_thread(thread, Method::PUT, page, &origin(A), &site.d);
         let both = [Method::OPTIONS, Method::PUT];
         assert_eq!(ask(), both);
         for (name, clear) in CLEARINGS {
@@ -298,6 +308,68 @@ fn test_clearing_forgets_the_preflights() {
             clear(&ResourceThreads::new(thread.clone()));
             assert_eq!(ask(), both, "after clearing {what}");
         }
+    }
+    exit(&public);
+    let _ = site.server.close();
+}
+
+/// Clearing one site drops the answers and the preflights that it keeps as its own, with what it
+/// embeds, and those that it keeps embedded below another one, and no others; in ordinary and in
+/// private windows.
+#[test]
+fn test_clearing_a_site_drops_its_answers_and_preflights() {
+    let site = Site::new();
+    let numbered = |index| PipelineId {
+        namespace_id: PipelineNamespaceId(2746),
+        index: Index::new(index).unwrap(),
+    };
+    let below = |address| Above::Nothing.with(&origin(address));
+    let of_c = site.c.origin();
+    let pages = [
+        // A page of a, and a frame of c in it.
+        (numbered(1), origin(A), Above::Nothing, true),
+        (numbered(2), of_c.clone(), below(A), true),
+        // A page of b, and in it a frame of a and one of c.
+        (numbered(3), origin(B), Above::Nothing, false),
+        (numbered(4), origin(A), below(B), true),
+        (numbered(5), of_c, below(B), false),
+    ];
+    let (public, private) = network_threads_that_trust_anyone();
+    for (thread, is_private) in [(&public, false), (&private, true)] {
+        for (page, _, above, _) in &pages {
+            third_party::note_page(*page, above.clone(), is_private);
+        }
+        let picture = site.c.join("picture").unwrap();
+        // What the server sees of a picture, and of a request that needs a preflight.
+        let ask = || {
+            pages
+                .iter()
+                .map(|(page, document, ..)| {
+                    (
+                        site.ask_thread(thread, Method::GET, *page, document, &picture),
+                        site.ask_thread(thread, Method::PUT, *page, document, &site.d),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let nothing_kept = (vec![Method::GET], vec![Method::OPTIONS, Method::PUT]);
+        let kept = (vec![], vec![Method::PUT]);
+        let all_kept = vec![kept.clone(); pages.len()];
+        assert_eq!(ask(), vec![nothing_kept.clone(); pages.len()]);
+        assert_eq!(ask(), all_kept, "private: {is_private}");
+        ResourceThreads::new(thread.clone()).clear_cookies_for_sites(&["a.test"]);
+        let expected: Vec<_> = pages
+            .iter()
+            .map(|(.., goes)| {
+                if *goes {
+                    nothing_kept.clone()
+                } else {
+                    kept.clone()
+                }
+            })
+            .collect();
+        assert_eq!(ask(), expected, "after clearing, private: {is_private}");
+        assert_eq!(ask(), all_kept, "later, private: {is_private}");
     }
     exit(&public);
     let _ = site.server.close();
