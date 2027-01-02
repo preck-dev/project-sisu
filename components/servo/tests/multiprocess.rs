@@ -87,6 +87,20 @@ fn content_processes(list: &Path) -> Vec<u32> {
     found.into_iter().map(|(_, pid)| pid).collect()
 }
 
+/// The processes that have written themselves down since `before` was read, in the order they were
+/// started. One of them may have the id of an ended process of `before`: Windows soon gives an id
+/// out again (issue #2816). So one entry is taken away for each of `before`, not every entry with
+/// its id.
+fn content_processes_since(list: &Path, before: &[u32]) -> Vec<u32> {
+    let mut since = content_processes(list);
+    for old in before {
+        if let Some(at) = since.iter().position(|process| process == old) {
+            since.remove(at);
+        }
+    }
+    since
+}
+
 /// End a process at once, without any chance to say goodbye (`SIGKILL`; `taskkill /F` on Windows).
 fn kill(pid: u32) {
     #[cfg(unix)]

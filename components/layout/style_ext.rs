@@ -15,9 +15,11 @@ use style::color::AbsoluteColor;
 use style::computed_values::direction::T as Direction;
 use style::computed_values::isolation::T as ComputedIsolation;
 use style::computed_values::mix_blend_mode::T as ComputedMixBlendMode;
+use style::computed_values::overflow_wrap::T as OverflowWrap;
 use style::computed_values::position::T as ComputedPosition;
 use style::computed_values::transform_style::T as ComputedTransformStyle;
 use style::computed_values::unicode_bidi::T as UnicodeBidi;
+use style::computed_values::word_break::T as WordBreak;
 use style::logical_geometry::{LogicalAxis, PhysicalSide, WritingMode};
 use style::properties::ComputedValues;
 use style::properties::longhands::_moz_box_orient::computed_value::T as BoxOrient;
@@ -159,6 +161,7 @@ pub(crate) enum DisplayInside {
     FlowRoot { is_list_item: bool },
     Flex,
     Grid,
+    GridLanes,
     Table,
 }
 
@@ -335,7 +338,20 @@ pub(crate) struct OverflowDirection {
     pub downward: bool,
 }
 
+/// Whether a word that does not fit on a line of its own may be broken anywhere.
+/// <https://drafts.csswg.org/css-text-3/#overflow-wrap-property>
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum EmergencyWrap {
+    Never,
+    /// `overflow-wrap: break-word`: the min-content size does not count these breaks.
+    WhenOverflowing,
+    /// `overflow-wrap: anywhere`, or `word-break: break-word`: the min-content size
+    /// counts these breaks.
+    Anywhere,
+}
+
 pub(crate) trait ComputedValuesExt {
+    fn emergency_wrap(&self) -> EmergencyWrap;
     fn physical_box_offsets(&self) -> PhysicalSides<LengthPercentageOrAuto<'_>>;
     fn box_offsets(&self, writing_mode: WritingMode) -> LogicalSides<LengthPercentageOrAuto<'_>>;
     fn box_size(
@@ -1292,6 +1308,21 @@ impl ComputedValuesExt for ComputedValues {
         }
     }
 
+    fn emergency_wrap(&self) -> EmergencyWrap {
+        let text = self.get_inherited_text();
+        if text.text_wrap_mode == TextWrapMode::Nowrap {
+            EmergencyWrap::Never
+        } else if text.word_break == WordBreak::BreakWord ||
+            text.overflow_wrap == OverflowWrap::Anywhere
+        {
+            EmergencyWrap::Anywhere
+        } else if text.overflow_wrap == OverflowWrap::BreakWord {
+            EmergencyWrap::WhenOverflowing
+        } else {
+            EmergencyWrap::Never
+        }
+    }
+
     fn white_space_may_hang_conditionally(&self) -> bool {
         *self.get_white_space_collapse() == WhiteSpaceCollapse::Preserve &&
             *self.get_text_wrap_mode() == TextWrapMode::Wrap
@@ -1610,6 +1641,7 @@ impl From<stylo::Display> for Display {
             // out as a flex container, whose direction is its `-webkit-box-orient`.
             stylo::DisplayInside::Flex | stylo::DisplayInside::WebkitBox => DisplayInside::Flex,
             stylo::DisplayInside::Grid => DisplayInside::Grid,
+            stylo::DisplayInside::GridLanes => DisplayInside::GridLanes,
             stylo::DisplayInside::Table => DisplayInside::Table,
             // Servo doesn't implement MathML math layout yet, so lay out `math` containers
             // as flow-root boxes: inline math is an atomic inline-level box, block math is
@@ -1631,7 +1663,6 @@ impl From<stylo::Display> for Display {
             stylo::DisplayInside::TableRow |
             stylo::DisplayInside::TableCell => unreachable!("Internal DisplayInside found"),
 
-            stylo::DisplayInside::GridLanes |
             stylo::DisplayInside::Ruby |
             stylo::DisplayInside::RubyBase |
             stylo::DisplayInside::RubyBaseContainer |

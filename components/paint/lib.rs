@@ -32,6 +32,7 @@ mod refresh_driver;
 mod render_notifier;
 mod resource_record;
 mod screenshot;
+mod scroll_bar;
 mod scroll_glide;
 mod touch;
 mod web_content_animation;

@@ -154,7 +154,7 @@ use crate::geom::{LogicalRect, LogicalSides, LogicalSides1D, LogicalVec2};
 use crate::layout_box_base::LayoutBoxBase;
 use crate::positioned::{AbsolutelyPositionedBox, PositioningContext};
 use crate::sizing::{ComputeInlineContentSizes, ContentSizes, InlineContentSizesResult};
-use crate::style_ext::{ComputedValuesExt, PaddingBorderMargin};
+use crate::style_ext::{ComputedValuesExt, EmergencyWrap, PaddingBorderMargin};
 
 // From gfxFontConstants.h in Firefox.
 static FONT_SUBSCRIPT_OFFSET_RATIO: f32 = 0.20;
@@ -817,6 +817,14 @@ impl LineBlockSizes {
     }
 }
 
+/// Where an unbreakable segment that is too long for a line is cut anyway.
+enum EmergencyBreak {
+    /// Before the line item with this index.
+    Before(usize),
+    /// Within the text of the line item with this index, into these two pieces.
+    Within(usize, Arc<ShapedTextSlice>, Arc<ShapedTextSlice>),
+}
+
 /// The current unbreakable segment under construction for an inline formatting context.
 /// Items accumulate here until we reach a soft line break opportunity during processing
 /// of inline content or we reach the end of the formatting context.
@@ -1261,6 +1269,7 @@ impl InlineFormattingContextLayout<'_> {
     /// Finish layout of all inline boxes for the current line. This will gather all
     /// [`LineItem`]s and turn them into [`Fragment`]s, then reset the
     /// [`InlineFormattingContextLayout`] preparing it for laying out a new line.
+    #[expect(clippy::fn_params_excessive_bools)]
     fn finish_current_line_and_reset(
         &mut self,
         last_line_or_forced_line_break: bool,
@@ -1611,7 +1620,9 @@ impl InlineFormattingContextLayout<'_> {
         });
         TextRunLineItem {
             text_fragment_run_data: run_data,
-            info,
+            font: info.font_info.font.clone(),
+            bidi_level: info.font_info.bidi_level,
+            orientation: info.orientation,
             base_fragment_info: BaseFragmentInfo::anonymous(),
             shaped_text_slice: Some(ellipsis),
             character_range_in_dom_node: Utf32CodeUnits(0)..Utf32CodeUnits(0),
@@ -1988,6 +1999,10 @@ impl InlineFormattingContextLayout<'_> {
             );
         }
 
+        if self.text_wrap_mode == TextWrapMode::Wrap {
+            self.break_overflowing_segment();
+        }
+
         // Defer the actual line break until we've cleared all ending inline boxes.
         self.force_line_break_before_new_content = true;
         self.caret_placeholder = caret_placeholder.clone();
@@ -2039,7 +2054,9 @@ impl InlineFormattingContextLayout<'_> {
         &mut self,
         slice: Arc<ShapedTextSlice>,
         text_run: &TextRun,
-        info: &FontAndScriptInfo,
+        font: FontRef,
+        bidi_level: Level,
+        orientation: TypesetOrientation,
         character_range: Range<Utf32CodeUnits>,
     ) {
         let mut block_contribution = LineBlockSizes::zero();
@@ -2057,7 +2074,7 @@ impl InlineFormattingContextLayout<'_> {
         // font from the font list or a fallback and should incorporate its block size into the block
         // size of the container.
         let typographic_mode = current_inline_container_state.style.typographic_mode();
-        let font_metrics = info.font_info.font.metrics(typographic_mode);
+        let font_metrics = font.metrics(typographic_mode);
         if current_inline_container_state
             .font_metrics
             .block_metrics_meaningfully_differ(font_metrics)
@@ -2098,10 +2115,12 @@ impl InlineFormattingContextLayout<'_> {
         self.push_line_item_to_unbreakable_segment(LineItem::TextRun(
             current_inline_box_identifier,
             TextRunLineItem {
-                shaped_text_slice: Some(slice),
                 text_fragment_run_data: text_run.run_data.clone(),
+                font,
+                bidi_level,
+                orientation,
+                shaped_text_slice: Some(slice),
                 base_fragment_info: text_run.base_fragment_info,
-                info: info.clone(),
                 character_range_in_dom_node: character_range,
                 is_empty_for_text_cursor: false,
             },
@@ -2138,7 +2157,9 @@ impl InlineFormattingContextLayout<'_> {
                 shaped_text_slice: None,
                 text_fragment_run_data: caret_placeholder.run_data,
                 base_fragment_info: caret_placeholder.base_fragment_info,
-                info: FontAndScriptInfo::simple_for_font(font),
+                font,
+                bidi_level: Level::ltr(),
+                orientation: TypesetOrientation::Horizontal,
                 character_range_in_dom_node: caret_placeholder.character_index..
                     caret_placeholder.character_index + Utf32CodeUnits(1),
                 is_empty_for_text_cursor: true,
@@ -2208,6 +2229,7 @@ impl InlineFormattingContextLayout<'_> {
         self.propagate_current_nesting_level_white_space_style();
     }
 
+    #[expect(clippy::fn_params_excessive_bools)]
     fn process_line_break(&mut self, forced_line_break: bool, for_block_level: bool) {
         self.current_line_segment.trim_leading_whitespace();
         self.finish_current_line_and_reset(forced_line_break, for_block_level);
@@ -2291,7 +2313,189 @@ impl InlineFormattingContextLayout<'_> {
                 false, /* for_block_level */
             );
         }
+        self.break_overflowing_segment();
         self.commit_current_segment_to_line();
+    }
+
+    /// Where to cut the current unbreakable segment so that its beginning fits on a line
+    /// of `available` inline size, if its text may be broken anywhere.
+    fn emergency_break(&self, available: Au) -> Option<EmergencyBreak> {
+        let items = &self.current_line_segment.line_items;
+        let mut used = Au::zero();
+        let mut has_content = false;
+        for (index, item) in items.iter().enumerate() {
+            match item {
+                LineItem::InlineStartBoxPaddingBorderMargin(state) => {
+                    used += state.pbm_inline_start();
+                },
+                LineItem::InlineEndBoxPaddingBorderMargin(state) => {
+                    used += state.pbm_inline_end();
+                },
+                LineItem::Atomic(_, atomic) => {
+                    used += atomic.size.inline;
+                    has_content = true;
+                },
+                LineItem::TextRun(_, text_run) => {
+                    let Some(slice) = text_run.shaped_text_slice.as_ref() else {
+                        continue;
+                    };
+                    // The end of the boxes that close here has to fit beside the last part
+                    // of the text, not beside the beginning that stays on this line.
+                    let closing: Au = items[index + 1..]
+                        .iter()
+                        .map_while(|item| match item {
+                            LineItem::InlineEndBoxPaddingBorderMargin(state) => {
+                                Some(state.pbm_inline_end())
+                            },
+                            _ => None,
+                        })
+                        .sum();
+                    let content = slice.total_advance() -
+                        slice.removable_advance() -
+                        slice.hangable_advance();
+                    let wraps = !slice.all_white_space() &&
+                        text_run
+                            .text_fragment_run_data
+                            .inline_styles
+                            .style
+                            .borrow()
+                            .emergency_wrap() !=
+                            EmergencyWrap::Never;
+                    if wraps && used + content + closing > available {
+                        let room = (available - used).min(content - Au(1));
+                        if let Some((first, rest)) = slice.split_at_advance(room, !has_content) {
+                            return Some(EmergencyBreak::Within(index, first, rest));
+                        }
+                        if has_content {
+                            return Some(EmergencyBreak::Before(index));
+                        }
+                    }
+                    used += slice.total_advance();
+                    has_content |= !slice.all_white_space();
+                },
+                LineItem::Tab { advance, .. } => used += *advance,
+                LineItem::AbsolutelyPositioned(..) |
+                LineItem::Float(..) |
+                LineItem::BlockLevel(..) => {},
+            }
+        }
+        None
+    }
+
+    /// If the unbreakable segment is too long even for a line of its own, put as much of
+    /// it on each line as fits, where `overflow-wrap` or `word-break: break-word` allow.
+    /// What is left stays the current segment.
+    fn break_overflowing_segment(&mut self) {
+        while !self.current_line.has_content {
+            let line_size = self.containing_block().inline_size();
+            if self.hypothetical_line_size().inline <= line_size {
+                return;
+            }
+            let available = line_size -
+                self.current_line.inline_position -
+                self.cloneable_inline_box_pbm_size.end;
+            let Some(emergency_break) = self.emergency_break(available) else {
+                return;
+            };
+
+            let items = &mut self.current_line_segment.line_items;
+            let rest_items = match emergency_break {
+                EmergencyBreak::Before(mut index) => {
+                    // Opening inline boxes stick to their content.
+                    while index > 0 &&
+                        matches!(
+                            items[index - 1],
+                            LineItem::InlineStartBoxPaddingBorderMargin(..)
+                        )
+                    {
+                        index -= 1;
+                    }
+                    items.split_off(index)
+                },
+                EmergencyBreak::Within(index, first, rest) => {
+                    let mut rest_items = items.split_off(index);
+                    let LineItem::TextRun(identifier, text_run) = &mut rest_items[0] else {
+                        unreachable!("Only text is broken");
+                    };
+                    let range = text_run.character_range_in_dom_node.clone();
+                    let middle = range.start + first.character_count();
+                    items.push(LineItem::TextRun(
+                        *identifier,
+                        TextRunLineItem {
+                            text_fragment_run_data: text_run.text_fragment_run_data.clone(),
+                            font: text_run.font.clone(),
+                            bidi_level: text_run.bidi_level,
+                            orientation: text_run.orientation,
+                            base_fragment_info: text_run.base_fragment_info,
+                            shaped_text_slice: Some(first),
+                            character_range_in_dom_node: range.start..middle,
+                            is_empty_for_text_cursor: false,
+                        },
+                    ));
+                    text_run.shaped_text_slice = Some(rest);
+                    text_run.character_range_in_dom_node = middle..range.end;
+                    rest_items
+                },
+            };
+
+            // The cloned decorations of the boxes that are open where the line ends.
+            let mut open_pbm = self.cloneable_inline_box_pbm_size;
+            for item in &rest_items {
+                match item {
+                    LineItem::InlineStartBoxPaddingBorderMargin(state)
+                        if state.should_clone_pbm() =>
+                    {
+                        open_pbm.start -= state.pbm_inline_start();
+                        open_pbm.end -= state.pbm_inline_end();
+                    },
+                    LineItem::InlineEndBoxPaddingBorderMargin(state)
+                        if state.should_clone_pbm() =>
+                    {
+                        open_pbm.start += state.pbm_inline_start();
+                        open_pbm.end += state.pbm_inline_end();
+                    },
+                    _ => {},
+                }
+            }
+
+            let segment = &mut self.current_line_segment;
+            let first_size: Au = segment
+                .line_items
+                .iter()
+                .map(|item| match item {
+                    LineItem::InlineStartBoxPaddingBorderMargin(state) => state.pbm_inline_start(),
+                    LineItem::InlineEndBoxPaddingBorderMargin(state) => state.pbm_inline_end(),
+                    LineItem::Atomic(_, atomic) => atomic.size.inline,
+                    LineItem::TextRun(_, text_run) => text_run
+                        .shaped_text_slice
+                        .as_ref()
+                        .map_or_else(Au::zero, |slice| slice.total_advance()),
+                    LineItem::Tab { advance, .. } => *advance,
+                    _ => Au::zero(),
+                })
+                .sum();
+            let rest = UnbreakableSegmentUnderConstruction {
+                inline_size: segment.inline_size - first_size,
+                max_block_size: segment.max_block_size.clone(),
+                line_items: rest_items,
+                has_content: true,
+                ..*segment
+            };
+            segment.inline_size = first_size;
+            segment.trailing_hangable_white_space = Au::zero();
+            segment.trailing_removable_white_space = Au::zero();
+            segment.incorporates_trailing_white_space = true;
+
+            let end_pbm = std::mem::replace(&mut self.cloneable_inline_box_pbm_size, open_pbm);
+            self.commit_current_segment_to_line();
+            self.cloneable_inline_box_pbm_size = end_pbm;
+
+            self.current_line_segment = rest;
+            self.process_line_break(
+                false, /* forced_line_break */
+                false, /* for_block_level */
+            );
+        }
     }
 
     /// Commit the current unbreakable segment to the current line. In addition, this will
@@ -2400,6 +2604,7 @@ bitflags! {
 
 impl InlineFormattingContext {
     #[servo_tracing::instrument(name = "InlineFormattingContext::new_with_builder", skip_all)]
+    #[expect(clippy::fn_params_excessive_bools)]
     fn new_with_builder(
         mut builder: InlineFormattingContextBuilder,
         layout_context: &LayoutContext,
@@ -2446,7 +2651,7 @@ impl InlineFormattingContext {
         });
         options.word_option = Some(match word_break {
             WordBreak::Normal | WordBreak::KeepAll => LineBreakWordOption::Normal,
-            // TODO: also apply `overflow-wrap: anywhere` for `break-word` once overflow-wrap is supported
+            // `break-word` also acts as `overflow-wrap: anywhere`, see `emergency_wrap()`.
             WordBreak::BreakWord => LineBreakWordOption::Normal,
             WordBreak::BreakAll => LineBreakWordOption::BreakAll,
         });
@@ -3706,6 +3911,8 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
         let hangable_characters_count_for_max_content =
             parent_style.white_space_may_hang_conditionally();
 
+        let breaks_anywhere = parent_style.emergency_wrap() == EmergencyWrap::Anywhere;
+
         for (run_index, run) in segment.runs.iter().enumerate() {
             // Break before each unbreakable run in this TextRun, except the first unless the
             // linebreaker was set to break before the first run.
@@ -3717,9 +3924,14 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
             let removable_advance = run.removable_advance();
             let hangable_advance = run.hangable_advance();
             if run.has_non_hangable_non_removable_content() {
-                self.commit_pending_opening_pbm_for_inline_boxes();
-                self.commit_pending_whitespace();
-                self.add_inline_size(advance - removable_advance - hangable_advance);
+                let content_advance = advance - removable_advance - hangable_advance;
+                if breaks_anywhere {
+                    self.add_content_that_breaks_anywhere(run, content_advance);
+                } else {
+                    self.commit_pending_opening_pbm_for_inline_boxes();
+                    self.commit_pending_whitespace();
+                    self.add_inline_size(content_advance);
+                }
             }
 
             self.pending_whitespace.min_content += hangable_advance;
@@ -3736,6 +3948,29 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
                 self.pending_whitespace.max_content += removable_advance;
             }
         }
+    }
+
+    /// Add text that has a soft wrap opportunity before each of its parts, for the
+    /// min-content size. The max-content size gets all of it on the current line.
+    fn add_content_that_breaks_anywhere(&mut self, run: &ShapedTextSlice, content_advance: Au) {
+        let mut parts = run.unbreakable_parts();
+        if run.is_rtl() {
+            parts.reverse();
+        }
+        let mut remaining = content_advance;
+        for (_, advance) in parts {
+            if remaining <= Au::zero() {
+                break;
+            }
+            if self.had_content_yet_for_min_content {
+                self.line_break_opportunity();
+            }
+            self.commit_pending_opening_pbm_for_inline_boxes();
+            self.commit_pending_whitespace();
+            self.current_line.min_content += advance.min(remaining);
+            remaining -= advance;
+        }
+        self.current_line.max_content += content_advance;
     }
 
     fn process_preserved_tab(

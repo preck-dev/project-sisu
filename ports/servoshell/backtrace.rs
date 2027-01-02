@@ -31,6 +31,22 @@ pub(crate) fn print(w: &mut dyn std::io::Write) -> Result<(), std::io::Error> {
         "{:?}",
         Print {
             print_fn_address: (print as *const ()).addr(),
+            names: true,
+        }
+    )
+}
+
+/// As [`print`], with every frame by its place and none by its name, which allocates nothing: for
+/// a crash that may have happened inside the allocator.
+#[cfg(target_os = "linux")]
+#[inline(never)]
+pub(crate) fn print_places(w: &mut dyn std::io::Write) -> Result<(), std::io::Error> {
+    write!(
+        w,
+        "{:?}",
+        Print {
+            print_fn_address: (print_places as *const ()).addr(),
+            names: false,
         }
     )
 }
@@ -42,6 +58,7 @@ pub(crate) fn print_ohos() {
         "{:?}",
         Print {
             print_fn_address: (print as *const ()).addr(),
+            names: true,
         }
     )
 }
@@ -49,6 +66,8 @@ pub(crate) fn print_ohos() {
 struct Print {
     /// Function pointer without provenance - do not cast back and dereference.
     print_fn_address: usize,
+    /// Whether to look up the names of the frames.
+    names: bool,
 }
 
 impl fmt::Debug for Print {
@@ -84,9 +103,10 @@ impl fmt::Debug for Print {
                 let mut frame_fmt = f.frame();
                 let mut any_name = false;
                 #[cfg(test)]
-                let resolve = !WITHOUT_NAMES.load(std::sync::atomic::Ordering::SeqCst);
+                let resolve =
+                    self.names && !WITHOUT_NAMES.load(std::sync::atomic::Ordering::SeqCst);
                 #[cfg(not(test))]
-                let resolve = true;
+                let resolve = self.names;
                 if resolve {
                     backtrace::resolve_frame_unsynchronized(frame, |symbol| {
                         if symbol.name().is_none() {

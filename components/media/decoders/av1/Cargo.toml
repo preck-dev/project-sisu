@@ -1,0 +1,36 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "servo-media-av1"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Decodes AV1 with rav1d, for development builds (docs/design/media-rust.md)."
+
+[lib]
+name = "servo_media_av1"
+path = "lib.rs"
+
+[features]
+# Lets the process of a page make a video decoder, for development and tests. No release names it
+# (docs/design/media-rust.md, "The gate"). Without it this crate is empty. Building rav1d takes
+# NASM 2.14 or newer on x86.
+media-video-in-page-process = ["dep:libc", "dep:rav1d"]
+
+[dependencies]
+libc = { workspace = true, optional = true }
+rav1d = { workspace = true, optional = true }
+
+[dev-dependencies]
+servo-media-rust = { workspace = true }
+
+[lints]
+workspace = true

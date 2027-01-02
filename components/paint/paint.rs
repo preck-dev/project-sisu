@@ -20,7 +20,8 @@ use crossbeam_channel::Sender;
 use dpi::PhysicalSize;
 use embedder_traits::{
     EventLoopWaker, InputEventAndId, InputEventId, InputEventResult, PipelineRect,
-    ScreenshotCaptureError, Scroll, ShutdownState, ViewportDetails, WebViewPoint, WebViewRect,
+    ScreenshotCaptureError, Scroll, ScrollBarStyle, ShutdownState, ViewportDetails, WebViewPoint,
+    WebViewRect,
 };
 use euclid::{Scale, Size2D};
 use image::RgbaImage;
@@ -160,6 +161,9 @@ pub struct Paint {
     /// should shut down `Paint`. This is shared with the `Servo` instance.
     shutdown_state: Rc<Cell<ShutdownState>>,
 
+    /// What the system wishes of the scroll bars, for the painters of all windows.
+    pub(crate) scroll_bar_style: Rc<Cell<ScrollBarStyle>>,
+
     /// The port on which we receive messages.
     paint_receiver: RoutedReceiver<PaintMessage>,
 
@@ -281,6 +285,7 @@ impl Paint {
             paint_proxy: state.paint_proxy,
             event_loop_waker: state.event_loop_waker,
             shutdown_state: state.shutdown_state,
+            scroll_bar_style: Default::default(),
             paint_receiver: state.receiver,
             embedder_to_constellation_sender: state.embedder_to_constellation_sender.clone(),
             webrender_external_image_id_manager,
@@ -595,14 +600,14 @@ impl Paint {
                     painter.send_initial_pipeline_transaction(webview_id, pipeline_id);
                 }
             },
-            PaintMessage::ScrollNodeByDelta(
+            PaintMessage::ScrollNodeToOffset(
                 webview_id,
                 pipeline_id,
                 offset,
                 external_scroll_id,
             ) => {
                 if let Some(mut painter) = self.maybe_painter_of_mut(webview_id) {
-                    painter.scroll_node_by_delta(
+                    painter.scroll_node_to_offset(
                         webview_id,
                         pipeline_id,
                         offset,
@@ -1293,6 +1298,32 @@ impl Paint {
         }
         self.painter_of_mut(webview_id)
             .adjust_pinch_zoom(webview_id, pinch_zoom_delta, center);
+    }
+
+    /// How many scenes have been built in this process.
+    pub fn scenes_built_for_testing(&self) -> usize {
+        crate::painter::SCENES_BUILT.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The system wishes something else of the scroll bars.
+    pub fn set_scroll_bar_style(&self, style: ScrollBarStyle) {
+        if self.shutdown_state() != ShutdownState::NotShuttingDown ||
+            self.scroll_bar_style.replace(style) == style
+        {
+            return;
+        }
+        for painter in &self.painters {
+            painter.borrow_mut().scroll_bar_style_changed();
+        }
+    }
+
+    /// A part of the page fills the screen, or no longer does.
+    pub fn set_fullscreen(&self, webview_id: WebViewId, fullscreen: bool) {
+        if self.shutdown_state() != ShutdownState::NotShuttingDown {
+            return;
+        }
+        self.painter_of_mut(webview_id)
+            .set_fullscreen(webview_id, fullscreen);
     }
 
     pub fn pinch_zoom(&self, webview_id: WebViewId) -> f32 {

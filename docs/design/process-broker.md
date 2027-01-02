@@ -332,7 +332,7 @@ Until December 2026 these were sections 4.1a to 4.1y of this page. Later pages a
 
 ### 4.2 One arm at a time
 
-A rule is a `match` with an arm for each message, and an arm that is made `Ok(())` is not seen by a test of another arm. `tests/arms.rs` builds every arm that a check covers (35 that carry an origin, 8 that name a bottle, 8 + 15 that only the first process sends) and checks each one by name. Each of these was made to pass everything, alone:
+A rule is a `match` with an arm for each message, and an arm that is made `Ok(())` is not seen by a test of another arm. `tests/arms.rs` builds every arm that a check covers (35 that carried an origin and 8 that named a bottle when this was measured, 8 + 15 that only the first process sends) and checks each one by name. Each of these was made to pass everything, alone:
 
 | Arm made `Ok(())` | The test that fails |
 | --- | --- |
@@ -440,24 +440,27 @@ What a process makes there is counted as its own, and given back when it ends ([
 | Message | Checked | By |
 | --- | --- | --- |
 | `Sync` with `GetDatabases`, `UpgradeVersion`, `GetObjectStore`, `Commit`, `Abort`, `UpgradeTransactionFinished`, `RequestHandled`, `CreateTransaction`, `TxnMaybeCommit`, `TransactionFinished`, `CloseDatabase`, `Version`, `NotifyEndOfVersionChange` | **Yes** | the origin (2) |
-| `Sync` with `OpenDatabase`, `DeleteDatabase`, `AbortPendingUpgrades` | **Yes** | the origin (2) and the bottle (3) |
+| `Sync` with `OpenDatabase`, `DeleteDatabase` | **Yes** | the origin of the storage key (2) and the bottle (3) |
+| `Sync` with `AbortPendingUpgrades` | **Yes** | the origin (2). Since the merge of 2 January 2027 it names no bottle: the thread takes the one that the request to open came with, which was checked then |
 | `Async`, `AsyncSchemaOperation`, `EngineTxnBatchComplete` | **Yes** | the origin (2) |
 | `Sync` with `Exit`, and `CollectMemoryReport` | **Yes** | refused from a content process (6) |
 
-### 5.4 Client storage: `ClientStorageThreadMessage` (7), through the gate of `client-storage`
+### 5.4 Client storage: `ClientStorageThreadMessage` (8), through the gate of `client-storage`
 
 | Message | Checked | By |
 | --- | --- | --- |
-| `ObtainBottleMap`, `Persisted`, `Persist`, `Estimate` | **Yes** | the origin (2); the answer to `ObtainBottleMap` is what grants a bottle (3) |
+| `ObtainBottleMap` | **Yes** | the origin of the storage key (2); the answer is what grants a bottle (3). `Persisted`, `Persist` and `Estimate` go over a connection only since the merge of 2 January 2027 (check 69) |
 | `CreateDatabase`, `DeleteDatabase` | **Yes** | the bottle (3) |
-| `Exit` | **Yes** | refused from a content process (6) |
+| `DatabaseOrigins`, `DeleteDatabasesOfSites` | **Yes** | refused from a content process (6): they name or delete the databases of other sites, and only the IndexedDB thread sends them |
+| `EndPrivateSession`, `NewConnection`, `Exit` | **Yes** | refused from a content process (6) |
 
-### 5.5 The Cache API: `CacheStorageThreadMessage` (5), through the gate of `cache-storage`
+### 5.5 The Cache API: `CacheStorageThreadMessage` (7), through the gate of `cache-storage`
 
 | Message | Checked | By |
 | --- | --- | --- |
 | `HasCache`, `DeleteCache` | **Yes** | the origin (2) and the bottle (3) |
 | `OpenCache` | **Yes** | **refused**, whatever `dom_serviceworker_enabled` says (2, `storage::no_handle_to_a_cache`): its answer is a handle to the cache, and what is sent on the handle (`CacheOperation`) passes no gate (F43). The page is answered with an error |
+| `CachesForMatch` (`caches.match()`) | **Yes** | **refused** as `OpenCache` is: its answer is a handle to every cache of the origin, or to the one that is named |
 | `CacheNames` | **Yes** | the origin (2) |
 | `Exit` | **Yes** | refused from a content process (6) |
 
@@ -504,8 +507,8 @@ A refused message is dropped and counted; a query that waits for an answer gets 
 | Message | What it names | Check 18 (and since #802, for what draws or scrolls, check 44: the tab shows the page now, [the page of check 44](process-broker/802-what-a-tab-shows.md)) |
 | --- | --- | --- |
 | `PipelineExited`, `UpdateEpoch`, `GenerateImageKeysForPipeline`, `DelayNewFrameForCanvas` | a web view and a pipeline | both are the process's. The images that `DelayNewFrameForCanvas` names are the process's too ([which images a process has](process-broker/953-images.md)) |
-| `SendInitialTransaction`, `ScrollNodeByDelta` | a web view and a pipeline as WebRender's two numbers | both are the process's (compared as numbers) |
-| `ScrollNodeByKey`, `SmoothScrollNode`, `StopScrollGlide` | a web view and a pipeline | both are the process's. The scroll node that one of these three or `ScrollNodeByDelta` names is one of that pipeline |
+| `SendInitialTransaction`, `ScrollNodeToOffset` | a web view and a pipeline as WebRender's two numbers | both are the process's (compared as numbers) |
+| `ScrollNodeByKey`, `SmoothScrollNode`, `StopScrollGlide` | a web view and a pipeline | both are the process's. The scroll node that one of these three or `ScrollNodeToOffset` names is one of that pipeline |
 | `ScrollViewportByKey`, `GenerateImageKey`, `Viewport`, `SendDisplayList` | a web view | the process holds a page of it. **The pipeline of a display list is in the display list's information, which arrives on a channel after the message.** The process's own thread reads it, and the data, in place of the thread that paints (#645), and refuses a list for a pipeline that is not a page of the process in that web view (F19 (a)): see below |
 | `GenerateFrame`, `UpdateImages` | a painter (the window's) | the process holds a page of that window; for `UpdateImages` also what the images are and whose ([the page on the images for painting](process-broker/909-images-for-painting.md), and [which images a process has](process-broker/953-images.md)) |
 | `AddFont`, `AddFontInstance`, `RemoveFonts` | a painter, and keys of fonts | the painter as above; the keys are of that window; **a font or instance is added only under a key that the font service gave this process** ([#1028](https://github.com/preck-dev/project-sisu/issues/1028); any other is refused and counted); an instance is of a font that the process added and has not deleted; only what the process added is deleted (#968) |
@@ -674,7 +677,7 @@ These are the follow-ups. The ticket asks that the unchecked messages are filed 
 
 - **F53.** **Which sending ends a content process holds ([#1566](https://github.com/preck-dev/project-sisu/issues/1566)).** The smoke test compares a content process's handles with a written list, and requires of a channel that is shared that the process holds its sending end. It does not tell one channel from another: the first process does not write down which channel ends it gave to which process. That is owned by the work on the gates, that is by this page. To do: for each content process the first process records the channels whose sending ends it gave it, and either the list's check compares them or each gate shows that no other can reach the process. *Why it matters:* A gate judges what comes through it. A sending end that a process should not have goes round it.
 
-- **F54.** **Open: `persist()` is not held to the person's answer** (found by the review of #2268). `Persist` says whether the permission was granted, and the content process writes it, on the connection of check 69 and in the older `ClientStorageThreadMessage::Persist`. **`dom_storage_manager_api_enabled` stays off until `permission_granted` is held to the window's "allow"** (as check 29 holds `Allowed`), and until `Persist` is taken from a window only, not from a worker's manager. *Why it matters:* a taken-over process could keep the storage of its own site from being evicted without asking the person.
+- **F54.** **Open: `persist()` is not held to the person's answer** (found by the review of #2268). `Persist` says whether the permission was granted, and the content process writes it, on the connection of check 69 (the older `ClientStorageThreadMessage::Persist` is gone since the merge of 2 January 2027). **`dom_storage_manager_api_enabled` stays off until `permission_granted` is held to the window's "allow"** (as check 29 holds `Allowed`), and until `Persist` is taken from a window only, not from a worker's manager. *Why it matters:* a taken-over process could keep the storage of its own site from being evicted without asking the person.
 
 ### 6.0 Where the first process waits for a process to write (#558)
 
@@ -698,6 +701,8 @@ Read once, by searching for blocking receives in the crates that run in the firs
 ### 6.0a What the gate of the cache handle has to cover (#678)
 
 `OpenCache` is refused, so nothing here is open today. This is what has to be there **before a content process is given the handle**. The later gate must also write the `writer` of `OpenCache`, the asking process's `unreadable_report`, so that the cache thread makes the handle in the group of that process's router ([#1450](process-broker/1450-groups-of-the-router.md)); today nothing writes it, and nothing is given. It is from reading Servo's [`7b3eb72`](https://github.com/servo/servo/commit/7b3eb727f375b6a0fad2a24958a96501eb5b6791) (`Cache.put()`), which came with the merge of 24 December 2026; nothing was measured.
+
+**What the merge of 2 January 2027 adds** (read, not measured). `CachesForMatch` answers with `CacheHandles`: one sender for all caches of the origin, and a number that says which. A process can write any number there; the cache thread looks it up in the list that this sender was made for, so it reaches no other origin's cache. The rules below hold for it as for `OpenCache`, its `writer` too. On the handle come `Match` (`match()` and `matchAll()`), `AddAll` (`add()` and `addAll()`) and `Delete`. `Match` names an origin and a client, which the cache thread uses for the check of the cross-origin resource policy: **the process writes both**, so the gate has to put the origin of the cache there. `Match` answers with the stored answers and, for an opaque one, with the handle to its body: the row "Whose answer" holds for reading as it does for storing. `AddAll` carries many answers in one message: the bounds on number and size hold for the whole message.
 
 **The two ways that Servo adds.**
 

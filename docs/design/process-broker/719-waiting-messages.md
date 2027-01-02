@@ -12,11 +12,14 @@ sent faster than the first process read filled its memory.
 
 **The rule: the gate waits.** With several processes, these readers hold a few messages and take
 more from the channel only when those have been taken. What is not read stays in the channel, and
-the process's own `send` blocks. Nothing is ended and no message is lost.
+the process's own `send` blocks. Nothing is ended and no message is lost. A channel of service
+worker managers whose reading thread cannot be started is not made: a private session that needs
+it counts as not started, and the browser goes on.
 
 | Reader | How it waits |
 |---|---|
 | The constellation: messages of script, media processes, hang alerts | `route_for_processes`, 16 messages (`WAITING_FOR_THE_CONSTELLATION`) and 16 MiB, shared memory counted (`WAITING_BYTES_FOR_THE_CONSTELLATION`); one larger message waits alone |
+| The constellation: what service worker managers say, of private and other windows | `service_worker_manager_channel`, as the first row |
 | The constellation: requests for pipeline numbers | the queue behind the namespace gates holds 16 (`queue_for_processes`) |
 | The window (embedder) | the gate waits when the window is behind by 512 of its messages (`UNTAKEN_PER_GATE`) or 4 MiB of them, shared memory counted and 128 KiB more for each region of it (`UNTAKEN_BYTES_PER_GATE`, `REGION_WEIGHT_PER_GATE`): a region holds a descriptor, so about 32 pictures wait, however small |
 
@@ -45,7 +48,7 @@ Over the bound, each kind of message that a process may send is one of three:
 |---|---|
 | **Gives back**, goes on | `RemoveFonts` that names something the process added; the deletions in an `UpdateImages` (the rest of that message is dropped) |
 | **Awaited**, goes on while fewer than 69,632 messages wait in all (the bound in number and 4,096 more) | `GenerateImageKeysForPipeline` (the image cache waits for the batch and asks for no other), `DelayNewFrameForCanvas` (the document is not rendered until painting answers; its keys are taken out, so painting waits for no picture), `GenerateFrame` (which brings that answer), `StopScrollGlide` (the page takes no offset of the node until the answer), `PipelineExited` |
-| **May be dropped** | `SendDisplayList`, `UpdateEpoch`, `UpdateProperties`, `SendInitialTransaction`, `ScrollNodeByDelta`, `ScrollNodeByKey`, `SmoothScrollNode`, `ScrollViewportByKey`, `Viewport`, `GenerateImageKey` (the closed reply is the answer), images that are added or changed, `AddFont`, `AddFontInstance` |
+| **May be dropped** | `SendDisplayList`, `UpdateEpoch`, `UpdateProperties`, `SendInitialTransaction`, `ScrollNodeToOffset`, `ScrollNodeByKey`, `SmoothScrollNode`, `ScrollViewportByKey`, `Viewport`, `GenerateImageKey` (the closed reply is the answer), images that are added or changed, `AddFont`, `AddFontInstance` |
 
 A message that is dropped goes with what it holds, as one does for which the process has no
 descriptor left (#744): its picture or font is lost, and that is no refusal that counts. After a
@@ -86,7 +89,7 @@ The readers above are shared: a process that floods one can slow the others' mes
 go on as the reader does. The constellation never sends into its own channels, and neither reader
 waits for a content process.
 
-**Nothing on the router's thread may send into these four channels of the constellation:** the
+**Nothing on the router's thread may send into these channels of the constellation:** the
 send waits, and the thread is shared by all processes. A process's sender into one of them ends in
 a gate with a thread of its own, not in a route on the router's thread.
 
@@ -98,7 +101,6 @@ a gate with a thread of its own, not in a route on the router's thread.
   wait behind a process;
 - a total over all processes for what waits for painting, and painting's channel of a service
   worker manager (`admit_paint_relay`, F21);
-- the service worker managers' channels to the constellation;
 - the constellation's queue of redirected page loads (`redirect_receiver`, #941), which has no
   bound;
 - the size of a single message;
@@ -112,7 +114,9 @@ at most a few regions are mapped in the first process; all messages arrive once 
 on. For the window, through `admit_with`: at most 8 of 1 MiB with a window that reads nothing; 10,000 console lines reach a window that
 rounds every 16 ms within 5 s; at most about 32 pictures of 1 byte wait; measuring a message with shared memory takes no
 descriptor (`measure_descriptors.rs`); what is read late after a long wait is not counted; a document
-announced first is read first; and the gate goes on when the queue is dropped. Messages of 8 MiB, as data and as shared memory, wait for the
+announced first is read first; and the gate goes on when the queue is dropped. Of 4,096 messages of a
+service worker manager, through its gate, at most 16 wait for the constellation, and all arrive; a channel whose reading
+thread cannot be started is not made. Messages of 8 MiB, as data and as shared memory, wait for the
 constellation by their bytes, and four processes with messages of 24 MiB have two waiting for the
 window. `paint_waiting.rs`: with painting taking nothing, of 100 pictures of 1 MiB and a bound of 32 MiB
 only some wait, the deletion of one still arrives, and later pictures are taken again; small

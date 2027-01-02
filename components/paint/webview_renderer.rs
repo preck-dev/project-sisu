@@ -42,6 +42,7 @@ use crate::painter::Painter;
 use crate::pinch_zoom::PinchZoom;
 use crate::pipeline_details::PipelineDetails;
 use crate::refresh_driver::BaseRefreshDriver;
+use crate::scroll_bar::{self, BarKeys, BarPointer, PageBars, Taken, ZoomedView};
 use crate::scroll_glide::{GlideRefreshDriverObserver, ScrollGlides, Source};
 use crate::touch::{
     MoveDispatch, PanPolicyInput, PendingTouchInputEvent, TouchHandler, TouchIdMoveTracking,
@@ -171,6 +172,13 @@ pub(crate) struct WebViewRenderer {
     screen_size: Size2D<f32, DevicePixel>,
     /// The [`PropertyBindingKey`] that this [`WebViewRenderer`] uses for pinch zoom.
     pinch_zoom_property_binding_key: PropertyBindingKey<LayoutTransform>,
+    /// What the pointer does with the scroll bars of the page.
+    pub(crate) bar_pointer: BarPointer,
+    /// The bars that the display list of `Paint` has now.
+    pub(crate) drawn_bars: Cell<Option<PageBars>>,
+    pub(crate) bar_keys: BarKeys,
+    /// Whether a part of the page fills the screen, which then has no scroll bar.
+    fullscreen: bool,
 
     //
     // Data that is shared with the parent renderer.
@@ -186,6 +194,7 @@ pub(crate) struct WebViewRenderer {
 }
 
 impl WebViewRenderer {
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn new(
         renderer_webview: Box<dyn WebViewTrait>,
         viewport_details: ViewportDetails,
@@ -193,6 +202,7 @@ impl WebViewRenderer {
         refresh_driver: Rc<BaseRefreshDriver>,
         webrender_document: DocumentId,
         pinch_zoom_property_binding_key: PropertyBindingKey<LayoutTransform>,
+        bar_keys: BarKeys,
         drawing: DrawingWatch,
     ) -> Self {
         let hidpi_scale_factor = viewport_details.hidpi_scale_factor;
@@ -226,6 +236,10 @@ impl WebViewRenderer {
             refresh_driver,
             webrender_document,
             pinch_zoom_property_binding_key,
+            bar_pointer: Default::default(),
+            drawn_bars: Default::default(),
+            bar_keys,
+            fullscreen: false,
             drawing,
         }
     }
@@ -237,8 +251,10 @@ impl WebViewRenderer {
         document: DocumentId,
         drawing: DrawingWatch,
         pinch_zoom_property_binding_key: PropertyBindingKey<LayoutTransform>,
+        bar_keys: BarKeys,
     ) {
         self.refresh_driver = refresh_driver;
+        self.bar_keys = bar_keys;
         self.set_webrender(document, drawing);
         self.pinch_zoom_property_binding_key = pinch_zoom_property_binding_key;
         self.observing_scroll_glides = false;
@@ -279,6 +295,7 @@ impl WebViewRenderer {
     /// Forget the press that stands: its release will not come.
     pub(crate) fn cancel_press(&mut self) {
         self.pressed_buttons.clear();
+        self.bar_pointer.cancel();
     }
 
     /// Set whether this [`WebViewRenderer`] is in the hidden state or not. Return `true` if the
@@ -288,6 +305,7 @@ impl WebViewRenderer {
         if new_value == old_value {
             return false;
         }
+        self.bar_pointer.reset();
         // The release of a press goes to the web view that is shown then, not to this one.
         if new_value {
             self.cancel_press();
@@ -353,6 +371,9 @@ impl WebViewRenderer {
         }
 
         self.set_frame_tree_on_pipeline_details(frame_tree, None);
+        if old_pipeline_id != self.root_pipeline_id {
+            self.fullscreen = false;
+        }
 
         let now = self.connected_pipeline_ids();
         note_frame_tree_change(&mut self.left_pipelines, &before, &now);
@@ -642,6 +663,132 @@ impl WebViewRenderer {
         Some(hit)
     }
 
+    /// What two fingers have made of the view, for the scroll bars.
+    pub(crate) fn zoomed_view(&self) -> ZoomedView {
+        let factor = self.pinch_zoom.zoom_factor().0;
+        if factor <= 1. {
+            return ZoomedView::NONE;
+        }
+        // From a length before the magnification to pixels of the page as it is seen.
+        let scale = factor / self.device_pixels_per_page_pixel().get();
+        let transform = self.pinch_zoom.transform();
+        let size = self.rect.size();
+        ZoomedView {
+            factor,
+            shift: (
+                -transform.m31 / factor * scale,
+                -transform.m32 / factor * scale,
+            ),
+            most: (
+                (size.width - size.width / factor) * scale,
+                (size.height - size.height / factor) * scale,
+            ),
+        }
+    }
+
+    /// The scroll bars that the page has now.
+    pub(crate) fn page_bars(&self) -> Option<PageBars> {
+        if !pref!(gfx_scroll_bars_enabled) || self.fullscreen {
+            return None;
+        }
+        let pipeline_id = self.root_pipeline_id?;
+        let tree = &self.pipelines.get(&pipeline_id)?.scroll_tree;
+        PageBars::of(
+            tree,
+            scroll_bar::root_node(pipeline_id),
+            self.zoomed_view(),
+            self.rect.size(),
+            self.hidpi_scale_factor.get(),
+        )
+    }
+
+    /// Returns whether the value changed.
+    pub(crate) fn set_fullscreen(&mut self, fullscreen: bool) -> bool {
+        std::mem::replace(&mut self.fullscreen, fullscreen) != fullscreen
+    }
+
+    /// Whether this event of the pointer is a scroll bar's, and not the page's.
+    fn take_for_scroll_bar(&mut self, event: &InputEvent) -> Taken {
+        let device =
+            |point: WebViewPoint| point.as_device_point(self.device_pixels_per_page_pixel());
+        let page_holds = !self.pressed_buttons.is_empty();
+        match event {
+            // A finger goes through the bar to the page (SB11).
+            InputEvent::MouseMove(event) if !event.is_compatibility_event_for_touch => {
+                let point = device(event.point);
+                self.bar_pointer.moved(self.page_bars(), point, page_holds)
+            },
+            InputEvent::MouseButton(event) => {
+                let point = device(event.point);
+                let bars = self.page_bars();
+                match event.action {
+                    MouseButtonAction::Down => {
+                        let zoomed = self.zoomed_view();
+                        let tree = self
+                            .root_pipeline_id
+                            .and_then(|id| self.pipelines.get(&id))
+                            .map(|details| &details.scroll_tree);
+                        self.bar_pointer.pressed(
+                            bars,
+                            tree,
+                            zoomed,
+                            self.root_pipeline_id,
+                            event.button,
+                            point,
+                            page_holds,
+                        )
+                    },
+                    MouseButtonAction::Up => self.bar_pointer.released(bars, event.button, point),
+                }
+            },
+            InputEvent::MouseLeftViewport(_) => self.bar_pointer.left_view(),
+            _ => Taken::No,
+        }
+    }
+
+    /// Tell the page that the pointer has left it for a scroll bar: its `:hover` ends, and
+    /// the pointer is an arrow, at once and not only when script has heard of it.
+    fn pointer_leaves_for_scroll_bar(&self) {
+        self.webview.set_default_cursor();
+        let event: InputEventAndId = InputEvent::MouseLeftViewport(Default::default()).into();
+        if let Err(error) = self.embedder_to_constellation_sender.send(
+            EmbedderToConstellationMessage::ForwardInputEvent(self.id, event, None),
+        ) {
+            warn!("Sending event to constellation failed ({error:?}).");
+        }
+    }
+
+    /// Move the page, and a zoomed view over it, to where a held thumb has them now. Of many
+    /// moves of the pointer between two pictures only the last counts.
+    pub(crate) fn follow_scroll_bar_drag(&mut self) -> (PinchZoomResult, Vec<ScrollResult>) {
+        let zoomed = self.zoomed_view();
+        let bars = self.page_bars();
+        let tree = self
+            .root_pipeline_id
+            .and_then(|id| self.pipelines.get(&id))
+            .map(|details| &details.scroll_tree);
+        let Some((axis, by)) =
+            self.bar_pointer
+                .drag_step(bars, tree, zoomed, self.root_pipeline_id)
+        else {
+            return (PinchZoomResult::DidNotPinchZoom, Vec::new());
+        };
+        let by = match axis {
+            scroll_bar::Axis::Vertical => LayoutVector2D::new(0., by),
+            scroll_bar::Axis::Horizontal => LayoutVector2D::new(by, 0.),
+        };
+        // As a wheel: the zoomed view first, and the page for the rest.
+        let (pinch_zoom_result, results) = self.scroll_viewport_by_delta(by);
+        if pinch_zoom_result == PinchZoomResult::DidPinchZoom && results.is_empty() {
+            self.send_pinch_zoom_infos_to_script();
+        }
+        if pinch_zoom_result == PinchZoomResult::DidPinchZoom {
+            self.webview.notify_viewport_updated();
+        }
+        self.report_stopped_glides();
+        (pinch_zoom_result, results)
+    }
+
     fn dispatch_input_event_with_hit_testing(
         &mut self,
         render_api: &RenderApi,
@@ -741,6 +888,17 @@ impl WebViewRenderer {
     ) -> bool {
         if let InputEvent::Touch(touch_event) = event_and_id.event {
             return self.on_touch_event(render_api, repaint_reason, touch_event, event_and_id.id);
+        }
+
+        match self.take_for_scroll_bar(&event_and_id.event) {
+            Taken::No => {},
+            taken => {
+                if taken == Taken::YesAndLeaves {
+                    self.pointer_leaves_for_scroll_bar();
+                }
+                // Not sent: the caller tells the embedder that it is handled.
+                return false;
+            },
         }
 
         let id = event_and_id.id;
@@ -2200,6 +2358,7 @@ mod tests {
         fn set_animating(&self, _: bool) {}
 
         fn notify_viewport_updated(&self) {}
+        fn set_default_cursor(&self) {}
     }
 
     impl EventLoopWaker for Nothing {
@@ -2249,6 +2408,7 @@ mod tests {
             Rc::new(refresh_driver),
             DocumentId::new(IdNamespace(1), 1),
             PropertyBindingKey::new(1),
+            BarKeys(2),
             DrawingWatch::new(Box::new(Nothing)),
         );
         for page in [page(1), page(2)] {

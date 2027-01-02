@@ -12,8 +12,7 @@ use script_bindings::cell::DomRefCell;
 use script_bindings::inheritance::Castable;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
 use servo_base::generic_channel::GenericSend;
-use servo_url::origin::ImmutableOrigin;
-use storage_traits::client_storage::{StorageIdentifier, StorageProxyMap, StorageType};
+use storage_traits::client_storage::{StorageIdentifier, StorageKey, StorageProxyMap, StorageType};
 use storage_traits::indexeddb::{
     BackendResult, ConnectionMsg, DatabaseInfo, IndexedDBThreadMsg, SyncOperation,
 };
@@ -32,6 +31,7 @@ use crate::dom::bindings::str::DOMString;
 use crate::dom::bindings::trace::HashMapTracedValues;
 use crate::dom::event::{Event, EventBubbles, EventCancelable};
 use crate::dom::globalscope::GlobalScope;
+use crate::dom::indexeddb::idbdatabase::IDBDatabase;
 use crate::dom::indexeddb::idbopendbrequest::IDBOpenDBRequest;
 use crate::dom::indexeddb::key::{convert_value_to_key, map_backend_error_to_dom_error};
 use crate::dom::promise::Promise;
@@ -380,6 +380,7 @@ impl IDBFactory {
                 // Step 10.4: fire a version change event named blocked at request with db’s version and version.
                 request.dispatch_blocked(cx, old_version, Some(version));
             },
+            ConnectionMsg::ForceClose { name, id } => self.force_close(cx, name, id),
             ConnectionMsg::TxnMaybeCommit { db_name, txn } => {
                 let factory = Trusted::new(self);
                 self.global()
@@ -391,6 +392,66 @@ impl IDBFactory {
                     }));
             },
         }
+    }
+
+    /// The data of a connection is being cleared: it is closed with the forced flag
+    /// (<https://w3c.github.io/IndexedDB/#close-a-database-connection>).
+    fn force_close(&self, cx: &mut JSContext, name: String, request_id: Uuid) {
+        let request = self
+            .connections
+            .safe_borrow_mut(cx.no_gc())
+            .get_mut(&DBName(name.clone()))
+            .and_then(|entry| {
+                entry
+                    .get_mut(&request_id)
+                    .map(|request| request.as_rooted())
+            });
+        let Some(request) = request else {
+            return;
+        };
+        let Some(connection) = request.pending_connection() else {
+            return self.dispatch_error(
+                cx,
+                name,
+                request_id,
+                Error::Abort(Some("The database's data was cleared".into())),
+            );
+        };
+        let transactions: Vec<DomRoot<IDBTransaction>> = self
+            .indexeddb_transactions
+            .borrow()
+            .get(&DBName(name.clone()))
+            .map(|bucket| {
+                bucket
+                    .iter()
+                    .filter(|transaction| transaction.get_db() == &*connection)
+                    .map(|transaction| DomRoot::from_ref(&**transaction))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // An open request whose upgrade has just ended has no answer yet, and gets none.
+        let unanswered = !connection.is_opened() && !connection.is_upgrading();
+        connection.force_close(cx, transactions);
+        if unanswered {
+            self.dispatch_error(
+                cx,
+                name,
+                request_id,
+                Error::Abort(Some("The database's data was cleared".into())),
+            );
+        }
+    }
+
+    /// The open request of a connection that was closed by force during its upgrade fails,
+    /// once the upgrade transaction has ended.
+    pub(crate) fn fail_open_request(&self, cx: &mut JSContext, connection: &IDBDatabase) {
+        let name = String::from(connection.get_name());
+        self.dispatch_error(
+            cx,
+            name,
+            connection.id(),
+            Error::Abort(Some("The upgrade was aborted".into())),
+        );
     }
 
     /// <https://w3c.github.io/IndexedDB/#dom-idbfactory-open>
@@ -452,7 +513,7 @@ impl IDBFactory {
     /// <https://w3c.github.io/IndexedDB/#open-a-database-connection>
     fn open_database(
         &self,
-        storage_key: ImmutableOrigin,
+        storage_key: StorageKey,
         name: DOMString,
         version: Option<u64>,
         request: &IDBOpenDBRequest,
@@ -493,12 +554,11 @@ impl IDBFactory {
     }
 
     pub(crate) fn abort_pending_upgrades_and_close_databases(&self) {
-        let global = self.global();
-        // An embedded document has opened nothing, and is given no bottle to say so for.
-        if global.is_embedded() {
+        let connections = self.connections.borrow();
+        if connections.is_empty() {
             return;
         }
-        let connections = self.connections.borrow();
+        let global = self.global();
         let pending_upgrades = connections
             .iter()
             .map(|(key, val)| {
@@ -506,18 +566,12 @@ impl IDBFactory {
                 (key.0.clone(), ids)
             })
             .collect();
-        let origin = global.origin().immutable().clone();
-        let Ok(proxy_map) = self.obtain_a_local_storage_bottle_map(&global, origin.clone()) else {
-            debug_assert!(false, "Failed to obtain a proxy map.");
-            return;
-        };
         if global
             .storage_threads()
             .send(IndexedDBThreadMsg::Sync(
                 SyncOperation::AbortPendingUpgrades {
                     pending_upgrades,
-                    origin,
-                    proxy_map,
+                    origin: global.origin().immutable().clone(),
                 },
             ))
             .is_err()
@@ -539,15 +593,15 @@ impl IDBFactory {
     fn obtain_a_local_storage_bottle_map(
         &self,
         global: &GlobalScope,
-        origin: ImmutableOrigin,
+        storage_key: StorageKey,
     ) -> Result<StorageProxyMap, Error> {
         let handle = global.storage_threads().client_storage_handle();
         let message = handle
             .obtain_a_storage_bottle_map(
                 StorageType::Local,
                 global.webview_id(),
+                storage_key,
                 StorageIdentifier::IndexedDB,
-                origin,
             )
             .recv();
         let Ok(response) = message else {
@@ -586,8 +640,7 @@ impl IDBFactoryMethods<crate::DomTypeHolder> for IDBFactory {
 
         // Note: switching to obtaining a storage bottle map,
         // as per https://github.com/w3c/IndexedDB/pull/334/
-        let proxy_map =
-            self.obtain_a_local_storage_bottle_map(&global, global.origin().immutable().clone())?;
+        let proxy_map = self.obtain_a_local_storage_bottle_map(&global, storage_key.clone())?;
 
         // Step 4: Let request be a new open request.
         let request = IDBOpenDBRequest::new(cx, &self.global());
@@ -621,8 +674,7 @@ impl IDBFactoryMethods<crate::DomTypeHolder> for IDBFactory {
 
         // Note: switching to obtaining a storage bottle map,
         // as per https://github.com/w3c/IndexedDB/pull/334/
-        let proxy_map =
-            self.obtain_a_local_storage_bottle_map(&global, global.origin().immutable().clone())?;
+        let proxy_map = self.obtain_a_local_storage_bottle_map(&global, storage_key.clone())?;
 
         // Step 3: Let request be a new open request
         let request = IDBOpenDBRequest::new(cx, &self.global());

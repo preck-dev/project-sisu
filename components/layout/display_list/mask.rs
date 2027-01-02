@@ -876,6 +876,7 @@ fn coverage_of_color(color: ColorF, use_luminance: bool) -> f32 {
 }
 
 /// Make a coverage image of the given size from the first frame of a raster image.
+#[expect(clippy::fn_params_excessive_bools)]
 fn coverage_of_raster_image(
     image: &RasterImage,
     width: u32,

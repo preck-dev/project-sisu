@@ -40,7 +40,7 @@ When the person goes back, the answer is `Now` again before the page is woken. A
 | `AccessibilityTreeUpdate` | the active page, its tree and its epoch (26) | as before | refused |
 | `SelectFiles` (the file picker) | the page is the process's, in that tab (25) | the tab shows that page | dropped: no file chosen |
 | `SendDisplayList` | the page is the process's, in that tab (18) | the tab shows that page. Asked when the message comes, of any page of the process, and again when the data is there, of the page that it names | dropped |
-| `UpdateEpoch`, `DelayNewFrameForCanvas`, `ScrollNodeByDelta` | the same (18) | the tab shows that page | dropped |
+| `UpdateEpoch`, `DelayNewFrameForCanvas`, `ScrollNodeToOffset` | the same (18) | the tab shows that page | dropped |
 | `ScrollNodeByKey`, `SmoothScrollNode`, `StopScrollGlide` | the same (18) | the tab shows that page | dropped |
 | `ScrollViewportByKey` | a page of the tab (18) | the **top** page is the process's. A frame is refused: Servo sends it for the top page only | dropped |
 | `Viewport` (the zoom of the tab) | a page of the tab (18) | the **top** page is the process's. A frame is refused: Servo sends it for the top page only | dropped |

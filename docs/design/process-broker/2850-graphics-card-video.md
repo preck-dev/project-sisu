@@ -52,8 +52,9 @@ The table above names the candidate. It is not ready to be switched on: each of 
 - **UDP is tried**: a datagram sent to another computer, and a port bound.
 - **The pace is measured in the LPAC**, not only in the plain AppContainer.
 - **`microsoft-only` is either tried in the LPAC** with the card and added, or stays left out by decision.
-- The refusal tests, the limit on memory and the audit that
-  [the media page lists](2764-media-process-windows.md#before-it-is-built).
+- **What the kind needs of its own**, as the decoder's lockdown for the processor has it
+  ([what is built](2764-media-process-windows.md#what-is-built-2828)): refusal tests of this lockdown on a real child and
+  a limit on its memory. And [the audit](2764-media-process-windows.md#the-audit).
 
 ## The two tokens that were not measured
 

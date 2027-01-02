@@ -1716,7 +1716,11 @@ impl HTMLMediaElement {
         // behavior if the user agent intends to not attempt to fetch the resource until the
         // user requests it explicitly (e.g. as a way to implement the preload attribute's
         // none keyword).
-        if matches!(resource, Resource::Url(_)) && self.waits_for_play() {
+        // With Media Source Extensions on, a `blob:` URL is not put off: it costs no network,
+        // and one that names nothing any more, such as a revoked URL, has to fail.
+        let may_be_put_off = matches!(&resource, Resource::Url(url)
+            if !(url.scheme() == "blob" && pref!(dom_mediasource_enabled)));
+        if may_be_put_off && self.waits_for_play() {
             self.put_off(resource, PlayerState::NotFetched);
 
             // Step 5.remote.1.1. Set the networkState to NETWORK_IDLE.
@@ -3384,7 +3388,8 @@ impl HTMLMediaElement {
     }
 
     fn remove_controls(&self, cx: &mut JSContext) {
-        if let Some(id) = self.media_controls_id.borrow_mut().take() {
+        let id = self.media_controls_id.safe_borrow_mut(cx).take();
+        if let Some(id) = id {
             // We also rerun this when removing controls, even if time marches on
             // hasn't run yet. That way, existing cues that are rendered will be
             // repositioned accordingly
