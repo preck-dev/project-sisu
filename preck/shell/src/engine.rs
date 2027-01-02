@@ -2839,11 +2839,36 @@ impl Engine {
     }
 
     pub fn reload(&self) {
-        self.view().shared.message.person_leaves(true);
-        self.ask_after_crash();
-        self.forget_escape();
-        self.end_wait();
-        self.view().webview.reload();
+        Engine::reload_view(self.view());
+    }
+
+    /// Loads the pages of `site` again, in every tab of this window (rule SD5 of
+    /// `docs/design/ux/site-button.md`). A tab whose address is another site's is left alone.
+    pub fn reload_site(&self, site: &str) {
+        for view in &self.views {
+            let shows = view
+                .shared
+                .url
+                .borrow()
+                .as_ref()
+                .and_then(|url| crate::site::site_key(url.as_str()))
+                .is_some_and(|key| key == site);
+            if shows {
+                Engine::reload_view(view);
+            }
+        }
+    }
+
+    fn reload_view(view: &View) {
+        let shared = &view.shared;
+        shared.message.person_leaves(true);
+        shared
+            .asked_after_crash
+            .set(shared.crashed.borrow().is_some());
+        shared.escape.set(None);
+        shared.escape_unused.set(false);
+        shared.arriving.set(false);
+        view.webview.reload();
     }
 
     /// The window asks for a page. A tab that crashed stays one until another address or a new

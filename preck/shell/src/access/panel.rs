@@ -28,6 +28,9 @@ pub fn control_node(control: Control) -> NodeId {
         Control::Embedded => PANEL_CONTROL + 31,
         Control::NewTabs => PANEL_CONTROL + 32,
         Control::Settings => PANEL_CONTROL + 30,
+        Control::ClearData => PANEL_CONTROL + 33,
+        Control::ClearCancel => PANEL_CONTROL + 34,
+        Control::ClearConfirm => PANEL_CONTROL + 35,
     })
 }
 
@@ -63,6 +66,9 @@ pub fn control_of(node: NodeId) -> Option<Control> {
         30 => Some(Control::Settings),
         31 => Some(Control::Embedded),
         32 => Some(Control::NewTabs),
+        33 => Some(Control::ClearData),
+        34 => Some(Control::ClearCancel),
+        35 => Some(Control::ClearConfirm),
         4 => Some(Control::Back),
         5 => Some(Control::CopyList),
         6 => Some(Control::UpdateList),
@@ -112,7 +118,7 @@ pub(super) fn panel_nodes(panel: &Panel, layout: &Layout, nodes: &mut Vec<(NodeI
         // Rule SA9: the list behind "Show" is a list; every other section is a group.
         let mut group = Node::new(match panel.view {
             View::List => Role::List,
-            View::Main => Role::Group,
+            View::Main | View::Clear => Role::Group,
         });
         group.set_label(section.name.clone());
         if let Some(description) = &section.description {

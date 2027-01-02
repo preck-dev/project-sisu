@@ -295,6 +295,22 @@ fn one_run(folder: &Path) {
     let _ = app.pump();
     assert!(!app.site.is_open());
     assert!(app.panel_closed_by_page);
+    // So does a page of a site in place of a page that is no site's, and in place of a page of
+    // the window's own: only the tab's first page leaves the panel open (issue #2914).
+    for (content, url) in [
+        (Content::Web, Some("data:text/html,no%20site")),
+        (Content::Start(StartPage::NewTab), None),
+    ] {
+        let tab = app.tabs.active_mut();
+        tab.content = content;
+        tab.page.url = url.map(str::to_owned);
+        app.panel_closed_by_page = false;
+        let _ = app.toggle_site_panel();
+        assert!(app.site.is_open());
+        let _ = app.pump();
+        assert!(!app.site.is_open(), "{url:?}");
+        assert!(app.panel_closed_by_page, "{url:?}");
+    }
     // The panel.
     show(&mut app, "https://example.org/");
     let _ = app.panel_press(Control::Embedded);
@@ -339,4 +355,47 @@ fn the_engine_is_told_of_embedded_sites() {
         .status()
         .expect("run");
     assert!(status.success());
+}
+
+/// The question about the site's data starts on "Cancel", and the keyboard comes back to the
+/// button it came from (rules SD3 and SD5 of `docs/design/ux/site-button.md`).
+#[test]
+fn the_keyboard_goes_to_cancel_and_back_from_the_question_about_the_sites_data() {
+    let mut app = window(WindowKind::Ordinary);
+    show(&mut app, "https://www.example.org/");
+    let _ = app.toggle_site_panel();
+    for answer in [Control::ClearCancel, Control::ClearConfirm] {
+        let _ = app.panel_press(Control::ClearData);
+        assert_eq!(app.access_state().focus, Focus::Panel(Control::ClearCancel));
+        let _ = app.panel_press(answer);
+        assert_eq!(app.access_state().focus, Focus::Panel(Control::ClearData));
+        assert!(app.site.is_open());
+    }
+}
+
+/// A question about a site's data does not wait in a tab that is left for the page that the tab
+/// shows when the person comes back (rules SP3 and SD4).
+#[test]
+fn the_question_about_the_sites_data_is_gone_when_its_tab_is_shown_again() {
+    let mut app = window(WindowKind::Ordinary);
+    show(&mut app, "https://www.example.org/");
+    let first = app.tabs.active().id;
+    // This window has no engine, so `open_tab` would open nothing.
+    app.tabs.open(Tab::default());
+    let _ = app.toggle_site_panel();
+    let _ = app.panel_press(Control::ClearData);
+    let _ = app.show_tab(1);
+    // The page of the first tab goes to another site while it is behind.
+    app.parked
+        .get_mut(&first)
+        .expect("the first tab")
+        .site
+        .see(Seen::NewDocument((1, 2)));
+    app.tabs.get_mut(0).expect("the first tab").page.url =
+        Some("https://other.example.net/".to_owned());
+    let _ = app.show_tab(0);
+    assert_eq!(app.page_address(), "https://other.example.net/");
+    assert!(!app.site.is_open());
+    assert!(app.site_panel().is_none());
+    assert_ne!(app.access_state().focus, Focus::Panel(Control::ClearCancel));
 }
