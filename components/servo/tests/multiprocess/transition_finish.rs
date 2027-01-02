@@ -174,7 +174,7 @@ fn test_cancel_of_a_transition_sends_transitioncancel() {
     let page = Page::new();
     page.run("begin('margin-left 100s');");
     page.take_log(2);
-    page.run("animations[0].cancel();");
+    page.run("animations[0].cancel(); x.style.transition = 'none';");
     assert_eq!(page.take_log(1), "transitioncancel margin-left");
 }
 
@@ -182,6 +182,6 @@ fn test_cancel_right_after_finish_sends_transitioncancel_only() {
     let page = Page::new();
     page.run("begin('margin-left 100s 100s');");
     page.take_log(1);
-    page.run("animations[0].finish(); animations[0].cancel();");
+    page.run("animations[0].finish(); animations[0].cancel(); x.style.transition = 'none';");
     assert_eq!(page.take_log(1), "transitioncancel margin-left");
 }
