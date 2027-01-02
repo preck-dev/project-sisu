@@ -8,7 +8,7 @@
 //! it names a video codec only from the boxes of H.264, HEVC and Dolby Vision. So the names of
 //! the sample entries are read here, before Symphonia has the file.
 
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, SeekFrom};
 
 use symphonia::core::codecs::video::VideoCodecId;
 use symphonia::core::codecs::video::well_known::{CODEC_ID_AV1, CODEC_ID_VP9};
