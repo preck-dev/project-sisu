@@ -18,10 +18,11 @@ use crate::common::{
     show_webview_and_wait_for_rendering_to_be_ready,
 };
 
-fn page(enabled: bool) -> (ServoTest, WebView) {
+fn page(enabled: bool, types: bool) -> (ServoTest, WebView) {
     let servo_test = ServoTest::new_with_builder(|builder| {
         let mut preferences = Preferences::default();
         preferences.dom_mediasource_enabled = enabled;
+        preferences.dom_testing_mediasource_types_enabled = types;
         builder.preferences(preferences)
     });
     let delegate = Rc::new(WebViewDelegateImpl::default());
@@ -35,7 +36,7 @@ fn page(enabled: bool) -> (ServoTest, WebView) {
 }
 
 fn answer(enabled: bool, script: &str) -> String {
-    let (servo_test, webview) = page(enabled);
+    let (servo_test, webview) = page(enabled, false);
     match evaluate_javascript(&servo_test, webview.clone(), script) {
         Ok(JSValue::String(answer)) => answer,
         other => panic!("Expected a string, got {other:?}"),
@@ -107,7 +108,7 @@ fn log_of(body: &str) -> String {
          }})().then(done => window.result = done, e => window.result = 'failed: ' + e);\
          window.result"
     );
-    let (servo_test, webview) = page(true);
+    let (servo_test, webview) = page(true, true);
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut script = start.as_str();
     loop {
@@ -271,4 +272,133 @@ fn test_preload_none_does_not_hide_a_revoked_object_url() {
          log.push(audio.error.code)",
     );
     assert_eq!(log, "4");
+}
+
+/// The body of an `async` function like `log_of`'s, with an open `source` on an `audio`
+/// element, the bytes of a second of Vorbis in WebM in `bytes`, and `done(buffer)`.
+fn log_with_bytes(body: &str) -> String {
+    let bytes = include_bytes!("../../../tests/wpt/tests/media-source/webm/test-a-1s.webm");
+    let bytes: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    log_of(&format!(
+        "const bytes = new Uint8Array([{}]);\
+         const type = 'audio/webm; codecs=\\\"vorbis\\\"';\
+         const source = new MediaSource();\
+         const audio = new Audio();\
+         audio.src = URL.createObjectURL(source);\
+         await next(source, 'sourceopen');\
+         const done = target => next(target, 'updateend');\
+         {body}",
+        bytes.join(",")
+    ))
+}
+
+#[test]
+fn test_a_source_buffer_lists_what_is_appended() {
+    let log = log_with_bytes(
+        "const added = next(source.sourceBuffers, 'addsourcebuffer');\
+         const buffer = source.addSourceBuffer(type);\
+         await added;\
+         log.push(MediaSource.isTypeSupported(type), source.sourceBuffers.length,\
+                  source.activeSourceBuffers.length, buffer.buffered.length);\
+         const events = [];\
+         for (const name of ['updatestart', 'update', 'updateend', 'error', 'abort'])\
+           buffer.addEventListener(name, () => events.push(name));\
+         let end = done(buffer);\
+         buffer.appendBuffer(bytes);\
+         log.push(buffer.updating, thrown(() => buffer.appendBuffer(bytes)),\
+                  thrown(() => source.endOfStream()), thrown(() => { source.duration = 5; }));\
+         await end;\
+         log.push(events.join(','), buffer.updating, source.activeSourceBuffers.length,\
+                  buffer.buffered.start(0), buffer.buffered.end(0) > 0.8,\
+                  audio.buffered.end(0) === buffer.buffered.end(0),\
+                  source.duration >= buffer.buffered.end(0),\
+                  thrown(() => { source.duration = 0.1; }));\
+         source.endOfStream();\
+         log.push(source.readyState, source.duration === buffer.buffered.end(0),\
+                  thrown(() => buffer.abort()));\
+         end = done(buffer);\
+         buffer.remove(0, Infinity);\
+         log.push(source.readyState, buffer.updating, thrown(() => buffer.abort()));\
+         await end;\
+         log.push(buffer.buffered.length, thrown(() => buffer.remove(1, 1)));\
+         events.length = 0;\
+         end = done(buffer);\
+         buffer.appendBuffer(bytes);\
+         buffer.abort();\
+         await end;\
+         log.push(events.join(','), buffer.updating);\
+         await new Promise(later => setTimeout(later, 100));\
+         log.push(buffer.buffered.length);\
+         const removed = next(source.sourceBuffers, 'removesourcebuffer');\
+         source.removeSourceBuffer(buffer);\
+         await removed;\
+         log.push(source.sourceBuffers.length, source.activeSourceBuffers.length,\
+                  thrown(() => buffer.buffered), thrown(() => buffer.appendBuffer(bytes)),\
+                  thrown(() => source.removeSourceBuffer(buffer)))",
+    );
+    assert_eq!(
+        log,
+        "true 1 0 0 \
+         true InvalidStateError InvalidStateError InvalidStateError \
+         updatestart,update,updateend false 1 0 true true true InvalidStateError \
+         ended true InvalidStateError \
+         open true InvalidStateError \
+         0 TypeError \
+         updatestart,abort,updateend false \
+         0 \
+         0 0 InvalidStateError InvalidStateError NotFoundError"
+    );
+}
+
+#[test]
+fn test_bytes_that_are_not_segments_end_the_stream_with_an_error() {
+    let log = log_with_bytes(
+        "const buffer = source.addSourceBuffer(type);\
+         const failed = next(buffer, 'error');\
+         const ended = next(source, 'sourceended');\
+         const element = next(audio, 'error');\
+         buffer.appendBuffer(new Uint8Array(64).fill(1));\
+         await failed;\
+         await ended;\
+         await element;\
+         log.push(buffer.updating, audio.error.code,\
+                  thrown(() => buffer.appendBuffer(bytes)))",
+    );
+    assert_eq!(log, "false 4 InvalidStateError");
+}
+
+#[test]
+fn test_a_source_buffer_and_its_source_are_limited() {
+    let log = log_with_bytes(
+        "const buffer = source.addSourceBuffer(type);\
+         log.push(thrown(() => buffer.appendBuffer(new Uint8Array(12 * 1024 * 1024 + 1))),\
+                  buffer.updating);\
+         for (let i = 0; i < 3; i++) source.addSourceBuffer(type);\
+         log.push(thrown(() => source.addSourceBuffer(type)));\
+         const closed = next(source, 'sourceclose');\
+         audio.removeAttribute('src');\
+         audio.load();\
+         await closed;\
+         log.push(source.sourceBuffers.length, thrown(() => buffer.buffered))",
+    );
+    assert_eq!(
+        log,
+        "QuotaExceededError false QuotaExceededError 0 InvalidStateError"
+    );
+}
+
+#[test]
+fn test_the_timestamp_offset_stays_while_a_segment_has_not_ended() {
+    // The first 4000 bytes end inside the only cluster of the file.
+    let log = log_with_bytes(
+        "const buffer = source.addSourceBuffer(type);\
+         const end = done(buffer);\
+         buffer.appendBuffer(bytes.subarray(0, 4000));\
+         await end;\
+         log.push(thrown(() => { buffer.timestampOffset = 1; }), buffer.timestampOffset);\
+         buffer.abort();\
+         buffer.timestampOffset = 1;\
+         log.push(buffer.timestampOffset)",
+    );
+    assert_eq!(log, "InvalidStateError 0 1");
 }
