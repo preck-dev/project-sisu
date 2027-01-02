@@ -23,7 +23,7 @@ use js::typedarray::{ArrayBufferU8, Uint8};
 use mime::{self, Mime};
 use net_traits::request::{
     BodyBytes, BodyChunkRequest, BodyChunkResponse, BodySource as NetBodySource, RequestBody,
-    next_body_chunk, next_body_piece, send_body_chunk,
+    next_body_piece, send_body_chunk,
 };
 use parking_lot::Mutex;
 use script_bindings::reflector::DomObject;
@@ -104,8 +104,6 @@ enum SendableBody {
         /// How many bytes of `data` were sent.
         sent: usize,
         done: bool,
-        /// The body has no source, so each piece of it has a limit (`BODY_PIECE_LIMIT`).
-        streamed: bool,
     },
     Stream {
         stream: Trusted<ReadableStream>,
@@ -139,14 +137,12 @@ enum UnsentBody {
 }
 
 impl UnsentBody {
-    /// `streamed`: the body has no source.
-    fn sendable(&mut self, streamed: bool) -> SendableBody {
+    fn sendable(&mut self) -> SendableBody {
         match self {
             UnsentBody::InMemory(bytes) => SendableBody::InMemory {
                 data: bytes.share(),
                 sent: 0,
                 done: false,
-                streamed,
             },
             UnsentBody::Ready(body) => body.clone(),
         }
@@ -241,7 +237,7 @@ impl TransmitBodyConnectHandler {
                 let Some(bytes_sender) = self.bytes_sender.as_ref() else {
                     return;
                 };
-                let chunk = next_body_chunk(data, sent);
+                let chunk = next_body_piece(data, sent);
                 // The memoized bytes are sent so we mark it as done again
                 *done = *sent == data.len();
                 send_body_chunk(bytes_sender, chunk);
@@ -308,18 +304,11 @@ impl TransmitBodyConnectHandler {
                 self.stop_reading();
             },
             SendableBody::InMemory {
-                data,
-                sent,
-                done,
-                streamed,
+                data, sent, done, ..
             } => {
                 // In case of the data being in-memory, send it from here,
                 // by-passing SpiderMonkey.
-                let chunk = if *streamed {
-                    next_body_piece(data, sent)
-                } else {
-                    next_body_chunk(data, sent)
-                };
+                let chunk = next_body_piece(data, sent);
                 // Mark this body as `done` so that we can stop reading in the next tick,
                 // matching the behavior of the promise-based flow
                 *done = *sent == data.len();
@@ -390,7 +379,6 @@ pub(crate) fn in_memory_request_body(data: GenericSharedMemory) -> RequestBody {
         data,
         sent: 0,
         done: false,
-        streamed: false,
     });
     ROUTER.add_typed_route(
         chunk_request_receiver,
@@ -582,14 +570,12 @@ impl ExtractedBody {
                 })
             },
         };
-        let streamed = net_source == NetBodySource::Null;
-
         // Return `components::net` view into this request body,
         // which can be used by `net` to transmit it over the network.
         // Its channel is made when the request is sent (issue #2590).
         let request_body = RequestBody::on_demand(net_source, total_bytes, move || {
             let (chunk_request_sender, chunk_request_receiver) = ipc::channel()?;
-            let mut body_handler = TransmitBodyConnectHandler::new(body.sendable(streamed));
+            let mut body_handler = TransmitBodyConnectHandler::new(body.sendable());
             ROUTER.add_typed_route(
                 chunk_request_receiver,
                 Box::new(move |message| match body_handler.readable(message) {
