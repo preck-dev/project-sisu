@@ -6306,6 +6306,12 @@ impl Document {
         }
     }
 
+    /// Whether `document.open()` opened this document and it is not closed yet.
+    pub(crate) fn is_open_for_writing(&self) -> bool {
+        self.get_current_parser()
+            .is_some_and(|parser| parser.is_script_created() && !parser.is_closed())
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#is-initial-about:blank>
     pub(crate) fn is_initial_about_blank(&self) -> bool {
         self.is_initial_about_blank.get()
@@ -8126,6 +8132,11 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
             // spec says "stop document loading",
             // which is a process that does more than just abort
             self.abort(cx, AbortReason::DocumentOpen);
+        }
+        // The navigation is the constellation's to stop: it holds the page that is on its way.
+        if self.is_fully_active() {
+            self.window()
+                .send_to_constellation(ScriptToConstellationMessage::StopNavigationForDocumentOpen);
         }
 
         // Step 9. For each shadow-including inclusive descendant node of document,

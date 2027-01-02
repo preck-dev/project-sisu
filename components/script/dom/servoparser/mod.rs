@@ -390,6 +390,11 @@ impl ServoParser {
         self.script_created_parser
     }
 
+    /// Whether no more input comes.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.last_chunk_received.get()
+    }
+
     /// Corresponds to the latter part of the "Otherwise" branch of the 'An end
     /// tag whose tag name is "script"' of
     /// <https://html.spec.whatwg.org/multipage/#parsing-main-incdata>
