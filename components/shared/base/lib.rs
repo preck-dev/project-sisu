@@ -60,7 +60,8 @@ where
 }
 
 /// Writes `data` beside the file and renames it into place, so that the file is never left half
-/// written. A file that cannot be written is logged and left as it was: the program goes on.
+/// written. A failure is logged and the program goes on. The file is then as it was, except where
+/// [`try_write_json_to_file`] says otherwise.
 pub fn write_json_to_file<T>(data: &T, config_dir: &Path, filename: &str) -> bool
 where
     T: Serialize,
@@ -77,6 +78,9 @@ where
 
 /// [`write_json_to_file`] for a caller that logs the failure itself, such as one that tries
 /// again and again.
+///
+/// An error does not always mean the old content: on Windows the new content can be in place
+/// and yet not known to be on the disk.
 pub fn try_write_json_to_file<T>(data: &T, config_dir: &Path, filename: &str) -> io::Result<()>
 where
     T: Serialize,
@@ -114,7 +118,8 @@ fn rename_into_place(from: &Path, to: &Path) -> io::Result<()> {
 /// `std::fs::rename` does not wait for the disk on Windows: after a power cut the old file could
 /// be back. But it can replace a file that another program holds open and lets be deleted, as
 /// scanners and indexers do, where `MoveFileExW` is refused. So a refusal falls back to it, and
-/// the file is synced afterwards.
+/// the new content is in place. Nothing says that this rename is on the disk, also not after a
+/// sync of the file, so it is still an error: a later call writes the file through.
 #[cfg(windows)]
 #[expect(unsafe_code)]
 fn rename_into_place(from: &Path, to: &Path) -> io::Result<()> {
@@ -140,8 +145,10 @@ fn rename_into_place(from: &Path, to: &Path) -> io::Result<()> {
         return Err(why);
     }
     std::fs::rename(from, to)?;
-    // Syncing needs a handle that may write.
-    File::options().write(true).open(to)?.sync_all()
+    Err(io::Error::new(
+        why.kind(),
+        format!("replaced, but maybe not on the disk yet: {why}"),
+    ))
 }
 
 /// The path as the system's calls take it. A long one needs the prefix that the standard

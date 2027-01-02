@@ -25,7 +25,7 @@ use net_traits::request::{Referrer, RequestBuilder};
 use net_traits::{CookieSource, CoreResourceThread, ResourceThreads};
 use profile_traits::mem::ProfilerChan as MemProfilerChan;
 use profile_traits::time::ProfilerChan;
-use servo_base::{generic_channel, write_json_to_file};
+use servo_base::{generic_channel, try_write_json_to_file, write_json_to_file};
 use servo_url::ServoUrl;
 use tempfile::TempDir;
 
@@ -279,15 +279,36 @@ fn test_a_file_with_a_long_path_is_replaced() {
 }
 
 /// A scanner or an indexer may be reading the file just when it is to be replaced. The standard
-/// library opens a file so that others may still delete it, as those do.
+/// library opens a file so that others may still delete it, as those do. On Windows the file is
+/// then replaced in a way that is not known to be on the disk, so the write is not said as done.
 #[test]
 fn test_a_file_that_is_being_read_is_replaced() {
     let directory = TempDir::new().unwrap();
     assert!(write_json_to_file(&"first", directory.path(), "file.json"));
     let reader = fs::File::open(directory.path().join("file.json")).unwrap();
-    assert!(write_json_to_file(&"second", directory.path(), "file.json"));
+    let written = try_write_json_to_file(&"second", directory.path(), "file.json");
+    assert_eq!(written.is_err(), cfg!(windows), "{written:?}");
     assert_eq!(read(&directory, "file.json"), "\"second\"");
     drop(reader);
+    assert!(write_json_to_file(&"third", directory.path(), "file.json"));
+    assert_eq!(read(&directory, "file.json"), "\"third\"");
+}
+
+/// The same for the cookie file: while it is being read, a clearing is not said to be done.
+#[cfg(windows)]
+#[test]
+fn test_a_clearing_while_the_cookie_file_is_read_is_not_said_to_be_done() {
+    let directory = TempDir::new().unwrap();
+    let (public, _private) = threads_of(directory.path());
+    let threads = ResourceThreads::new(public.clone());
+    set(&public, "first.test", "stays-one", Some(1));
+    wait_for(&directory, COOKIES, |file| file.contains("stays-one"));
+
+    let reader = fs::File::open(directory.path().join(COOKIES)).unwrap();
+    assert!(!threads.clear_cookies_for_sites(&["first.test"]));
+    assert!(!read(&directory, COOKIES).contains("stays-one"));
+    drop(reader);
+    assert!(threads.clear_cookies_for_sites(&["first.test"]));
 }
 
 /// A folder that may not be read cannot be synced, but a file in it is still written and renamed.
