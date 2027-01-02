@@ -31,6 +31,7 @@ use storage_traits::indexeddb::{
     DbResult, IndexedDBIndex, IndexedDBObjectStore, IndexedDBThreadMsg, IndexedDBTxnMode, KeyPath,
     SyncOperation, TxnCompleteMsg,
 };
+use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use uuid::Uuid;
 
 use crate::indexeddb::engines::{KvsEngine, KvsOperation, KvsTransaction, SqliteEngine};
@@ -47,6 +48,7 @@ pub trait IndexedDBThreadFactory {
         ),
         quota: Arc<Quota>,
         client_storage: ClientStorageThreadHandle,
+        web_storage: GenericSender<WebStorageThreadMsg>,
     ) -> Self;
 }
 
@@ -60,6 +62,7 @@ impl IndexedDBThreadFactory for GenericSender<IndexedDBThreadMsg> {
         ),
         quota: Arc<Quota>,
         client_storage: ClientStorageThreadHandle,
+        web_storage: GenericSender<WebStorageThreadMsg>,
     ) -> GenericSender<IndexedDBThreadMsg> {
         let chan2 = chan.clone();
 
@@ -69,7 +72,16 @@ impl IndexedDBThreadFactory for GenericSender<IndexedDBThreadMsg> {
             .name("IndexedDBManager".to_owned())
             .spawn(move || {
                 mem_profiler_chan.run_with_memory_reporting(
-                    || IndexedDBManager::new(port, manager_sender, quota, client_storage).start(),
+                    || {
+                        IndexedDBManager::new(
+                            port,
+                            manager_sender,
+                            quota,
+                            client_storage,
+                            web_storage,
+                        )
+                        .start()
+                    },
                     reporter_name,
                     chan2,
                     IndexedDBThreadMsg::CollectMemoryReport,
@@ -955,17 +967,25 @@ fn delete_stored_database(
     Ok(version)
 }
 
-/// Has client storage delete every database of the `sites`, and waits for it.
-fn delete_databases_of_sites(client_storage: &ClientStorageThreadHandle, sites: Vec<String>) {
+/// Has client storage delete every database of the `sites`, and waits for it. With `evicting`,
+/// that is to make room.
+/// Gives the sites of which nothing is left, or `None` if client storage could not be asked.
+fn delete_databases_of_sites(
+    client_storage: &ClientStorageThreadHandle,
+    sites: Vec<String>,
+    evicting: bool,
+) -> Option<Vec<String>> {
     let Some((sender, receiver)) = servo_base::generic_channel::channel() else {
-        return warn!("Databases are not deleted: no channel could be made");
+        warn!("Databases are not deleted: no channel could be made");
+        return None;
     };
-    if client_storage
-        .send(ClientStorageThreadMessage::DeleteDatabasesOfSites { sites, sender })
-        .is_ok()
-    {
-        let _ = receiver.recv();
-    }
+    let message = ClientStorageThreadMessage::DeleteDatabasesOfSites {
+        sites,
+        evicting,
+        sender,
+    };
+    client_storage.send(message).ok()?;
+    receiver.recv().ok()
 }
 
 /// <https://w3c.github.io/IndexedDB/#request-open-request>
@@ -1179,6 +1199,9 @@ struct IndexedDBManager {
     /// that came with a page's request speaks for the page.
     client_storage: ClientStorageThreadHandle,
 
+    /// The web storage thread of the same group.
+    web_storage: GenericSender<WebStorageThreadMsg>,
+
     /// A global counter to produce unique transaction ids.
     /// TODO: remove once db connections lifecyle is managed.
     /// A global counter is only necessary because of how deleting a db currently
@@ -1198,6 +1221,7 @@ impl IndexedDBManager {
         manager_sender: GenericSender<IndexedDBThreadMsg>,
         quota: Arc<Quota>,
         client_storage: ClientStorageThreadHandle,
+        web_storage: GenericSender<WebStorageThreadMsg>,
     ) -> IndexedDBManager {
         debug!("New indexedDBManager");
 
@@ -1208,6 +1232,7 @@ impl IndexedDBManager {
             thread_pool: ThreadPool::global(),
             quota,
             client_storage,
+            web_storage,
             serial_number_counter: 0,
             connection_queues: Default::default(),
             connections: Default::default(),
@@ -1236,6 +1261,9 @@ impl IndexedDBManager {
                     self.connection_queues.clear();
                     self.connections.clear();
                     self.databases.clear();
+                },
+                IndexedDBThreadMsg::SitesInTabs(origins) => {
+                    self.quota.set_in_tabs(origins.into_iter());
                 },
                 IndexedDBThreadMsg::ClearDataForSites {
                     sites,
@@ -2770,7 +2798,24 @@ impl IndexedDBManager {
             }
             !evicted
         });
-        delete_databases_of_sites(&self.client_storage, sites);
+        let Some(emptied) = delete_databases_of_sites(&self.client_storage, sites.clone(), true)
+        else {
+            // Not asked again at the next message.
+            return self
+                .quota
+                .not_deleted(|_, site| sites.iter().any(|other| other == site));
+        };
+        if emptied.is_empty() {
+            return;
+        }
+        let Some((sender, receiver)) = servo_base::generic_channel::channel() else {
+            return warn!("localStorage is not deleted: no channel could be made");
+        };
+        let message =
+            WebStorageThreadMsg::ClearDataForSites(sender, WebStorageType::Local, emptied);
+        if self.web_storage.send(message).is_ok() {
+            let _ = receiver.recv();
+        }
     }
 
     /// The person clears the data of the `sites`. Every connection to it is closed as the

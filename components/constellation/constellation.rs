@@ -91,7 +91,7 @@ mod process_pages;
 use std::borrow::ToOwned;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::marker::PhantomData;
 use std::mem::replace;
 use std::rc::{Rc, Weak};
@@ -718,6 +718,10 @@ pub struct Constellation<STF, SWF> {
     /// for more details.)
     pipelines: FxHashMap<PipelineId, Pipeline>,
 
+    /// The origins in tabs that the storage threads were last told of: of ordinary pages, and
+    /// of private ones.
+    origins_in_tabs: [BTreeSet<String>; 2],
+
     worker_animation_frame_providers: AnimationProviders<WorkerAnimationFrameProvider>,
 
     /// The set of all the browsing contexts in the browser.
@@ -1140,6 +1144,7 @@ where
                     broadcast_channels: Default::default(),
                     pipeline_interests: Default::default(),
                     pipelines: Default::default(),
+                    origins_in_tabs: Default::default(),
                     worker_animation_frame_providers: Default::default(),
                     browsing_contexts: Default::default(),
                     next_pipeline_namespace_id: Cell::new(FIRST_CONTENT_PIPELINE_NAMESPACE_ID),
@@ -1701,6 +1706,31 @@ where
 
         assert!(!self.pipelines.contains_key(&new_pipeline_id));
         self.pipelines.insert(new_pipeline_id, pipeline);
+        self.tell_storage_of_tabs(is_private);
+    }
+
+    /// Tells the storage threads of one kind of page which origins have a document in a tab, if
+    /// that has changed: their sites are not deleted to make room.
+    fn tell_storage_of_tabs(&mut self, is_private: bool) {
+        let origins: BTreeSet<String> = self
+            .pipelines
+            .values()
+            .filter(|pipeline| pipeline.event_loop.is_private() == is_private)
+            .map(|pipeline| pipeline.origin())
+            .filter(|origin| origin.is_tuple())
+            .map(|origin| origin.ascii_serialization().into_owned())
+            .collect();
+        let told = &mut self.origins_in_tabs[usize::from(is_private)];
+        if *told == origins {
+            return;
+        }
+        let threads = if is_private {
+            &self.private_storage_threads
+        } else {
+            &self.public_storage_threads
+        };
+        threads.tell_of_origins_in_tabs(origins.iter().cloned().collect());
+        *told = origins;
     }
 
     /// The page `page` is made in `webview_id`, in a frame of `parent` if there is one: tell the
@@ -3047,6 +3077,8 @@ where
                         pipeline.history_state_id = None;
                     }
                     pipeline.set_url(final_url);
+                    let is_private = pipeline.event_loop.is_private();
+                    self.tell_storage_of_tabs(is_private);
                 } else {
                     warn!("constellation got set final url message for dead pipeline");
                 }
@@ -5358,6 +5390,7 @@ where
         let Some(pipeline) = self.pipelines.remove(&pipeline_id) else {
             return;
         };
+        self.tell_storage_of_tabs(pipeline.event_loop.is_private());
         self.doubt_title_of_page(
             pipeline.webview_id,
             pipeline.browsing_context_id,
@@ -6833,6 +6866,8 @@ where
         );
         self.private_resource_threads = resource_threads;
         self.private_storage_threads = storage_threads;
+        // The new threads have been told of nothing.
+        self.origins_in_tabs[1].clear();
         true
     }
 

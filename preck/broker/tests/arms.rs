@@ -522,6 +522,11 @@ fn storage_arms_of_the_first_process() -> Vec<Arm> {
             }),
         ),
         named(
+            "indexed-db",
+            "SitesInTabs",
+            Message::IndexedDb(IndexedDBThreadMsg::SitesInTabs(Vec::new())),
+        ),
+        named(
             "client-storage",
             "DatabaseOrigins",
             Message::Client(ClientStorageThreadMessage::DatabaseOrigins { sender: sender() }),
@@ -531,6 +536,7 @@ fn storage_arms_of_the_first_process() -> Vec<Arm> {
             "DeleteDatabasesOfSites",
             Message::Client(ClientStorageThreadMessage::DeleteDatabasesOfSites {
                 sites: vec!["own.example".to_owned()],
+                evicting: false,
                 sender: sender(),
             }),
         ),

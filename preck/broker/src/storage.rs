@@ -266,6 +266,8 @@ pub fn check_indexed_db(
 ) -> Result<(), Refused> {
     match message {
         IndexedDBThreadMsg::EndPrivateSession => first_process_only("EndPrivateSession"),
+        // Which sites are in a tab: a process must not keep others, or let go of one.
+        IndexedDBThreadMsg::SitesInTabs(_) => first_process_only("SitesInTabs"),
         IndexedDBThreadMsg::ClearDataForSites { .. } => first_process_only("ClearDataForSites"),
         IndexedDBThreadMsg::Sync(operation) => check_sync_operation(record, operation),
         IndexedDBThreadMsg::Async(origin, ..) => storage_of(record, "Async", origin),
@@ -358,6 +360,7 @@ pub fn answer_indexed_db_turned_away(message: IndexedDBThreadMsg, _: &str) -> Op
         },
         IndexedDBThreadMsg::EndPrivateSession |
         IndexedDBThreadMsg::ClearDataForSites { .. } |
+        IndexedDBThreadMsg::SitesInTabs(_) |
         IndexedDBThreadMsg::EngineTxnBatchComplete { .. } |
         IndexedDBThreadMsg::CollectMemoryReport(_) => None,
     }
@@ -556,6 +559,16 @@ pub fn client_storage_rule(
                 },
                 Err(refused) => refused,
             },
+            ClientStorageThreadMessage::Persist { origin, sender, .. } => {
+                // **Check 29, persistence.** What the process says of the permission does not
+                // count: the first process has seen what the window answered.
+                let permission_granted = record.was_allowed_to_persist(&origin);
+                return Some(ClientStorageThreadMessage::Persist {
+                    origin,
+                    permission_granted,
+                    sender,
+                });
+            },
             message => return Some(message),
         },
         Err(refused) => refused,
@@ -603,6 +616,18 @@ pub fn check_connection_message(
     }
 }
 
+/// Writes into a `persist()` on a connection what the first process knows of the permission
+/// (check 29), in place of what the process says.
+fn hold_to_the_answer(record: &ProcessRecord, origin: &ImmutableOrigin, message: &mut ToBackend) {
+    if let ToBackend::Request {
+        request: Request::StorageManager(StorageManagerRequest::Persist { permission_granted }),
+        ..
+    } = message
+    {
+        *permission_granted = record.was_allowed_to_persist(origin);
+    }
+}
+
 /// What a connection holds of the first process until its gate ends.
 struct ConnectionPlace {
     _slot: Slot,
@@ -635,7 +660,7 @@ fn connection_gate(
                 backend = None;
                 return;
             }
-            let (message, size) = match received {
+            let (mut message, size) = match received {
                 Ok(received) => received,
                 Err(error) => {
                     record.refuse(CLIENT_STORAGE, "(unreadable)", error.to_string());
@@ -646,6 +671,7 @@ fn connection_gate(
                 record.turn_away(CLIENT_STORAGE, &refused);
                 return;
             }
+            hold_to_the_answer(&record, &origin, &mut message);
             // Nothing is passed on after a `Close`, or once the thread has let go.
             if backend.is_none() {
                 return;

@@ -258,7 +258,10 @@ pub enum ClientStorageThreadMessage {
     /// it has closed them.
     DeleteDatabasesOfSites {
         sites: Vec<String>,
-        sender: GenericSender<()>,
+        /// Whether that is to make room. A site that is to stay by now is left alone then.
+        evicting: bool,
+        /// Answered with the sites of which no database is left.
+        sender: GenericSender<Vec<String>>,
     },
     /// Sent after an authority, such as the constellation, approves
     /// `storage_key` for a new connection. Tests may send this directly.

@@ -981,6 +981,7 @@ fn watch_the_answer(
     record: &Arc<ProcessRecord>,
     webview: WebViewId,
     feature: PermissionFeature,
+    origin: String,
     callback: GenericCallback<PermissionAnswer>,
 ) -> Result<GenericCallback<PermissionAnswer>, String> {
     let descriptors = record
@@ -1001,6 +1002,13 @@ fn watch_the_answer(
                     let Some(what) = what
                 {
                     record.note_allowed(webview, what);
+                }
+                if matches!(feature, PermissionFeature::PersistentStorage) {
+                    match answer {
+                        PermissionAnswer::Allow => record.note_persist_answer(&origin, true),
+                        PermissionAnswer::Deny => record.note_persist_answer(&origin, false),
+                        PermissionAnswer::NotNow => {},
+                    }
                 }
                 let _ = callback.send(answer);
             },
@@ -1055,7 +1063,8 @@ pub fn rule(record: &Arc<ProcessRecord>, message: EmbedderMsg) -> Option<Embedde
                 EmbedderMsg::MiddleClickedLink(webview, pipeline, link, document, load)
             },
             EmbedderMsg::RequestPermission(webview, feature, source, callback) => {
-                match watch_the_answer(record, webview, feature, callback.clone()) {
+                let origin = source.origin.clone();
+                match watch_the_answer(record, webview, feature, origin, callback.clone()) {
                     Ok(watched) => {
                         EmbedderMsg::RequestPermission(webview, feature, source, watched)
                     },

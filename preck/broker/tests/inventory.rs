@@ -186,7 +186,7 @@ inventory! {
     indexed_db: storage_traits::indexeddb::IndexedDBThreadMsg;
     Checked("the sync operations, below") => [Sync],
     Checked("2") => [Async, AsyncSchemaOperation, EngineTxnBatchComplete],
-    Refused("6") => [EndPrivateSession, CollectMemoryReport, ClearDataForSites],
+    Refused("6") => [EndPrivateSession, CollectMemoryReport, ClearDataForSites, SitesInTabs],
 }
 
 inventory! {

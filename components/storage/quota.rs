@@ -10,8 +10,14 @@
 //! Only the limit of its own site makes a write fail: else its answer would tell a site what the
 //! others keep. When a write would take all sites together past their limit, whole sites are
 //! deleted to make room, the least recently used first. A site that is persistent or has a
-//! database open stays, as does the writer's; if deleting the others is not enough, the write
-//! fails, as in Firefox.
+//! database open or a document in a tab stays, as does the writer's; if deleting the others is
+//! not enough, the write fails, as in Firefox.
+//!
+//! A site that is deleted loses its IndexedDB databases and its `localStorage`. Its caches
+//! stay: they are held in memory only, are gone when the browser ends and count toward no
+//! limit. Session storage belongs to a tab, and cookies are not what this standard stores.
+//! A site of which a database could not be deleted keeps counting, and is not chosen again
+//! before the next start.
 //!
 //! The limits are Firefox's for storage that a person has not made persistent: a site has a
 //! tenth of the disk and at most 10 GiB, all sites together half of the disk
@@ -123,6 +129,8 @@ struct Entry {
     size: Option<u64>,
     /// When it was last opened. `None` if not since the start.
     used: Option<SystemTime>,
+    /// Deleting it failed. Its site is not chosen to make room again.
+    stuck: bool,
 }
 
 impl Entry {
@@ -134,10 +142,14 @@ impl Entry {
         self.size.unwrap_or(0)
     }
 
-    /// When the database was last opened, also before the start: its file has that time.
-    fn last_used(&self, directory: &Path) -> SystemTime {
+    /// When the database was last opened, also before the start: with `files`, its file has
+    /// that time.
+    fn last_used(&self, directory: &Path, files: bool) -> SystemTime {
         self.used
             .or_else(|| {
+                if !files {
+                    return None;
+                }
                 std::fs::metadata(directory.join(DATABASE_FILE))
                     .and_then(|file| file.modified())
                     .ok()
@@ -152,6 +164,8 @@ struct Ledger {
     entries: HashMap<PathBuf, Entry>,
     /// The sites that a page has open, waits to open, or has a transaction of.
     in_use: HashSet<String>,
+    /// The sites that have a document in a tab.
+    in_tabs: HashSet<String>,
     /// The sites that the person allowed to keep their data.
     persistent: HashSet<String>,
     /// Whether the persistent sites could not be listed. Nothing is deleted then.
@@ -163,6 +177,9 @@ struct Ledger {
 
 pub(crate) struct Quota {
     limits: Limits,
+    /// Whether the databases are files. Those of private pages are in memory, and nothing of
+    /// the disk is looked at or written for them.
+    files: bool,
     ledger: Mutex<Ledger>,
 }
 
@@ -170,7 +187,16 @@ impl Quota {
     pub fn new(limits: Limits) -> Quota {
         Quota {
             limits,
+            files: true,
             ledger: Default::default(),
+        }
+    }
+
+    /// For databases that are in memory.
+    pub fn in_memory(limits: Limits) -> Quota {
+        Quota {
+            files: false,
+            ..Quota::new(limits)
         }
     }
 
@@ -203,9 +229,17 @@ impl Quota {
                 site: site_of(&database.origin),
                 size: None,
                 used: None,
+                stuck: false,
             });
             ledger.entries.insert(database.path.clone(), entry);
         }
+        // One that could not be deleted counts for as long as it is on the disk, also when
+        // the list has let go of it.
+        ledger
+            .entries
+            .extend(known.into_iter().filter(|(path, entry)| {
+                entry.stuck && self.files && path.try_exists().unwrap_or(true)
+            }));
         let Ledger {
             entries, doomed, ..
         } = &mut *ledger;
@@ -217,12 +251,47 @@ impl Quota {
         self.ledger().in_use = origins.map(|origin| site_of(&origin)).collect();
     }
 
-    /// Takes `origins` as the persistent ones. `None` if they cannot be listed.
+    /// Takes the sites of `origins` as the ones that have a document in a tab. One of them that
+    /// was to be deleted stays.
+    pub fn set_in_tabs(&self, origins: impl Iterator<Item = String>) {
+        let mut ledger = self.ledger();
+        let Ledger {
+            in_tabs, doomed, ..
+        } = &mut *ledger;
+        *in_tabs = origins.map(|origin| site_of(&origin)).collect();
+        doomed.retain(|site| !in_tabs.contains(site));
+    }
+
+    /// Takes `origins` as the persistent ones. `None` if they cannot be listed. A site that
+    /// was to be deleted and is persistent now stays.
     pub fn set_persistent(&self, origins: Option<Vec<String>>) {
         let mut ledger = self.ledger();
         ledger.persistent_unknown = origins.is_none();
-        if let Some(origins) = origins {
-            ledger.persistent = origins.iter().map(|origin| site_of(origin)).collect();
+        let Some(origins) = origins else {
+            ledger.doomed.clear();
+            return;
+        };
+        let Ledger {
+            persistent, doomed, ..
+        } = &mut *ledger;
+        *persistent = origins.iter().map(|origin| site_of(origin)).collect();
+        doomed.retain(|site| !persistent.contains(site));
+    }
+
+    /// Takes note that the databases that `failed` names, by directory and site, could not be
+    /// deleted. They count on, and their sites are not to be deleted any more.
+    pub fn not_deleted(&self, failed: impl Fn(&Path, &str) -> bool) {
+        let mut ledger = self.ledger();
+        let Ledger {
+            entries, doomed, ..
+        } = &mut *ledger;
+        for (path, entry) in entries {
+            if failed(path, &entry.site) {
+                // Known now, as it may not be readable later.
+                entry.size(path);
+                entry.stuck = true;
+                doomed.remove(&entry.site);
+            }
         }
     }
 
@@ -239,6 +308,9 @@ impl Quota {
         let now = SystemTime::now();
         if let Some(entry) = self.ledger().entries.get_mut(path) {
             entry.used = Some(now);
+        }
+        if !self.files {
+            return;
         }
         let file = std::fs::File::options()
             .write(true)
@@ -272,6 +344,7 @@ impl Quota {
         let Ledger {
             entries,
             in_use,
+            in_tabs,
             persistent,
             persistent_unknown,
             doomed,
@@ -291,16 +364,23 @@ impl Quota {
         }
         // For each site that may go: what it keeps, and when it was last used.
         let mut sites: HashMap<&str, (u64, SystemTime)> = HashMap::new();
+        let stuck: HashSet<String> = entries
+            .values()
+            .filter(|entry| entry.stuck)
+            .map(|entry| entry.site.clone())
+            .collect();
         for (other, entry) in entries.iter_mut() {
             let site = entry.site.as_str();
             if site == writer ||
                 in_use.contains(site) ||
+                in_tabs.contains(site) ||
+                stuck.contains(site) ||
                 persistent.contains(site) ||
                 doomed.contains(site)
             {
                 continue;
             }
-            let (size, used) = (entry.size(other), entry.last_used(other));
+            let (size, used) = (entry.size(other), entry.last_used(other, self.files));
             let kept = sites
                 .entry(entry.site.as_str())
                 .or_insert((0, SystemTime::UNIX_EPOCH));
@@ -547,6 +627,121 @@ mod tests {
         let quota = full(100);
         quota.set_persistent(None);
         assert!(!quota.grow(e, 100));
+
+        // One with a document in a tab stays, without an open database.
+        let quota = full(100);
+        quota.set_in_tabs(names(&["https://b.test"]).into_iter());
+        assert!(quota.grow(e, 100));
+        assert_eq!(quota.doomed(), ["a.test"]);
+    }
+
+    #[test]
+    fn a_site_that_is_to_be_deleted_can_still_be_kept() {
+        let quota = Quota::new(Limits {
+            site: 100,
+            total: 100,
+        });
+        quota.sync(&[
+            database("https://a.test", "/none/a"),
+            database("https://e.test", "/none/e"),
+        ]);
+        let [a, e] = ["/none/a", "/none/e"].map(Path::new);
+        let names = |name: &str| vec![name.to_owned()];
+        quota.record(a, 100);
+        assert!(quota.grow(e, 100));
+        assert_eq!(quota.doomed(), ["a.test"]);
+        quota.set_persistent(Some(names("https://a.test")));
+        assert!(quota.doomed().is_empty());
+
+        quota.set_persistent(Some(Vec::new()));
+        quota.record(e, 0);
+        assert!(quota.grow(e, 100));
+        assert_eq!(quota.doomed(), ["a.test"]);
+        quota.set_in_tabs(names("https://a.test").into_iter());
+        assert!(quota.doomed().is_empty());
+    }
+
+    #[test]
+    fn a_site_that_could_not_be_deleted_counts_and_is_not_chosen_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let a = directory.path().join("a");
+        std::fs::create_dir(&a).unwrap();
+        let b = directory.path().join("b");
+        let e = directory.path().join("e");
+        let databases = [
+            database("https://a.test", a.to_str().unwrap()),
+            database("https://b.test", b.to_str().unwrap()),
+            database("https://e.test", e.to_str().unwrap()),
+        ];
+        let quota = Quota::new(Limits {
+            site: 100,
+            total: 200,
+        });
+        quota.sync(&databases);
+        quota.record(&a, 100);
+        quota.record(&b, 100);
+        assert!(quota.grow(&e, 50));
+        assert_eq!(quota.doomed(), ["a.test"]);
+        quota.not_deleted(|_, site| site == "a.test");
+        assert!(quota.doomed().is_empty());
+        // Gone from the list, but not from the disk.
+        quota.sync(&databases[1..]);
+        assert_eq!(quota.estimate("https://a.test").0, 100);
+        // It counts, so another one goes, and it is not chosen again.
+        assert!(quota.grow(&e, 100));
+        assert_eq!(quota.doomed(), ["b.test"]);
+        // Gone from the disk too.
+        std::fs::remove_dir(&a).unwrap();
+        quota.sync(&databases[1..]);
+        assert_eq!(quota.estimate("https://a.test").0, 0);
+    }
+
+    #[test]
+    fn nothing_of_the_disk_is_touched_for_databases_in_memory() {
+        let directory = tempfile::tempdir().unwrap();
+        let [old, new] = ["a", "b"].map(|name| {
+            let path = directory.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join(DATABASE_FILE), b"").unwrap();
+            path
+        });
+        let time = |path: &Path| {
+            std::fs::metadata(path.join(DATABASE_FILE))
+                .unwrap()
+                .modified()
+                .unwrap()
+        };
+        let limits = Limits {
+            site: 100,
+            total: 100,
+        };
+        let third = directory.path().join("third");
+        let databases = [
+            database("https://z.test", old.to_str().unwrap()),
+            database("https://a.test", new.to_str().unwrap()),
+            database("https://third.test", third.to_str().unwrap()),
+        ];
+        let quota = Quota::in_memory(limits);
+        quota.sync(&databases);
+        let before = time(&old);
+        std::thread::sleep(Duration::from_millis(20));
+        quota.opened(&old);
+        assert_eq!(time(&old), before);
+
+        // The times of the files do not order them either: by name, `a.test` goes first.
+        let quota = Quota::in_memory(limits);
+        quota.sync(&databases);
+        let later = std::fs::File::options()
+            .write(true)
+            .open(new.join(DATABASE_FILE))
+            .unwrap();
+        later
+            .set_modified(before + Duration::from_secs(60))
+            .unwrap();
+        quota.record(&old, 40);
+        quota.record(&new, 40);
+        assert!(quota.grow(&third, 30));
+        assert_eq!(quota.doomed(), ["a.test"]);
     }
 
     #[test]

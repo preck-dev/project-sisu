@@ -12,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::time::Duration;
 
 use http::header::{CONTENT_TYPE, HeaderValue};
@@ -19,7 +20,9 @@ use http_body_util::combinators::BoxBody;
 use hyper::body::{Bytes, Incoming};
 use hyper::{Request as HyperRequest, Response as HyperResponse};
 use net::test_util::{make_body, make_server};
-use servo::{JSValue, LoadStatus, PageKind, StorageType, WebViewBuilder};
+use servo::{
+    JSValue, LoadStatus, PageKind, PermissionRequest, StorageType, WebViewBuilder, WebViewDelegate,
+};
 use servo_config::opts;
 use url::Url;
 
@@ -197,6 +200,7 @@ async function stillThere() {
 
 // Writes `count` records from the key `base`, and leaves the database open.
 async function keep(base, count) {
+    localStorage.setItem('kept', 'yes');
     const db = await open();
     for (let i = 0; i < count; i++) {
         await done(values(db, 'readwrite').put(BIG, base + i));
@@ -217,8 +221,21 @@ async function refusedPastTheTotal() {
     db.close();
 }
 
-async function stillHeld() {
-    check(await done(values(window.held).count()) === 4, 'the records of an open site');
+// The site was emptied to make room: its `localStorage` went with its database.
+async function emptied() {
+    check(localStorage.getItem('kept') === null, 'localStorage is left');
+    check(await usage() === 0, 'the usage of an emptied site');
+}
+
+async function stillKept() {
+    const db = await open();
+    check(await done(values(db).count()) === 4, 'the records of a site in a tab');
+    check(localStorage.getItem('kept') === 'yes', 'its localStorage');
+    db.close();
+}
+
+async function persist() {
+    check(await navigator.storage.persist() === true, 'not persistent');
 }
 
 function run(step) {
@@ -245,8 +262,18 @@ fn wait_for(
     panic!("{script} did not change");
 }
 
+/// The person allows what a page asks for.
+struct Allows;
+
+impl WebViewDelegate for Allows {
+    fn request_permission(&self, _: servo::WebView, request: PermissionRequest) {
+        request.allow();
+    }
+}
+
 fn open_page(servo_test: &ServoTest, url: Url) -> servo::WebView {
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(Rc::new(Allows))
         .url(url)
         .build();
     spin_for_at_most(servo_test, page_limit(Duration::from_secs(15)), || {
@@ -383,14 +410,26 @@ fn run_step(multiprocess: bool, step: &str) {
             run(&other_url, "keepAndClose");
             assert_eq!(sites_with_indexeddb(&servo_test), ["127.0.0.1"]);
 
-            let held = open_page(&servo_test, url.clone());
-            run_function(&servo_test, &held, "() => keep(0, 4)");
-            expect_done(&servo_test, &held, "keep");
+            let tab = open_page(&servo_test, url.clone());
+            let in_tab = |function: &str| {
+                run_function(&servo_test, &tab, function);
+                expect_done(&servo_test, &tab, function);
+            };
+            in_tab("emptied");
+            in_tab("keepAndClose");
             assert_eq!(sites_with_indexeddb(&servo_test), ["localhost"]);
-            // One with an open database stays: there is no room to make, so the write fails.
+            // A site in a tab stays, also with no database open: there is no room to make,
+            // so the write fails.
             run(&other_url, "refusedPastTheTotal");
-            run_function(&servo_test, &held, "stillHeld");
-            expect_done(&servo_test, &held, "stillHeld");
+            in_tab("stillKept");
+            drop(tab);
+            run(&other_url, "() => keep(0, 4)");
+            assert_eq!(sites_with_indexeddb(&servo_test), ["127.0.0.1"]);
+
+            // One that the person allowed to keep its data stays too, closed as it is.
+            run(&other_url, "persist");
+            run(&url, "refusedPastTheTotal");
+            assert!(sites_with_indexeddb(&servo_test).contains(&"127.0.0.1".to_owned()));
         },
         _ => panic!("no step {step}"),
     }

@@ -70,7 +70,7 @@ impl ClientStorageThreadFactory for ClientStorageThreadHandle {
     }
 
     fn in_memory(channel: ClientStorageChannel) -> ClientStorageThreadHandle {
-        new_client_storage_in_memory(channel, Arc::new(Quota::new(Limits::private())))
+        new_client_storage_in_memory(channel, Arc::new(Quota::in_memory(Limits::private())))
     }
 }
 
@@ -245,14 +245,28 @@ where
         self.quota.set_persistent(origins.ok());
     }
 
-    /// Deletes the databases of every origin of the `sites`.
-    fn delete_databases_of_sites(&mut self, sites: &[String]) {
+    /// Deletes the databases of every origin of the `sites`, and gives the sites of which
+    /// nothing is left. With `evicting`, that is to make room, and a site that is to stay by
+    /// now is left alone.
+    fn delete_databases_of_sites(&mut self, mut sites: Vec<String>, evicting: bool) -> Vec<String> {
+        if evicting {
+            let doomed = self.quota.doomed();
+            sites.retain(|site| doomed.contains(site));
+        }
         let databases = match self.engine.databases() {
             Ok(databases) => databases,
-            Err(error) => return warn!("The stored databases cannot be listed: {error}"),
+            Err(error) => {
+                warn!("The stored databases cannot be listed: {error}");
+                self.quota
+                    .not_deleted(|_, site| sites.iter().any(|other| other == site));
+                return Vec::new();
+            },
         };
+        let mut failed_paths = Vec::new();
+        let mut failed_sites = Vec::new();
         for database in databases {
-            if !sites.contains(&site_of(&database.origin)) {
+            let site = site_of(&database.origin);
+            if !sites.contains(&site) {
                 continue;
             }
             if let Err(error) = self
@@ -263,8 +277,13 @@ where
                     "A database of {} was not deleted: {error:?}",
                     database.origin
                 );
+                failed_paths.push(database.path);
+                failed_sites.push(site);
             }
         }
+        self.quota
+            .not_deleted(|path, _| failed_paths.iter().any(|failed| failed == path));
+        sites.retain(|site| !failed_sites.contains(site));
         if let Err(error) = self
             .engine
             .forget_persistence(&|origin| sites.contains(&site_of(origin)))
@@ -273,6 +292,7 @@ where
         }
         self.sync_persistent();
         self.sync_quota();
+        sites
     }
 
     pub fn start(&mut self) {
@@ -382,9 +402,12 @@ where
                     let origins = databases.into_iter().map(|database| database.origin);
                     let _ = sender.send(origins.collect());
                 },
-                ClientStorageThreadMessage::DeleteDatabasesOfSites { sites, sender } => {
-                    self.delete_databases_of_sites(&sites);
-                    let _ = sender.send(());
+                ClientStorageThreadMessage::DeleteDatabasesOfSites {
+                    sites,
+                    evicting,
+                    sender,
+                } => {
+                    let _ = sender.send(self.delete_databases_of_sites(sites, evicting));
                 },
                 ClientStorageThreadMessage::EndPrivateSession => {
                     self.engine.forget();
@@ -616,7 +639,8 @@ mod tests {
         thread.quota.set_in_use(std::iter::empty());
         assert!(thread.quota.grow(&e, 100));
         assert_eq!(thread.quota.doomed(), ["a.test"]);
-        thread.delete_databases_of_sites(&thread.quota.doomed());
+        let emptied = thread.delete_databases_of_sites(thread.quota.doomed(), true);
+        assert_eq!(emptied, ["a.test"]);
         let mut left: Vec<_> = thread
             .engine
             .databases()
@@ -626,6 +650,84 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, ["https://b.test", "https://e.test"]);
+        assert!(thread.quota.doomed().is_empty());
+    }
+
+    /// A thread with one database for each of `a.test` and `b.test`.
+    fn thread_with_two_sites(
+        engine: SqliteEngine,
+        total: u64,
+    ) -> (ClientStorageThread<SqliteEngine>, [std::path::PathBuf; 2]) {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let quota = Arc::new(Quota::new(Limits { site: 100, total }));
+        let mut thread = ClientStorageThread::new(sender, receiver, engine, quota);
+        let paths = ["https://a.test", "https://b.test"].map(|origin| {
+            let bottle = thread
+                .engine
+                .obtain_a_storage_bottle_map(Shed::Local, StorageIdentifier::IndexedDB, origin)
+                .unwrap();
+            thread
+                .engine
+                .create_database(bottle, "db".to_owned())
+                .unwrap()
+                .0
+        });
+        thread.sync_quota();
+        (thread, paths)
+    }
+
+    /// Between the write that chose a site and its deletion, the site can become one to keep.
+    #[test]
+    fn test_a_site_that_is_to_stay_by_now_is_not_evicted() {
+        let (mut thread, [a, b]) =
+            thread_with_two_sites(SqliteEngine::without_files().unwrap(), 100);
+        assert!(thread.quota.grow(&a, 100));
+        assert!(thread.quota.grow(&b, 100));
+        let chosen = thread.quota.doomed();
+        assert_eq!(chosen, ["a.test"]);
+        assert!(thread.engine.persist("https://a.test", true).unwrap());
+        thread.sync_persistent();
+        assert!(
+            thread
+                .delete_databases_of_sites(chosen.clone(), true)
+                .is_empty()
+        );
+        assert_eq!(thread.engine.databases().unwrap().len(), 2);
+        // The person clearing it is another matter.
+        assert_eq!(
+            thread.delete_databases_of_sites(chosen.clone(), false),
+            chosen
+        );
+        assert_eq!(thread.engine.databases().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_a_site_that_cannot_be_emptied_counts_and_is_left_alone() {
+        let storage_directory = DataDirectory::temporary_with_fallback(None);
+        let directory = storage_directory.path().to_owned();
+        fs::create_dir_all(&directory).unwrap();
+        let engine = SqliteEngine::new(directory.clone()).unwrap();
+        let (mut thread, [a, b]) = thread_with_two_sites(engine, 100);
+        rusqlite::Connection::open(directory.join("reg.sqlite"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER stays BEFORE DELETE ON databases \
+                 BEGIN SELECT RAISE(ABORT, 'stays'); END;",
+            )
+            .unwrap();
+        assert!(thread.quota.grow(&a, 100));
+        assert!(thread.quota.grow(&b, 100));
+        assert_eq!(thread.quota.doomed(), ["a.test"]);
+        assert!(
+            thread
+                .delete_databases_of_sites(thread.quota.doomed(), true)
+                .is_empty()
+        );
+        assert!(thread.quota.doomed().is_empty());
+        assert_eq!(thread.quota.estimate("https://a.test").0, 100);
+        // Nothing else can go: `b.test` writes, and `a.test` is not chosen for it again.
+        thread.quota.record(&b, 0);
+        assert!(!thread.quota.grow(&b, 100));
         assert!(thread.quota.doomed().is_empty());
     }
 
