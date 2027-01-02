@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+
 # Copyright (c) Preck.Dev
 #
 # This Source Code Form is subject to the terms of the Mozilla Public
@@ -32,14 +33,16 @@ FRAME = re.compile(r"^(?:.*?\s)?\d+: (?P<file>[^:]+?)\+0x(?P<offset>[0-9a-f]+)\s
 def names(program, offsets):
     """The functions at each of `offsets` of `program`, as one text for each."""
     addresses = [hex(offset) for offset in offsets]
+    # Both tools write UTF-8, whatever the system's code page is.
+    text = {"check": True, "capture_output": True, "encoding": "utf-8", "errors": "replace"}
     symbolizer = shutil.which("llvm-symbolizer")
     if symbolizer:
         command = [symbolizer, "--obj=" + program, "--relative-address", "--demangle"]
-        output = subprocess.run(command + addresses, check=True, capture_output=True, text=True)
+        output = subprocess.run(command + addresses, **text)
         blocks = [block.splitlines() for block in output.stdout.strip().split("\n\n")]
     else:
         command = ["addr2line", "-a", "-f", "-i", "-C", "-e", program]
-        output = subprocess.run(command + addresses, check=True, capture_output=True, text=True)
+        output = subprocess.run(command + addresses, **text)
         blocks = []
         for line in output.stdout.splitlines():
             if line.startswith("0x"):
@@ -50,8 +53,16 @@ def names(program, offsets):
     return [" <- ".join(line for at, line in enumerate(block) if at % 2 == 0) for block in blocks]
 
 
+def read_lines(path):
+    """The lines of a log. `>` of Windows PowerShell 5.1 writes UTF-16 with a byte order mark."""
+    with open(path, "rb") as log:
+        data = log.read()
+    encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    return data.decode(encoding, errors="replace").splitlines()
+
+
 def name_frames(lines, programs):
-    """`lines` with the frames in one of `programs` named."""
+    """`lines` with the frames in one of `programs` named, and how many those were."""
     by_name = {os.path.basename(program).lower(): program for program in programs}
     frames = []
     wanted = {}
@@ -75,16 +86,21 @@ def name_frames(lines, programs):
                 name += f" (or, if it faulted there: {at})"
             line = f"{line.rstrip()}  {name}"
         result.append(line)
-    return result
+    return result, sum(1 for _, program, _ in frames if program)
 
 
 def main(arguments):
     if len(arguments) < 2:
         print(__doc__, file=sys.stderr)
         return 2
-    with open(arguments[0], encoding="utf-8", errors="replace") as log:
-        lines = log.read().splitlines()
-    print("\n".join(name_frames(lines, arguments[1:])))
+    lines, count = name_frames(read_lines(arguments[0]), arguments[1:])
+    # Redirected output on Windows has a code page that cannot hold every character of a log.
+    sys.stdout.reconfigure(encoding="utf-8")
+    print("\n".join(lines))
+    if not count:
+        programs = ", ".join(os.path.basename(program) for program in arguments[1:])
+        print(f"crash_names: no frame in {arguments[0]} belongs to {programs}", file=sys.stderr)
+        return 1
     return 0
 
 
