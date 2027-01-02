@@ -104,22 +104,39 @@ fn write_error(error: Error) -> BackendError {
     }
 }
 
+/// What a write can fail with.
+trait WriteFailure {
+    fn into_backend(self) -> BackendError;
+}
+
+impl WriteFailure for Error {
+    fn into_backend(self) -> BackendError {
+        write_error(self)
+    }
+}
+
+impl WriteFailure for BackendError {
+    fn into_backend(self) -> BackendError {
+        self
+    }
+}
+
 /// Runs `write`, and takes it back with `QuotaExceeded` if it made the database grow past what
-/// its site, or all sites together, may keep.
-fn within_quota<T>(
+/// its site may keep.
+fn within_quota<T, E: WriteFailure>(
     connection: &Connection,
     counted: &Counted,
-    write: impl FnOnce() -> Result<T, Error>,
+    write: impl FnOnce() -> Result<T, E>,
 ) -> Result<T, BackendError> {
     let Some((quota, directory)) = counted else {
-        return write().map_err(write_error);
+        return write().map_err(E::into_backend);
     };
     // Immediate: what `write` reads cannot be changed by another connection before it writes.
     // Dropping the transaction takes it back, unless SQLite already has, as it does on a full
     // disk; the error of `write` is the answer in both cases.
     let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)
         .map_err(write_error)?;
-    let value = write().map_err(write_error)?;
+    let value = write().map_err(E::into_backend)?;
     if !quota.grow(directory, live_size(&transaction).map_err(write_error)?) {
         return Err(BackendError::QuotaExceeded);
     }
@@ -237,6 +254,13 @@ impl SqliteEngine {
     /// Counts this database, which is in `directory`, in `quota`.
     pub(crate) fn set_quota(&mut self, quota: Arc<Quota>, directory: PathBuf) {
         self.counted = Some((quota, directory));
+    }
+
+    /// Takes note that a page opened the database.
+    pub(crate) fn opened(&self) {
+        if let Some((quota, directory)) = &self.counted {
+            quota.opened(directory);
+        }
     }
 
     /// The bytes of the database that are in use.
@@ -862,12 +886,9 @@ impl KvsEngine for SqliteEngine {
                         index_name,
                         records,
                     }) => {
-                        let _ = callback.send(index::fill(
-                            &connection,
-                            object_store.id,
-                            index_name,
-                            records,
-                        ));
+                        let _ = callback.send(within_quota(&connection, &counted, || {
+                            index::fill(&connection, object_store.id, index_name, records)
+                        }));
                     },
                     AsyncOperation::ReadOnlyIndex {
                         index_name,
@@ -1955,6 +1976,82 @@ mod tests {
         );
         assert!(std::fs::metadata(&file).unwrap().len() < 1024 * 1024);
         assert!(log_size() < 1024 * 1024, "{}", log_size());
+    }
+
+    #[test]
+    fn test_a_fill_of_an_index_past_the_quota_is_taken_back() {
+        let (_data_directory, path, created, _proxy_map, _handle) =
+            create_db("test_db".to_string());
+        let info = IndexedDBDescription {
+            name: "test_db".to_string(),
+            origin: test_origin(),
+        };
+        let mut db = SqliteEngine::new(path.clone(), created, &info, get_pool()).unwrap();
+        db.create_store("store", None, false).unwrap();
+        db.create_index(
+            "store",
+            "index".to_owned(),
+            KeyPath::String("key".to_owned()),
+            true,
+            false,
+        )
+        .unwrap();
+        let quota = Arc::new(Quota::new(Limits {
+            site: 1024 * 1024,
+            total: 1024 * 1024,
+        }));
+        quota.sync(&[vedro::StoredDatabase {
+            bottle_id: 1,
+            name: "test_db".to_owned(),
+            origin: "https://example.com".to_owned(),
+            path: path.clone(),
+        }]);
+        db.set_quota(quota, path.clone());
+        let fill = |records| {
+            let (done, is_done) = std::sync::mpsc::channel();
+            let answer = get_channel();
+            db.process_transaction(
+                KvsTransaction {
+                    mode: IndexedDBTxnMode::Versionchange,
+                    requests: VecDeque::from(vec![KvsOperation {
+                        store_name: "store".to_owned(),
+                        operation: AsyncOperation::ReadWrite(AsyncReadWriteOperation::FillIndex {
+                            callback: get_callback(answer.0),
+                            index_name: "index".to_owned(),
+                            records,
+                        }),
+                    }]),
+                },
+                Box::new(move || done.send(()).unwrap()),
+            );
+            is_done.recv().unwrap();
+            answer.1.recv().unwrap()
+        };
+        let rows = || {
+            rusqlite::Connection::open(path.join(vedro::DATABASE_FILE))
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM index_data", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+        let number = |number: u32| IndexedDBKeyType::Number(number.into());
+
+        let many = (0..20_000).map(|n| (number(n), vec![number(n)])).collect();
+        let result = fill(many);
+        assert!(
+            matches!(result, Err(BackendError::QuotaExceeded)),
+            "{result:?}"
+        );
+        assert_eq!(rows(), 0);
+
+        let twice = vec![(number(1), vec![number(1)]), (number(2), vec![number(1)])];
+        let result = fill(twice);
+        assert!(
+            matches!(result, Err(BackendError::Constraint)),
+            "{result:?}"
+        );
+        assert_eq!(rows(), 0);
     }
 
     #[test]

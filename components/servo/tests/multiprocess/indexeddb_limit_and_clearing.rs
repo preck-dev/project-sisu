@@ -4,8 +4,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The limit of a site in IndexedDB, and clearing the data of one site (issue #2765), each with
-//! a restart in between.
+//! The limit of a site in IndexedDB, clearing the data of one site, and what goes when all
+//! sites together keep too much (issue #2765), each with a restart in between.
 //!
 //! An engine starts once in a program, so each run of it here is a program of its own. The first
 //! program keeps the server. Its two names, `localhost` and `127.0.0.1`, are two sites.
@@ -38,6 +38,9 @@ const STORAGE_VARIABLE: &str = "SERVO_TEST_IDB_LIMIT_STORAGE";
 
 /// The limit of a site in these runs.
 const LIMIT: i64 = 2 * 1024 * 1024;
+
+/// The limit of all sites in the run that is about it.
+const TOTAL: i64 = 1024 * 1024;
 
 const PAGE: &str = r#"<!DOCTYPE html><script>
 const LIMIT = 2 * 1024 * 1024;
@@ -192,6 +195,24 @@ async function stillThere() {
     db.close();
 }
 
+// Writes `count` records from the key `base`, and leaves the database open.
+async function keep(base, count) {
+    const db = await open();
+    for (let i = 0; i < count; i++) {
+        await done(values(db, 'readwrite').put(BIG, base + i));
+    }
+    window.held = db;
+}
+
+async function keepAndClose() {
+    await keep(0, 4);
+    window.held.close();
+}
+
+async function stillHeld() {
+    check(await done(values(window.held).count()) === 4, 'the records of an open site');
+}
+
 function run(step) {
     window.said = '';
     window.ready = false;
@@ -281,6 +302,9 @@ fn run_step(multiprocess: bool, step: &str) {
         preferences.dom_indexeddb_enabled = true;
         preferences.dom_storage_manager_api_enabled = true;
         preferences.dom_indexeddb_site_limit_bytes = LIMIT;
+        if step == "evict" {
+            preferences.dom_indexeddb_total_limit_bytes = TOTAL;
+        }
         builder.opts(opts).preferences(preferences)
     });
     let both = vec!["127.0.0.1".to_owned(), "localhost".to_owned()];
@@ -345,6 +369,22 @@ fn run_step(multiprocess: bool, step: &str) {
             run(&url, "gone");
             run(&other_url, "stillThere");
         },
+        "evict" => {
+            run(&url, "keepAndClose");
+            // No write is refused for what the other site keeps: it goes, as it is closed.
+            run(&other_url, "keepAndClose");
+            assert_eq!(sites_with_indexeddb(&servo_test), ["127.0.0.1"]);
+
+            let held = open_page(&servo_test, url.clone());
+            run_function(&servo_test, &held, "() => keep(0, 4)");
+            expect_done(&servo_test, &held, "keep");
+            assert_eq!(sites_with_indexeddb(&servo_test), ["localhost"]);
+            // One with an open database stays, also past the limit.
+            run(&other_url, "keepAndClose");
+            assert_eq!(sites_with_indexeddb(&servo_test), both);
+            run_function(&servo_test, &held, "stillHeld");
+            expect_done(&servo_test, &held, "stillHeld");
+        },
         _ => panic!("no step {step}"),
     }
 }
@@ -365,7 +405,7 @@ fn limit_and_clearing(multiprocess: bool, test: &str) {
     let url = url.url().into_url();
     let program = std::env::current_exe().expect("The test program should know its path");
 
-    for step in ["fill", "clear", "look"] {
+    for step in ["fill", "clear", "look", "evict"] {
         let status = Command::new(&program)
             .arg(test)
             .env(STEP_VARIABLE, step)

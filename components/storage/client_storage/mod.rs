@@ -236,6 +236,20 @@ where
         }
     }
 
+    /// The sites whose databases have to go, as all sites together keep too much. None of
+    /// `keep` is among them, and no persistent one.
+    fn sites_to_evict(&mut self, mut keep: Vec<String>) -> Vec<String> {
+        match self.engine.persistent_origins() {
+            Ok(origins) => keep.extend(origins.iter().map(|origin| site_of(origin))),
+            Err(error) => {
+                warn!("Nothing is evicted, as the persistent sites cannot be listed: {error}");
+                return Vec::new();
+            },
+        }
+        self.quota
+            .sites_to_evict(|site| keep.iter().any(|kept| kept == site))
+    }
+
     /// Deletes the databases of every origin of the `sites`.
     fn delete_databases_of_sites(&mut self, sites: &[String]) {
         let databases = match self.engine.databases() {
@@ -367,6 +381,9 @@ where
                     let origins = databases.into_iter().map(|database| database.origin);
                     let _ = sender.send(origins.collect());
                 },
+                ClientStorageThreadMessage::SitesToEvict { keep, sender } => {
+                    let _ = sender.send(self.sites_to_evict(keep));
+                },
                 ClientStorageThreadMessage::DeleteDatabasesOfSites { sites, sender } => {
                     self.delete_databases_of_sites(&sites);
                     let _ = sender.send(());
@@ -458,13 +475,13 @@ mod tests {
 
     use servo_base::generic_channel;
     use servo_url::ServoUrl;
-    use storage_traits::client_storage::StorageKey;
     use storage_traits::client_storage::connection::ClientStorageConnection;
-    use vedro::SqliteEngine;
+    use storage_traits::client_storage::{StorageIdentifier, StorageKey};
+    use vedro::{RegistryEngine, SqliteEngine};
 
     use super::{
         ClientStorageThread, ClientStorageThreadFactory, ClientStorageThreadHandle,
-        ClientStorageThreadMessage, ConnectionEvent, DestroyReason, Event, Limits, Quota,
+        ClientStorageThreadMessage, ConnectionEvent, DestroyReason, Event, Limits, Quota, Shed,
     };
     use crate::DataDirectory;
 
@@ -552,6 +569,38 @@ mod tests {
         // second time.
         drop(connection);
         assert!(thread.events.try_recv().is_err());
+    }
+
+    #[test]
+    fn test_a_persistent_site_is_not_evicted() {
+        let storage_directory = DataDirectory::temporary_with_fallback(None);
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let engine = SqliteEngine::memory(storage_directory.path().to_owned()).unwrap();
+        let quota = Arc::new(Quota::new(Limits {
+            site: 100,
+            total: 100,
+        }));
+        let mut thread = ClientStorageThread::new(sender, receiver, engine, quota);
+
+        let paths = ["https://a.test", "https://b.test"].map(|origin| {
+            let bottle = thread
+                .engine
+                .obtain_a_storage_bottle_map(Shed::Local, StorageIdentifier::IndexedDB, origin)
+                .unwrap();
+            thread
+                .engine
+                .create_database(bottle, "db".to_owned())
+                .unwrap()
+                .0
+        });
+        thread.sync_quota();
+        for path in &paths {
+            thread.quota.record(path, 80);
+        }
+        assert!(thread.engine.persist("https://a.test", true).unwrap());
+
+        assert_eq!(thread.sites_to_evict(Vec::new()), ["b.test"]);
+        assert!(thread.sites_to_evict(vec!["b.test".to_owned()]).is_empty());
     }
 
     /// <https://github.com/servo/servo/issues/49656>

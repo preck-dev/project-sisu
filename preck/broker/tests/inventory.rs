@@ -200,7 +200,7 @@ inventory! {
     Checked("2, 30") => [ObtainBottleMap],
     Checked("3") => [CreateDatabase, DeleteDatabase],
     Checked("2") => [Persisted, Persist, Estimate],
-    Refused("6") => [EndPrivateSession, NewConnection, Exit, DatabaseOrigins, DeleteDatabasesOfSites],
+    Refused("6") => [EndPrivateSession, NewConnection, Exit, DatabaseOrigins, SitesToEvict, DeleteDatabasesOfSites],
 }
 
 // On a connection to client storage.

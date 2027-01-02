@@ -528,6 +528,13 @@ fn storage_arms_of_the_first_process() -> Vec<Arm> {
         ),
         named(
             "client-storage",
+            "SitesToEvict",
+            Message::Client(ClientStorageThreadMessage::SitesToEvict {
+                keep: Vec::new(),
+                sender: sender(),
+            }),
+        ),
+        (
             "DeleteDatabasesOfSites",
             Message::Client(ClientStorageThreadMessage::DeleteDatabasesOfSites {
                 sites: vec!["own.example".to_owned()],

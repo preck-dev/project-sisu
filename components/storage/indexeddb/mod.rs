@@ -953,6 +953,19 @@ fn delete_stored_database(
     Ok(version)
 }
 
+/// Has client storage delete every database of the `sites`, and waits for it.
+fn delete_databases_of_sites(client_storage: &ClientStorageThreadHandle, sites: Vec<String>) {
+    let Some((sender, receiver)) = servo_base::generic_channel::channel() else {
+        return warn!("Databases are not deleted: no channel could be made");
+    };
+    if client_storage
+        .send(ClientStorageThreadMessage::DeleteDatabasesOfSites { sites, sender })
+        .is_ok()
+    {
+        let _ = receiver.recv();
+    }
+}
+
 /// <https://w3c.github.io/IndexedDB/#request-open-request>
 /// Used here to implement the
 /// <https://w3c.github.io/IndexedDB/#connection-queue>
@@ -1160,6 +1173,9 @@ struct IndexedDBManager {
     /// What each site may keep.
     quota: Arc<Quota>,
 
+    /// Taken from the first request to open a database.
+    client_storage: Option<ClientStorageThreadHandle>,
+
     /// A global counter to produce unique transaction ids.
     /// TODO: remove once db connections lifecyle is managed.
     /// A global counter is only necessary because of how deleting a db currently
@@ -1187,6 +1203,7 @@ impl IndexedDBManager {
             databases: HashMap::new(),
             thread_pool: ThreadPool::global(),
             quota,
+            client_storage: None,
             serial_number_counter: 0,
             connection_queues: Default::default(),
             connections: Default::default(),
@@ -1253,6 +1270,9 @@ impl IndexedDBManager {
                     db_name,
                     txn,
                 } => {
+                    // Before the transaction can commit, so that a page that hears of that
+                    // finds the limit of all sites kept.
+                    self.evict_past_the_total(&origin, &db_name, txn);
                     let should_notify = self
                         .get_database_mut(origin.clone(), db_name.clone())
                         .is_some_and(|db| {
@@ -1971,6 +1991,8 @@ impl IndexedDBManager {
         };
 
         let requested_version = *version;
+        self.client_storage
+            .get_or_insert_with(|| proxy_map.handle.clone());
 
         // Step 4: Let db be the database named name in origin, or null otherwise.
         let db_version = match self.databases.entry(key.clone()) {
@@ -2099,6 +2121,9 @@ impl IndexedDBManager {
                 db_version
             },
         };
+        if let Some(database) = self.databases.get(&key) {
+            database.engine.opened();
+        }
 
         let Some(version) = *version else {
             return debug_assert!(
@@ -2701,6 +2726,70 @@ impl IndexedDBManager {
         database.abort(&origin, &database_name, transaction);
     }
 
+    /// After a batch of `txn` that wrote: if all sites together keep too much, deletes the
+    /// least recently used ones. The writer stays, as does a site with a connection, a waiting
+    /// request or a transaction, and a persistent one.
+    fn evict_past_the_total(&mut self, origin: &ImmutableOrigin, db_name: &str, txn: u64) {
+        let writer = IndexedDBDescription {
+            origin: origin.clone(),
+            name: db_name.to_owned(),
+        };
+        let wrote = self
+            .databases
+            .get(&writer)
+            .and_then(|database| database.transactions.get(&txn))
+            .is_some_and(|transaction| transaction.mode != IndexedDBTxnMode::Readonly);
+        if !wrote || !self.quota.is_over_total() {
+            return;
+        }
+        // Client storage is reached through what a request to open brought.
+        let Some(client_storage) = self.client_storage.clone() else {
+            return;
+        };
+        let waiting = self
+            .connection_queues
+            .iter()
+            .filter(|(_, queue)| !queue.is_empty())
+            .map(|(key, _)| key);
+        let busy = self
+            .databases
+            .iter()
+            .filter(|(_, database)| !database.transactions.is_empty())
+            .map(|(key, _)| key);
+        let keep = self
+            .connections
+            .keys()
+            .chain(waiting)
+            .chain(busy)
+            .chain(std::iter::once(&writer))
+            .map(|key| site_of(&key.origin.ascii_serialization()))
+            .collect();
+        let Some((sender, receiver)) = servo_base::generic_channel::channel() else {
+            return warn!("Nothing is evicted: no channel could be made");
+        };
+        if client_storage
+            .send(ClientStorageThreadMessage::SitesToEvict { keep, sender })
+            .is_err()
+        {
+            return;
+        }
+        let Ok(sites) = receiver.recv() else {
+            return;
+        };
+        if sites.is_empty() {
+            return;
+        }
+        // Closed before their files are deleted. Nothing waits for any of them.
+        self.databases.retain(|key, database| {
+            let evicted = sites.contains(&site_of(&key.origin.ascii_serialization()));
+            if evicted {
+                database.engine.wait_until_idle();
+            }
+            !evicted
+        });
+        delete_databases_of_sites(&client_storage, sites);
+    }
+
     /// The person clears the data of the `sites`. Every connection to it is closed as the
     /// standard says for a forced close
     /// (<https://w3c.github.io/IndexedDB/#close-a-database-connection>): its transactions are
@@ -2755,15 +2844,7 @@ impl IndexedDBManager {
         }
 
         // Also the databases that nothing has opened since the browser started.
-        let Some((sender, receiver)) = servo_base::generic_channel::channel() else {
-            return warn!("Databases are not deleted: no channel could be made");
-        };
-        if client_storage
-            .send(ClientStorageThreadMessage::DeleteDatabasesOfSites { sites, sender })
-            .is_ok()
-        {
-            let _ = receiver.recv();
-        }
+        delete_databases_of_sites(&client_storage, sites);
     }
 
     fn collect_memory_reports(&self) -> Vec<Report> {

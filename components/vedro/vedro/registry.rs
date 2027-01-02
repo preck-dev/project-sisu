@@ -54,6 +54,8 @@ pub trait RegistryEngine {
     /// Drop every shelf that has no database and is not persistent, with the origin that it
     /// names. Only while nobody holds the id of a bottle.
     fn drop_unused_shelves(&mut self) -> Result<(), String>;
+    /// Every origin that has a persistent bucket.
+    fn persistent_origins(&mut self) -> Result<Vec<String>, String>;
     /// Make the buckets of every origin that `matches` best-effort again.
     fn forget_persistence(&mut self, matches: &dyn Fn(&str) -> bool) -> Result<(), String>;
     /// Drop all that an engine without files holds. An engine with files keeps everything.
@@ -684,6 +686,22 @@ impl RegistryEngine for SqliteEngine {
                 [BucketMode::Persistent.as_str()],
             )
             .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    fn persistent_origins(&mut self) -> Result<Vec<String>, String> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT DISTINCT shelves.origin FROM buckets
+                 JOIN shelves ON buckets.shelf_id = shelves.id
+                 WHERE buckets.mode = ?1;",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([BucketMode::Persistent.as_str()], |row| row.get(0))
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<_, _>>()
             .map_err(|error| error.to_string())
     }
 
