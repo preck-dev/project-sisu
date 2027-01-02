@@ -17,6 +17,8 @@ use super::{moved, *};
 use crate::closed_tabs::KEPT_FOR;
 
 mod check;
+#[cfg(test)]
+mod clear_site_tests;
 mod moving;
 mod private_check;
 mod tabs_check;

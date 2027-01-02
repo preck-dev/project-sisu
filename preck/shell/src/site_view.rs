@@ -254,8 +254,13 @@ fn rows<'a, M: Clone + 'a>(
                 ..
             } => {
                 let mut face = row![].spacing(look::GAP).align_y(iced::Center);
-                if *which == Control::Settings {
-                    face = face.push(Picture::new(Icon::Settings, look::ICON_FIELD, scale));
+                let icon = match which {
+                    Control::ClearData => Some(Icon::Delete),
+                    Control::Settings => Some(Icon::Settings),
+                    _ => None,
+                };
+                if let Some(icon) = icon {
+                    face = face.push(Picture::new(icon, look::ICON_FIELD, scale));
                 }
                 // The two steps of "Site not working?" carry their number on the button.
                 let numbered = matches!(which, Control::StepOne | Control::StepTwo);

@@ -12,6 +12,10 @@
 //! site, loads its pages in both tabs again, and leaves the tab of the other site alone. A second
 //! run of the engine on the same folder, as after a restart, finds the same.
 //!
+//! Each site also has two files that may be cached for ten minutes. The server numbers its
+//! answers, so a page that reads the number of an earlier answer got the file from the cache.
+//! One file of the cleared site is read again at once, the other only after the restart.
+//!
 //! The engine can be started once in a process, so each run is this test program again, told by
 //! a variable what to do. It needs no display.
 
@@ -19,6 +23,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -40,8 +46,12 @@ const PORT: &str = "PRECK_CLEAR_SITE_PORT";
 
 const KEPT: &str = "read|cookie=kept=yes|local=yes";
 const NOTHING: &str = "read|cookie=|local=none";
+const READ_A: &str =
+    "fetch('/file-a').then((r) => r.text()).then((t) => document.title = 'a=' + t);";
+const READ_B: &str =
+    "fetch('/file-b').then((r) => r.text()).then((t) => document.title = 'b=' + t);";
 
-fn answer(mut stream: TcpStream) {
+fn answer(mut stream: TcpStream, files_sent: &AtomicUsize) {
     let mut reader = BufReader::new(stream.try_clone().expect("a second handle"));
     let mut request_line = String::new();
     if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
@@ -53,11 +63,24 @@ fn answer(mut stream: TcpStream) {
             break;
         }
     }
-    let (cookie, script) = match request_line.split_whitespace().nth(1) {
+    let path = request_line.split_whitespace().nth(1);
+    if path.is_some_and(|path| path.starts_with("/file-")) {
+        let number = (files_sent.fetch_add(1, Ordering::SeqCst) + 1).to_string();
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: max-age=600\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{number}",
+            number.len()
+        );
+        return;
+    }
+    let (cookie, script) = match path {
         Some("/set") => (
             "Set-Cookie: kept=yes; Max-Age=600\r\n",
             "localStorage.setItem('kept', 'yes'); document.title = 'set';",
         ),
+        Some("/read-a") => ("", READ_A),
+        Some("/read-b") => ("", READ_B),
         _ => (
             "",
             "var v = localStorage.getItem('kept'); \
@@ -77,9 +100,12 @@ fn answer(mut stream: TcpStream) {
 }
 
 fn serve(listener: TcpListener) {
+    // Each site counts the files it sends.
+    let files_sent = Arc::new(AtomicUsize::new(0));
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            thread::spawn(move || answer(stream));
+            let files_sent = files_sent.clone();
+            thread::spawn(move || answer(stream, &files_sent));
         }
     });
 }
@@ -129,11 +155,19 @@ fn one_run(run: &str, folder: &Path, port: &str) {
     if run == "after-a-restart" {
         go(&engine, &format!("{first}/show"), NOTHING);
         go(&engine, &format!("{second}/show"), KEPT);
+        // The file that was not read again since "Clear" is not brought back.
+        go(&engine, &format!("{first}/read-b"), "b=4");
         return;
     }
 
     go(&engine, &format!("{first}/set"), "set");
     go(&engine, &format!("{second}/set"), "set");
+    // Both files of both sites are sent once, and then come from the cache.
+    for site in [&first, &second] {
+        go(&engine, &format!("{site}/read-a"), "a=1");
+        go(&engine, &format!("{site}/read-b"), "b=2");
+        go(&engine, &format!("{site}/read-a"), "a=1");
+    }
     let page = format!("{first}/show");
     go(&engine, &page, KEPT);
     // Behind it: a tab of the other site, and a second tab of the first.
@@ -168,6 +202,9 @@ fn one_run(run: &str, folder: &Path, port: &str) {
     wait(&engine, behind, second_tab, NOTHING);
     assert_eq!(loads(&engine, other), left, "the other site's page stays");
     go(&engine, &format!("{second}/show"), KEPT);
+    go(&engine, &format!("{first}/read-a"), "a=3");
+    go(&engine, &format!("{second}/read-a"), "a=1");
+    go(&engine, &format!("{second}/read-b"), "b=2");
 }
 
 #[test]

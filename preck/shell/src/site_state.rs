@@ -419,8 +419,8 @@ impl SiteState {
         Some(panel.with_private_site_data(self.window.is_private()))
     }
 
-    /// Escape in the panel: from the list or the question about the site's data to the first view, and from the first view out of the
-    /// panel (section 9.1). Returns the control that gets the keyboard back, if the panel
+    /// Escape in the panel: from the list or the question about the site's data to the first
+    /// view, and from the first view out of the panel (section 9.1). Returns the control that gets the keyboard back, if the panel
     /// stayed open.
     pub fn escape(&mut self) -> Option<Control> {
         match self.page.panel.as_mut() {

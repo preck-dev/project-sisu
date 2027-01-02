@@ -81,7 +81,7 @@ The direction and the specifications say in words how the interface is meant to 
 5. "Site not working?", in two steps: turn blocking off here, and if that does not help, report it ([a broken site](broken-site.md), rule NR1).
 6. Clearing this site's cookies and data, which asks first inside the panel (SD3), and the way to the settings for all sites (SD8).
 
-**Today:** the panel is built ([`docs/shell.md`](../../shell.md#the-site-button-and-its-panel-issue-278)). "Clear this site's cookies and data" is not, because the engine cannot yet clear every kind of storage a site has.
+**Today:** the panel is built ([`docs/shell.md`](../../shell.md#the-site-button-and-its-panel-issue-278)), with "Clear this site's cookies and data" (issue #2876).
 
 ### 4. A permission question
 
