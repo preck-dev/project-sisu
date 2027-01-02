@@ -37,6 +37,7 @@ use paint_api::{
 };
 use servo_base::generic_channel::{SendError, TryReceiveError, measure_answer};
 use servo_base::id::{ContainerTimingID, PainterId, PipelineId, ScrollTreeNodeId, WebViewId};
+use servo_base::system_memory::system_memory;
 use webrender_api::units::LayoutRect;
 use webrender_api::{
     BuiltDisplayList, BuiltDisplayListDescriptor, DisplayItem, DisplayItemRef, DisplayListBuilder,
@@ -627,6 +628,7 @@ pub const LEAST_BYTES_WAITING_FOR_PAINTING_OF_A_PROCESS: usize = 64 << 20;
 pub struct PaintingTotal {
     bytes: AtomicUsize,
     most: usize,
+    most_of_a_process: usize,
     least_of_a_process: usize,
 }
 
@@ -637,16 +639,36 @@ impl PaintingTotal {
         Arc::new(PaintingTotal {
             bytes: AtomicUsize::new(0),
             most,
+            most_of_a_process: MOST_BYTES_WAITING_FOR_PAINTING,
             least_of_a_process,
         })
     }
 
-    /// A total with the engine's bounds.
+    /// A total with the engine's bounds for this computer.
     pub(crate) fn with_the_engines_bounds() -> Arc<PaintingTotal> {
-        PaintingTotal::of(
-            MOST_BYTES_WAITING_FOR_PAINTING_OF_ALL,
-            LEAST_BYTES_WAITING_FOR_PAINTING_OF_A_PROCESS,
-        )
+        PaintingTotal::for_a_computer_with(system_memory().map(|memory| memory.total))
+    }
+
+    /// The engine's bounds on a computer with `memory` bytes: all together at most a quarter of
+    /// it and [`MOST_BYTES_WAITING_FOR_PAINTING_OF_ALL`], one process at most half of that and
+    /// [`MOST_BYTES_WAITING_FOR_PAINTING`]. `None`, the system does not say: the two constants.
+    pub fn for_a_computer_with(memory: Option<u64>) -> Arc<PaintingTotal> {
+        let most = memory
+            .and_then(|memory| usize::try_from(memory / 4).ok())
+            .map_or(MOST_BYTES_WAITING_FOR_PAINTING_OF_ALL, |quarter| {
+                quarter.min(MOST_BYTES_WAITING_FOR_PAINTING_OF_ALL)
+            });
+        Arc::new(PaintingTotal {
+            bytes: AtomicUsize::new(0),
+            most,
+            most_of_a_process: (most / 2).min(MOST_BYTES_WAITING_FOR_PAINTING),
+            least_of_a_process: LEAST_BYTES_WAITING_FOR_PAINTING_OF_A_PROCESS,
+        })
+    }
+
+    /// The most of all processes together, and of one.
+    pub fn bounds_for_testing(&self) -> (usize, usize) {
+        (self.most, self.most_of_a_process)
     }
 
     /// The one that the content processes of this process, the first, share.
@@ -696,12 +718,12 @@ impl Waiting {
     /// Nothing waits yet; what will is counted into `all` too.
     pub(crate) fn of(all: Arc<PaintingTotal>) -> Waiting {
         Waiting {
-            all,
             bytes: AtomicUsize::new(0),
             messages: AtomicUsize::new(0),
-            most_bytes: AtomicUsize::new(MOST_BYTES_WAITING_FOR_PAINTING),
+            most_bytes: AtomicUsize::new(all.most_of_a_process),
             most_messages: AtomicUsize::new(MOST_MESSAGES_WAITING_FOR_PAINTING),
             most_beyond: AtomicUsize::new(MOST_AWAITED_BEYOND_THE_BOUND),
+            all,
         }
     }
 
@@ -752,6 +774,11 @@ impl ProcessRecord {
         self.painting_waits
             .most_beyond
             .store(messages, Ordering::Relaxed);
+    }
+
+    /// The most bytes that may wait for painting.
+    pub fn painting_bound_for_testing(&self) -> usize {
+        self.painting_waits.most_bytes.load(Ordering::Relaxed)
     }
 
     /// The bytes and messages that are counted as waiting for painting.
@@ -921,8 +948,11 @@ pub(crate) fn gate(
                     waiting.fetch_add(1, Ordering::Relaxed);
                 }
                 record.painting_waits.add(size);
-                // The thread has gone only if painting has.
-                let _ = size_of_next.send(size);
+                // The thread has gone if painting has, or it was never started: then nothing
+                // would take this off the count.
+                if size_of_next.send(size).is_err() {
+                    record.painting_waits.take(size);
+                }
                 Some(message)
             },
         )
@@ -974,6 +1004,7 @@ fn serve(
     for message in queued.into_iter().flatten() {
         let size = sizes.try_recv().unwrap_or(0);
         let passed = pass_on(record, message, held, waiting, &mut unreadable);
+        let mut painting_has_gone = false;
         if let Some(message) = passed {
             // The information and the data of a display list came after the message, and were
             // not in its size.
@@ -981,13 +1012,14 @@ fn serve(
                 .saturating_add(size)
                 .saturating_add(data_length(&message));
             messages += 1;
-            if painting.send(Ok(message)).is_err() {
-                // Painting has gone: the first process is shutting down.
-                break;
-            }
+            painting_has_gone = painting.send(Ok(message)).is_err();
             waker.wake();
         }
         record.painting_waits.take(size);
+        if painting_has_gone {
+            // The first process is shutting down.
+            break;
+        }
         // Wait while painting is behind, so that the process's messages stay in `queued`,
         // where they are counted (#719).
         if bytes < UNTAKEN_BYTES_BY_PAINTING / 2 && messages < UNTAKEN_MESSAGES_BY_PAINTING / 2 {
