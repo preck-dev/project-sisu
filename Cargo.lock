@@ -11169,11 +11169,13 @@ version = "0.10.0"
 dependencies = [
  "cpal",
  "log",
+ "malloc_size_of_derive",
  "rubato",
  "servo-base",
  "servo-malloc-size-of",
  "servo-media",
  "servo-media-audio",
+ "servo-media-av1",
  "servo-media-dummy",
  "servo-media-player",
  "servo-media-streams",
