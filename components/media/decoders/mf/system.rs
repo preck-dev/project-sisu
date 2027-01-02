@@ -276,11 +276,17 @@ impl Transform {
         if packet.is_empty() || packet.len() > PACKET_LIMIT {
             return Err(Error::Input);
         }
-        // SAFETY: the buffer holds `length` bytes while it is locked, and that many are written.
+        // SAFETY: a locked buffer holds `largest` bytes at `data`. That `data` is not null and
+        // that `largest` is enough is checked before the packet is written.
         let sample = unsafe {
             let buffer = MFCreateMemoryBuffer(length)?;
             let mut data = ptr::null_mut();
-            buffer.Lock(&mut data, None, None)?;
+            let mut largest = 0;
+            buffer.Lock(&mut data, Some(&mut largest), None)?;
+            if data.is_null() || length > largest {
+                buffer.Unlock()?;
+                return Err(Error::Output);
+            }
             ptr::copy_nonoverlapping(packet.as_ptr(), data, packet.len());
             buffer.Unlock()?;
             buffer.SetCurrentLength(length)?;
@@ -318,15 +324,24 @@ impl Transform {
 /// The bytes of a sample, in one piece, for as long as `read` runs.
 fn read_sample<T>(sample: &IMFSample, read: impl FnOnce(&[u8]) -> T) -> Result<T, Error> {
     // SAFETY: a locked buffer holds `length` bytes at `data` until it is unlocked, which is
-    // after the last use of the slice.
+    // after the last use of the slice. A slice is made only of an address that is not null and
+    // of no more than the buffer's largest length; for no bytes, Windows' address is not used.
     unsafe {
         let buffer: IMFMediaBuffer = sample.ConvertToContiguousBuffer()?;
         let mut data = ptr::null_mut();
+        let mut largest = 0;
         let mut length = 0;
-        buffer.Lock(&mut data, None, Some(&mut length))?;
-        let value = read(std::slice::from_raw_parts(data, length as usize));
+        buffer.Lock(&mut data, Some(&mut largest), Some(&mut length))?;
+        let bytes: Option<&[u8]> = if length == 0 {
+            Some(&[])
+        } else if data.is_null() || length > largest {
+            None
+        } else {
+            Some(std::slice::from_raw_parts(data, length as usize))
+        };
+        let value = bytes.map(read).ok_or(Error::Output);
         buffer.Unlock()?;
-        Ok(value)
+        value
     }
 }
 
@@ -638,4 +653,34 @@ fn choose_sound(transform: &Transform) -> Result<(u32, u32), Error> {
         return Err(Error::Output);
     }
     Ok((rate, channels))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No decoder is made here, so this needs no AppContainer.
+    #[test]
+    fn a_sample_of_no_bytes_is_read_as_an_empty_slice() {
+        // SAFETY: plain calls; each start is matched on this thread, after every object that was
+        // made is released.
+        unsafe {
+            CoInitializeEx(ptr::null(), COINIT_MULTITHREADED.0 as u32)
+                .ok()
+                .unwrap();
+            MFStartup(MF_VERSION, MFSTARTUP_LITE).unwrap();
+            {
+                let buffer = MFCreateMemoryBuffer(0).unwrap();
+                let mut data = ptr::null_mut();
+                buffer.Lock(&mut data, None, None).unwrap();
+                println!("a buffer of no bytes is locked at {data:p}");
+                buffer.Unlock().unwrap();
+                let sample = MFCreateSample().unwrap();
+                sample.AddBuffer(&buffer).unwrap();
+                assert_eq!(read_sample(&sample, <[u8]>::len).unwrap(), 0);
+            }
+            MFShutdown().unwrap();
+            CoUninitialize();
+        }
+    }
 }
