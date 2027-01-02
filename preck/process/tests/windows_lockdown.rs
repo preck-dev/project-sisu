@@ -1889,8 +1889,6 @@ fn a_media_process_opens_nothing_makes_no_connection_and_starts_nothing() {
         // Makes no connection.
         "connect to a port of this computer",
         "listen on a port",
-        // Starts nothing.
-        "start a program",
     ] {
         let answer = finding(&media, name).unwrap_or("no answer");
         assert!(
@@ -1898,6 +1896,18 @@ fn a_media_process_opens_nothing_makes_no_connection_and_starts_nothing() {
             "{name}: {answer}"
         );
     }
+    // Starts nothing. Under this token Rust cannot open the `NUL` device that it hands to a
+    // new program, so the try fails before Windows is asked for one; the ban itself is asked
+    // from outside.
+    let answer = finding(&media, "start a program").unwrap_or("no answer");
+    assert!(
+        answer.starts_with("refused") || answer.starts_with("failed ("),
+        "start a program: {answer}"
+    );
+    assert_eq!(
+        finding(&media, "from outside: policy: no child processes"),
+        Some("on")
+    );
     // Nor makes machine code, whatever the engine of this build does.
     for name in [
         "memory that is writable and executable at once",

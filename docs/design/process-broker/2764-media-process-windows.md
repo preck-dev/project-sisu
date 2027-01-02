@@ -75,7 +75,7 @@ The runner has no graphics card: the card columns show only where a device can b
 on new code, `no-win32k`, system fonts only, no child process, strict handle checks and a desktop of its own.
 
 AV1 and VP9: the runner lists no decoder for either (`MF_E_TOPO_CODEC_NOT_FOUND`, 0xC00D5212, in every row, also with no
-lockdown). They come as extensions from the Store and need a Windows 11 machine.
+lockdown). They come as extensions from the Store; the rows for them are from the Windows 11 machine below.
 
 ### What the table says
 
@@ -88,7 +88,25 @@ lockdown). They come as extensions from the Store and need a Windows 11 machine.
 3. **A graphics device is not made after the lockdown under `no-win32k` or under `untrusted`**, on a machine without a
    card.
 
-TODO-CARD
+### H.264, AV1 and VP9 on Windows 11 with a graphics card
+
+The same program, built by the same job, on a virtual machine with a GTX 1070 and a virtual screen. "Card: yes" means
+that 30 pictures came out and the first one was in the card's memory; how busy the card's video engine was is not
+measured. H.264 on the processor gave the same answers as on the server. AV1 and VP9 answered alike, on the processor
+and with the card.
+
+| Pieces | H.264, processor | H.264, card | AV1 and VP9 |
+|---|---|---|---|
+| no lockdown | yes | yes | yes |
+| token `low` or `restricted`; the same with all but `no-win32k` | yes | yes | no: no decoder (0x80070005) |
+| one of `job`, `job-ui`, `policies`, `no-new-code`, `microsoft-only`, `system-fonts`, `no-child`, `strict-handles`, `desktop`, on the token `low` | yes | yes | no, as under `low` alone |
+| `untrusted` | yes | `again` and `before` only | no |
+| `no-win32k` | yes | no device | no |
+| all, token `low` or `restricted` | yes | no device | no: none listed |
+| all but `no-win32k`, `appcontainer` | **yes** | **yes** | **yes** |
+| all, `appcontainer` | yes | no device | no: none listed |
+| token `lockdown`, alone or with the rest | no | no | no |
+| `lpac` | no | no | no |
 
 ### The AppContainer
 
@@ -97,7 +115,7 @@ lockdown](../process-lockdown-windows.md#51-the-tokens)). So an AppContainer wit
 with a registered profile, and the program readable by every AppContainer:
 
 - **The plain AppContainer** decodes H.264 on the processor in all three orders, with every other piece, `no-win32k`
-  too. `untrusted` is not among them: Windows sets an AppContainer's integrity level.
+  too. With a card, and for AV1 and VP9, it decodes only without `no-win32k`. `untrusted` is not among them: Windows sets an AppContainer's integrity level.
 - **The less privileged one** (`lpac`) does not get as far as COM (access denied, 0x80070005).
 
 ## A lockdown for Windows' decoders (proposed, not built)
@@ -105,17 +123,20 @@ with a registered profile, and the program readable by every AppContainer:
 To be read before it is built ([#2764](https://github.com/preck-dev/project-sisu/issues/2764)).
 
 For a second kind of media process, which runs Windows' decoders; the one above stays as it is for decoders linked into
-the program. What the table allows on the processor:
+the program. The one AppContainer row that decoded all three codecs, on the processor and on the card:
 
 | Piece | Proposed |
 |---|---|
 | token | `appcontainer` with `profile`, no capability, one container for each process |
 | job | `job`, `job-ui` |
-| policies | `policies`, `no-new-code`, `no-win32k`, `system-fonts`, `strict-handles` |
+| policies | `policies`, `no-new-code`, `system-fonts`, `strict-handles` |
 | processes and desktop | `no-child`, `desktop` |
+| `no-win32k` | only in a process that decodes H.264 on the processor and nothing else |
 
 What it costs, against a content process's lockdown:
 
+- **The calls into the window system stay open** wherever the card, AV1 or VP9 is wanted. That is a large part of
+  Windows' kernel that a content process cannot reach.
 - **It is looser.** In the measurement of [5.1](../process-lockdown-windows.md#51-the-tokens) an AppContainer read a
   file of Windows and the user's registry, loaded libraries, and could listen on a port. The registry is the one to
   weigh: a fault in a decoder could read what the user's programs keep there. Its connection to a port of the same
@@ -128,11 +149,9 @@ What it costs, against a content process's lockdown:
 
 Before it is built: a refusal test for each thing that it must not do (the user's files, a connection to this computer
 and to another one, a program started), and the same rows as above with `microsoft-only`, which was not tried with an
-AppContainer. A restricted token and an AppContainer in one, which is what Chromium does
+AppContainer, nor with the card's driver except on the token `low`. A restricted token and an AppContainer in one, which is what Chromium does
 ([6.7](../process-lockdown-windows.md#67-an-appcontainer-later-and-on-top)), would close the registry; the lockdown
 cannot make that today, and the probe did not try it.
-
-**With a graphics card nothing is proposed yet.** The rows above come from a machine without one.
 
 ## What is missing before it can be on by default
 
@@ -165,7 +184,7 @@ cannot make that today, and the probe did not try it.
    `MediaLockdown`), are Linux only.
 8. No limit on the memory of the process and no count of its threads: on Linux it has both.
 9. A test of the whole path, and the smoke test under the lockdown with a clip.
-10. For Windows' own decoders (H.264, later AV1 and VP9 with a card): the lockdown above.
+10. For Windows' own decoders (H.264, AV1, VP9, with or without a card): the lockdown above.
 
 ## The audit
 
