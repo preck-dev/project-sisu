@@ -55,10 +55,12 @@ in the card's memory. The three orders agree in every AppContainer row.
 | `lpac` with the three capabilities, and `no-win32k` | yes | no device | no: none listed |
 
 - **The fewest capabilities for H.264 are `lpacCom` and `registryRead`.** `lpacMedia` adds nothing here.
-- **The AppContainer on the restricted token did not start** (access denied, 0xC0000022, on Windows Server 2022). The
-  restricted token is the one of the piece `restricted`, handed to `CreateProcessAsUserW` with the container. One attempt
-  at a temporary token for the first thread, as `lockdown` has, did not make it start; whether the thread could act under
-  that token was not checked. Another restricted token, or building the token as Chromium does, was not tried.
+- **The AppContainer on the restricted token did not start** (access denied, 0xC0000022). That row is from Windows Server
+  2022: the program as it is now was not run with it on Windows 11. The restricted token is the one of the piece
+  `restricted`, handed to `CreateProcessAsUserW` with the container. A temporary token for the first thread, as `lockdown`
+  has, was tried and did not make it start on the Server either (whether the thread could act under it was not checked);
+  on Windows 11 Windows refused to put that token on the thread. Another restricted token, or building the token as
+  Chromium does, was not tried.
 - **`microsoft-only` did not stop this card's driver.** Only this card and this driver were tried.
 - Why no AV1 or VP9 decoder is listed in an LPAC was not looked into. Both come as extensions from the Store.
 
