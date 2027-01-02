@@ -43,6 +43,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import licence_sources
+
 # Keep in step with python/servo/platform/base.py and .github/workflows/dependencies.yml.
 CARGO_ABOUT_VERSION = "0.9.3"
 
@@ -219,8 +221,8 @@ UNFILLED_REVIEWED: dict = {
     "built into the programs; the package itself is ours and Servo's, under the MPL",
     "aws-lc-rs": "the notice is in the part of the page about AWS-LC",
     "aws-lc-sys": "the notice is in the part of the page about AWS-LC",
-    # Issue H of the licence review: the notices of the Wayland protocol files.
-    "wayland-protocols-plasma": "its notices are those of its protocol file, which another issue adds",
+    "wayland-protocols-plasma": "its notices are those of blur.xml, in a part of the page of their own "
+    "(licence_sources.py)",
 }
 
 # The programs that are published. A program that is added gets a row here. A page that is checked in is
@@ -567,6 +569,19 @@ def text_mistakes(name: str, text: str) -> list:
     return source_mistakes(name, text, forks) + unfilled_mistakes(name, text)
 
 
+def source_file_problems(name: str, page: str, manifest: str, features: str, default_features: bool = True) -> list:
+    """What the files inside the packages of a program ask for (licence_sources.py), for each of NOTICE_TARGETS.
+    The Wayland code is in the Linux build only, so its notices are read from that one."""
+    problems: list = []
+    for target in NOTICE_TARGETS:
+        packages = build_packages(manifest, features, target, default_features)
+        found = licence_sources.gpl_mistakes(name, packages)
+        if "linux" in target:
+            found += licence_sources.wayland_mistakes(name, page, packages)
+        problems += [problem for problem in found if problem not in problems]
+    return problems
+
+
 def expectations(page: Page | Variant) -> dict:
     """What a page has to hold and what it must not, as the arguments of mistakes_in."""
     return {
@@ -725,6 +740,7 @@ def check() -> int:
         problems += mistakes_in(page.program, fresh, **expectations(page))
         problems += text_mistakes(page.program, fresh)
         problems += notice_problems(page.program, fresh, page.manifest, page.features, page.default_features)
+        problems += source_file_problems(page.program, fresh, page.manifest, page.features, page.default_features)
         path = ROOT / page.path
         have = path.read_text(encoding="utf-8") if path.exists() else ""
         if have != fresh:
@@ -919,6 +935,7 @@ def self_test() -> int:
     notice_self_test()
     clarify_self_test()
     copies_self_test()
+    licence_sources.self_test()
     print("licence_pages.py self-test: ok")
     return 0
 

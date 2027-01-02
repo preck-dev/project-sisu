@@ -19,7 +19,7 @@ The flags are the ones `./mach test-tidy` passes, so that the two never disagree
 
 - names the package that needs the licence (and the comment says so);
 - says that the licence allows commercial use and does not ask for the source of the whole program (as MIT, Apache-2.0, MPL-2.0 and the licences of fonts do not), and says how it knows, with a link to the licence text;
-- for a licence of the GPL family (GPL, LGPL, AGPL), has a decision record in `docs/decisions/` first, because such a licence may ask for more than a notice. A package that offers one of these next to a permissive licence (`MIT OR GPL-2.0-only`) does not need an entry: `cargo deny` takes the permissive choice.
+- for a licence of the GPL family (GPL, LGPL, AGPL), has a decision record in `docs/decisions/` first, because such a licence may ask for more than a notice. A package that offers one of these next to a permissive licence (`MIT OR GPL-2.0-only`) does not need an entry: `cargo deny` takes the permissive choice. `cargo deny` sees the licence of a package only; `licence_pages.py check` also reads the files of each program's packages, and fails on one that names a licence of this family and is not in `GPL_REVIEWED` in `etc/ci/licence_sources.py` with its reason.
 
 An entry that no package needs any more is taken out in the same way, in both files.
 
