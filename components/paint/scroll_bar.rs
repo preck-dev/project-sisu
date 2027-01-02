@@ -342,6 +342,13 @@ impl BarPointer {
         }
     }
 
+    /// The page of which a thumb is held.
+    pub(crate) fn held_page(&self) -> Option<PipelineId> {
+        self.drag
+            .filter(|drag| !drag.released)
+            .map(|drag| drag.pipeline_id)
+    }
+
     /// Whether the pointer is the bar's and not the page's.
     pub(crate) fn has_the_pointer(&self) -> bool {
         self.hover.is_some() || self.drag.is_some_and(|drag| !drag.released)

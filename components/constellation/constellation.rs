@@ -2411,6 +2411,9 @@ where
             EmbedderToConstellationMessage::SetScrollStates(pipeline_id, scroll_states) => {
                 self.handle_set_scroll_states(pipeline_id, scroll_states)
             },
+            EmbedderToConstellationMessage::SetScrollBarHeld(pipeline_id, held) => {
+                self.handle_set_scroll_bar_held(pipeline_id, held)
+            },
             EmbedderToConstellationMessage::WebGLContextsLost(contexts) => {
                 self.handle_webgl_contexts_lost(contexts)
             },
@@ -13381,6 +13384,19 @@ where
             ))
         {
             warn!("Could not send scroll offsets to pipeline: {pipeline_id:?}: {error:?}");
+        }
+    }
+
+    fn handle_set_scroll_bar_held(&self, pipeline_id: PipelineId, held: bool) {
+        // A pipeline that has gone has no lists to build.
+        let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
+            return;
+        };
+        if let Err(error) = pipeline
+            .event_loop
+            .send(ScriptThreadMessage::SetScrollBarHeld(pipeline_id, held))
+        {
+            warn!("Could not tell {pipeline_id:?} of its scroll bar: {error:?}");
         }
     }
 

@@ -14,6 +14,10 @@
 //! the list of the new place sent before the scroll. What only `Paint` moves far, in the middle of
 //! a burst, shows the background until that list.
 //!
+//! While the person holds the thumb of the page's scroll bar, no list is cut (issue #2938): a
+//! drag crosses a long page faster than new lists can follow. A page whose last whole list was
+//! very large is cut all the same.
+//!
 //! While the person scrolls, twice as much is listed. Script that is busy builds no list, and
 //! what has piled up by then is worked off before the next one, so the page can be scrolled on
 //! for much longer than the script was busy.
@@ -84,6 +88,14 @@ pub(crate) fn area_around(
 
 /// Lists that follow each other in less than this are cut.
 const QUICKLY: Duration = Duration::from_millis(250);
+
+/// Whether the next list is whole because the thumb of the page's scroll bar is held.
+/// `whole_bytes` is the size of the last whole list that was built, `most` the largest size of
+/// one that is still built over and over while the thumb is held.
+fn whole_for_a_held_bar(preference: &str, held: bool, whole_bytes: usize, most: i64) -> bool {
+    held && matches!(preference, "" | "burst") &&
+        usize::try_from(most).is_ok_and(|most| whole_bytes <= most)
+}
 
 /// How long after a cut list, without another one, the whole page is listed again.
 const AT_REST: Duration = Duration::from_millis(500);
@@ -183,6 +195,10 @@ pub(crate) struct LastList {
     /// The same of a box in the page.
     box_scrolled: Cell<Option<Instant>>,
     left_out: Cell<u32>,
+    /// Whether the person holds the thumb of the page's scroll bar.
+    bar_held: Cell<bool>,
+    /// The size of the items of the last whole list.
+    whole_bytes: Cell<usize>,
     /// The page and the scroll frames of which something was left out, each with the area that
     /// is listed of it.
     areas: RefCell<Vec<(ExternalScrollId, PhysicalRect<Au>)>>,
@@ -190,8 +206,36 @@ pub(crate) struct LastList {
 
 impl LastList {
     pub(crate) fn cuts_next(&self, gliding: bool) -> bool {
+        let preference = pref!(layout_display_list_interest_area);
+        if self.whole_for_a_held_bar(&preference) {
+            return false;
+        }
         let since = self.built.get().map(|built| built.elapsed());
-        cuts(&pref!(layout_display_list_interest_area), since, gliding)
+        cuts(&preference, since, gliding)
+    }
+
+    fn whole_for_a_held_bar(&self, preference: &str) -> bool {
+        whole_for_a_held_bar(
+            preference,
+            self.bar_held.get(),
+            self.whole_bytes.get(),
+            pref!(layout_display_list_held_bar_max_bytes),
+        )
+    }
+
+    /// The thumb of the page's scroll bar was taken or let go. Returns whether a whole list
+    /// is wanted at once: the thumb is taken, and the last list was cut.
+    pub(crate) fn set_bar_held(&self, held: bool) -> bool {
+        self.bar_held.set(held);
+        !self.areas.borrow().is_empty() &&
+            self.whole_for_a_held_bar(&pref!(layout_display_list_interest_area))
+    }
+
+    /// The size of the items of the list that was just built and recorded.
+    pub(crate) fn record_size(&self, bytes: usize) {
+        if self.areas.borrow().is_empty() {
+            self.whole_bytes.set(bytes);
+        }
     }
 
     /// The drawing side has scrolled the page itself, or with `page` false a box in it, as it
@@ -581,6 +625,28 @@ mod tests {
         assert!(!cuts("burst", ms(33), true), "A gliding page");
         assert!(cuts("always", None, true));
         assert!(!cuts("off", ms(33), false));
+    }
+
+    #[test]
+    fn no_list_is_cut_while_the_bar_is_held_unless_the_page_is_too_large() {
+        assert!(whole_for_a_held_bar("", true, 1000, 1000));
+        assert!(whole_for_a_held_bar("burst", true, 0, 1000));
+        assert!(!whole_for_a_held_bar("", false, 1000, 1000), "Not held");
+        assert!(!whole_for_a_held_bar("", true, 1001, 1000), "Too large");
+        assert!(!whole_for_a_held_bar("", true, 0, -1), "Switched off");
+        assert!(!whole_for_a_held_bar("always", true, 0, 1000));
+    }
+
+    #[test]
+    fn taking_the_bar_asks_for_a_whole_list_only_after_a_cut_one() {
+        let list = LastList::default();
+        assert!(!list.set_bar_held(true), "The last list was whole");
+        let pipeline = webrender_api::PipelineId(0, 0);
+        list.areas
+            .borrow_mut()
+            .push((ExternalScrollId(0, pipeline), rect(0, 600)));
+        assert!(list.set_bar_held(true));
+        assert!(!list.set_bar_held(false));
     }
 
     #[test]

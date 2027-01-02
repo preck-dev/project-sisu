@@ -982,6 +982,12 @@ impl Layout for LayoutThread {
             .map(|(_, destination)| destination)
     }
 
+    fn set_scroll_bar_held(&mut self, held: bool) {
+        if self.last_list.set_bar_held(held) {
+            self.need_new_display_list.set(true);
+        }
+    }
+
     fn needs_new_display_list(&self) -> bool {
         self.need_new_display_list.get() || self.animated.has_update()
     }
@@ -2238,6 +2244,7 @@ impl LayoutThread {
         *self.pending_container_timing_records.borrow_mut() = container_timing_records;
 
         let (payload, descriptor) = built_display_list.into_data();
+        self.last_list.record_size(payload.items_data.len());
         // `Paint` can refuse the list of a page in a frame, or leave it out for lack of room,
         // and nothing tells layout. So each list of such a page is sent: the next one that
         // `Paint` can take puts the page there again.

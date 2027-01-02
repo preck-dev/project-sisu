@@ -421,6 +421,8 @@ pub enum ScriptThreadMessage {
     /// `Paint` scrolled and is updating the scroll states of the nodes in the given
     /// pipeline via the Constellation.
     SetScrollStates(PipelineId, ScrollStateUpdate),
+    /// The person took (`true`) or let go the thumb of the page's scroll bar.
+    SetScrollBarHeld(PipelineId, bool),
     /// The WebGL contexts with these numbers have lost their graphics device.
     LoseWebGLContexts(Vec<u64>),
     /// Evaluate the given JavaScript and return a result via a corresponding message

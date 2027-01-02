@@ -508,6 +508,10 @@ pub trait Layout {
         scroll_states: &FxHashMap<ExternalScrollId, LayoutVector2D>,
     );
 
+    /// The person took or let go the thumb of the page's scroll bar. While it is held the
+    /// display list holds the whole page, unless that is too large.
+    fn set_scroll_bar_held(&mut self, held: bool);
+
     /// Get the scroll offset of the given scroll node with id of [`ExternalScrollId`] or `None` if it does
     /// not exist in the tree.
     fn scroll_offset(&self, id: ExternalScrollId) -> Option<LayoutVector2D>;

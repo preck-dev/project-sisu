@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use dpi::PhysicalSize;
 use servo::{
-    InputEvent, JSValue, Key, KeyState, KeyboardEvent, NamedKey, Preferences, Scroll, WebView,
-    WebViewBuilder,
+    InputEvent, JSValue, Key, KeyState, KeyboardEvent, MouseButton, MouseButtonAction,
+    MouseButtonEvent, NamedKey, Preferences, Scroll, WebView, WebViewBuilder,
 };
 use url::Url;
 use webrender_api::units::{DevicePoint, DeviceVector2D};
@@ -24,12 +24,21 @@ use webrender_api::units::{DevicePoint, DeviceVector2D};
 use crate::common::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
 
 fn open(source: &str, interest_area: &str) -> (ServoTest, WebView) {
+    open_with(source, interest_area, |_| {})
+}
+
+fn open_with(
+    source: &str,
+    interest_area: &str,
+    set: impl FnOnce(&mut Preferences) + 'static,
+) -> (ServoTest, WebView) {
     let interest_area = interest_area.to_owned();
     let test = ServoTest::new_with_builder(move |builder| {
         let mut preferences = Preferences::default();
         preferences.network_proxy_mode = "none".into();
         preferences.dom_servo_helpers_enabled = true;
         preferences.layout_display_list_interest_area = interest_area;
+        set(&mut preferences);
         builder.preferences(preferences)
     });
     test.set_deadline(Duration::from_secs(60));
@@ -490,6 +499,39 @@ fn test_the_late_end_of_a_glide_does_not_end_the_next_one() {
         run("0");
     }
     assert_eq!(number(&test, &webview, "box.scrollTop"), at);
+}
+
+/// Issue #2938. Takes the thumb of the page's scroll bar, and returns what two lists in quick
+/// succession then leave out; lets go and waits until such lists are cut again.
+fn left_out_while_the_bar_is_held(most_bytes: i64) -> f64 {
+    let (test, webview) = open_with(PLACES, "burst", move |preferences| {
+        preferences.gfx_scroll_bars_enabled = true;
+        preferences.layout_display_list_held_bar_max_bytes = most_bytes;
+    });
+    assert_eq!(number(&test, &webview, BURST), 3.0);
+    // The thumb is at the top of the right edge.
+    let thumb = |action| {
+        webview.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
+            action,
+            MouseButton::Primary,
+            DevicePoint::new(495., 10.).into(),
+        )));
+    };
+    thumb(MouseButtonAction::Down);
+    let held = number(&test, &webview, BURST);
+    thumb(MouseButtonAction::Up);
+    assert_eq!(number(&test, &webview, BURST), 3.0, "Let go");
+    held
+}
+
+#[test]
+fn test_no_list_is_cut_while_the_scroll_bar_is_held() {
+    assert_eq!(left_out_while_the_bar_is_held(1 << 30), 0.0);
+}
+
+#[test]
+fn test_a_page_too_large_for_whole_lists_is_cut_while_the_scroll_bar_is_held() {
+    assert_eq!(left_out_while_the_bar_is_held(0), 3.0);
 }
 
 /// `#box` has a scroll bar of its own and holds what `PLACES` holds, on a page that is not long.

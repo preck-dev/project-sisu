@@ -113,6 +113,9 @@ pub enum EmbedderToConstellationMessage {
     /// The Servo renderer scrolled and is updating the scroll states of the nodes in the
     /// given pipeline via the constellation.
     SetScrollStates(PipelineId, ScrollStateUpdate),
+    /// The person took (`true`) or let go the thumb of the scroll bar of the page that is in
+    /// this pipeline.
+    SetScrollBarHeld(PipelineId, bool),
     /// Notify the constellation that a particular paint metric event has happened for the given pipeline.
     PaintMetric(PipelineId, PaintMetricEvent),
     /// These WebGL contexts, each with the `WebView` of its page, have lost their graphics
