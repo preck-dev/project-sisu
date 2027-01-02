@@ -203,6 +203,14 @@ impl MouseClickTracker {
             .and_then(|state| state.down_point.take())
     }
 
+    /// No button that is down now ends in a click.
+    fn forget_presses(&mut self) {
+        for state in self.state.values_mut() {
+            state.down_point = None;
+            state.reset_click_count();
+        }
+    }
+
     fn reset_all(&mut self) {
         for state in self.state.values_mut() {
             state.reset_click_count();
@@ -1457,6 +1465,40 @@ impl DocumentEventHandler {
         if let Some(active_element) = self.current_active_element.take() {
             active_element.set_active_state_on_inclusive_ancestors(no_gc, false);
         }
+    }
+
+    /// A press whose release will not come, as its window lost the focus or its tab is hidden:
+    /// `pointercancel`, the end of a capture, and no `mouseup` or `click`.
+    /// <https://w3c.github.io/pointerevents/#the-pointercancel-event>
+    pub(crate) fn cancel_press(&self, cx: &mut JSContext) {
+        if self.mouse_button_state.get().is_empty() {
+            return;
+        }
+        *self.drag_gesture.borrow_mut() = None;
+        self.unset_active_element(cx.no_gc());
+        {
+            let mut click_state = self.button_click_state.safe_borrow_mut(cx.no_gc());
+            click_state.forget_presses();
+        }
+
+        let pointer_id = PointerId::Mouse as i32;
+        self.release_disconnected_pointer_capture(cx, pointer_id, "mouse", true);
+        let target = self
+            .get_pointer_capture_target(pointer_id)
+            .or_else(|| self.current_hover_target.get())
+            .or_else(|| self.window.Document().GetDocumentElement());
+        self.mouse_button_state.set(MouseButtons::empty());
+        if let Some(target) = target {
+            self.fire_pointer_capture_event_at_target(
+                cx,
+                "pointercancel",
+                pointer_id,
+                "mouse",
+                true,
+                target.upcast(),
+            );
+        }
+        self.implicit_release_pointer_capture(cx, pointer_id, "mouse", true);
     }
 
     /// What a release, or anything else while a button is held, is aimed at when the pointer

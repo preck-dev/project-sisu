@@ -543,7 +543,12 @@ impl WebView {
     /// focus.
     pub fn set_focused(&self, focused: bool) {
         let old_focused = std::mem::replace(&mut self.inner_mut().focused, focused);
-        if old_focused != focused {
+        // A loss is passed on also when it is no news: a press may have been made since, on a
+        // page that does not have the keyboard, and its release will not come.
+        if !focused {
+            self.servo().paint().cancel_press(self.id());
+        }
+        if old_focused != focused || !focused {
             self.servo().constellation_proxy().send(
                 EmbedderToConstellationMessage::SetWebViewHasSystemFocus(self.id(), focused),
             );

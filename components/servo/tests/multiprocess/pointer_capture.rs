@@ -41,6 +41,8 @@ const PAGE: &str = "<!DOCTYPE html><style>body { margin: 0 } \
 iframe { display: block; border: 0; width: 200px; height: 100px; margin-top: 100px }</style>
 <script>
 var log = [];
+var buttons;
+addEventListener('mousemove', e => buttons = e.buttons, true);
 onmessage = e => log.push(e.data);
 for (const type of ['pointerdown', 'pointermove', 'pointerup', 'mousemove', 'mouseup', 'click'])
   addEventListener(type, () => log.push(`page ${type}`), true);
@@ -64,7 +66,7 @@ for (const type of ['mousedown', 'mouseup'])
   addEventListener(type, e => e.button == 1 && tell(`middle ${type} ${e.target.localName == 'div' ? e.target.id : e.target.localName}`));
 slider.ongotpointercapture = () => tell('got');
 slider.onlostpointercapture = () => tell('lost');
-for (const type of ['pointerdown', 'pointermove', 'pointerup', 'mouseup', 'click'])
+for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mouseup', 'click'])
   addEventListener(type, e => tell(`${type} ${name(e.target)} ${e.clientX} ${e.clientY}`));
 </script>";
 
@@ -244,13 +246,43 @@ fn drag_out_of_the_frame(multiprocess: bool) -> Result<(), String> {
     take_log(&servo_test, &webview, "page mousemove")?;
     drop(webview);
 
-    // And a tab that is hidden: the release goes to the tab that is shown then.
-    let webview = pressed()?;
-    webview.hide();
-    webview.show();
-    wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
-    move_to(&webview, 60., 40.);
-    take_log(&servo_test, &webview, "page mousemove")?;
+    // A tab that is hidden, whose release goes to the tab that is shown then, and a window that
+    // loses the focus, whose release may go nowhere: the press is taken away.
+    let hide: fn(&WebView) = |webview| {
+        webview.hide();
+        webview.show();
+    };
+    let unfocus: fn(&WebView) = |webview| {
+        webview.set_focused(false);
+        webview.set_focused(true);
+    };
+    for (case, take_away) in [("hidden", hide), ("unfocused", unfocus)] {
+        let webview = pressed()?;
+        take_away(&webview);
+        let heard =
+            take_log(&servo_test, &webview, "lost").map_err(|error| format!("{case}: {error}"))?;
+        if heard != "pointercancel slider 0 0,lost" {
+            return Err(format!("{case}: {heard}"));
+        }
+        wait_for_webview_scene_to_be_up_to_date(&servo_test, &webview);
+        // The page hears the pointer again, with no button down.
+        move_to(&webview, 60., 40.);
+        take_log(&servo_test, &webview, "page mousemove")
+            .map_err(|error| format!("{case}: {error}"))?;
+        let buttons = evaluate_javascript(&servo_test, webview.clone(), "buttons");
+        if buttons != Ok(JSValue::Number(0.)) {
+            return Err(format!("{case}: buttons {buttons:?}"));
+        }
+        // The capture has ended, and the next press is a new one.
+        move_to(&webview, 150., 190.);
+        take_log(&servo_test, &webview, "pointermove html 150 90")
+            .map_err(|error| format!("{case}: {error}"))?;
+        button(&webview, MouseButtonAction::Down, 50., 150.);
+        take_log(&servo_test, &webview, "got").map_err(|error| format!("{case}: {error}"))?;
+        button(&webview, MouseButtonAction::Up, 50., 150.);
+        take_log(&servo_test, &webview, "mouseup slider 50 50")
+            .map_err(|error| format!("{case}: {error}"))?;
+    }
     Ok(())
 }
 

@@ -2405,6 +2405,9 @@ impl ScriptThread {
             ScriptThreadMessage::SetWebViewHidden(pipeline_id, hidden) => {
                 self.handle_set_webview_hidden_msg(cx, pipeline_id, hidden)
             },
+            ScriptThreadMessage::CancelPress(pipeline_id) => {
+                self.handle_cancel_press(cx, pipeline_id)
+            },
             ScriptThreadMessage::PostMessage {
                 target: target_pipeline_id,
                 source_webview,
@@ -3567,6 +3570,16 @@ impl ScriptThread {
         {
             load.webview_hidden = hidden;
         }
+    }
+
+    /// End the press of a mouse button whose release will not come.
+    fn handle_cancel_press(&self, cx: &mut JSContext, pipeline_id: PipelineId) {
+        let Some(document) = self.documents.borrow().find_document(pipeline_id) else {
+            return;
+        };
+        // The press itself may still wait for the next rendering: it comes first.
+        self.process_pending_input_events(cx, pipeline_id);
+        document.event_handler().cancel_press(cx);
     }
 
     /// Tell the page's window, and its pictures, whether its `WebView` is hidden. Pictures of a

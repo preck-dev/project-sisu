@@ -261,6 +261,11 @@ impl WebViewRenderer {
 
     /// Set whether this [`WebViewRenderer`] is in the hidden state or not. Return `true` if the
     /// value changed or `false` otherwise.
+    /// Forget the press that stands: its release will not come.
+    pub(crate) fn cancel_press(&mut self) {
+        self.pressed_buttons.clear();
+    }
+
     pub(crate) fn set_hidden(&mut self, new_value: bool) -> bool {
         let old_value = std::mem::replace(&mut self.hidden, new_value);
         if new_value == old_value {
@@ -268,7 +273,7 @@ impl WebViewRenderer {
         }
         // The release of a press goes to the web view that is shown then, not to this one.
         if new_value {
-            self.pressed_buttons.clear();
+            self.cancel_press();
         }
 
         let _ = self.embedder_to_constellation_sender.send(

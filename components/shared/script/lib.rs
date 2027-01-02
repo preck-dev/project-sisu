@@ -293,6 +293,9 @@ pub enum ScriptThreadMessage {
     /// Says whether the `WebView` of this pipeline is hidden, which is what the page's
     /// visibility state follows.
     SetWebViewHidden(PipelineId, bool),
+    /// The press of a mouse button that stands on this page is taken away: its release will
+    /// not come (issue #2688).
+    CancelPress(PipelineId),
     /// Notifies script thread that a url should be loaded in this iframe.
     /// PipelineId is for the parent, BrowsingContextId is for the nested browsing context
     NavigateIframe(

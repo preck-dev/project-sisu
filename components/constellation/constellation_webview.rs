@@ -68,9 +68,9 @@ fn is_activating(event: &InputEvent) -> bool {
 
 /// A press of a mouse button that stands, and the page that it was made on (issue #2688).
 #[derive(Clone, Copy)]
-struct HeldPress {
-    pipeline_id: PipelineId,
-    buttons: MouseButtons,
+pub(crate) struct HeldPress {
+    pub(crate) pipeline_id: PipelineId,
+    pub(crate) buttons: MouseButtons,
 }
 
 /// Whether `event` may be sent to `target`. While a button is held, moves and buttons are for
@@ -457,11 +457,12 @@ impl ConstellationWebView {
     /// value changed.
     pub(crate) fn set_hidden(&mut self, hidden: bool) -> bool {
         let old_hidden = std::mem::replace(&mut self.hidden, hidden);
-        // The release of a press that a hidden tab holds goes to the tab that is shown.
-        if hidden {
-            self.held_press = None;
-        }
         old_hidden != self.hidden
+    }
+
+    /// End the record of the press that stands, if one does: its release will not come.
+    pub(crate) fn take_held_press(&mut self) -> Option<HeldPress> {
+        self.held_press.take()
     }
 
     /// Whether or not this [`ConstellationWebView`] has system focus.

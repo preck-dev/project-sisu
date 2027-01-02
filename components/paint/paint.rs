@@ -997,6 +997,16 @@ impl Paint {
             .set_webview_hidden(webview_id, true)
     }
 
+    /// The release of a press that stands on this web view will not come (issue #2688).
+    pub fn cancel_press(&self, webview_id: WebViewId) {
+        if let Some(webview_renderer) = self
+            .painter_of_mut(webview_id)
+            .webview_renderer_mut(webview_id)
+        {
+            webview_renderer.cancel_press();
+        }
+    }
+
     pub fn set_hidpi_scale_factor(
         &self,
         webview_id: WebViewId,
