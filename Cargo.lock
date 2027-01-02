@@ -4072,6 +4072,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "log",
  "peniko",
+ "png",
  "skrifa 0.49.0",
  "smallvec",
  "vello_common 0.4.0",
@@ -4707,6 +4708,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8fe4badf6aa94b0c8888a01da97c6c5b5757556ca683880f3bc77ff3ca3d2aae"
 dependencies = [
  "hashbrown 0.17.2",
+]
+
+[[package]]
+name = "hayro"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6bedb47ffdb2c83fcd15defb207cec51560fdc3bb00a69b971d367bb0756a4c5"
+dependencies = [
+ "ab_glyph_rasterizer",
+ "bytemuck",
+ "fearless_simd 1.4.0",
+ "hayro-interpret",
+ "kurbo 0.13.1",
+ "pic-scale",
+ "rustc-hash 2.1.5",
+ "vello_cpu 0.4.0",
 ]
 
 [[package]]
@@ -8354,6 +8371,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pic-scale"
+version = "0.7.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08309d4344bcf569476558c93dd1f8dce76f40e597f0d0e38b436f5c698b7d70"
+dependencies = [
+ "num-traits",
+ "pxfm",
+]
+
+[[package]]
 name = "pico-args"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10201,6 +10228,7 @@ dependencies = [
  "gleam",
  "glow 0.17.0",
  "gstreamer",
+ "hayro",
  "hayro-interpret",
  "http",
  "http-body-util",
@@ -14136,6 +14164,7 @@ dependencies = [
  "guillotiere 0.7.0",
  "log",
  "peniko",
+ "png",
  "smallvec",
  "thiserror 2.0.27",
 ]
@@ -14165,6 +14194,7 @@ dependencies = [
  "glifo 0.5.0",
  "hashbrown 0.17.2",
  "ordered-channel",
+ "png",
  "rayon",
  "thread_local",
  "vello_common 0.4.0",

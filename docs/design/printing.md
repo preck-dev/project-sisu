@@ -6,7 +6,7 @@
 
 # Printing a page
 
-- **Status:** a plan. Steps 1 and 2 are built (`WebView::save_as_pdf` gives a PDF with one sheet that holds the page's text; no boxes or pictures yet, and no menu offers it), and step 10, the trial on Windows, is done ([what it showed](#what-the-trial-on-windows-showed))
+- **Status:** a plan. Steps 1 to 3 are built (`WebView::save_as_pdf` gives a PDF with one sheet that holds the page's boxes and text; no pictures yet, and no menu offers it), and step 10, the trial on Windows, is done ([what it showed](#what-the-trial-on-windows-showed))
 - **Date:** 1 January 2027, read on `dev` at `8db3d4e4b0`
 - **Issue:** [#555](https://github.com/preck-dev/project-sisu/issues/555)
 - **Builds on:** [the menu](ux/menu.md) (MN2 and MN4: "Print" is left out until it works), [the process broker](process-broker.md), [fonts through the first process](process-fonts.md)
@@ -111,6 +111,9 @@ The test for all of it is one page that records every event, size, scroll positi
 | On the page | In the PDF |
 | --- | --- |
 | Blurred shadows, `filter`, `backdrop-filter` | Left out; the box itself is drawn |
+| Shadows without blur, `mix-blend-mode`, masks, `clip-path` with a path or polygon | Left out too, for now: what they would cut or blend is drawn whole |
+| `border-image` | The box's plain border, until step 4 |
+| `background-clip: text` | The background is left out until step 4. Text with a transparent fill colour is drawn in its box's `color`, or else in the background colour; with neither, as with a gradient alone, it does not show |
 | 3D transforms | Flattened |
 | Frames, canvas, WebGL, video | An empty box until step 15 |
 | Backgrounds | Drawn. Other browsers leave them out unless asked; then white text on a dark box must be darkened to be read, which is a second feature. A switch comes with the dialog |

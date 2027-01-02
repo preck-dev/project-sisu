@@ -4,8 +4,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The page as a PDF (`docs/design/printing.md`). For now one sheet with the page's text, made
-//! smaller where the page is wider than the sheet; boxes and pictures come with the next steps,
+//! The page as a PDF (`docs/design/printing.md`). For now one sheet with the page's boxes and
+//! text, made smaller where the page is wider than the sheet; pictures come with the next step,
 //! and more sheets when the page is cut into them.
 //!
 //! The file says of the person the page's title and language and nothing else: no address, no
@@ -57,7 +57,7 @@ pub(crate) fn write(
         let scale = points_for_a_pixel(paper.width, width);
         let mut surface = sheet.surface();
         surface.push_transform(&Transform::from_scale(scale, scale));
-        paint_pdf_page(&mut surface, stacking_context_tree);
+        paint_pdf_page(&mut surface, fragment_tree, stacking_context_tree);
         surface.pop();
         surface.finish();
     }
