@@ -303,9 +303,7 @@ impl TransmitBodyConnectHandler {
                 // Step 5.1.3
                 self.stop_reading();
             },
-            SendableBody::InMemory {
-                data, sent, done, ..
-            } => {
+            SendableBody::InMemory { data, sent, done } => {
                 // In case of the data being in-memory, send it from here,
                 // by-passing SpiderMonkey.
                 let chunk = next_body_piece(data, sent);
