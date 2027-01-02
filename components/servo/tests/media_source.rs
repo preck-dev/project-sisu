@@ -258,3 +258,17 @@ fn test_the_next_source_child_detaches_a_media_source_that_failed() {
     );
     assert_eq!(log, "true closed open");
 }
+
+#[test]
+fn test_preload_none_does_not_hide_a_revoked_object_url() {
+    let log = log_of(
+        "const url = URL.createObjectURL(new MediaSource());\
+         URL.revokeObjectURL(url);\
+         const audio = new Audio();\
+         audio.preload = 'none';\
+         audio.src = url;\
+         await next(audio, 'error');\
+         log.push(audio.error.code)",
+    );
+    assert_eq!(log, "4");
+}

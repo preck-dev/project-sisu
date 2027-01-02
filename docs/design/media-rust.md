@@ -309,7 +309,7 @@ Today a player takes the bytes of one file (`push_data`). It gets a third `Strea
 
 `end_of_stream`, `seek`, `play` and `pause` stay. A seek starts at the last key frame before the target. Where nothing is held the player waits, says `NeedData`, and goes on when the frames arrive.
 
-The player holds the bytes. Script holds a list of each frame's times, size and key flag, from which it makes `buffered`, decides what to drop and counts the quota. Which frames an append replaces is decided by that list and sent as `remove`.
+The player holds the bytes. Script holds a list of each frame's times, size and key flag, from which it makes `buffered`, decides what to drop and counts the quota. Which frames an append replaces or cuts short is decided by that list, which says so by the number of each frame; the player is sent the same.
 
 ### Limits
 
@@ -339,5 +339,5 @@ Each is a pull request, with the results of the `media-source` web platform test
 1. The interfaces, behind the preference.
 2. Object URLs, attaching to a media element, `sourceopen`, `duration`, `endOfStream`.
 3. The segment readers for WebM and MP4, as a part of their own with its fuzz target. They are our own, in `components/media/segments`: every frame must say whether it is a key frame, and the packets of Symphonia 0.6 do not. They take the bytes as they come, so they need no thread.
-4. Buffers: `appendBuffer`, `remove`, the quota, and the frame source in the player. Sound plays. The readers do not yet do two things that the MP4 byte stream format asks for: the offset of an edit list, and several `mdat` boxes for one `moof` box.
+4. Buffers: `appendBuffer`, `remove`, the quota, and the frame source in the player. Sound plays. The readers do not yet do two things that the MP4 byte stream format asks for: the offset of an edit list, and several `mdat` boxes for one `moof` box. The list of a buffer's frames (what an append replaces, what `remove` and the quota drop, what `buffered` says) is in `components/media/segments` too, with no append window yet.
 5. Pictures, after #2698, and the change of quality.
