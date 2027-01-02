@@ -105,7 +105,12 @@ wayland_step() {
         echo "--- the compositor's state"
         docker exec display ps -o pid,stat,time,wchan:30,args -C weston || true
         docker exec --env XDG_RUNTIME_DIR=/run/wayland --env WAYLAND_DISPLAY="${socket}" display \
-            timeout 10 weston-debug scene-graph || true
+            timeout 10 weston-debug scene-graph | tee "${results}/weston-${socket#wayland-}.scene.txt" || true
+        # A sleeping compositor still answers; what covers its screen then gives it away.
+        if grep -q 'desktop shell fade surface' "${results}/weston-${socket#wayland-}.scene.txt"; then
+            echo "FAILED: ${system}: ${name}: the Wayland compositor has gone to sleep" |
+                tee -a "${results}/failures.txt"
+        fi
     else
         failed="${before}"
     fi
