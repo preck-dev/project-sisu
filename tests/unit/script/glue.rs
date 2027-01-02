@@ -909,6 +909,31 @@ fn an_object_is_transferred() {
     });
 }
 
+/// Sending on a port of a page that is gone gives an error (issue #2836).
+#[test]
+fn a_port_of_a_page_that_is_gone_is_not_sent_on() {
+    in_a_thread(|thread| {
+        let stays = thread.load_about_blank();
+        let goes = thread.load_about_blank();
+        thread.with_window(goes, |window| {
+            window.check("globalThis.port = new MessageChannel().port1; return true;");
+        });
+        thread.share("port", goes, stays);
+        thread.exit(goes);
+        thread.with_window(stays, |window| {
+            // Twice: a refused port is not changed by the refusal.
+            window.check(
+                "
+                return [1, 2].every(() => {
+                    try { structuredClone(null, { transfer: [port] }); }
+                    catch (error) { return error.name === 'DataCloneError'; }
+                });
+                ",
+            );
+        });
+    });
+}
+
 /// A copied `ImageBitmap` leaves the first one as it is, and a transferred one is detached. A task resolves the
 /// promise that makes one, so this test has a script thread.
 #[test]
@@ -1441,30 +1466,5 @@ fn a_stop_during_json_ends_quietly() {
     in_a_window(|page| {
         assert!(page.a_stopped_json_body_ends_quietly());
         page.check("return JSON.parse('[1]')[0] === 1;");
-    });
-}
-
-/// Sending on a port of a page that is gone gives an error (issue #2836).
-#[test]
-fn a_port_of_a_page_that_is_gone_is_not_sent_on() {
-    in_a_thread(|thread| {
-        let stays = thread.load_about_blank();
-        let goes = thread.load_about_blank();
-        thread.with_window(goes, |window| {
-            window.check("globalThis.port = new MessageChannel().port1; return true;");
-        });
-        thread.share("port", goes, stays);
-        thread.exit(goes);
-        thread.with_window(stays, |window| {
-            // Twice: a refused port is not changed by the refusal.
-            window.check(
-                "
-                return [1, 2].every(() => {
-                    try { structuredClone(null, { transfer: [port] }); }
-                    catch (error) { return error.name === 'DataCloneError'; }
-                });
-                ",
-            );
-        });
     });
 }
