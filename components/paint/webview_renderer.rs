@@ -2385,7 +2385,7 @@ mod tests {
         AxesScrollSensitivity, ScrollableNodeInfo, SpatialTreeNodeInfo, TouchAction,
     };
     use servo_base::id::TEST_WEBVIEW_ID;
-    use webrender_api::units::LayoutSize;
+    use webrender_api::units::{DeviceSize, LayoutSize};
     use webrender_api::{IdNamespace, PipelineId as WebRenderPipelineId};
 
     use super::*;
@@ -2493,6 +2493,37 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_thumb_that_is_taken_stops_a_glide() {
+        let mut preferences = servo_config::prefs::get().clone();
+        preferences.gfx_scroll_bars_enabled = true;
+        servo_config::prefs::set(preferences);
+        let mut renderer = renderer();
+        renderer.root_pipeline_id = Some(page(1));
+        renderer.rect = DeviceRect::from_size(DeviceSize::new(500.0, 500.0));
+        renderer.scroll_viewport_by_key(LayoutVector2D::new(0.0, 500.0), false);
+        assert!(renderer.scroll_glides_running());
+
+        let bars = renderer.page_bars().unwrap();
+        let bar = bars.vertical.unwrap();
+        let tree = &renderer.pipelines[&page(1)].scroll_tree;
+        let position = scroll_bar::position(
+            tree,
+            node(page(1)),
+            ZoomedView::NONE,
+            scroll_bar::Axis::Vertical,
+        )
+        .unwrap();
+        let middle = bars.thumb_start(bar, position) + bar.thumb / 2.0;
+        renderer.take_for_scroll_bar(&InputEvent::MouseButton(MouseButtonEvent::new(
+            MouseButtonAction::Down,
+            MouseButton::Primary,
+            DevicePoint::new(495.0, middle).into(),
+        )));
+        assert!(renderer.bar_pointer.is_dragging());
+        assert!(!renderer.scroll_glides_running());
     }
 
     #[test]
