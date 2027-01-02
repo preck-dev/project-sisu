@@ -8,7 +8,7 @@
 //! (`docs/design/kept-apart.md`). Counted at the server.
 
 use std::collections::HashMap;
-use std::net::{TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -75,7 +75,12 @@ impl Site {
         config.alpn_protocols = vec![protocol.as_bytes().to_vec()];
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
 
-        let listener = TcpListener::bind("[::]:0").unwrap();
+        // Both names lead to this server.
+        let address = Ipv4Addr::LOCALHOST;
+        replace_host_table(HashMap::from(
+            ["localhost", "a.test"].map(|name| (name.to_owned(), address.into())),
+        ));
+        let listener = TcpListener::bind((address, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
         let handshakes = Arc::new(Mutex::new(Vec::new()));
@@ -444,11 +449,7 @@ fn clearing_a_site_ends_its_connections_and_tls_sessions(closes: bool) {
     for (thread, is_private) in [(&public, false), (&private, true)] {
         let site = Site::new("http/1.1", closes);
         // The same server, as one of a.
-        let port = site.url.port().unwrap();
-        let server = TcpStream::connect(("localhost", port)).unwrap();
-        let address = server.peer_addr().unwrap().ip();
-        replace_host_table(HashMap::from([("a.test".to_owned(), address)]));
-        let of_a = format!("https://a.test:{port}/");
+        let of_a = format!("https://a.test:{}/", site.url.port().unwrap());
         let of_a = of_a.as_str();
         let pages = [
             // A page of a, and a frame of another site in it.
