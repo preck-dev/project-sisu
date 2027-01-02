@@ -16,6 +16,7 @@ use symphonia::core::codecs::video::well_known::{
 };
 
 use super::Reader;
+use crate::mp4;
 
 const AV1_WEBM: &[u8] = include_bytes!("testdata/av1.webm");
 const AV1_MP4: &[u8] = include_bytes!("testdata/av1.mp4");
@@ -93,5 +94,15 @@ fn test_mp4_and_webm_that_break_off_or_lie_end() {
             lying[at..end].fill(0xff);
             read_to_the_end(&lying);
         }
+    }
+}
+
+/// Symphonia gets the source after the codecs were looked for, and must get it from the start.
+#[test]
+fn test_the_look_for_the_codecs_leaves_the_source_where_it_was() {
+    for file in [AV1_MP4, VP9_MP4, H264_MP4, AV1_WEBM] {
+        let mut source = Cursor::new(file.to_vec());
+        mp4::video_codecs(&mut source).expect("the source is not read");
+        assert_eq!(source.position(), 0);
     }
 }
