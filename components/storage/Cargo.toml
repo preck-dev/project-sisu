@@ -46,6 +46,9 @@ uuid = { workspace = true }
 vedro = { workspace = true }
 vedro-sql = { workspace = true, optional = true }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 profile = { workspace = true }
 servo-default-resources = { workspace = true }

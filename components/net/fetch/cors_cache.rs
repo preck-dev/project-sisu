@@ -130,7 +130,18 @@ impl CorsCache {
     /// Remove old entries
     pub fn cleanup(&mut self) {
         let now = Instant::now();
-        self.0.retain(|entry| now < entry.created + entry.max_age);
+        self.0.retain(|entry| {
+            entry
+                .created
+                .checked_add(entry.max_age)
+                .is_some_and(|end| now < end)
+        });
+    }
+
+    /// The max-age of each entry that the cache holds.
+    #[cfg(feature = "test-util")]
+    pub fn max_ages(&self) -> Vec<Duration> {
+        self.0.iter().map(|entry| entry.max_age).collect()
     }
 
     /// Returns true if an entry with a

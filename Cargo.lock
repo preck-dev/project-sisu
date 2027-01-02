@@ -8531,7 +8531,7 @@ dependencies = [
 
 [[package]]
 name = "preck-shell"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -11552,6 +11552,7 @@ dependencies = [
  "uuid",
  "vedro",
  "vedro-sql",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -11819,6 +11820,7 @@ dependencies = [
  "ohos-vsync",
  "ohos-window-manager-sys",
  "ohos-window-sys",
+ "preck-process",
  "psm",
  "raw-window-handle",
  "rfd",

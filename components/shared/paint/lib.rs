@@ -1224,6 +1224,8 @@ pub trait WebViewTrait {
     /// or pinch zoom, or HiDPI scale — so it can refresh geometry, such as the accessibility root
     /// node, that the embedder derives from the viewport rather than from a pipeline update.
     fn notify_viewport_updated(&self);
+    /// Make the pointer an arrow: it is on something that is `Paint`'s own, a scroll bar.
+    fn set_default_cursor(&self);
 }
 
 /// What entity is reporting that a `Pipeline` has exited. Only when all have

@@ -4,7 +4,6 @@
 
 #[cfg(feature = "storage-sql-conformance")]
 use std::path::PathBuf;
-#[cfg(feature = "storage-sql-conformance")]
 use std::sync::Arc;
 #[cfg(feature = "storage-sql-conformance")]
 use std::thread::{self, JoinHandle};
@@ -26,6 +25,7 @@ use vedro_sql::{Provider, conformance};
 
 use crate::cache_storage::start_cache_storage_thread;
 use crate::client_storage::{start_client_storage_thread, start_client_storage_thread_in_memory};
+use crate::quota::{Limits, Quota, disk_size};
 use crate::{DataDirectory, IndexedDBThreadFactory, WebStorageThreadFactory};
 
 enum StorageThreadType<'a> {
@@ -58,19 +58,31 @@ fn new_storage_thread_group(
     let (client_storage_gates, client_storage_processes) = channel_for_processes()?;
     let (cache_storage_gates, cache_storage_processes) = channel_for_processes()?;
     let label = storage_thread_type.label();
+    // The limits of IndexedDB, counted for both threads below.
+    let quota = Arc::new(Quota::new(match storage_thread_type {
+        StorageThreadType::Public(directory) => Limits::of_disk(disk_size(&directory.path())),
+        StorageThreadType::Private => Limits::private(),
+    }));
     // IndexedDB keeps its databases where client storage says.
     let client_storage: ClientStorageThreadHandle = match storage_thread_type {
-        StorageThreadType::Public(directory) => {
-            start_client_storage_thread(directory, client_storage_channel, client_storage_processes)
-        },
-        StorageThreadType::Private => {
-            start_client_storage_thread_in_memory(client_storage_channel, client_storage_processes)
-        },
+        StorageThreadType::Public(directory) => start_client_storage_thread(
+            directory,
+            client_storage_channel,
+            quota.clone(),
+            client_storage_processes,
+        ),
+        StorageThreadType::Private => start_client_storage_thread_in_memory(
+            client_storage_channel,
+            quota.clone(),
+            client_storage_processes,
+        ),
     };
     let idb: GenericSender<IndexedDBThreadMsg> = IndexedDBThreadFactory::new(
         mem_profiler_chan.clone(),
         format!("indexedDB-reporter-{label}{suffix}"),
         idb_channel,
+        quota,
+        client_storage.clone(),
     );
 
     let storage_dir = match storage_thread_type {

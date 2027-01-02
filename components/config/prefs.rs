@@ -77,6 +77,10 @@ pub fn set(preferences: Preferences) {
         preferences.layout_css_masking_enabled
     );
     stylo_static_prefs::set_pref!(
+        "layout.css.word-break.break-word.enabled",
+        preferences.layout_css_word_break_break_word_enabled
+    );
+    stylo_static_prefs::set_pref!(
         "layout.css.scroll-behavior.enabled",
         preferences.layout_css_scroll_behavior_enabled
     );
@@ -281,6 +285,10 @@ pub struct Preferences {
     pub dom_mediasource_enabled: bool,
     // feature: IndexedDB | #6963 | Web/API/IndexedDB_API
     pub dom_indexeddb_enabled: bool,
+    /// For tests: the bytes that one site may keep in IndexedDB. 0 for the limit of the browser.
+    pub dom_indexeddb_site_limit_bytes: i64,
+    /// The same for all sites together. For tests.
+    pub dom_indexeddb_total_limit_bytes: i64,
     // feature: IntersectionObserver | #35767 | Web/API/Intersection_Observer_API
     pub dom_intersection_observer_enabled: bool,
     pub dom_microdata_testing_enabled: bool,
@@ -368,6 +376,10 @@ pub struct Preferences {
     /// useful when modifying the shaders, to ensure they all compile after each change is
     /// made.
     pub gfx_precache_shaders: bool,
+    /// Whether a page that can be scrolled has a scroll bar that lies over it. Off in the
+    /// engine, as tests compare pictures; the browser's window has it on. The name begins
+    /// with `gfx_` so that no content process gets it.
+    pub gfx_scroll_bars_enabled: bool,
     /// Whether or not antialiasing is enabled for text rendering.
     pub gfx_text_antialiasing_enabled: bool,
     /// Whether or not subpixel antialiasing is enabled for text rendering.
@@ -465,6 +477,8 @@ pub struct Preferences {
     /// Enable the `scroll-behavior` property.
     pub layout_css_scroll_behavior_enabled: bool,
     pub layout_css_text_overflow_enabled: bool,
+    /// Enable the value `break-word` of the `word-break` property.
+    pub layout_css_word_break_break_word_enabled: bool,
     pub layout_css_webkit_text_fill_color_enabled: bool,
     // feature: CSS writing modes | #2560 | Web/CSS/Guides/Writing_modes
     pub layout_css_writing_mode_enabled: bool,
@@ -653,6 +667,8 @@ impl Preferences {
             dom_wakelock_enabled: false,
             dom_mediasource_enabled: false,
             dom_indexeddb_enabled: false,
+            dom_indexeddb_site_limit_bytes: 0,
+            dom_indexeddb_total_limit_bytes: 0,
             dom_intersection_observer_enabled: false,
             dom_microdata_testing_enabled: false,
             dom_navigator_protocol_handlers_enabled: false,
@@ -723,6 +739,7 @@ impl Preferences {
             fonts_sans_serif: String::new(),
             fonts_serif: String::new(),
             gfx_precache_shaders: false,
+            gfx_scroll_bars_enabled: false,
             gfx_text_antialiasing_enabled: true,
             gfx_subpixel_text_antialiasing_enabled: true,
             gfx_texture_swizzling_enabled: true,
@@ -782,6 +799,7 @@ impl Preferences {
             layout_css_masking_enabled: true,
             layout_css_scroll_behavior_enabled: true,
             layout_css_text_overflow_enabled: true,
+            layout_css_word_break_break_word_enabled: true,
             layout_css_webkit_text_fill_color_enabled: false,
             layout_css_writing_mode_enabled: false,
             layout_display_list_interest_area: String::new(),
