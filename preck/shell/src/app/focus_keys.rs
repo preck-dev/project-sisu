@@ -47,6 +47,7 @@ impl App {
         }
         // The menu of a row of downloads closes when the keyboard goes past it.
         let focus = self.leave_downloads_menu(focus);
+        let stays = self.focus == focus;
         self.focus = focus;
         // Whoever has taken the keyboard elsewhere and brings it back means the page that is
         // shown then, also while a typed address is still on its way.
@@ -77,8 +78,10 @@ impl App {
             Focus::Group(id) => self.reveal_in_row(Hit::Label(id)),
             _ => self.reveal_question(),
         };
-        // The suggestions close when the keyboard leaves the address field (rule G3).
-        if focus != Focus::Address {
+        // The suggestions close when the keyboard leaves the field that is typed in (rule G3):
+        // those under the search field also when it goes to the address field.
+        let left_search = self.suggestions_below && !self.in_search(focus);
+        if left_search || (focus != Focus::Address && !(stays && self.in_search(focus))) {
             self.close_panel_of_field();
         }
         if focus != Focus::Page {
@@ -89,6 +92,7 @@ impl App {
             .or_else(|| self.password_focus_task(focus))
             .or_else(|| self.side_focus_task(focus))
             .or_else(|| self.tile_focus_task(focus))
+            .or_else(|| self.search_focus_task(focus))
             .unwrap_or_else(|| focus_task(focus));
         let moved = scrolled.chain(moved);
         // A message box in a low window scrolls to its field or check box, and the new tab page
@@ -166,6 +170,9 @@ impl App {
             return task;
         }
         // The menu and the form of the tiles of the new tab page.
+        if let Some(task) = self.new_tab_key(shortcut) {
+            return task;
+        }
         if let Some(task) = self.tile_key(shortcut) {
             return task;
         }
@@ -261,7 +268,7 @@ impl App {
             (shortcut.ctrl, shortcut.alt, shortcut.shift, shortcut.key) ==
                 (false, false, false, Key::Down) &&
             self.tabs.active().address_edited &&
-            self.access_state().focus == Focus::Address
+            self.typing_address(self.access_state().focus)
         {
             let typed = self.tabs.active().address.clone();
             self.open_panel(&typed);
@@ -270,7 +277,7 @@ impl App {
         // The panel under the address field: Down and Up move the highlight, and Escape
         // closes them (section 7.1 of the address field's specification). Shift+Delete takes a
         // page of the history out of the list (rule HI7).
-        if self.suggestions.is_some() && self.access_state().focus == Focus::Address {
+        if self.suggestions.is_some() && self.typing_address(self.access_state().focus) {
             match (shortcut.ctrl, shortcut.alt, shortcut.shift, shortcut.key) {
                 (false, false, false, Key::Down) => return self.move_suggestion(true),
                 (false, false, false, Key::Up) => return self.move_suggestion(false),
@@ -382,7 +389,18 @@ impl App {
     pub(super) fn page_stops(&self) -> Vec<Stop> {
         match self.tabs.active().content {
             Content::Start(page) => {
-                start_page::stops(page, &self.tile_controls(), self.closed_names().len())
+                let tiles = self.tile_controls();
+                let own = self.shows_new_tab();
+                start_page::stops(
+                    page,
+                    start_page::Parts {
+                        tiles: &tiles,
+                        search: own && self.new_tab_shows().search,
+                        closed: self.closed_names().len(),
+                        customise: own,
+                        panel: self.customising(),
+                    },
+                )
             },
             Content::Web |
             Content::Settings |
@@ -407,6 +425,12 @@ impl App {
         match self.page_stops().get(index) {
             Some(Stop::Tiles(control)) => self.activate_tile_control(*control),
             Some(Stop::Closed(number)) => self.reopen_page(*number),
+            // The field is given the keyboard; Space typed in it is a character, and the caret
+            // stays where it is.
+            Some(Stop::Search) if self.focus == Focus::Stop(index) => Task::none(),
+            Some(Stop::Search) => self.set_focus(Focus::Stop(index)),
+            Some(Stop::Customise) => self.toggle_customise(),
+            Some(Stop::Panel(item)) => self.press_panel(*item),
             Some(Stop::Choice(choice)) => {
                 self.choices.toggle(*choice);
                 Task::none()

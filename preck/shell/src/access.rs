@@ -100,7 +100,7 @@ pub use self::notice::{line_button_node, line_button_of, ours_button_node, ours_
 use self::page_message::page_message_nodes;
 pub use self::page_message::{page_message_node, page_message_stop_of};
 pub use self::pages::{
-    BookmarksTree, HistoryTree, Star, StartTree, bookmarks_item_of, bookmarks_node,
+    BookmarksTree, HistoryTree, Star, StartChoice, StartTree, bookmarks_item_of, bookmarks_node,
     history_item_of, history_node,
 };
 use self::pages::{bookmarks_nodes, page_nodes, start_nodes};
@@ -1446,7 +1446,7 @@ fn keyboard_node(state: &State) -> NodeId {
         (state
             .start
             .as_ref()
-            .is_some_and(|page| index < page.stops.len() + page.closed.len()) ||
+            .is_some_and(|page| index < page.count()) ||
             state
                 .ours
                 .as_ref()

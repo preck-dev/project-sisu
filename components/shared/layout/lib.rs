@@ -724,6 +724,8 @@ pub enum BoxAreaType {
 pub enum ContentBoxMapping {
     ToDocument,
     FromDocument,
+    /// As `FromDocument`, but from the origin of the padding box.
+    FromDocumentToPaddingEdge,
 }
 
 pub type CSSPixelRectVec = Vec<Rect<Au, CSSPixel>>;

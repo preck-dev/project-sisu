@@ -58,7 +58,9 @@ fn the_new_tab_page_has_a_stop_and_a_node_for_each_tile_and_closed_page() {
         vec![
             Stop::Tiles(Control::Tile(0)),
             Stop::Tiles(Control::Add),
-            Stop::Closed(0)
+            Stop::Search,
+            Stop::Closed(0),
+            Stop::Customise
         ]
     );
     let start = app.access_state().start.expect("the page");

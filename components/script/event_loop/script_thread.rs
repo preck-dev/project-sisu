@@ -45,9 +45,9 @@ use devtools_traits::{
 use embedder_traits::resources::{self, Resource};
 use embedder_traits::user_contents::{UserContentManagerId, UserContents, UserScript};
 use embedder_traits::{
-    EmbedderControlId, EmbedderControlResponse, EmbedderMsg, FocusSequenceNumber,
+    EmbedderControlId, EmbedderControlResponse, EmbedderMsg, FocusSequenceNumber, InputEvent,
     InputEventOutcome, JavaScriptEvaluationError, JavaScriptEvaluationId, MediaSessionActionType,
-    ViewportDetails, WebDriverScriptCommand,
+    TouchEventType, ViewportDetails, WebDriverScriptCommand,
 };
 use encoding_rs::Encoding;
 use euclid::Rect;
@@ -174,6 +174,7 @@ use crate::event_loop::document_collection::DocumentCollection;
 use crate::event_loop::document_loader::DocumentLoader;
 use crate::event_loop::gathering;
 use crate::event_loop::held_responses::{HELD_TASK_LIMIT, HeldResponses};
+use crate::event_loop::idle_period::{Busy, Conditions, end_of_period, idle_deadline};
 use crate::event_loop::last_handler_limit::LastHandlerLimit;
 use crate::event_loop::picture_due::{INPUT_INTERVAL, picture_is_due};
 use crate::event_loop::script_mutation_observers::ScriptMutationObservers;
@@ -495,6 +496,12 @@ pub struct ScriptThread {
     /// also do this when animating. Renderer-based calls always take precedence.
     #[no_trace]
     scheduled_update_the_rendering: RefCell<Option<TimerId>>,
+
+    /// The end of the idle period that began last (issue #2760).
+    idle_period_end: Cell<Option<Instant>>,
+
+    /// The last sign of somebody scrolling.
+    last_scroll: Cell<Option<Instant>>,
 
     /// Whether an animation tick or ScriptThread-triggered rendering update is pending. This might
     /// either be because the Servo renderer is managing animations and the [`ScriptThread`] has
@@ -1217,6 +1224,8 @@ impl ScriptThread {
                     gpu_id_hub,
                     layout_factory,
                     scheduled_update_the_rendering: Default::default(),
+                    idle_period_end: Default::default(),
+                    last_scroll: Default::default(),
                     needs_rendering_update: Arc::new(AtomicBool::new(false)),
                     #[cfg(feature = "devtools")]
                     debugger_global: debugger_global
@@ -1694,6 +1703,108 @@ impl ScriptThread {
         }
     }
 
+    /// The next message. If none is waiting and the loop is idle, one idle callback is run
+    /// instead, and the turn goes on as if a timer had fired.
+    fn next_event(&self, cx: &mut JSContext, fully_active: &FxHashSet<PipelineId>) -> MixedMessage {
+        let mut wake_at = None;
+        let idle_callbacks_wait = self.can_continue_running_inner() &&
+            self.documents.borrow().iter().any(|(_, document)| {
+                document.is_fully_active() && document.idle_callbacks().any_waiting()
+            });
+        if idle_callbacks_wait {
+            if let Some(message) = self.receivers.try_recv(&self.task_queue, fully_active) {
+                return message;
+            }
+            match self.run_an_idle_callback(cx) {
+                Ok(()) => return MixedMessage::TimerFired,
+                Err(busy) => wake_at = busy.look_again,
+            }
+        }
+        self.receivers.recv(
+            &self.task_queue,
+            &self.timer_scheduler.borrow(),
+            fully_active,
+            wake_at,
+        )
+    }
+
+    /// The end of the idle period `end` as it stands now, for a callback that began at `began`.
+    pub(crate) fn idle_period_end_as_of_now(&self, end: Instant, began: Instant) -> Instant {
+        end_of_period(
+            end,
+            began,
+            self.timer_scheduler.borrow().next_deadline(),
+            self.has_running_animations()
+                .then(|| self.last_render_opportunity_time.get().unwrap_or(began)),
+        )
+    }
+
+    /// <https://w3c.github.io/requestidlecallback/#start-an-idle-period-algorithm>
+    fn run_an_idle_callback(&self, cx: &mut JSContext) -> Result<(), Busy> {
+        let now = Instant::now();
+        let rendering_waits = self.needs_rendering_update.load(Ordering::Relaxed) ||
+            self.documents
+                .borrow()
+                .iter()
+                .any(|(_, document)| document.needs_rendering_update(cx.no_gc()));
+        let deadline = idle_deadline(&Conditions {
+            now,
+            rendering_waits,
+            last_scroll: self.last_scroll.get(),
+            next_timer: self.timer_scheduler.borrow().next_deadline(),
+            last_frame_while_animating: self
+                .last_render_opportunity_time
+                .get()
+                .filter(|_| self.has_running_animations()),
+        })?;
+
+        let documents: Vec<_> = self
+            .documents
+            .borrow()
+            .iter()
+            .filter(|(_, document)| document.is_fully_active())
+            .map(|(_, document)| DomRoot::from_ref(&*document))
+            .collect();
+        let mut hidden_until = None;
+        let period_end = match self.idle_period_end.get() {
+            Some(end) if now < end => end,
+            _ => {
+                for document in &documents {
+                    let window = document.window();
+                    let hidden = window.webview_hidden() || window.throttled();
+                    let allowed = document.idle_callbacks().start_period(now, hidden);
+                    hidden_until = hidden_until.into_iter().chain(allowed).min();
+                }
+                self.idle_period_end.set(Some(deadline));
+                deadline
+            },
+        };
+
+        let Some(document) = documents
+            .iter()
+            .find(|document| document.idle_callbacks().any_runnable())
+        else {
+            // Callbacks that were asked for during this period wait for the next one.
+            return Err(Busy {
+                look_again: Some(hidden_until.unwrap_or(period_end)),
+            });
+        };
+        self.profile_event(
+            ScriptThreadEventCategory::TimerEvent,
+            Some(document.window().pipeline_id()),
+            || {
+                let mut realm = enter_auto_realm(cx, &**document);
+                let cx = &mut realm.current_realm();
+                document.idle_callbacks().run_next(
+                    cx,
+                    document.window().upcast(),
+                    period_end.min(deadline),
+                );
+            },
+        );
+        Ok(())
+    }
+
     /// Handle incoming messages from other tasks and the task queue.
     fn handle_messages(&self, cx: &mut JSContext) -> ControlFlow<()> {
         // Notify the background-hang-monitor we are waiting for an event.
@@ -1702,11 +1813,7 @@ impl ScriptThread {
         // Receive at least one message so we don't spinloop.
         debug!("Waiting for event.");
         let fully_active = self.get_fully_active_document_ids();
-        let event = self.receivers.recv(
-            &self.task_queue,
-            &self.timer_scheduler.borrow(),
-            &fully_active,
-        );
+        let event = self.next_event(cx, &fully_active);
 
         // Gather all that is waiting as `sequential`, what the first process has sent in front.
         let mut sequential = gathering::gather(
@@ -2686,6 +2793,7 @@ impl ScriptThread {
     }
 
     fn handle_set_scroll_states(&self, pipeline_id: PipelineId, scroll_states: ScrollStateUpdate) {
+        self.last_scroll.set(Some(Instant::now()));
         let Some(window) = self.documents.borrow().find_window(pipeline_id) else {
             warn!("Received scroll states for closed pipeline {pipeline_id}");
             return;
@@ -4888,6 +4996,14 @@ impl ScriptThread {
                 ));
             return;
         };
+        let scrolls = match event.event.event {
+            InputEvent::Wheel(_) => true,
+            InputEvent::Touch(ref touch) => matches!(touch.event_type, TouchEventType::Move),
+            _ => false,
+        };
+        if scrolls {
+            self.last_scroll.set(Some(Instant::now()));
+        }
         document.event_handler().note_pending_input_event(event);
     }
 

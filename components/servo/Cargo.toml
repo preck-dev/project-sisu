@@ -242,6 +242,7 @@ webxr = { workspace = true, optional = true, features = ["glwindow", "headless"]
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webxr = { workspace = true, optional = true, features = ["glwindow", "headless", "openxr-api"] }
+windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 
 # Used for the geoclue support on Linux
 [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
@@ -271,7 +272,8 @@ rustls = { workspace = true, default-features = false }
 servo-allocator = { workspace = true }
 # This must always be a path dependency, we don't want to add a dependency on a
 # crates.io version of ourselves - we want to enable a feature of ourselves.
-servo = { path = ".", features = ["subtlecrypto", "testbinding", "tracing", "webgl", "webgpu"] }
+# Without the default features, which hold `boa`: a build of the tests on SpiderMonkey leaves them out (issue #2806).
+servo = { path = ".", default-features = false, features = ["subtlecrypto", "testbinding", "tracing", "webgl", "webgpu"] }
 tempfile = { workspace = true }
 tracing = { workspace = true }
 tungstenite = { workspace = true }

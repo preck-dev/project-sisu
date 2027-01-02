@@ -7,7 +7,7 @@ use std::ops::Deref;
 
 use dom_struct::dom_struct;
 use embedder_traits::MouseButton;
-use euclid::Point2D;
+use euclid::{Point2D, Vector2D};
 use js::context::JSContext;
 use js::rust::HandleObject;
 use keyboard_types::Modifiers;
@@ -241,7 +241,7 @@ impl PointerEventMethods<crate::DomTypeHolder> for PointerEvent {
             scroll_offset.x as i32 + init.parent.clientX,
             scroll_offset.y as i32 + init.parent.clientY,
         );
-        PointerEvent::new_with_proto(
+        let event = PointerEvent::new_with_proto(
             cx,
             window,
             proto,
@@ -272,7 +272,12 @@ impl PointerEventMethods<crate::DomTypeHolder> for PointerEvent {
             init.isPrimary,
             Deref::deref(&init.coalescedEvents.as_ref_slice()),
             Deref::deref(&init.predictedEvents.as_ref_slice()),
-        )
+        );
+        event.mouseevent.set_movement(Vector2D::new(
+            *init.parent.movementX,
+            *init.parent.movementY,
+        ));
+        event
     }
 
     /// <https://w3c.github.io/pointerevents/#dom-pointerevent-pointerid>

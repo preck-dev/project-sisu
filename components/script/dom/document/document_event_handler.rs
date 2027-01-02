@@ -1243,6 +1243,16 @@ impl DocumentEventHandler {
             input_event,
         );
 
+        // How far the pointer has come since the last move in this document. Nothing is kept
+        // of a pointer that has left it, so no frame learns where it was outside.
+        // <https://w3c.github.io/pointerlock/#extensions-to-the-mouseevent-interface>
+        if let Some(previous) = old_mouse_move_point &&
+            !is_compatibility_event_for_touch
+        {
+            let movement = hit_test_result.point_in_frame.to_i32() - previous.to_i32();
+            mouse_event.set_movement(movement.to_f64());
+        }
+
         // Send pointermove event before mousemove.
         // If pointer capture is active, retarget the pointer/mouse events to
         // the capture element. Boundary events (pointerover/out/enter/leave)
@@ -2154,6 +2164,21 @@ impl DocumentEventHandler {
             event.is_cancelable(),
             Some(hit_test_result.point_in_node),
         );
+        // A touch point that moves has come from where it was the last time.
+        if matches!(event.event_type, TouchEventType::Move) &&
+            let Some(previous) = self
+                .active_touch_points
+                .borrow()
+                .iter()
+                .find(|point| point.Identifier() == identifier)
+        {
+            pointer_event
+                .upcast::<MouseEvent>()
+                .set_movement(Vector2D::new(
+                    f64::from(*client_x as i32 - *previous.ClientX() as i32),
+                    f64::from(*client_y as i32 - *previous.ClientY() as i32),
+                ));
+        }
         self.fire_pointer_event(cx, &pointer_event, &pointer_target);
 
         // Process pending pointer capture after firing event, but skip if we just

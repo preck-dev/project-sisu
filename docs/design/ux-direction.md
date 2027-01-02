@@ -354,22 +354,25 @@ Assumption: nobody has been interviewed. These four sketches are working guesses
 +------------------------------------------------------------------------------+
 |  <   >   R  | Search or enter an address_                        |        =  |
 +------------------------------------------------------------------------------+
+|                                                           [Customise]        |
+|                    [ G ]  [ W ]  [ M ]  [ + ]                                |
 |                                                                              |
-|    Your sites                                                                |
-|    [ + ]   Nothing is here until you pin a site.                             |
+|              [ Search with <engine> or enter an address       ]              |
 |                                                                              |
-|    Blocked in the last 7 days: 214 requests on 37 sites.                     |
-|    Counted on this computer. Never sent anywhere.                            |
-|                                                                              |
+|         +- Blocked in the last 7 days -+  +- Recently closed ------+         |
+|         | 214                          |  | A page                 |         |
+|         +------------------------------+  +------------------------+         |
 +------------------------------------------------------------------------------+
 ```
 
 The numbers in this drawing, and in the drawing of section 5.6, are made up to show the layout.
 
 - **Opens at once, with the cursor in the address field.**
-- **Shows only the person's own pinned sites,** empty at first, with nothing preset; and one line counting what was blocked, which can be hidden.
-- **Makes no network request.** No icons fetched from a service, no weather, no feed, no "what's new".
-- **No search box in the page.** The address field is the search box; two are a duplicate.
+- **Shows only what is the person's own:** the sites they pinned and visit often, the pages they closed last (three at most) and the count of what was blocked. Nothing is preset, no advertising, no news. A card with nothing to say is not there.
+- **Makes no network request.** No icons fetched from a service, no weather, no feed, no "what's new". The three backgrounds (Night, Dusk, Forest) are drawn by the program, and text keeps a contrast of at least 4.5 to 1 on each.
+- **Has a search field**, by the owner's decision of 1 January 2027, which takes the place of "no search box in the page". It is the address field in another place: what is typed is the tab's address, with the same suggestions and the same Enter.
+- **Every part can be taken off:** "Customise this page" and Settings have the same switches (sites, sites visited often, search field, cards) and the choice of the background.
+- **A private window's page** is plain and dark and only says what the window keeps ([private windows](ux/windows.md), section 4). In high contrast there is no picture.
 
 ### 5.6 How protection is shown
 
@@ -484,7 +487,7 @@ The first start has two parts, then a welcome page.
    - Four sentences on what the browser does without being asked: it blocks ads and trackers; it sends nothing about the person to its makers; it tells sites honestly what it is; some sites will not work yet, and here is how to report one.
    - Two optional things, none chosen in advance: bring bookmarks from a file; make this the default browser.
 
-No account, no theme chooser, no tour. **The page has no donation line** (decision 4) **and no choice of search engine** (decision 2): Brave Search is the default (changed on 1 January 2027, issue #2711), and the person can change it in settings. The earlier recommendation, a choice of engine on the welcome page with none chosen in advance and a line about donations, is withdrawn.
+No account, no theme chooser, no tour. **The page has no donation line** (decision 4) **and no choice of search engine** (decision 2): Brave Search is the default (changed on 1 January 2027, issue #2711), and the person can change it in settings. The choice is made before it: since 1 January 2027 the owner has a new profile choose the engine on [the first-run screen](first-run.md#changed-for-the-choice-of-the-search-engine), with the default engine chosen in advance ([#2667](https://github.com/preck-dev/project-sisu/issues/2667)). The earlier recommendation, a choice of engine on the welcome page with none chosen in advance and a line about donations, is withdrawn.
 
 ### 5.14 Saying what it cannot do
 
@@ -556,7 +559,7 @@ These are choices about what the product is and what it may say, which no amount
 | # | Decision | Options | Recommendation (earlier) | Decided (10 December 2026) |
 | --- | --- | --- | --- | --- |
 | 1 | **The direction itself** | Familiar and quiet; A, sidebar first; B, workbench | Familiar and quiet, for the reasons in sections 5 and 6. | **Familiar and quiet.** Sidebars are ruled out: no sidebar-first layout, no side panels, and vertical tabs are no longer planned. Workbench was not ruled out by name, but the recommended direction is taken. |
-| 2 | **The search engine,** and whether money may ever come from one | (a) one fixed engine chosen on merit; (b) a choice on the welcome page, with none chosen in advance; (c) a choice with one engine put first. And separately: confirm that a paid search deal is ruled out by "donations are the only income". | (b), with a short honest line under each engine, and no paid deal. If one must be put first, it is one that keeps no record of searches. Which engines are on the list needs its own look. | **Brave Search is the default search engine** (the owner, 1 January 2027, issue #2711). A paid search arrangement is not ruled out. Before that, from 10 December 2026, the answer was: "Qwant is the default search engine." |
+| 2 | **The search engine,** and whether money may ever come from one | (a) one fixed engine chosen on merit; (b) a choice on the welcome page, with none chosen in advance; (c) a choice with one engine put first. And separately: confirm that a paid search deal is ruled out by "donations are the only income". | (b), with a short honest line under each engine, and no paid deal. If one must be put first, it is one that keeps no record of searches. Which engines are on the list needs its own look. | **Brave Search is the default search engine** (the owner, 1 January 2027, issue #2711). A paid search arrangement is not ruled out. Changed on 1 January 2027 also in this: a new profile chooses the engine at its first start, with the default engine chosen in advance ([section 5.13](#513-first-run)). Before that, from 10 December 2026, the answer was: "Qwant is the default search engine." |
 | 3 | **How strict the browser is out of the box** | (a) blocking on, cookies kept, like Brave; (b) also clear everything at every close, like Mullvad Browser; (c) ask at first run, like Vivaldi | (a). Strictness that logs people out every day conflicts with "general use". (b) is offered as one switch in settings. | **Two modes, User-friendly and Privacy first,** chosen by the person at installation (or at first start where there is no installer). The detail is in [#129](https://github.com/Preckster/project-sisu/issues/129). |
 | 4 | **Whether the browser itself ever mentions donations,** and where | (a) never, only on the website; (b) one line in "About" and on the welcome page; (c) a reminder now and then | (b). Vivaldi keeps a "Donate!" label in settings (seen); anything that interrupts breaks principle 3. | **Never.** The browser does not mention donations anywhere: not in About, not on the welcome page, not in settings. |
 | 5 | **Whether screen-reader support on Windows gates the first public release** | (a) yes; (b) no, it follows later | (a). The roadmap already names WCAG 2.2 and EN 301 549, and asks a lawyer about the European Accessibility Act. Leaving it for later is the expensive order. The cost is not known until the spike in follow-up 1 is done. | **No.** It does not gate the first public release. The accessibility work continues; it is not a release gate. |

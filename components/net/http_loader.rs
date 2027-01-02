@@ -38,7 +38,8 @@ use hyper::Response as HyperResponse;
 use hyper::body::{Bytes, Frame};
 use hyper::ext::ReasonPhrase;
 use hyper::header::{HeaderName, TRANSFER_ENCODING};
-use hyper_util::client::legacy::connect::capture_connection;
+use hyper_util::client::legacy::Error as HyperError;
+use hyper_util::client::legacy::connect::{CaptureConnection, capture_connection};
 use ipc_channel::IpcError;
 use ipc_channel::ipc::{self, IpcSender};
 use ipc_channel::router::ROUTER;
@@ -93,8 +94,8 @@ use uuid::Uuid;
 use crate::async_runtime::spawn_task;
 use crate::connections::{self, ASKER, Asker};
 use crate::connector::{
-    CACertificates, CertificateErrorOverrideManager, ConnectionError, Distrust, HandshakeCutOff,
-    RequestBoxedBody, Road, TlsHandshakeInfo, VerifierChoice, tls_config_with,
+    CACertificates, CertificateErrorOverrideManager, ConnectionError, ConnectionUse, Distrust,
+    HandshakeCutOff, RequestBoxedBody, Road, TlsHandshakeInfo, VerifierChoice, tls_config_with,
 };
 use crate::cookie::ServoCookie;
 use crate::cookie_storage::CookieStorage;
@@ -753,6 +754,9 @@ async fn obtain_response(
     stalled: CancellationToken,
     // Set when the proxy itself refused the request for want of a password it accepts.
     proxy_wants_password: &StdArc<AtomicBool>,
+    // Set when the request was lost because the server had closed a used connection.
+    lost: &StdArc<AtomicBool>,
+    new_connection: bool,
 ) -> Result<(HyperResponse<Decoder>, DevtoolsResponse), NetworkError> {
     #[cfg(feature = "devtools")]
     let (destination, pipeline_id, browsing_context_id) = {
@@ -967,11 +971,20 @@ async fn obtain_response(
     let gate = road.gate.clone();
     let tunnel_refused = proxy_wants_password.clone();
     let captured = capture_connection(&mut request);
+    let (on_connection, lost) = (captured.clone(), lost.clone());
     let asker = Asker::of(&fetch_params.request, context.cancellation_listener.clone());
-    let response = connections::track(road.client.request(request), captured, asker.clone());
+    let client = if new_connection {
+        &road.fresh_client
+    } else {
+        &road.client
+    };
+    let response = connections::track(client.request(request), captured, asker.clone());
     let client_future = ASKER
         .scope(asker, response)
         .and_then(move |res| {
+            if let Some(used) = res.extensions().get::<ConnectionUse>() {
+                used.set_served();
+            }
             // TODO(#21271) response_start: immediately after receiving first byte of response
             #[cfg(feature = "devtools")]
             let msg = if let Some(request_id) = request_id {
@@ -1024,6 +1037,9 @@ async fn obtain_response(
         })
         .map_err(move |error| {
             warn!("network error: {error:?}");
+            if lost_on_a_used_connection(&on_connection, &error) {
+                lost.store(true, Ordering::SeqCst);
+            }
             let causes = || {
                 std::iter::successors(
                     Some(&error as &(dyn std::error::Error + 'static)),
@@ -1088,6 +1104,38 @@ async fn obtain_response(
         ));
     }
     result
+}
+
+/// Whether a request failed because the server had closed a connection that it had answered on
+/// before, and nothing of an answer to this request came (issue #2786).
+fn lost_on_a_used_connection(captured: &CaptureConnection, error: &HyperError) -> bool {
+    let connection = captured.connection_metadata();
+    let Some(connected) = connection.as_ref() else {
+        return false;
+    };
+    let mut extras = http::Extensions::new();
+    connected.get_extras(&mut extras);
+    let Some(used) = extras.get::<ConnectionUse>().filter(|used| used.served()) else {
+        return false;
+    };
+    if !connected.is_negotiated_h2() {
+        // HTTP/1 carries one request at a time, so any byte would be of its answer.
+        return used.unanswered();
+    }
+    // HTTP/2 reads for all its streams. No head of an answer came, or this would be no error;
+    // what is left to tell apart is a closed connection from a refusal of this request.
+    std::iter::successors(std::error::Error::source(error), |cause| cause.source()).any(|cause| {
+        // hyper takes an error of the socket out of h2's.
+        cause.is::<std::io::Error>() ||
+            cause.downcast_ref::<h2::Error>().is_some_and(|error| {
+                error.is_io() ||
+                    (error.is_go_away() && error.is_remote()) ||
+                    error.reason() == Some(h2::Reason::REFUSED_STREAM)
+            }) ||
+            cause
+                .downcast_ref::<hyper::Error>()
+                .is_some_and(hyper::Error::is_canceled)
+    })
 }
 
 /// Remove `user:password@` from the address of a request.
@@ -2665,7 +2713,9 @@ async fn http_network_fetch(
             );
             let mut body = body;
             let mut fetch_terminated_sender = fetch_terminated_sender;
-            // Once more for each password that the proxy asks for and the person gives.
+            // Once more for each password that the proxy asks for and the person gives, and
+            // once for a request that a closed connection lost.
+            let mut sent_again = false;
             let (road, response_stream, msg) = loop {
                 // A process that stops writing the body ends the request: what is dropped then
                 // holds a connection and the part of the body that has come.
@@ -2674,6 +2724,7 @@ async fn http_network_fetch(
                 let secure = url.is_secure_scheme();
                 let login = road.proxy.login(secure, url.host_str().unwrap_or_default());
                 let proxy_wants_password = StdArc::new(AtomicBool::new(false));
+                let lost = StdArc::new(AtomicBool::new(false));
                 let response_future = obtain_response(
                     fetch_params,
                     &road,
@@ -2684,6 +2735,8 @@ async fn http_network_fetch(
                     fetch_terminated_sender,
                     stalled.clone(),
                     &proxy_wants_password,
+                    &lost,
+                    sent_again,
                 );
 
                 // This will only get the headers, the body is read later
@@ -2723,8 +2776,27 @@ async fn http_network_fetch(
                     },
                     Err(error) => error,
                 };
-                // A body without a source was read once and cannot be sent again.
+                // A server may close an idle connection just as a request is put on it. A GET or
+                // HEAD without a body is safe to send again: once, over a new connection, the
+                // same way as the first, with the proxy setting as it is now (issue #2786).
+                // Never a POST.
                 let request = &mut fetch_params.request;
+                if !sent_again &&
+                    lost.load(Ordering::SeqCst) &&
+                    matches!(request.method, Method::GET | Method::HEAD) &&
+                    request.body.is_none() &&
+                    !road.gate.is_closed()
+                {
+                    sent_again = true;
+                    debug!("A used connection was closed: sending the request once more.");
+                    body = None;
+                    let (sender, receiver) = unbounded_channel();
+                    fetch_terminated_sender = sender;
+                    fetch_terminated_receiver = receiver;
+                    let _ = fetch_terminated_sender.send(false);
+                    continue;
+                }
+                // A body without a source was read once and cannot be sent again.
                 let replayable = request
                     .body
                     .as_ref()
