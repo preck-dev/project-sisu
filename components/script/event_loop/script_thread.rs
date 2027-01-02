@@ -514,6 +514,21 @@ pub struct ScriptThread {
     /// change that requires a rendering update.
     needs_rendering_update: Arc<AtomicBool>,
 
+    /// The tab pages discarded since the last collection made for them (issue #2638).
+    pages_to_collect: Cell<usize>,
+
+    /// Set by a timer: it is time to look whether they can be collected.
+    pages_to_collect_due: Arc<AtomicBool>,
+
+    /// When input last reached a page of this thread, or a tab's page was last discarded in it.
+    last_use: Cell<Option<Instant>>,
+
+    /// When input last reached a page of this thread.
+    last_input: Cell<Option<Instant>>,
+
+    /// Since when so many discarded pages wait that a page in use no longer holds them back.
+    many_pages_since: Cell<Option<Instant>>,
+
     #[cfg(feature = "devtools")]
     debugger_global: Option<Dom<DebuggerGlobalScope>>,
 
@@ -1230,6 +1245,11 @@ impl ScriptThread {
                     idle_period_end: Default::default(),
                     last_scroll: Default::default(),
                     needs_rendering_update: Arc::new(AtomicBool::new(false)),
+                    pages_to_collect: Default::default(),
+                    pages_to_collect_due: Default::default(),
+                    last_use: Default::default(),
+                    last_input: Default::default(),
+                    many_pages_since: Default::default(),
                     #[cfg(feature = "devtools")]
                     debugger_global: debugger_global
                         .map(|debugger_global| debugger_global.as_traced()),
@@ -1333,6 +1353,76 @@ impl ScriptThread {
 
         let _guard = ScriptUserInteractingGuard::new(self.is_user_interacting.clone());
         document.event_handler().handle_pending_input_events(cx);
+    }
+
+    /// Counts a discarded tab page whose garbage is to be collected (issue #2638). Neither engine
+    /// does so by itself soon: much of what a document holds is outside its heap, which alone
+    /// says when it is time. Without this, pages stay that nothing can show again.
+    fn collect_garbage_of_a_page_later(&self) {
+        self.last_use.set(Some(Instant::now()));
+        let waiting = self.pages_to_collect.get();
+        self.pages_to_collect.set(waiting + 1);
+        if waiting == 0 {
+            self.look_at_pages_to_collect_later(Duration::from_secs(1));
+        }
+    }
+
+    fn look_at_pages_to_collect_later(&self, duration: Duration) {
+        let due = self.pages_to_collect_due.clone();
+        self.schedule_timer(TimerEventRequest {
+            callback: Box::new(move || due.store(true, Ordering::Relaxed)),
+            duration,
+        });
+    }
+
+    /// A collection stops every page of this thread, for some hundred milliseconds with large
+    /// pages. A thread that shows nothing (hidden tabs, kept pages) is collected at once: nobody
+    /// waits for it. One with a page on view waits until that has been at rest for a while, and
+    /// then one collection does for all the pages left since. The bound keeps a page in use
+    /// without an end from keeping them all; then the collection still waits for a moment without
+    /// input, so that it does not begin in the middle of a scroll.
+    fn collect_garbage_of_a_page_if_due(&self, cx: &mut JSContext) {
+        const REST: Duration = Duration::from_secs(30);
+        const MOST_PAGES_WAITING: usize = 10;
+        const PAUSE: Duration = Duration::from_secs(1);
+        const LONGEST_WAIT_FOR_A_PAUSE: Duration = Duration::from_secs(10);
+
+        if !self.pages_to_collect_due.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        let on_view =
+            self.documents.borrow().iter().any(|(_, document)| {
+                document.is_fully_active() && !document.window().webview_hidden()
+            });
+        let at_rest = self
+            .last_use
+            .get()
+            .is_none_or(|last_use| last_use.elapsed() >= REST);
+        if on_view && !at_rest {
+            if self.pages_to_collect.get() < MOST_PAGES_WAITING {
+                self.look_at_pages_to_collect_later(PAUSE);
+                return;
+            }
+            let since = self.many_pages_since.get().unwrap_or_else(Instant::now);
+            self.many_pages_since.set(Some(since));
+            let pause_left = self
+                .last_input
+                .get()
+                .and_then(|last_input| PAUSE.checked_sub(last_input.elapsed()));
+            if let Some(pause_left) = pause_left &&
+                since.elapsed() < LONGEST_WAIT_FOR_A_PAUSE
+            {
+                self.look_at_pages_to_collect_later(pause_left);
+                return;
+            }
+        }
+        self.pages_to_collect.set(0);
+        self.many_pages_since.set(None);
+        #[expect(unsafe_code)]
+        unsafe {
+            JS_GC(cx, GCReason::API);
+        }
+        servo_allocator::give_free_memory_back_later();
     }
 
     fn cancel_scheduled_update_the_rendering(&self) {
@@ -1856,6 +1946,8 @@ impl ScriptThread {
         script_bindings::refcounted::sweep_trusted();
         // The same for promises, which neither engine looks for.
         LivePromiseReferences::prune_promises_dropped_elsewhere();
+
+        self.collect_garbage_of_a_page_if_due(cx);
 
         debug!("Processing {} messages", sequential.len());
         let batch_start = Instant::now();
@@ -2660,6 +2752,8 @@ impl ScriptThread {
                 self.handle_media_session_action(cx, pipeline_id, action)
             },
             ScriptThreadMessage::SendInputEvent(webview_id, id, event) => {
+                self.last_use.set(Some(Instant::now()));
+                self.last_input.set(Some(Instant::now()));
                 self.handle_input_event(webview_id, id, event)
             },
             #[cfg(feature = "webgpu")]
@@ -4309,6 +4403,9 @@ impl ScriptThread {
             document.script_animations().clear();
 
             if !document.window_detached() {
+                // Asked before the browsing context goes.
+                let was_a_tabs_page = window.is_top_level();
+
                 // We discard the browsing context after requesting layout shut down,
                 // to avoid running layout on detached iframes.
                 if discard_browsing_context == DiscardBrowsingContext::Yes {
@@ -4329,6 +4426,12 @@ impl ScriptThread {
                 window.clear_js_runtime();
                 // What the page held is free now.
                 servo_allocator::give_free_memory_back_later();
+
+                // Not for a frame, which pages make and drop all the time, and not in a
+                // thread with no page left, which ends and frees all.
+                if was_a_tabs_page && self.documents.borrow().iter().next().is_some() {
+                    self.collect_garbage_of_a_page_later();
+                }
             }
         }
 
