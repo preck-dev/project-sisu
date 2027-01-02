@@ -222,8 +222,8 @@ The window keeps three things of sites between runs ([data-folder.md](ux/data-fo
 
 | | Goes | Stays |
 | --- | --- | --- |
-| HTTP cache, in memory and on disk; preflights | every partition with the site as `top` or as `inner` | what other sites' pages asked of its address: that is theirs |
-| Connections and TLS sessions | the two clients with the site as `top`: its pages, and all that they embed | the client for what is embedded below another site. All embedded sites there share it, and the pool cannot drop one host. So the server of a cleared site can still know, by a TLS session, a browser that had it embedded below the same other site. It goes when that other site is cleared, when everything is, when 64 others were used since, or with the browser |
+| HTTP cache, in memory and on disk; preflights | every partition with the site as `top` or as `inner`, and in all others, the browser's own too, what came from the site's addresses: its server could know the browser again by a mark in such an answer (an `ETag`), as by a cookie, and its cookies go everywhere too | what other sites' pages asked of other sites |
+| Connections and TLS sessions | the two clients with the site as `top`: its pages, and all that they embed. And every other client that was used for a server of the site (`Clients::asked`), whoever asked. The pool cannot drop one host, so the other servers of such a client see one new connection and handshake | the clients that were never used for a server of the site |
 | Passwords of HTTP sign-ins (`AuthCache`) | those for every server of the site, at any port | those for the servers of other sites |
 | HSTS | what the site's own hosts asked for | the list that comes with the browser, which says nothing about the person, and what other sites asked for |
 

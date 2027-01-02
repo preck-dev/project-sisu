@@ -7,6 +7,8 @@
 //! The HTTP cache and the cache of preflights are kept apart by site (`docs/design/kept-apart.md`).
 //! Counted at the server: what it is asked for again was not found by the page that asked.
 
+use std::collections::HashMap;
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -20,7 +22,7 @@ use http_body_util::combinators::BoxBody;
 use hyper::body::Incoming;
 use hyper::{Request as HyperRequest, Response as HyperResponse};
 use net::fetch::methods::FetchContext;
-use net::test_util::{Server, make_server};
+use net::test_util::{Server, make_server, replace_host_table};
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{Destination, Referrer, RequestBuilder, RequestMode};
 use net_traits::response::Response;
@@ -49,6 +51,8 @@ struct Site {
     asked: Arc<Mutex<Vec<(Method, String)>>>,
     /// The answers, but not those to preflights, may not be read by another origin.
     denies: Arc<AtomicBool>,
+    /// Somebody has asked whether a kept answer is still good.
+    revalidated: Arc<AtomicBool>,
     context: FetchContext,
 }
 
@@ -56,14 +60,20 @@ impl Site {
     fn new() -> Self {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let denies = Arc::new(AtomicBool::new(false));
+        let revalidated = Arc::new(AtomicBool::new(false));
         let (noted, denied) = (asked.clone(), denies.clone());
+        let conditional = revalidated.clone();
         let (server, url) = make_server(
             move |request: HyperRequest<Incoming>,
                   response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
                 let is_preflight = request.method() == Method::OPTIONS;
                 let path = request.uri().path().to_owned();
                 noted.lock().push((request.method().clone(), path));
+                if request.headers().contains_key(header::IF_NONE_MATCH) {
+                    conditional.store(true, Ordering::SeqCst);
+                }
                 let headers = response.headers_mut();
+                headers.insert(header::ETAG, HeaderValue::from_static("\"mark\""));
                 headers.insert(
                     header::CACHE_CONTROL,
                     HeaderValue::from_static("max-age=3600"),
@@ -85,6 +95,7 @@ impl Site {
             d: ServoUrl::parse(&format!("http://127.0.0.1:{port}/")).unwrap(),
             asked,
             denies,
+            revalidated,
             context: new_fetch_context(None, None, None),
         }
     }
@@ -154,12 +165,12 @@ impl Site {
     }
 
     /// The methods that the server sees when a document in `page`, which is noted already, asks a
-    /// network thread for `url`.
+    /// network thread for `url`, or the browser itself for `None`.
     fn ask_thread(
         &self,
         thread: &CoreResourceThread,
         method: Method,
-        page: PipelineId,
+        page: Option<PipelineId>,
         document: &ImmutableOrigin,
         url: &ServoUrl,
     ) -> Vec<Method> {
@@ -171,7 +182,7 @@ impl Site {
         )
         .method(method)
         .origin(document.clone())
-        .pipeline_id(Some(page))
+        .pipeline_id(page)
         .policy_container(Default::default());
         if needs_preflight {
             request = request.mode(RequestMode::CorsMode).unsafe_request(true);
@@ -299,7 +310,7 @@ fn test_clearing_forgets_the_preflights() {
     let (public, private) = network_threads_that_trust_anyone();
     for (thread, is_private) in [(&public, false), (&private, true)] {
         third_party::note_page(page, Above::Nothing, is_private);
-        let ask = || site.ask_thread(thread, Method::PUT, page, &origin(A), &site.d);
+        let ask = || site.ask_thread(thread, Method::PUT, Some(page), &origin(A), &site.d);
         let both = [Method::OPTIONS, Method::PUT];
         assert_eq!(ask(), both);
         for (name, clear) in CLEARINGS {
@@ -314,8 +325,8 @@ fn test_clearing_forgets_the_preflights() {
 }
 
 /// Clearing one site drops the answers and the preflights that it keeps as its own, with what it
-/// embeds, and those that it keeps embedded below another one, and no others; in ordinary and in
-/// private windows.
+/// embeds, those that it keeps embedded below another one, and those that its server gave to
+/// anybody else, and no others; in ordinary and in private windows.
 #[test]
 fn test_clearing_a_site_drops_its_answers_and_preflights() {
     let site = Site::new();
@@ -327,50 +338,66 @@ fn test_clearing_a_site_drops_its_answers_and_preflights() {
     let of_c = site.c.origin();
     let pages = [
         // A page of a, and a frame of c in it.
-        (numbered(1), origin(A), Above::Nothing, true),
-        (numbered(2), of_c.clone(), below(A), true),
+        (Some(numbered(1)), origin(A), Above::Nothing, true),
+        (Some(numbered(2)), of_c.clone(), below(A), true),
         // A page of b, and in it a frame of a and one of c.
-        (numbered(3), origin(B), Above::Nothing, false),
-        (numbered(4), origin(A), below(B), true),
-        (numbered(5), of_c, below(B), false),
+        (Some(numbered(3)), origin(B), Above::Nothing, false),
+        (Some(numbered(4)), origin(A), below(B), true),
+        (Some(numbered(5)), of_c, below(B), false),
+        // The browser itself.
+        (None, origin(B), Above::Nothing, false),
     ];
+    // The same server, as one of a.
+    replace_host_table(HashMap::from([(
+        "a.test".to_owned(),
+        Ipv4Addr::LOCALHOST.into(),
+    )]));
+    let mut of_a = site.c.clone();
+    of_a.as_mut_url().set_host(Some("a.test")).unwrap();
     let (public, private) = network_threads_that_trust_anyone();
     for (thread, is_private) in [(&public, false), (&private, true)] {
         for (page, _, above, _) in &pages {
-            third_party::note_page(*page, above.clone(), is_private);
+            if let Some(page) = page {
+                third_party::note_page(*page, above.clone(), is_private);
+            }
         }
-        let picture = site.c.join("picture").unwrap();
-        // What the server sees of a picture, and of a request that needs a preflight.
+        // What the server sees of a picture, and of a request that needs a preflight, first at the
+        // addresses of other sites and then at that of a.
         let ask = || {
             pages
                 .iter()
                 .map(|(page, document, ..)| {
-                    (
-                        site.ask_thread(thread, Method::GET, *page, document, &picture),
-                        site.ask_thread(thread, Method::PUT, *page, document, &site.d),
-                    )
+                    [(&site.c, &site.d), (&of_a, &of_a)].map(|(pictures, changed)| {
+                        let picture = pictures.join("picture").unwrap();
+                        (
+                            site.ask_thread(thread, Method::GET, *page, document, &picture),
+                            site.ask_thread(thread, Method::PUT, *page, document, changed),
+                        )
+                    })
                 })
                 .collect::<Vec<_>>()
         };
         let nothing_kept = (vec![Method::GET], vec![Method::OPTIONS, Method::PUT]);
         let kept = (vec![], vec![Method::PUT]);
-        let all_kept = vec![kept.clone(); pages.len()];
-        assert_eq!(ask(), vec![nothing_kept.clone(); pages.len()]);
+        let all_kept = vec![[kept.clone(), kept.clone()]; pages.len()];
+        assert_eq!(
+            ask(),
+            vec![[nothing_kept.clone(), nothing_kept.clone()]; pages.len()]
+        );
         assert_eq!(ask(), all_kept, "private: {is_private}");
         ResourceThreads::new(thread.clone()).clear_cookies_for_sites(&["a.test"]);
         let expected: Vec<_> = pages
             .iter()
             .map(|(.., goes)| {
-                if *goes {
-                    nothing_kept.clone()
-                } else {
-                    kept.clone()
-                }
+                let elsewhere = if *goes { &nothing_kept } else { &kept };
+                [elsewhere.clone(), nothing_kept.clone()]
             })
             .collect();
         assert_eq!(ask(), expected, "after clearing, private: {is_private}");
         assert_eq!(ask(), all_kept, "later, private: {is_private}");
     }
+    // The server gets no mark back that it gave before.
+    assert!(!site.revalidated.load(Ordering::SeqCst));
     exit(&public);
     let _ = site.server.close();
 }

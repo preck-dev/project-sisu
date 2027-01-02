@@ -1016,7 +1016,7 @@ async fn obtain_response(
         &partition,
         context.cancellation_listener.clone(),
     );
-    let client = road.client_for(&partition, new_connection);
+    let client = road.client_for(&partition, url, new_connection);
     let response = connections::track(client.request(request), captured, asker.clone());
     let client_future = ASKER
         .scope(asker, response)

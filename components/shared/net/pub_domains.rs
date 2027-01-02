@@ -244,3 +244,9 @@ impl Site {
         names.contains(&host.to_string())
     }
 }
+
+/// Whether the server of `url` is of one of the sites that are named `names`
+/// ([`Site::is_named`]).
+pub fn is_address_of_sites(url: &ServoUrl, names: &[String]) -> bool {
+    Site::from_origin(&url.origin()).is_named(names)
+}

@@ -21,6 +21,7 @@ use log::{debug, error, info};
 use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
 use malloc_size_of_derive::MallocSizeOf;
 use net_traits::http_status::HttpStatus;
+use net_traits::pub_domains::is_address_of_sites;
 use net_traits::request::{CacheMode, Request};
 use net_traits::response::{PackedBody, Response, ResponseBody};
 use net_traits::third_party::NetworkPartition;
@@ -1372,13 +1373,15 @@ impl HttpCache {
     }
 
     /// Drop the answers that are kept for the sites that are named `names`
-    /// ([`NetworkPartition::is_of_sites`]), in memory and on disk. One that a page of such a site
-    /// waits for now can still be stored, as the cookies that come with it are.
+    /// ([`NetworkPartition::is_of_sites`]), and those that their servers gave to any other, in
+    /// memory and on disk. One that is waited for now can still be stored, as the cookies that
+    /// come with it are.
     ///
     /// Blocks, as [`Self::clear`] does.
     pub fn clear_sites(&self, names: &[String]) {
-        self.entries
-            .retain(|key, _| !key.partition.is_of_sites(names));
+        self.entries.retain(|key, _| {
+            !key.partition.is_of_sites(names) && !is_address_of_sites(&key.url, names)
+        });
         if let Some(disk_cache) = &self.disk_cache {
             disk_cache.clear_sites(names);
         }

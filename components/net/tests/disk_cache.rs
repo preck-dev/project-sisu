@@ -108,8 +108,8 @@ fn only_what_a_later_run_can_ask_for_is_written_to_disk() {
     );
 }
 
-/// Clearing one site deletes what it keeps as its own, with what it embeds, and what it keeps
-/// embedded below another one. What another site has of its address stays.
+/// Clearing one site deletes what it keeps as its own, with what it embeds, what it keeps embedded
+/// below another one, and what another site has of its address.
 #[test]
 fn clearing_a_site_deletes_what_it_has_on_disk() {
     const A: &str = "https://www.a.test/";
@@ -125,8 +125,10 @@ fn clearing_a_site_deletes_what_it_has_on_disk() {
     let state = new_fetch_context_with_cache(None, None, None, Some(path)).state;
     let disk_cache = state.http_cache.disk_cache().expect("a disk cache");
 
-    // Who asks for a file of a: a page of a and one of b, and a frame of each below the other.
-    let url = ServoUrl::parse("https://www.a.test/file").unwrap();
+    // Who asks for a file of a and one of c: a page of a and one of b, and a frame of each below
+    // the other.
+    let urls = ["https://www.a.test/file", "https://c.test/?https://a.test/"]
+        .map(|url| ServoUrl::parse(url).unwrap());
     let origin = |address| ServoUrl::parse(address).unwrap().origin();
     let requests = [
         (Above::Nothing, A),
@@ -136,20 +138,18 @@ fn clearing_a_site_deletes_what_it_has_on_disk() {
     ]
     .into_iter()
     .zip(1..)
-    .map(|((above, document), index)| {
+    .flat_map(|((above, document), index)| {
         let page = PipelineId {
             namespace_id: PipelineNamespaceId(2869),
             index: Index::new(index).unwrap(),
         };
         third_party::note_page(page, above, false);
-        RequestBuilder::new(
-            None,
-            UrlWithBlobClaim::new(url.clone(), None),
-            Referrer::NoReferrer,
-        )
-        .pipeline_id(Some(page))
-        .origin(origin(document))
-        .build()
+        urls.clone().map(|url| {
+            RequestBuilder::new(None, UrlWithBlobClaim::new(url, None), Referrer::NoReferrer)
+                .pipeline_id(Some(page))
+                .origin(origin(document))
+                .build()
+        })
     })
     .collect::<Vec<_>>();
     let cache = state.clone();
@@ -171,16 +171,20 @@ fn clearing_a_site_deletes_what_it_has_on_disk() {
         keys
     };
     let all = [
+        "https://a.test  https://c.test/?https://a.test/",
         "https://a.test  https://www.a.test/file",
+        "https://a.test https://b.test https://c.test/?https://a.test/",
         "https://a.test https://b.test https://www.a.test/file",
+        "https://b.test  https://c.test/?https://a.test/",
         "https://b.test  https://www.a.test/file",
+        "https://b.test https://a.test https://c.test/?https://a.test/",
         "https://b.test https://a.test https://www.a.test/file",
     ];
     assert_eq!(keys(), all);
     state.http_cache.clear_sites(&["test".to_owned()]);
     assert_eq!(keys(), all);
     state.http_cache.clear_sites(&["a.test".to_owned()]);
-    assert_eq!(keys(), [all[2]]);
+    assert_eq!(keys(), [all[4]]);
 }
 
 #[test]

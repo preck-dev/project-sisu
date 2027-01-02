@@ -7,7 +7,8 @@
 //! Connections and TLS sessions are kept apart by the site in the address field
 //! (`docs/design/kept-apart.md`). Counted at the server.
 
-use std::net::TcpListener;
+use std::collections::HashMap;
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -22,6 +23,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use net::connections::ConnectionLimits;
 use net::connector::{CACertificates, CertificateErrorOverrideManager, Road, verifier_for};
 use net::door::ProxyConfig;
+use net::test_util::replace_host_table;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{Destination, Referrer, RequestBuilder, RequestMode};
 use net_traits::third_party::{self, Above};
@@ -218,7 +220,8 @@ impl Site {
         !self.ask(Method::GET, above, document, "/").is_empty()
     }
 
-    /// [`Self::ask`] of a network thread, by a document in `page`, which is noted already.
+    /// [`Self::ask`] of a network thread, by a document in `page`, which is noted already. `path`
+    /// can be a whole address too.
     fn ask_thread(
         &self,
         thread: &CoreResourceThread,
@@ -422,52 +425,76 @@ fn test_clearing_ends_connections_and_tls_sessions() {
 }
 
 /// Clearing one site ends the idle connections and forgets the TLS sessions of its pages and of all
-/// that they embed, and no others, in ordinary and in private windows. The pages stay open and go
-/// on with new ones.
-#[test]
-fn test_clearing_a_site_ends_its_connections_and_tls_sessions() {
+/// that they embed, and those to its own server, whoever asked there, in ordinary and in private
+/// windows. The pages stay open and go on with new ones. `closes` says whether the server ends each
+/// connection after one answer.
+fn clearing_a_site_ends_its_connections_and_tls_sessions(closes: bool) {
     let numbered = |index| PipelineId {
         namespace_id: PipelineNamespaceId(2744),
         index: Index::new(index).unwrap(),
     };
     let below = |address| Above::Nothing.with(&origin(address));
-    let (full, resumed) = (HandshakeKind::Full, HandshakeKind::Resumed);
-    // A server that keeps connections open, and one that ends each after one answer.
-    for (closes, again) in [(false, vec![]), (true, vec![resumed])] {
-        let (public, private) = network_threads_that_trust_anyone();
-        for (thread, is_private) in [(&public, false), (&private, true)] {
-            let site = Site::new("http/1.1", closes);
-            let pages = [
-                // A page of a, and a frame of another site in it.
-                (numbered(1), origin(A), Above::Nothing, true),
-                (numbered(2), origin(E), below(A), true),
-                // A page of b, and a frame of a in it, which shares with all that b embeds.
-                (numbered(3), origin(B), Above::Nothing, false),
-                (numbered(4), origin(A), below(B), false),
-            ];
-            for (page, _, above, _) in &pages {
-                third_party::note_page(*page, above.clone(), is_private);
-            }
-            let ask = || {
-                pages
-                    .iter()
-                    .map(|(page, document, ..)| site.ask_thread(thread, *page, document, "/"))
-                    .collect::<Vec<_>>()
-            };
-            let what = format!("closes: {closes}, private: {is_private}");
-            let kept = vec![again.clone(); pages.len()];
-            assert_eq!(ask(), vec![vec![full]; pages.len()], "{what}");
-            assert_eq!(ask(), kept, "{what}");
-            ResourceThreads::new(thread.clone()).clear_cookies_for_sites(&["a.test"]);
-            let expected: Vec<_> = pages
-                .iter()
-                .map(|(.., goes)| if *goes { vec![full] } else { again.clone() })
-                .collect();
-            assert_eq!(ask(), expected, "after clearing, {what}");
-            assert_eq!(ask(), kept, "later, {what}");
+    let full = HandshakeKind::Full;
+    let again = if closes {
+        vec![HandshakeKind::Resumed]
+    } else {
+        vec![]
+    };
+    let (public, private) = network_threads_that_trust_anyone();
+    for (thread, is_private) in [(&public, false), (&private, true)] {
+        let site = Site::new("http/1.1", closes);
+        // The same server, as one of a.
+        let port = site.url.port().unwrap();
+        let server = TcpStream::connect(("localhost", port)).unwrap();
+        let address = server.peer_addr().unwrap().ip();
+        replace_host_table(HashMap::from([("a.test".to_owned(), address)]));
+        let of_a = format!("https://a.test:{port}/");
+        let of_a = of_a.as_str();
+        let pages = [
+            // A page of a, and a frame of another site in it.
+            (numbered(1), origin(A), Above::Nothing, "/", true),
+            (numbered(2), origin(E), below(A), "/", true),
+            // A page of b, and a frame of a in it, which ask the server of a. A frame of e there
+            // shares its client with that of a, and has to connect anew as well.
+            (numbered(3), origin(B), Above::Nothing, of_a, true),
+            (numbered(4), origin(E), below(B), "/", true),
+            (numbered(5), origin(A), below(B), of_a, true),
+            // A page of e, and a frame of b in it: nothing there has asked the server of a.
+            (numbered(6), origin(E), Above::Nothing, "/", false),
+            (numbered(7), origin(B), below(E), "/", false),
+        ];
+        for (page, _, above, ..) in &pages {
+            third_party::note_page(*page, above.clone(), is_private);
         }
-        exit(&public);
+        let ask = || {
+            pages
+                .iter()
+                .map(|(page, document, _, url, _)| site.ask_thread(thread, *page, document, url))
+                .collect::<Vec<_>>()
+        };
+        let what = format!("closes: {closes}, private: {is_private}");
+        let kept = vec![again.clone(); pages.len()];
+        assert_eq!(ask(), vec![vec![full]; pages.len()], "{what}");
+        assert_eq!(ask(), kept, "{what}");
+        ResourceThreads::new(thread.clone()).clear_cookies_for_sites(&["a.test"]);
+        let expected: Vec<_> = pages
+            .iter()
+            .map(|(.., goes)| if *goes { vec![full] } else { again.clone() })
+            .collect();
+        assert_eq!(ask(), expected, "after clearing, {what}");
+        assert_eq!(ask(), kept, "later, {what}");
     }
+    exit(&public);
+}
+
+#[test]
+fn test_clearing_a_site_ends_its_connections() {
+    clearing_a_site_ends_its_connections_and_tls_sessions(false);
+}
+
+#[test]
+fn test_clearing_a_site_forgets_its_tls_sessions() {
+    clearing_a_site_ends_its_connections_and_tls_sessions(true);
 }
 
 /// A request that is under way when its site is cleared gets its whole answer, and its connection
