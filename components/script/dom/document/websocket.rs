@@ -382,6 +382,7 @@ impl WebSocketMethods<crate::DomTypeHolder> for WebSocket {
         .redirect_mode(RedirectMode::Error);
 
         let task_source = global.task_manager().websocket_task_source().to_sendable();
+        let actions = Arc::downgrade(&actions);
         let resource_event_sender =
             ProfileGenericCallback::new(move |message| match message.unwrap() {
                 WebSocketNetworkEvent::ReportCSPViolations(violations) => {
@@ -406,11 +407,15 @@ impl WebSocketMethods<crate::DomTypeHolder> for WebSocket {
                     task_source.queue(message_thread);
                 },
                 WebSocketNetworkEvent::Fail => {
-                    actions.end();
+                    if let Some(actions) = actions.upgrade() {
+                        actions.end();
+                    }
                     fail_the_websocket_connection(address.clone(), &task_source);
                 },
                 WebSocketNetworkEvent::Close(code, reason) => {
-                    actions.end();
+                    if let Some(actions) = actions.upgrade() {
+                        actions.end();
+                    }
                     close_the_websocket_connection(address.clone(), &task_source, code, reason);
                 },
             })

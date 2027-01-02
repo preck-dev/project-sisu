@@ -229,7 +229,8 @@ fn test_websockets_are_held_until_both_sides_have_let_go() {
     let network = network(&directory);
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut open = Vec::new();
-    for round in 0..40 {
+    // Each side ends first twice. Every look at a held one takes its whole wait.
+    for round in 0..4 {
         let (page, action_receiver) = actions_over_ipc();
         let (events, received) = unbounded();
         let (_, connection) = connect(&network, &server, action_receiver, events);
