@@ -11,7 +11,7 @@
 - **Sites:** positions 1 to 200 of [`compatibility-target-sites.csv`](compatibility-target-sites.csv), the front page and one page behind it. Sites are named by their position.
 - **Tools:** [`missing-functions/`](missing-functions/). **All tables:** [`missing-functions/counts.md`](missing-functions/counts.md)
 
-**In short.** 32 of the 200 sites refuse one of the two browsers as a robot and are not counted. Of the other 168, 132 look the same as in Firefox on the first screen, 22 miss a part, 5 cannot be used, 2 stay empty, and on 2 the second page did not load. Five sites gave nothing to compare.
+**In short.** 32 of the 200 sites refuse at least one of the two browsers as a robot and are not counted. Of the other 168, 132 look the same as in Firefox on the first screen, 22 miss a part, 5 cannot be used, 2 stay empty, and on 2 the second page did not load. Five sites gave nothing to compare.
 
 What is asked for most is not what hurts most. `requestIdleCallback` is missing on 133 sites and no broken site could be traced to it. A page that is lost in the network, a heading that becomes a black box, and a limit in the parser are each seen on a few sites and cost the person the page or its main words. Section 2 is sorted by that, not by the counts.
 
@@ -39,13 +39,13 @@ The verdict comes from the words and pictures on the first screen (`judge` in `c
 | ---: | --- | --- | --- | --- | --- | --- |
 | 1 | Loads that end in "client error (SendRequest)" | pages of 36, 82, 119, 130; single requests on 48, 161 | Our error page in place of the site | Open. The reason that the HTTP library gives is dropped (`from_hyper_error`). First write it down; then repeat a GET once when a connection that was used before is closed (#2786) | M | Issue 49979 had the same message for another reason, closed |
 | 2 | `background-clip: text` with `-webkit-text-fill-color` | 66 and 68 | The main heading of 31 and 52 is a solid black box, two words of 4 a coloured one | Both are refused; clipping to text is not drawn. The fill colour alone would make words vanish on the 42 sites that set it transparent (#2756) | M | Pull request 47601, open |
-| 3 | A page that is being left cannot use its own window | `SecurityError` on 18; an error about `null` on 22, 60, 77 and probably 99, 135 | Nothing at once. What a page saves or sends at that moment is lost | Shown: `pagehide`, `visibilitychange` and `unload` cannot read `window.x`, also when the next page is of the same origin (#2755) | S | Ours |
+| 3 | A page that is being left cannot use its own window | `SecurityError` on 18; an error about `null` on 22, 60, 77 and probably 99, 135 | Nothing at once. What a page saves or sends at that moment is lost | Shown: `pagehide`, `visibilitychange` and `unload` cannot read `window.x`, also when the next page is of the same origin (#2755). Mended on `dev` after these visits (#2762); not counted again | S | Ours |
 | 4 | The parser stops at 10,000 links in one expression | 180 possibly | 180 stays white | The limit is shown: a sum or a list of 11,000 fails, Firefox takes 30,000. **That it stops 180 is not shown**; only the message is the same (#2788) | open | Ours (Boa) |
-| 5 | Pictures that arrive and cannot be decoded | 172, 198 | Empty frames in place of every picture | Suspected: AVIF, for which we have no decoder. The bytes were not looked at | M | Not looked for |
+| 5 | Pictures that arrive and cannot be decoded | 172, 198 | Empty frames in place of every picture | Suspected: AVIF, for which we have no decoder. The bytes were not looked at (#2804) | M | Not looked for |
 | 6 | `visualViewport` | 60 | 159, 171, 172: one maker's measuring script ends, and its wrappers around the page's own calls throw afterwards | Switched off (`dom_visual_viewport_enabled`) (#2790) | S to M | Issue 41341, a first version is in |
 | 7 | IndexedDB | 84 | Scripts end on 11, 13, 22, 78 | In the engine, switched off (#2759) | M | In the engine |
 | 8 | `Element.checkVisibility` | 29 | Scripts end on 13, 28, 33, 130, 153, 154 | Missing (#2789) | S | Nothing found |
-| 9 | Loaded pictures with a height of 0 | 155, and 156, 157 look the same | A list of goods without its pictures | A layout fault, cause open | open | Not looked for |
+| 9 | Loaded pictures with a height of 0 | 155, and 156, 157 look the same | A list of goods without its pictures | A layout fault, cause open (#2805) | open | Not looked for |
 | 10 | `word-break: break-word` | 134, first screen 68 | Counted only | Refused; a TODO in layout (#2757) | S | Issue 43682 |
 | 11 | `backdrop-filter` | 122, first screen 38 | Counted only: text behind a bar stays sharp | Drawn already, switched off (#2758) | S | In, rest in 49419 |
 | 12 | `performance.measure` from `fetchStart` | 55 | About 200 errors on two pages | Shown: `performance_timing_attribute` does not know the name (#2789) | S | Same code |
@@ -87,7 +87,7 @@ Our browser is a release build of `dev` 0d0436f9f0 on Boa, started as servoshell
 - **"Asks for" is not "needs".** A script that asks and has another way is counted like one that stops.
 - **200 sites are not 200 makers.** 13 are search pages of one maker and 9 are shops of another. The column "Makers" in the tables counts such sites once.
 - **Pictures that come late look like missing ones.** 5, 53 and 130 had empty frames in the count and were complete when opened alone. 53 and 130 keep the verdict of the count.
-- **Seven sites that count as the same or as "a part" gave no picture of our front page** (45, 49, 50, 149, 160, 169, 194). Their verdict rests on the words alone. Of the second pages I looked only at those that the figures called different.
+- **Eight sites that count as the same or as "a part" gave no picture of our front page** (22, 45, 49, 50, 149, 160, 169, 194). Their verdict rests on the words alone. Of the second pages I looked only at those that the figures called different.
 - **`MediaSource` is counted from position 56 on.** Before that the probe asked for it itself.
 - **The list of errors compares two engines' wordings**, so a few may be the same error in Firefox.
 
