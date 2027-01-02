@@ -69,7 +69,9 @@ fn serve_c(seen: Arc<Seen>) -> u16 {
                         continue;
                     }
                     seen.requests.fetch_add(1, Ordering::SeqCst);
+                    // A process of a page may read the answer only if c allows it.
                     let answer = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
+                        Access-Control-Allow-Origin: *\r\n\
                         Cache-Control: no-store\r\nContent-Length: 4\r\n\r\nhere";
                     if stream.write_all(answer.as_bytes()).is_err() {
                         return;
@@ -208,7 +210,8 @@ fn test_an_open_page_goes_on_when_its_site_is_cleared(multiprocess: bool) {
                 let loaded = servers.loaded.load(Ordering::SeqCst);
                 let before = servers.seen.connections.load(Ordering::SeqCst);
                 let script = format!(
-                    "fetch('http://c.localhost:{}/more', {{ mode: 'no-cors', cache: 'no-store' }})\
+                    "fetch('http://c.localhost:{}/more', {{ cache: 'no-store' }})\
+                     .then((answer) => answer.text())\
                      .then(() => fetch('/loaded', {{ cache: 'no-store' }})); 0",
                     servers.port_of_c
                 );
