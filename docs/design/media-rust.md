@@ -298,14 +298,14 @@ This list comes from the standard and from how adaptive players are generally wr
 
 ### What the player trait lacks
 
-Today a player takes the bytes of one file (`push_data`). It gets a third `StreamType`, fed with coded frames that are already out of their container:
+A player takes the bytes of one file (`push_data`). A third `StreamType`, `Frames`, is fed with coded frames that are already out of their container. Only a backend that says so (`plays_frames`) is asked for one:
 
 | New | Meaning |
 | --- | --- |
 | `add_track(track, config)` | Codec and its initial data. Called again for a new quality: it holds for the frames appended after it. |
-| `append_frames(track, frames)` | For each frame: presentation and decode time, duration, whether it is a key frame, its bytes. |
-| `remove(track, range)` | Drops what is held in that range. |
-| `set_duration(duration)` | The trait has no such call. |
+| `append_frames(track, frames)` | For each frame: its number, presentation time, duration, whether it is a key frame, its bytes. Decode times come with pictures. |
+| `change_frames(track, changes)` | Frames, by number, that are gone or now end sooner. |
+| `set_duration(duration)` | The length, or that there is no end. |
 
 `end_of_stream`, `seek`, `play` and `pause` stay. A seek starts at the last key frame before the target. Where nothing is held the player waits, says `NeedData`, and goes on when the frames arrive.
 
@@ -339,5 +339,5 @@ Each is a pull request, with the results of the `media-source` web platform test
 1. The interfaces, behind the preference.
 2. Object URLs, attaching to a media element, `sourceopen`, `duration`, `endOfStream`.
 3. The segment readers for WebM and MP4, as a part of their own with its fuzz target. They are our own, in `components/media/segments`: every frame must say whether it is a key frame, and the packets of Symphonia 0.6 do not. They take the bytes as they come, so they need no thread.
-4. Buffers: `appendBuffer`, `remove`, the quota, and the frame source in the player. Sound plays. Script's side comes first: until the player takes the frames, their bytes are dropped after they are listed, the element gets `buffered` and the duration but no metadata, no type is claimed without the preference `dom_testing_mediasource_types_enabled`, and the limit for all buffers of one process is not there. The readers do not yet do two things that the MP4 byte stream format asks for: the offset of an edit list, and several `mdat` boxes for one `moof` box. The list of a buffer's frames (what an append replaces, what `remove` and the quota drop, what `buffered` says) is in `components/media/segments` too, with no append window yet.
+4. Buffers: `appendBuffer`, `remove`, the quota, and the frame source in the player. Sound plays. The player takes the sound of one buffer, and only Opus (in WebM) yet; pictures are dropped after they are listed. Not there yet: at a hole the player waits but the element's `readyState` stays; what is already decoded (up to 2 s) plays on although it is removed; Opus's pre-skip is not trimmed; no type is claimed without the preference `dom_testing_mediasource_types_enabled`, and the limit for all buffers of one process is not there. The readers do not yet do two things that the MP4 byte stream format asks for: the offset of an edit list, and several `mdat` boxes for one `moof` box. The list of a buffer's frames (what an append replaces, what `remove` and the quota drop, what `buffered` says) is in `components/media/segments` too, with no append window yet.
 5. Pictures, after #2698, and the change of quality.

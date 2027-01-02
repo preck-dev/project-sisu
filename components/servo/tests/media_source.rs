@@ -402,3 +402,32 @@ fn test_the_timestamp_offset_stays_while_a_segment_has_not_ended() {
     );
     assert_eq!(log, "InvalidStateError 0 1");
 }
+
+/// A second of sound goes from `appendBuffer` to the player, which plays to its end. Only the
+/// backend that is written in Rust takes frames.
+#[cfg(feature = "media-rust")]
+#[test]
+fn test_appended_sound_plays_to_its_end() {
+    let bytes = include_bytes!("../../media/backends/rust/testdata/opus.webm");
+    let bytes: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    let log = log_of(&format!(
+        "const source = new MediaSource();\
+         const audio = new Audio();\
+         audio.src = URL.createObjectURL(source);\
+         await next(source, 'sourceopen');\
+         const buffer = source.addSourceBuffer('audio/webm; codecs=\\\"opus\\\"');\
+         const known = next(audio, 'loadedmetadata');\
+         const playable = next(audio, 'canplay');\
+         buffer.appendBuffer(new Uint8Array([{}]));\
+         await next(buffer, 'updateend');\
+         await known;\
+         await playable;\
+         source.endOfStream();\
+         const ended = next(audio, 'ended');\
+         await audio.play();\
+         await ended;\
+         log.push(audio.currentTime > 0.5, audio.currentTime === audio.duration)",
+        bytes.join(",")
+    ));
+    assert_eq!(log, "true true");
+}

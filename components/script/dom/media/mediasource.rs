@@ -35,8 +35,8 @@ const MAX_SOURCE_BUFFERS: usize = 4;
 /// <https://w3c.github.io/media-source/#dom-mediasource>
 ///
 /// Behind `dom_mediasource_enabled` (issue #2699). A media element can be given a
-/// `MediaSource`, which opens it. Its buffers list the frames of what is appended, but no
-/// player takes them yet, so no type is claimed outside tests.
+/// `MediaSource`, which opens it. The sound of what is appended to its buffers is played, by a
+/// backend that takes frames. Pictures are not, so no type is claimed outside tests.
 #[dom_struct]
 pub(crate) struct MediaSource {
     eventtarget: EventTarget,
@@ -48,6 +48,8 @@ pub(crate) struct MediaSource {
     live_seekable_range: Cell<Option<(f64, f64)>>,
     /// The media element that this source is attached to, while it is not "closed".
     element: MutNullableDom<HTMLMediaElement>,
+    /// Buffers ever made: what the player calls the next one's sound by.
+    buffers_made: Cell<u32>,
 }
 
 impl MediaSource {
@@ -63,6 +65,7 @@ impl MediaSource {
             duration: Cell::new(f64::NAN),
             live_seekable_range: Cell::new(None),
             element: Default::default(),
+            buffers_made: Cell::new(0),
         }
     }
 
@@ -221,7 +224,7 @@ impl MediaSource {
     }
 
     /// <https://w3c.github.io/media-source/#dfn-end-of-stream>
-    pub(crate) fn end_of_stream(&self, cx: &JSContext, error: Option<EndOfStreamError>) {
+    pub(crate) fn end_of_stream(&self, cx: &mut JSContext, error: Option<EndOfStreamError>) {
         self.ready_state.set(ReadyState::Ended);
         self.queue_event("sourceended");
         match error {
@@ -237,9 +240,12 @@ impl MediaSource {
                     })
                     .fold(0., f64::max);
                 self.change_duration(highest_end);
+                if let Some(element) = self.element.get() {
+                    element.media_source_ended();
+                }
             },
-            // A network or a decode error. The element has no metadata, so it takes both as a
-            // resource that could not be had.
+            // A network or a decode error. An element that has no metadata takes both as a
+            // resource that could not be had, one that has as media that is corrupted.
             Some(_) => {
                 if let Some(element) = self.element.get() {
                     element.media_source_failed(cx);
@@ -349,7 +355,9 @@ impl MediaSourceMethods<crate::DomTypeHolder> for MediaSource {
             });
         }
         self.check_open()?;
-        let buffer = SourceBuffer::new(cx, self.global().as_window(), self, media_type);
+        let track = self.buffers_made.get();
+        self.buffers_made.set(track.wrapping_add(1));
+        let buffer = SourceBuffer::new(cx, self.global().as_window(), self, media_type, track);
         self.source_buffers.add(&buffer, &[]);
         Ok(buffer)
     }

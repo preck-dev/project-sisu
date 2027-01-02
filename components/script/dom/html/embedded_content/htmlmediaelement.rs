@@ -35,8 +35,12 @@ use servo_base::id::BrowsingContextId;
 use servo_config::pref;
 use servo_media::player::audio::AudioRenderer;
 use servo_media::player::video::{VideoFrame, VideoFrameRenderer};
-use servo_media::player::{PlaybackState, Player, PlayerError, PlayerEvent, SeekLock, StreamType};
+use servo_media::player::{
+    CodedFrame, FrameChange, FrameCodec, PlaybackState, Player, PlayerError, PlayerEvent, SeekLock,
+    StreamType, TrackConfig,
+};
 use servo_media::{ClientContextId, ServoMedia, SupportsMediaType};
+use servo_media_segments::{Change, Codec, Track, Update};
 use servo_url::ServoUrl;
 use stylo_atoms::Atom;
 use uuid::Uuid;
@@ -1706,7 +1710,8 @@ impl HTMLMediaElement {
             source.detach();
         }
 
-        // A `MediaSource` is not fetched, whatever `preload` says, and has no player yet.
+        // A `MediaSource` is not fetched, whatever `preload` says. It gets a player when the
+        // first sound is appended.
         if let Some(source) = media_source {
             self.attach_media_source(cx, &source);
             return;
@@ -1762,15 +1767,126 @@ impl HTMLMediaElement {
         self.queue_stop_delaying_the_load_event();
     }
 
-    /// `endOfStream` with an error. Nothing has been read yet, so the resource failed as a
-    /// whole. Once frames are appended, an element with metadata takes the fatal steps.
-    pub(crate) fn media_source_failed(&self, cx: &JSContext) {
-        self.resource_selection_algorithm_failure_steps(cx);
+    /// `endOfStream` with an error. An element that has no metadata has not had the resource
+    /// at all.
+    pub(crate) fn media_source_failed(&self, cx: &mut JSContext) {
+        if self.ready_state.get() == ReadyState::HaveNothing {
+            self.resource_selection_algorithm_failure_steps(cx);
+        } else {
+            self.playback_error(cx, "The MediaSource ended with an error");
+        }
     }
 
     /// The source says how long the resource is.
     pub(crate) fn media_source_duration_changed(&self, duration: f64) {
+        if let Some(ref player) = *self.player.borrow() {
+            player.lock().unwrap().set_duration(Some(duration));
+        }
         self.change_duration(duration);
+    }
+
+    /// `endOfStream` without an error.
+    pub(crate) fn media_source_ended(&self) {
+        if let Some(ref player) = *self.player.borrow() &&
+            let Err(error) = player.lock().unwrap().end_of_stream()
+        {
+            warn!("Could not end the stream: {error:?}");
+        }
+    }
+
+    /// A `SourceBuffer` of the source has an initialization segment with sound. The element
+    /// takes a player that is fed with frames, if the backend has one and the sound is Opus,
+    /// the one codec that is played from frames yet. Without one the element goes on without
+    /// sound and without metadata.
+    pub(crate) fn media_source_sound(&self, cx: &mut JSContext, track: u32, sound: Track) {
+        if sound.codec != Codec::Opus || !ServoMedia::get().plays_frames() {
+            return;
+        }
+        if self.player.borrow().is_none() {
+            // Nothing tells a `MediaSource` to wait for a place.
+            if !matches!(self.take_place(cx, true, false), Place::Taken) {
+                warn!("Not playing media: this page holds as many media players as it may");
+                self.refused_a_player.set(true);
+                self.resource_selection_algorithm_failure_steps(cx);
+                return;
+            }
+            if let Err(error) = self.create_media_player(StreamType::Frames) {
+                error!("Create media player error {error:?}");
+                self.resource_selection_algorithm_failure_steps(cx);
+                return;
+            }
+        }
+        let duration = self.media_source.get().map(|source| source.Duration());
+        // Not in the `if`: the player must be free again when the error is reported.
+        let added = self.player.borrow().as_ref().map(|player| {
+            let player = player.lock().unwrap();
+            player.set_duration(duration);
+            let config = TrackConfig {
+                codec: FrameCodec::Opus,
+                codec_data: sound.codec_data,
+            };
+            match player.add_track(track, config) {
+                // A second buffer with sound is not played.
+                Err(PlayerError::SetTrackFailed) => Ok(()),
+                added => added,
+            }
+        });
+        if let Some(Err(error)) = added {
+            self.playback_error(cx, &format!("{error:?}"));
+        }
+    }
+
+    /// What the list of a `SourceBuffer`'s frames did, for the player that holds their bytes.
+    pub(crate) fn media_source_frames(&self, track: u32, updates: Vec<Update>) {
+        let player = self.player.borrow();
+        let Some(ref player) = *player else {
+            return;
+        };
+        if updates.is_empty() {
+            return;
+        }
+        let player = player.lock().unwrap();
+        let (mut frames, mut changes) = (Vec::new(), Vec::new());
+        for update in updates {
+            match update {
+                Update::Frame {
+                    number,
+                    time,
+                    duration,
+                    key,
+                    data,
+                } => {
+                    if !changes.is_empty() {
+                        player.change_frames(track, &std::mem::take(&mut changes));
+                    }
+                    frames.push(CodedFrame {
+                        number,
+                        time,
+                        duration,
+                        key,
+                        data,
+                    });
+                },
+                Update::Change(change) => {
+                    if !frames.is_empty() {
+                        player.append_frames(track, std::mem::take(&mut frames));
+                    }
+                    changes.push(match change {
+                        Change::Removed(number) => FrameChange::Removed(number),
+                        Change::Cut(number, duration) => FrameChange::Cut(number, duration),
+                    });
+                },
+                // `media_source_sound` takes it.
+                Update::Sound(_) => {},
+            }
+        }
+        // One of the two is empty.
+        if !changes.is_empty() {
+            player.change_frames(track, &changes);
+        }
+        if !frames.is_empty() {
+            player.append_frames(track, frames);
+        }
     }
 
     /// `preload="none"` on an element that is not going to play by itself.
@@ -1797,7 +1913,10 @@ impl HTMLMediaElement {
 
     /// The rest of the resource fetch algorithm, once the element has a place for a player.
     fn load_with_player(&self, cx: &mut JSContext, resource: Resource) {
-        if let Err(e) = self.create_media_player(&resource) {
+        let created = self
+            .stream_type_of(&resource)
+            .and_then(|stream_type| self.create_media_player(stream_type));
+        if let Err(e) = created {
             error!("Create media player error {:?}", e);
             self.resource_selection_algorithm_failure_steps(cx);
             return;
@@ -2451,8 +2570,9 @@ impl HTMLMediaElement {
             .map(|player| player.lock().unwrap().get_id())
     }
 
-    fn create_media_player(&self, resource: &Resource) -> Result<(), ()> {
-        let stream_type = match *resource {
+    /// The sort of player that fetched bytes are pushed into.
+    fn stream_type_of(&self, resource: &Resource) -> Result<StreamType, ()> {
+        Ok(match *resource {
             Resource::Object => {
                 if let Some(ref src_object) = *self.src_object.borrow() {
                     match src_object {
@@ -2464,8 +2584,10 @@ impl HTMLMediaElement {
                 }
             },
             _ => StreamType::Seekable,
-        };
+        })
+    }
 
+    fn create_media_player(&self, stream_type: StreamType) -> Result<(), ()> {
         let window = self.owner_window();
 
         let video_renderer: Option<Arc<Mutex<dyn VideoFrameRenderer>>> = match self.media_type_id()

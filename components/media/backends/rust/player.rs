@@ -18,7 +18,8 @@ use servo_base::generic_channel::{self, GenericCallback};
 use servo_media::MediaInstanceError;
 use servo_media_player::metadata::Metadata;
 use servo_media_player::{
-    PlaybackState, Player, PlayerError, PlayerEvent, SeekLock, SeekLockMsg, StreamType,
+    CodedFrame, FrameChange, PlaybackState, Player, PlayerError, PlayerEvent, SeekLock,
+    SeekLockMsg, StreamType, TrackConfig,
 };
 use servo_media_streams::registry::MediaStreamId;
 use servo_media_traits::MediaInstance;
@@ -26,6 +27,7 @@ use symphonia::core::codecs::CodecParameters;
 use symphonia::core::errors::{Error, SeekErrorKind};
 use symphonia::core::formats::Track;
 
+use crate::frames::{Coded, decode_frames};
 use crate::reader::Reader;
 use crate::sound::{CHANNELS, RATE, SoundDecoder};
 use crate::source::{ByteQueue, ByteSource, Fetcher, HELD_LIMIT};
@@ -94,40 +96,43 @@ pub struct Options {
     pub panic_in_decoder: bool,
 }
 
-struct Chunk {
+pub(crate) struct Chunk {
     /// The place in the resource of the first frame.
-    start: f64,
-    frames: Vec<f32>,
+    pub start: f64,
+    pub frames: Vec<f32>,
 }
 
-struct State {
-    playing: bool,
+pub(crate) struct State {
+    /// The frames of a [`StreamType::Frames`] player.
+    pub coded: Coded,
+    pub playing: bool,
     muted: bool,
     context_muted: bool,
     suspended: bool,
     track_off: bool,
     volume: f64,
     rate: f64,
-    queue: VecDeque<Chunk>,
+    pub queue: VecDeque<Chunk>,
     /// The frame of the first chunk that is played next. It has a fraction when the speed is
     /// not 1.
     cursor: f64,
-    queued: usize,
+    pub queued: usize,
     /// A seek that the decoder has not taken up.
-    seek: Option<f64>,
+    pub seek: Option<f64>,
     /// Counts the seeks, so that what was played before one is not reported after it.
     seeks: u64,
-    opened: bool,
-    duration: Option<f64>,
+    pub opened: bool,
+    pub duration: Option<f64>,
     /// Where the decoded sound ends, once all of it is in the queue.
-    end: Option<f64>,
-    end_told: bool,
-    closed: bool,
+    pub end: Option<f64>,
+    pub end_told: bool,
+    pub closed: bool,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
+            coded: Coded::default(),
             playing: false,
             muted: false,
             context_muted: false,
@@ -150,6 +155,13 @@ impl Default for State {
 }
 
 impl State {
+    /// What was said to be the end is not: frames have come or gone.
+    fn open_again(&mut self) {
+        self.coded.ended = false;
+        self.end = None;
+        self.end_told = false;
+    }
+
     fn gain(&self) -> f32 {
         if self.muted || self.context_muted || self.track_off {
             0.
@@ -205,26 +217,26 @@ impl State {
     }
 }
 
-struct Shared {
+pub(crate) struct Shared {
     state: Mutex<State>,
-    changed: Condvar,
+    pub changed: Condvar,
     bytes: Arc<ByteQueue>,
     events: GenericCallback<PlayerEvent>,
     clock: SoundClock,
 }
 
 impl Shared {
-    fn lock(&self) -> MutexGuard<'_, State> {
+    pub fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn wait<'a>(&self, state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+    pub fn wait<'a>(&self, state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
         self.changed
             .wait(state)
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn send(&self, event: PlayerEvent) {
+    pub fn send(&self, event: PlayerEvent) {
         if let Err(error) = self.events.send(event) {
             log::debug!("A media element is gone: {error:?}");
         }
@@ -248,7 +260,7 @@ impl Shared {
         self.send(PlayerEvent::Error(why));
     }
 
-    fn state_event(playing: bool) -> PlayerEvent {
+    pub fn state_event(playing: bool) -> PlayerEvent {
         PlayerEvent::StateChanged(if playing {
             PlaybackState::Playing
         } else {
@@ -498,7 +510,7 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
     }
 }
 
-fn finish(shared: &Shared, end: f64) {
+pub(crate) fn finish(shared: &Shared, end: f64) {
     let mut state = shared.lock();
     if state.seek.is_none() {
         state.end = Some(end);
@@ -598,13 +610,20 @@ impl RustPlayer {
             shared.fail("media streams are not played".to_owned());
             return player;
         }
-        shared.send(PlayerEvent::NeedData);
+        // Frames come when the caller has them: nothing is asked for.
+        if stream_type != StreamType::Frames {
+            shared.send(PlayerEvent::NeedData);
+        }
         let decoding = shared.clone();
         let decoder = thread::Builder::new()
             .name("MediaDecode".to_owned())
             .spawn(move || {
                 // The decoders are written by others: a panic of one ends its player only.
-                match pixels::catch_decoder_panic(|| decode(&decoding, &options)) {
+                let run = || match stream_type {
+                    StreamType::Frames => decode_frames(&decoding),
+                    _ => decode(&decoding, &options),
+                };
+                match pixels::catch_decoder_panic(run) {
                     Some(Ok(())) => {},
                     Some(Err(why)) => decoding.fail(why),
                     None => decoding.fail("the decoder panicked".to_owned()),
@@ -673,7 +692,8 @@ impl Drop for RustPlayer {
 
 impl MallocSizeOf for RustPlayer {
     fn size_of(&self, _: &mut MallocSizeOfOps) -> usize {
-        self.shared.bytes.held() + self.shared.lock().queued * CHANNELS * size_of::<f32>()
+        let state = self.shared.lock();
+        self.shared.bytes.held() + state.coded.bytes() + state.queued * CHANNELS * size_of::<f32>()
     }
 }
 
@@ -813,7 +833,34 @@ impl Player for RustPlayer {
 
     fn end_of_stream(&self) -> Result<(), PlayerError> {
         self.shared.bytes.end_of_stream();
+        self.change(|state| state.coded.end());
         Ok(())
+    }
+
+    fn add_track(&self, track: u32, config: TrackConfig) -> Result<(), PlayerError> {
+        crate::frames::add_track(&self.shared, track, config)
+    }
+
+    fn append_frames(&self, track: u32, frames: Vec<CodedFrame>) {
+        self.change(|state| {
+            if state.coded.append(track, frames) {
+                state.open_again();
+            }
+        });
+    }
+
+    fn change_frames(&self, track: u32, changes: &[FrameChange]) {
+        self.change(|state| {
+            if state.coded.change(track, changes) {
+                state.open_again();
+            }
+        });
+    }
+
+    fn set_duration(&self, duration: Option<f64>) {
+        self.change(|state| {
+            state.duration = duration.filter(|length| length.is_finite() && *length >= 0.);
+        });
     }
 
     fn buffered(&self) -> Vec<Range<f64>> {

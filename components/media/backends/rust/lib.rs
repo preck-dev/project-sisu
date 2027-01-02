@@ -12,6 +12,7 @@
 
 #![forbid(unsafe_code)]
 
+mod frames;
 mod keyframe;
 mod mp4;
 pub mod player;
@@ -143,6 +144,10 @@ impl Backend for RustBackend {
 
     fn can_play_type(&self, media_type: &str) -> SupportsMediaType {
         types::can_play_type(media_type)
+    }
+
+    fn plays_frames(&self) -> bool {
+        true
     }
 
     fn get_device_monitor(&self) -> Box<dyn MediaDeviceMonitor> {

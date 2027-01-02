@@ -144,6 +144,7 @@ pub struct FrameList {
     bytes: usize,
     arrived: u64,
     changes: Vec<Change>,
+    last_added: (i64, i64),
 }
 
 impl FrameList {
@@ -169,7 +170,13 @@ impl FrameList {
             bytes: 0,
             arrived: 0,
             changes: Vec::new(),
+            last_added: (0, 0),
         }
+    }
+
+    /// The presentation time and the duration of the frame that `add` last listed, in seconds.
+    pub fn last_added(&self) -> (f64, f64) {
+        (seconds(self.last_added.0), seconds(self.last_added.1))
     }
 
     /// The tracks of a further initialization segment, in the order of the first: their IDs
@@ -300,6 +307,7 @@ impl FrameList {
             },
         );
         track.shown.insert((presentation, id));
+        self.last_added = (presentation, duration);
         track.last = Some(id);
         track.last_duration = duration;
         track.highest_end = Some(track.highest_end.map_or(end, |highest| highest.max(end)));

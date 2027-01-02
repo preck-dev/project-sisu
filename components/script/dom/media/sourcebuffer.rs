@@ -10,7 +10,7 @@ use dom_struct::dom_struct;
 use js::context::JSContext;
 use script_bindings::cell::DomRefCell;
 use script_bindings::reflector::reflect_dom_object;
-use servo_media_segments::{Appended, MediaType, SegmentBuffer};
+use servo_media_segments::{Appended, MediaType, SegmentBuffer, Update};
 use stylo_atoms::Atom;
 
 use crate::dom::bindings::buffer_source::get_buffer_source_copy;
@@ -49,17 +49,20 @@ pub(crate) struct SourceBuffer {
     #[ignore_malloc_size_of = "a crate without memory reports"]
     buffer: DomRefCell<SegmentBuffer>,
     updating: Cell<Updating>,
+    /// What the player calls the sound of this buffer by.
+    track: u32,
     /// A task for an append or removal that was broken off does nothing.
     generation: Cell<u32>,
 }
 
 impl SourceBuffer {
-    fn new_inherited(source: &MediaSource, media_type: MediaType) -> SourceBuffer {
+    fn new_inherited(source: &MediaSource, media_type: MediaType, track: u32) -> SourceBuffer {
         SourceBuffer {
             eventtarget: EventTarget::new_inherited(),
             source: MutNullableDom::new(Some(source)),
             buffer: DomRefCell::new(SegmentBuffer::new(media_type)),
             updating: Cell::new(Updating::No),
+            track,
             generation: Cell::new(0),
         }
     }
@@ -69,10 +72,11 @@ impl SourceBuffer {
         window: &Window,
         source: &MediaSource,
         media_type: MediaType,
+        track: u32,
     ) -> DomRoot<SourceBuffer> {
         reflect_dom_object(
             cx,
-            Box::new(SourceBuffer::new_inherited(source, media_type)),
+            Box::new(SourceBuffer::new_inherited(source, media_type, track)),
             window,
         )
     }
@@ -101,15 +105,46 @@ impl SourceBuffer {
     pub(crate) fn flush(&self) {
         // A full list takes no more.
         let _ = self.buffer.borrow_mut().flush();
+        self.tell_player();
+    }
+
+    /// Passes on to the element's player what the list did. Only an append brings a new
+    /// initialization segment: see [`Self::tell_player_of_append`].
+    fn tell_player(&self) {
+        let updates = self.buffer.borrow_mut().take_updates();
+        if let Some(element) = self.source.get().and_then(|source| source.element()) {
+            element.media_source_frames(self.track, updates);
+        }
+    }
+
+    fn tell_player_of_append(&self, cx: &mut JSContext) {
+        let updates = self.buffer.borrow_mut().take_updates();
+        let Some(element) = self.source.get().and_then(|source| source.element()) else {
+            return;
+        };
+        let mut frames = Vec::new();
+        for update in updates {
+            match update {
+                Update::Sound(sound) => {
+                    element.media_source_frames(self.track, std::mem::take(&mut frames));
+                    element.media_source_sound(cx, self.track, sound);
+                },
+                update => frames.push(update),
+            }
+        }
+        element.media_source_frames(self.track, frames);
     }
 
     /// The source lets go of the buffer, and of what it holds.
     pub(crate) fn removed_from_source(&self) {
         self.break_off();
+        {
+            let mut buffer = self.buffer.borrow_mut();
+            buffer.abort();
+            buffer.remove(0., f64::INFINITY);
+        }
+        self.tell_player();
         self.source.set(None);
-        let mut buffer = self.buffer.borrow_mut();
-        buffer.abort();
-        buffer.remove(0., f64::INFINITY);
     }
 
     /// Breaks off an append or removal, with the events that say so.
@@ -147,7 +182,7 @@ impl SourceBuffer {
     }
 
     /// <https://w3c.github.io/media-source/#sourcebuffer-buffer-append>
-    fn run_append(&self, cx: &JSContext, data: &[u8]) {
+    fn run_append(&self, cx: &mut JSContext, data: &[u8]) {
         let Some(source) = self.source.get() else {
             return;
         };
@@ -157,6 +192,7 @@ impl SourceBuffer {
             source.first_init_segment(self, duration);
         }
         source.frames_appended(self.highest_end());
+        self.tell_player_of_append(cx);
         self.updating.set(Updating::No);
         match result {
             Ok(()) => {
@@ -167,6 +203,7 @@ impl SourceBuffer {
             Err(error) => {
                 debug!("An append to a SourceBuffer failed: {error:?}");
                 self.buffer.borrow_mut().abort();
+                self.tell_player();
                 self.queue_event("error");
                 self.queue_event("updateend");
                 source.end_of_stream(cx, Some(EndOfStreamError::Decode));
@@ -247,7 +284,10 @@ impl SourceBufferMethods<crate::DomTypeHolder> for SourceBuffer {
             },
         };
         let position = element.map_or(0., |element| *element.CurrentTime());
-        if !self.buffer.borrow_mut().make_room(position, data.len()) {
+        let room = self.buffer.borrow_mut().make_room(position, data.len());
+        // What was dropped for room is gone also when there is still none.
+        self.tell_player();
+        if !room {
             return Err(Error::QuotaExceeded {
                 quota: None,
                 requested: None,
@@ -280,6 +320,7 @@ impl SourceBufferMethods<crate::DomTypeHolder> for SourceBuffer {
         }
         self.break_off();
         self.buffer.borrow_mut().abort();
+        self.tell_player();
         Ok(())
     }
 
@@ -304,6 +345,7 @@ impl SourceBufferMethods<crate::DomTypeHolder> for SourceBuffer {
                 let this = this.root();
                 if this.generation.get() == generation {
                     this.buffer.borrow_mut().remove(start, end);
+                    this.tell_player();
                     this.updating.set(Updating::No);
                     this.queue_event("update");
                     this.queue_event("updateend");

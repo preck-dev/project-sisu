@@ -96,6 +96,10 @@ pub trait Backend: Send + Sync {
         true
     }
     fn can_play_type(&self, media_type: &str) -> SupportsMediaType;
+    /// Whether `create_player` takes [`StreamType::Frames`].
+    fn plays_frames(&self) -> bool {
+        false
+    }
     fn set_capture_mocking(&self, _mock: bool) {}
     /// Allow muting/unmuting the media instances associated with the given client context identifier.
     /// Backend implementations are responsible for keeping a match between client contexts

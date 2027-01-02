@@ -7,8 +7,9 @@
 //! Streams written by hand, for the rules and the limits that real files do not reach.
 
 use servo_media_segments::{
-    Appended, Container, Error, Frame, MAX_FRAMES, MAX_INIT_SEGMENT, MAX_MEDIA_SEGMENT,
-    MAX_SOUND_BYTES, MediaType, Segment, SegmentBuffer, SegmentReader, buffered_by_all, parse_type,
+    Appended, Change, Container, Error, Frame, MAX_FRAMES, MAX_INIT_SEGMENT, MAX_MEDIA_SEGMENT,
+    MAX_SOUND_BYTES, MediaType, Segment, SegmentBuffer, SegmentReader, Update, buffered_by_all,
+    parse_type,
 };
 
 fn cat(parts: &[&[u8]]) -> Vec<u8> {
@@ -467,6 +468,52 @@ fn a_buffer_lists_the_frames_and_keeps_to_its_tracks() {
     let not_allowed = Err(Error::Unsupported("a track that the type does not allow"));
     let mut other = buffer("audio/mp4; codecs=opus");
     assert_eq!(append(&mut other, &moov(&["zzzz"])), not_allowed);
+}
+
+#[test]
+fn a_buffer_says_what_it_does_to_sound() {
+    let mut sound = buffer("audio/mp4; codecs=opus");
+    append(&mut sound, &moov(&["Opus"])).unwrap();
+    assert!(matches!(sound.take_updates()[..], [Update::Sound(_)]));
+    sound.set_timestamp_offset(1.);
+    append(&mut sound, &fragment(0x02_0000, 0, &[3, 4], 7)).unwrap();
+    let updates = sound.take_updates();
+    let [
+        Update::Frame {
+            number: 0,
+            time: first,
+            data: ref bytes,
+            ..
+        },
+        Update::Frame {
+            number: 1,
+            duration,
+            ..
+        },
+    ] = updates[..]
+    else {
+        panic!("{updates:?}");
+    };
+    assert_eq!((first, duration, bytes.len()), (1.5, 0.02, 3));
+    assert_eq!(sound.take_updates(), []);
+
+    // The same times again: what goes is said before what comes.
+    append(&mut sound, &fragment(0x02_0000, 0, &[5], 7)).unwrap();
+    let updates = sound.take_updates();
+    assert!(
+        matches!(
+            updates[..],
+            [
+                Update::Change(Change::Removed(0)),
+                Update::Change(Change::Removed(1)),
+                Update::Frame { number: 2, .. }
+            ]
+        ),
+        "{updates:?}"
+    );
+
+    sound.remove(0., 10.);
+    assert_eq!(sound.take_updates(), [Update::Change(Change::Removed(2))]);
 }
 
 #[test]

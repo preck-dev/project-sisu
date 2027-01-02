@@ -7,12 +7,31 @@
 //! What one `SourceBuffer` does with the bytes it is given: the segment reader, the list of
 //! the frames, what a further initialization segment must repeat, and the limit on bytes.
 //!
-//! The bytes of the frames are dropped here: no player takes them yet (issue #2699).
+//! The bytes of the frames are not kept here. Those of sound are given out for a player, with
+//! what the list did to them later ([`SegmentBuffer::take_updates`]). Pictures are not played
+//! yet (issue #2699), so theirs are dropped.
 
 use crate::{
-    Codec, Container, Error, FrameList, InitSegment, MAX_FRAMES, Segment, SegmentReader, Track,
-    TrackKind,
+    Change, Codec, Container, Error, FrameList, InitSegment, MAX_FRAMES, Segment, SegmentReader,
+    Track, TrackKind,
 };
+
+/// What the holder of the frames' bytes has to follow, in order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Update {
+    /// The sound track of an initialization segment.
+    Sound(Track),
+    /// A sound frame that was listed. Times are in seconds, with `timestampOffset`.
+    Frame {
+        number: u64,
+        time: f64,
+        duration: f64,
+        key: bool,
+        data: Vec<u8>,
+    },
+    /// What became of frames that were listed before.
+    Change(Change),
+}
 
 /// The bytes that one buffer of sound may hold.
 pub const MAX_SOUND_BYTES: usize = 12 * 1024 * 1024;
@@ -82,6 +101,7 @@ pub struct SegmentBuffer {
     list: FrameList,
     /// `timestampOffset`, in seconds.
     offset: f64,
+    updates: Vec<Update>,
 }
 
 impl SegmentBuffer {
@@ -92,7 +112,19 @@ impl SegmentBuffer {
             tracks: Vec::new(),
             list: FrameList::new(&[]),
             offset: 0.,
+            updates: Vec::new(),
         }
+    }
+
+    /// What has happened to sound since the last call. Take it after each call that changes the
+    /// buffer, also after an error.
+    pub fn take_updates(&mut self) -> Vec<Update> {
+        std::mem::take(&mut self.updates)
+    }
+
+    fn note_changes(&mut self) {
+        let changes = self.list.take_changes();
+        self.updates.extend(changes.into_iter().map(Update::Change));
     }
 
     /// The bytes that count against the limit: the frames listed, and what has not arrived
@@ -139,7 +171,7 @@ impl SegmentBuffer {
         if self.list.len() >= MAX_FRAMES {
             self.list.evict(position, self.list.bytes() / 8 + 1);
         }
-        self.list.take_changes();
+        self.note_changes();
         self.list.len() < MAX_FRAMES && self.bytes().saturating_add(length) <= self.limit()
     }
 
@@ -170,7 +202,7 @@ impl SegmentBuffer {
     /// `remove(start, end)`, in seconds.
     pub fn remove(&mut self, start: f64, end: f64) {
         self.list.remove(start, end);
-        self.list.take_changes();
+        self.note_changes();
     }
 
     fn take_in(&mut self, segments: Vec<Segment>, appended: &mut Appended) -> Result<(), Error> {
@@ -178,13 +210,32 @@ impl SegmentBuffer {
         for segment in segments {
             result = match segment {
                 Segment::Init(init) => self.init_segment(init, appended),
-                Segment::Frame(frame) => self.list.add(&frame).map(|_| ()),
+                Segment::Frame(frame) => {
+                    let added = self.list.add(&frame);
+                    // What the frame replaced comes before it.
+                    self.note_changes();
+                    added.map(|number| {
+                        let sound = self
+                            .tracks
+                            .iter()
+                            .any(|track| track.id == frame.track && track.kind == TrackKind::Audio);
+                        if let Some(number) = number.filter(|_| sound) {
+                            let (time, duration) = self.list.last_added();
+                            self.updates.push(Update::Frame {
+                                number,
+                                time,
+                                duration,
+                                key: frame.key,
+                                data: frame.data,
+                            });
+                        }
+                    })
+                },
             };
             if result.is_err() {
                 break;
             }
         }
-        self.list.take_changes();
         result
     }
 
@@ -202,6 +253,7 @@ impl SegmentBuffer {
             self.list = FrameList::new(&ids(&new));
             self.list.set_timestamp_offset(self.offset);
             self.tracks = new;
+            self.note_sound();
             appended.first_init = Some(init.duration);
             return Ok(());
         }
@@ -227,7 +279,17 @@ impl SegmentBuffer {
         }
         self.list.set_tracks(&ids(&matched));
         self.tracks = matched;
+        self.note_sound();
         Ok(())
+    }
+
+    /// The first sound track: one is played.
+    fn note_sound(&mut self) {
+        let sound = self
+            .tracks
+            .iter()
+            .find(|track| track.kind == TrackKind::Audio);
+        self.updates.extend(sound.cloned().map(Update::Sound));
     }
 }
 
