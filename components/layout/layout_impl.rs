@@ -1867,7 +1867,17 @@ impl LayoutThread {
         if self.has_counter_uses.get() &&
             (box_tree.is_none() || layout_context.met_box_damage.load(Ordering::Relaxed))
         {
-            for node in resolve_counters(&layout_context, root_node) {
+            let changed = resolve_counters(&layout_context, root_node);
+            // The pass now has to start at the root, so the way down to what styling changed
+            // must be marked first: marking upwards stops at the first marked ancestor.
+            if !changed.is_empty() &&
+                let Some(element) = dirty_root.as_element()
+            {
+                relative_selectors::note_dirty_ancestors(unsafe {
+                    element.dangerous_style_element()
+                });
+            }
+            for node in changed {
                 let element = node.as_element().expect("Only elements show counters");
                 element
                     .element_data_mut()
