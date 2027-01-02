@@ -12,18 +12,14 @@
 //! Also: a server that never answers the page's closing is left after a time, and a connection
 //! whose task panics still gives the page its last event.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use http::header::{CONTENT_TYPE, HeaderValue};
-use http_body_util::combinators::BoxBody;
-use hyper::body::{Bytes, Incoming};
-use hyper::{Request, Response};
-use net::test_util::{WEBSOCKET_PANIC_WORDS, make_body, make_server};
+use net::test_util::WEBSOCKET_PANIC_WORDS;
 use servo::{JSValue, Preferences, WebView, WebViewBuilder};
 use servo_config::opts;
 use url::Url;
@@ -256,7 +252,8 @@ fn data_page() -> Url {
 }
 
 /// A frame whose document is left while its WebSocket is open: the closing that this starts is not
-/// answered, and the connection goes all the same.
+/// answered, and the connection goes all the same. It goes with the document, before the time
+/// limit: this test holds also without one.
 fn leave_a_document(multiprocess: bool) {
     let (port, went) = server();
     let script = "
@@ -273,17 +270,9 @@ fn leave_a_document(multiprocess: bool) {
         document.body.append(frame);
         true"
         .replace("${PORT}", &port.to_string());
-    // Not a `data:` page: its frames would have event loops of their own, which end with their
-    // one document and take everything with them.
-    let (web, page) = make_server(
-        |_: Request<Incoming>, response: &mut Response<BoxBody<Bytes, hyper::Error>>| {
-            response
-                .headers_mut()
-                .insert(CONTENT_TYPE, HeaderValue::from_static("text/html"));
-            *response.body_mut() = make_body(b"sockets".to_vec());
-        },
-    );
-    let servo_test = run_page(multiprocess, page.url().into_url(), script);
+    // A page with an origin, not a `data:` page: its frame shares its event loop, which stays when
+    // the frame's document is left.
+    let servo_test = run_page(multiprocess, http_page(), script);
 
     let limit = page_limit(Duration::from_secs(10));
     let start = Instant::now();
@@ -293,7 +282,36 @@ fn leave_a_document(multiprocess: bool) {
         gone = went.try_recv().is_ok();
     }
     assert!(gone, "the connection of the left document has not gone");
-    let _ = web.close();
+}
+
+/// A page from a server of its own. `net::test_util::make_server` would start the runtime of
+/// `net` before Servo does, which Servo does not allow.
+fn http_page() -> Url {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for connection in listener.incoming() {
+            let Ok(mut connection) = connection else {
+                return;
+            };
+            thread::spawn(move || {
+                // All of the request is read, so that the end of the connection is no reset.
+                let mut request = Vec::new();
+                let mut bytes = [0; 4096];
+                while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                    match connection.read(&mut bytes) {
+                        Ok(read @ 1..) => request.extend_from_slice(&bytes[..read]),
+                        _ => return,
+                    }
+                }
+                let _ = connection.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 7\r\n\
+                      Connection: close\r\n\r\nsockets",
+                );
+            });
+        }
+    });
+    Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap()
 }
 
 /// Runs `script` in the page at `page` until it has said how it went, which must be `done`.
