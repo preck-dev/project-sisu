@@ -75,12 +75,14 @@ use js::rust::wrappers2::JS_GetGCParameter;
 use js::rust::wrappers2::{
     JS_AddInterruptCallback, NonIncrementalGC, PrepareForFullGC, SetWindowProxyClass,
 };
-use layout_api::{LayoutConfig, LayoutFactory, QueryMsg, RestyleReason, ScriptThreadFactory};
+use layout_api::{LayoutConfig, LayoutFactory, RestyleReason, ScriptThreadFactory};
 use media::WindowGLContext;
 use metrics::MAX_TASK_NS;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::fetch::fetch_controller::FetchController;
-use net_traits::image_cache::{ImageCache, ImageCacheFactory, ImageCacheResponseMessage};
+use net_traits::image_cache::{
+    ImageCache, ImageCacheFactory, ImageCacheResponseMessage, PendingImageId,
+};
 use net_traits::pub_domains::is_same_site;
 use net_traits::request::{InsecureRequestsPolicy, RequestId, UpgradeInsecureNavigations};
 use net_traits::response::ResponseInit;
@@ -224,6 +226,24 @@ pub(crate) struct RealmPrerequisites {
 /// (`dom.max_script_run_time`) and ends a content process that has not shut down after 20 s
 /// (`dom.ipc.tabs.shutdownTimeoutSecs`).
 const CLOSED_TAB_WAIT: Duration = Duration::from_secs(3);
+
+/// How long printing waits for what only the print styles use.
+const LONGEST_WAIT_TO_PRINT: Duration = Duration::from_secs(5);
+
+/// A [`ScriptThreadMessage::SaveAsPdf`] whose page still loads what only its print styles use.
+#[derive(MallocSizeOf)]
+struct WaitingPrint {
+    webview_id: WebViewId,
+    pipeline_id: PipelineId,
+    #[ignore_malloc_size_of = "a number"]
+    request: PdfRequestId,
+    #[ignore_malloc_size_of = "two numbers"]
+    paper: PaperSize,
+    #[ignore_malloc_size_of = "numbers"]
+    images: Vec<PendingImageId>,
+    #[ignore_malloc_size_of = "a time"]
+    until: Instant,
+}
 
 /// What a synchronous request has at least, also one that is made just before that time has
 /// passed.
@@ -532,6 +552,10 @@ pub struct ScriptThread {
     /// also do this when animating. Renderer-based calls always take precedence.
     #[no_trace]
     scheduled_update_the_rendering: RefCell<Option<TimerId>>,
+
+    /// The prints that wait for pictures.
+    #[no_trace]
+    waiting_prints: RefCell<Vec<WaitingPrint>>,
 
     /// The end of the idle period that began last (issue #2760).
     idle_period_end: Cell<Option<Instant>>,
@@ -1295,6 +1319,7 @@ impl ScriptThread {
                     gpu_id_hub,
                     layout_factory,
                     scheduled_update_the_rendering: Default::default(),
+                    waiting_prints: Default::default(),
                     idle_period_end: Default::default(),
                     last_scroll: Default::default(),
                     cursors_asked_for: Default::default(),
@@ -2120,6 +2145,8 @@ impl ScriptThread {
                 .upcast::<GlobalScope>()
                 .perform_a_dom_garbage_collection_checkpoint();
         }
+
+        self.finish_waiting_prints(cx);
 
         let built_any_display_lists =
             self.needs_rendering_update.load(Ordering::Relaxed) && self.update_the_rendering(cx);
@@ -6152,23 +6179,80 @@ impl ScriptThread {
         request: PdfRequestId,
         paper: PaperSize,
     ) {
-        let document = self.documents.borrow().find_document(pipeline_id);
-        let result = match document {
-            Some(document) => {
-                let title = document.Title();
-                let language = document
-                    .GetDocumentElement()
-                    .map(|root| root.get_string_attribute(&local_name!("lang")))
-                    .unwrap_or_default();
-                // The PDF is painted from the fragments as they are after every change.
-                document.window().layout_reflow(cx, QueryMsg::WritePdf);
-                document
-                    .window()
-                    .layout()
-                    .write_pdf(paper, &title.str(), &language.str())
-            },
-            None => Err(PdfError::NotReady),
+        let (result, images) = self.print_layout(cx, pipeline_id, paper);
+        if images.is_empty() {
+            self.finish_save_as_pdf(webview_id, pipeline_id, request, result);
+            return;
+        }
+        // The page is printed again when what only its print styles use is there.
+        self.waiting_prints.borrow_mut().push(WaitingPrint {
+            webview_id,
+            pipeline_id,
+            request,
+            paper,
+            images,
+            until: Instant::now() + LONGEST_WAIT_TO_PRINT,
+        });
+        // Wakes the event loop, should nothing else.
+        self.schedule_timer(TimerEventRequest {
+            callback: Box::new(|| {}),
+            duration: LONGEST_WAIT_TO_PRINT,
+        });
+    }
+
+    /// The prints whose pictures are there, or have been waited for long enough.
+    fn finish_waiting_prints(&self, cx: &mut JSContext) {
+        if self.waiting_prints.borrow().is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let (ready, waiting) =
+            self.waiting_prints
+                .take()
+                .into_iter()
+                .partition(|print: &WaitingPrint| {
+                    now >= print.until ||
+                        self.documents
+                            .borrow()
+                            .find_document(print.pipeline_id)
+                            .is_none_or(|document| {
+                                !document.window().is_waiting_for_any_image(&print.images)
+                            })
+                });
+        let ready: Vec<WaitingPrint> = ready;
+        *self.waiting_prints.borrow_mut() = waiting;
+        for print in ready {
+            let (result, _) = self.print_layout(cx, print.pipeline_id, print.paper);
+            self.finish_save_as_pdf(print.webview_id, print.pipeline_id, print.request, result);
+        }
+    }
+
+    fn print_layout(
+        &self,
+        cx: &mut JSContext,
+        pipeline_id: PipelineId,
+        paper: PaperSize,
+    ) -> (Result<Vec<u8>, PdfError>, Vec<PendingImageId>) {
+        let Some(document) = self.documents.borrow().find_document(pipeline_id) else {
+            return (Err(PdfError::NotReady), Vec::new());
         };
+        let mut realm = enter_auto_realm(cx, &*document);
+        let cx = &mut realm.current_realm();
+        let title = String::from(document.Title());
+        let language = document
+            .GetDocumentElement()
+            .map(|root| String::from(root.get_string_attribute(&local_name!("lang"))))
+            .unwrap_or_default();
+        document.window().print_layout(cx, paper, title, language)
+    }
+
+    fn finish_save_as_pdf(
+        &self,
+        webview_id: WebViewId,
+        pipeline_id: PipelineId,
+        request: PdfRequestId,
+        result: Result<Vec<u8>, PdfError>,
+    ) {
         // The first process refuses a larger one, and counts it against this process.
         let result = result.and_then(|pdf| {
             if pdf.len() > MOST_PDF_BYTES {

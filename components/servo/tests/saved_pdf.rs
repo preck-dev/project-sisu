@@ -248,7 +248,7 @@ fn page_of_text() -> Url {
         <p style=\"font-family: variable; font-variation-settings: 'wght' 300\">l</p>
         <p style='text-decoration: underline rgb(255, 0, 0)'>Underlined</p>
         <p style='text-transform: uppercase'>shout</p>
-        <p style='transform: translate(100px, 0)'>Moved</p>
+        <p style='width: 300px; transform: translate(100px, 0)'>Moved</p>
         <p style='visibility: hidden'>Unseen</p>
         <input type=password value=sekret>
         <p style='writing-mode: vertical-rl; text-orientation: upright; position: absolute;

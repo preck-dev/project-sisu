@@ -439,6 +439,15 @@ impl Element {
         RefMut::map(rare_data, |rare_data| rare_data.as_mut().unwrap())
     }
 
+    /// The style data, for [`Window::print_layout`] to put back later.
+    pub(crate) fn take_style_data(&self) -> Option<Box<StyleData>> {
+        self.style_data.borrow_mut().take()
+    }
+
+    pub(crate) fn set_style_data(&self, data: Option<Box<StyleData>>) {
+        *self.style_data.borrow_mut() = data;
+    }
+
     pub(crate) fn clean_up_style_data(&self) {
         self.style_data.borrow_mut().take();
     }

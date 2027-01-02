@@ -527,10 +527,6 @@ pub trait Layout {
     /// Returns true if this layout needs to produce a new display list for rendering updates.
     fn needs_new_display_list(&self) -> bool;
 
-    /// The page as a PDF, on sheets of `paper`, with its title and language.
-    fn write_pdf(&self, paper: PaperSize, title: &str, language: &str)
-    -> Result<Vec<u8>, PdfError>;
-
     /// Marks that this layout needs to produce a new display list for rendering updates.
     fn set_needs_new_display_list(&self);
 
@@ -839,7 +835,6 @@ pub enum QueryMsg {
     PaddingQuery,
     FlushForUpdateTheRenderingQuery,
     AccessKitNodeQuery,
-    WritePdf,
 }
 
 /// The goal of a reflow request.
@@ -861,6 +856,16 @@ pub enum ReflowGoal {
     /// remain untouched. Layout will forward whether the element is scrolled through
     /// [ReflowResult].
     UpdateScrollNode(ExternalScrollId, LayoutVector2D),
+
+    /// Lay the page out for paper, with its print styles, and write the PDF of that
+    /// (`docs/design/printing.md`, section 3). The viewport of the request is what the sheet
+    /// has room for. Nothing of the screen's layout changes: the caller has set aside the style
+    /// and layout data of the nodes and gives it a copy of the animations.
+    Print {
+        paper: PaperSize,
+        title: String,
+        language: String,
+    },
 }
 
 #[derive(Clone, Debug, MallocSizeOf)]
@@ -935,6 +940,8 @@ pub struct ReflowResult {
     /// The nodes that have a scroll box in the display list built by this reflow. `None`
     /// if this reflow built none.
     pub scroll_box_nodes: Option<Vec<UntrustedNodeAddress>>,
+    /// The file of a [`ReflowGoal::Print`].
+    pub pdf: Option<Result<Vec<u8>, PdfError>>,
 }
 
 bitflags! {

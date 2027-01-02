@@ -121,6 +121,11 @@ slow-timeout = { period = "20s", terminate-after = 4 }
 filter = 'package(servo) & binary(=engine) & test(/^engine::webgl_copy::/)'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
+# One test waits out the five seconds that a print waits for a picture, twice (issue #2726).
+[[profile.default.overrides]]
+filter = 'package(servo) & binary(=engine) & test(/^engine::print_layout::/)'
+slow-timeout = { period = "15s", terminate-after = 4 }
+
 # It waits for the cancel of late `keepalive` requests, 30 seconds (issue #1061).
 [[profile.default.overrides]]
 filter = 'test(late_keepalive_fetches_are_cancelled)'
