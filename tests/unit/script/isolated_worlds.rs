@@ -921,12 +921,10 @@ mod leaks {
         });
     }
 
-    /// Row 7. `this` of a timer's function is not the global of its world but, from reading, the window proxy of the page,
-    /// which refuses the world every property, since its principals are of another origin. Step B3.
+    /// Row 7. `this` of a timer's function is not the global of its world but an object of the page's: from reading, its
+    /// window proxy, which refuses the world every property, since its principals are of another origin. Step B3.
     #[test]
-    #[should_panic(
-        expected = "row 7: `this` of a timer is the global of its world, and not: Some(\"SecurityError\")"
-    )]
+    #[should_panic(expected = "`this` of a callback is of world 0 and is handed to world 1")]
     fn row_7_this_of_a_timer_is_of_its_world() {
         const SET_A_TIMER: &str = "globalThis.given = null;
              setTimeout(function () {
