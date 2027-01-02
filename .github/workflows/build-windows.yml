@@ -493,6 +493,15 @@ jobs:
           python etc\ci\release_engine.py holds spidermonkey target\debug\preck-shell.exe
           if ($LASTEXITCODE -ne 0) { throw 'the check of the engine of a release would not pass on this build' }
 
+      # Issue #2946: every handle of a content process of the window is on the written list, the
+      # pipe for its crash trace among them. The smoke tests ask this of servoshell only.
+      - name: The handles of the window's content processes (preck-headless window-handles)
+        if: ${{ !cancelled() && steps.build-headless.conclusion == 'success' && steps.build-shell.conclusion == 'success' && github.job == 'build' }}
+        timeout-minutes: 5
+        run: |
+          target\debug\preck-headless.exe window-handles target\debug\preck-shell.exe
+          if ($LASTEXITCODE -ne 0) { throw 'preck-headless window-handles failed' }
+
       # Issue #701: the program has now and then hung at its start. Until the job ends, the call
       # stacks of each preck-shell that runs for more than 150 seconds are kept as text; where the
       # program has a time limit, it ends itself at 180. See docs/checks.md.

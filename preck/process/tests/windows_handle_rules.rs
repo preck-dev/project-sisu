@@ -24,7 +24,8 @@ use windows_sys::Win32::System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 use crate::windows_handle_list::{
-    looked_at_again_if_wrongly_shared, not_on_the_list, not_on_the_list_of_each, wrongly_shared,
+    THE_PIPE_FOR_THE_CRASH_TRACE, looked_at_again_if_wrongly_shared, not_on_the_list,
+    not_on_the_list_of_each, wrongly_shared,
 };
 use crate::windows_handles::{Held, PipeEnd, held_by};
 
@@ -148,6 +149,21 @@ fn a_handle_has_no_right_that_its_entry_does_not_give() {
     assert_eq!(problems(0x3), 0);
     assert_eq!(problems(0x7), 1);
     assert_eq!(problems(0x4), 1);
+}
+
+#[test]
+fn a_third_file_without_a_name_is_the_pipe_for_the_trace_only_where_that_is_listed() {
+    let held = || -> Vec<Held> {
+        (0..3)
+            .map(|_| handle("File", "(cannot be asked)", 0x12_0196))
+            .collect()
+    };
+    assert_eq!(not_on_the_list("", &held(), &[], &[]).len(), 1);
+    let with_the_trace = [THE_PIPE_FOR_THE_CRASH_TRACE];
+    assert_eq!(not_on_the_list("", &held(), &with_the_trace, &[]).len(), 0);
+    let mut four = held();
+    four.push(handle("File", "(cannot be asked)", 0x12_0196));
+    assert_eq!(not_on_the_list("", &four, &with_the_trace, &[]).len(), 1);
 }
 
 #[test]

@@ -778,7 +778,7 @@ fn parse_stat(stat: &str) -> Option<(char, u32)> {
 }
 
 #[cfg(windows)]
-fn content_processes_of(parent: u32) -> Result<Vec<u32>> {
+pub(crate) fn content_processes_of(parent: u32) -> Result<Vec<u32>> {
     list_content_processes(&format!("ParentProcessId = {parent}"))
 }
 

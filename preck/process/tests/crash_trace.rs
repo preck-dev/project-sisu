@@ -65,8 +65,13 @@ impl Lockdown for AsTheWindowDoes {
     }
 }
 
-/// A child that has done what `what` says and stays.
+/// A child that has done what `what` says.
 fn start(kind: ChildKind, confinement: Confinement, what: &str) -> ChildProcess {
+    start_and_hear(kind, confinement, what).0
+}
+
+/// As [`start`], with what the child answered.
+fn start_and_hear(kind: ChildKind, confinement: Confinement, what: &str) -> (ChildProcess, String) {
     let (reply, replies) = ipc::channel::<String>().unwrap();
     let probe = Probe {
         log: PathBuf::new(),
@@ -81,8 +86,8 @@ fn start(kind: ChildKind, confinement: Confinement, what: &str) -> ChildProcess 
         .lockdown(Some(Arc::new(AsTheWindowDoes(system))))
         .spawn(kind, confinement, probe)
         .expect("a child starts");
-    replies.recv().expect("the child answers");
-    process
+    let answer = replies.recv().expect("the child answers");
+    (process, answer)
 }
 
 fn seen_of(kind: ChildKind) -> Vec<Option<String>> {
@@ -121,5 +126,32 @@ fn only_the_pipe_for_the_trace_reaches_the_watch() {
             ],
             "{confinement:?}"
         );
+
+        // Issue #2946: once taken, the pipe is not passed on and its name is gone.
+        let (mut kept, answer) = start_and_hear(ChildKind::Content, confinement, "trace pipe");
+        assert!(
+            answer.ends_with("|named=false passed_on=false"),
+            "{confinement:?}: {answer}"
+        );
+        kept.kill();
+
+        // The lockdowns of these drop every descriptor that they do not know, after the pipe
+        // has been taken and its name is gone.
+        for kind in [ChildKind::Media, ChildKind::Compiler] {
+            SEEN.lock().unwrap().clear();
+            let mut said = start(kind, confinement, "trace");
+            if cfg!(target_os = "linux") {
+                said.wait().expect("its end");
+            } else {
+                thread::sleep(Duration::from_secs(1));
+                said.kill();
+            }
+            thread::sleep(Duration::from_secs(1));
+            assert_eq!(
+                seen_of(kind).first(),
+                Some(&Some("preck-crash signal 11".to_owned())),
+                "{kind:?} {confinement:?}"
+            );
+        }
     }
 }

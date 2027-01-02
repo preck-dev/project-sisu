@@ -112,7 +112,9 @@ pub(crate) fn start_unconfined(
 /// On Windows these are the three handles of `docs/decisions/0004-windows-transport.md`: the
 /// child's control pipe, and its ends of the two first channels, the one on which it reports
 /// and the one on which it is told things (issue #271). The launcher has made them inheritable
-/// for the length of the call. The launcher also names the pipes for the child's standard output
+/// for the length of the call. A child whose crash trace is watched is also given the writing
+/// end of a pipe for it (`crash_trace.rs`, issue #2797). The launcher also names the pipes for
+/// the child's standard output
 /// and standard error (issue #936), which the start of this crate and its lockdowns give to the
 /// child they make. On the other systems a child inherits nothing that the launcher
 /// has to name, and this is empty.

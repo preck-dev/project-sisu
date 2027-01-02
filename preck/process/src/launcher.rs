@@ -274,6 +274,9 @@ impl Launcher {
         // The command holds this process's copies of the child's ends of the pipes. They go now,
         // so that each pipe closes when the child ends.
         drop(command);
+        // And this process's copy of the child's end of the pipe for its crash trace, which on
+        // Windows is inheritable for as long as it is held (issue #2946).
+        let trace = trace.map(TracePipe::into_reader);
         let mut process = started.map_err(|error| {
             StartError::new(
                 kind,
@@ -613,8 +616,7 @@ impl Pipes {
     }
 
     /// Close this process's copies of the child's ends, and pass on what the child writes.
-    fn forward(self, kind: ChildKind, pid: u32, trace: Option<TracePipe>) -> io::Result<Output> {
-        let trace = trace.map(TracePipe::into_reader);
+    fn forward(self, kind: ChildKind, pid: u32, trace: Option<PipeReader>) -> io::Result<Output> {
         Output::forward(kind, pid, self.output, self.error, trace)
     }
 }
