@@ -569,6 +569,12 @@ pub struct ScriptThread {
     /// Since when no page of this thread has been on view.
     hidden_since: Cell<Option<Instant>>,
 
+    /// Job only: when a page was shown again, and the busy time since.
+    probe_shown: Cell<Option<(Instant, Duration)>>,
+
+    /// Job only: when the first button event not yet handled arrived.
+    probe_click: Cell<Option<Instant>>,
+
     /// Whether the timer of the next look at a hidden thread's heap is set.
     hidden_look_pending: Cell<bool>,
 
@@ -690,6 +696,7 @@ impl ScriptThreadFactory for ScriptThread {
             .name(format!("Script#{script_thread_id}"))
             .stack_size(SCRIPT_STACK_SIZE)
             .spawn(move || {
+                let _alive = servo_base::probe::Alive::new(&servo_base::probe::SCRIPT_THREADS);
                 // First, before the thread has a heap (issue #1449).
                 #[cfg(not(feature = "spidermonkey"))]
                 servo_base::generic_channel::use_ipc_thread_storage();
@@ -1305,6 +1312,8 @@ impl ScriptThread {
                     last_input: Default::default(),
                     many_pages_since: Default::default(),
                     hidden_since: Default::default(),
+                    probe_shown: Default::default(),
+                    probe_click: Default::default(),
                     hidden_look_pending: Default::default(),
                     hidden_look_due: Default::default(),
                     hidden_turn: state.pipeline_namespace_id.0 % 16,
@@ -1415,6 +1424,9 @@ impl ScriptThread {
 
         let _guard = ScriptUserInteractingGuard::new(self.is_user_interacting.clone());
         document.event_handler().handle_pending_input_events(cx);
+        if let Some(click) = self.probe_click.take() {
+            servo_base::probe::log(&format!("CLICK us {}", click.elapsed().as_micros()));
+        }
     }
 
     /// Counts a discarded tab page whose garbage is to be collected (issue #2638). Neither engine
@@ -1510,7 +1522,12 @@ impl ScriptThread {
     fn collect_garbage_while_hidden(&self, cx: &mut JSContext) {
         const GROWTH: usize = 16 * 1024 * 1024;
 
-        let delay = pref!(js_mem_gc_hidden_delay_ms);
+        // Job only: the base is the same program with the rule off.
+        let delay = if std::env::var_os("PRECK_PROBE_NOGC").is_some() {
+            0
+        } else {
+            pref!(js_mem_gc_hidden_delay_ms)
+        };
         let due = self.hidden_look_due.swap(false, Ordering::Relaxed);
         if due {
             self.hidden_look_pending.set(false);
@@ -1532,10 +1549,25 @@ impl ScriptThread {
                 .heap_after_hidden_collection
                 .get()
                 .is_none_or(|after| script_heap_bytes(cx) >= after + GROWTH);
+            let heap_before = script_heap_bytes(cx);
             if grown {
+                let private_before = servo_base::probe::private_bytes();
+                let start = Instant::now();
                 collect_all_and_shrink(cx);
+                let took = start.elapsed();
                 self.heap_after_hidden_collection
                     .set(Some(script_heap_bytes(cx)));
+                servo_base::probe::log(&format!(
+                    "GC us {} heap {heap_before} {} private {private_before} {}",
+                    took.as_micros(),
+                    script_heap_bytes(cx),
+                    servo_base::probe::private_bytes(),
+                ));
+            } else {
+                servo_base::probe::log(&format!(
+                    "LOOK heap {heap_before} after {:?}",
+                    self.heap_after_hidden_collection.get()
+                ));
             }
         }
         if !self.hidden_look_pending.replace(true) {
@@ -2030,6 +2062,7 @@ impl ScriptThread {
         let fully_active = self.get_fully_active_document_ids();
         let event = self.next_event(cx, &fully_active);
 
+        let probe_turn = Instant::now();
         // Gather all that is waiting as `sequential`, what the first process has sent in front.
         let mut sequential = gathering::gather(
             event,
@@ -2125,6 +2158,24 @@ impl ScriptThread {
             self.needs_rendering_update.load(Ordering::Relaxed) && self.update_the_rendering(cx);
         // After the display list, which must not wait for these hit tests.
         self.answer_cursor_requests(cx);
+
+        // Job only: the work of the turns in the two seconds after a page is shown again.
+        if let Some((shown, busy)) = self.probe_shown.get() {
+            let busy = busy + probe_turn.elapsed().min(shown.elapsed());
+            if built_any_display_lists {
+                servo_base::probe::log(&format!(
+                    "FRAME since_us {} busy_us {}",
+                    shown.elapsed().as_micros(),
+                    busy.as_micros()
+                ));
+            }
+            if shown.elapsed() > Duration::from_secs(2) {
+                servo_base::probe::log(&format!("BACK busy_us {}", busy.as_micros()));
+                self.probe_shown.set(None);
+            } else {
+                self.probe_shown.set(Some((shown, busy)));
+            }
+        }
 
         self.maybe_fulfill_font_ready_promises(cx);
         self.maybe_resolve_pending_screenshot_readiness_requests(cx);
@@ -2990,7 +3041,28 @@ impl ScriptThread {
                 self.forward_accessibility_action(pipeline_id, action_request);
             },
             ScriptThreadMessage::TriggerGarbageCollection => unsafe {
+                // Job only (issue #2638): a shrinking collection, as at memory pressure, when
+                // `PRECK_PROBE_DIR\gc` says so.
+                #[cfg(feature = "spidermonkey")]
+                {
+                    let shrink = std::env::var_os("PRECK_PROBE_DIR").is_some_and(|dir| {
+                        std::fs::read_to_string(std::path::Path::new(&dir).join("gc"))
+                            .is_ok_and(|kind| kind.trim() == "shrink")
+                    });
+                    if shrink {
+                        js::rust::wrappers2::PrepareForFullGC(cx);
+                        js::rust::wrappers2::NonIncrementalGC(
+                            cx,
+                            js::jsapi::GCOptions::Shrink,
+                            GCReason::MEM_PRESSURE,
+                        );
+                    } else {
+                        JS_GC(cx, GCReason::API);
+                    }
+                }
+                #[cfg(not(feature = "spidermonkey"))]
                 JS_GC(cx, GCReason::API);
+                servo_allocator::give_free_memory_back_later();
             },
             ScriptThreadMessage::ForgetReadScripts => {
                 // SpiderMonkey keeps nothing of the kind, so there is nothing to collect either.
@@ -3871,6 +3943,23 @@ impl ScriptThread {
         let urls = itertools::join(documents.iter().map(|(_, d)| d.url().to_string()), ", ");
 
         let mut reports = vec![];
+        for (pipeline_id, document) in documents.iter() {
+            reports.push(profile_traits::mem::Report {
+                path: vec![
+                    "probe-doc".to_owned(),
+                    format!("{:?}", thread::current().id()),
+                    format!("{pipeline_id}"),
+                    format!(
+                        "hidden={} playing={}",
+                        document.window().webview_hidden(),
+                        document.is_playing_media_or_audio()
+                    ),
+                    document.url().to_string().chars().take(120).collect(),
+                ],
+                kind: profile_traits::mem::ReportKind::NonExplicitSize,
+                size: 0,
+            });
+        }
         let mut computed_objects = HashSet::new();
         perform_memory_report(|ops| {
             for (_, document) in documents.iter() {
@@ -3920,6 +4009,10 @@ impl ScriptThread {
     ) {
         let window = self.documents.borrow().find_window(pipeline_id);
         if let Some(window) = window {
+            if window.webview_hidden() && !hidden {
+                self.probe_shown.set(Some((Instant::now(), Duration::ZERO)));
+                servo_base::probe::log(&format!("SHOWN {pipeline_id}"));
+            }
             self.set_window_hidden(&window, hidden);
             window.Document().system_visibility_state_changed(cx);
         } else if let Some(load) = self
@@ -5255,6 +5348,11 @@ impl ScriptThread {
         };
         if scrolls {
             self.last_scroll.set(Some(Instant::now()));
+        }
+        if matches!(event.event.event, InputEvent::MouseButton(_)) &&
+            self.probe_click.get().is_none()
+        {
+            self.probe_click.set(Some(Instant::now()));
         }
         document.event_handler().note_pending_input_event(event);
     }

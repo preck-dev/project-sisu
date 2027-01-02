@@ -479,6 +479,7 @@ impl DedicatedWorkerGlobalScope {
             .name("WW:dedicated".to_owned())
             .stack_size(SCRIPT_STACK_SIZE)
             .spawn(move || {
+                let _alive = servo_base::probe::Alive::new(&servo_base::probe::WORKERS);
                 // First, before the thread has a heap (issue #1449).
                 #[cfg(not(feature = "spidermonkey"))]
                 servo_base::generic_channel::use_ipc_thread_storage();

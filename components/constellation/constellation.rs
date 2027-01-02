@@ -2439,6 +2439,15 @@ where
                 self.handle_evaluate_javascript(webview_id, evaluation_id, script);
             },
             EmbedderToConstellationMessage::CreateMemoryReport(sender) => {
+                self.probe_pipelines();
+                // Job only: `PRECK_PROBE_DIR\gc` asks every script thread for a collection.
+                if std::env::var_os("PRECK_PROBE_DIR")
+                    .is_some_and(|dir| std::path::Path::new(&dir).join("gc").exists())
+                {
+                    for event_loop in self.event_loops() {
+                        let _ = event_loop.send(ScriptThreadMessage::TriggerGarbageCollection);
+                    }
+                }
                 self.mem_profiler_chan.send(ProfilerMsg::Report(sender));
             },
             EmbedderToConstellationMessage::SendImageKeysForPipeline(pipeline_id, image_keys) => {
@@ -12124,6 +12133,50 @@ where
     /// Lets go of the left pages that the histories of all tabs keep alive, beyond
     /// `session_history_max_kept_pages`: the ones that were left longest ago go first
     /// (issue #1170). Their processes end with them, if no other page is in them.
+    /// Job only: each pipeline, and whether a tab shows it, history keeps it, or neither.
+    fn probe_pipelines(&self) {
+        let pid = std::process::id();
+        let mut text = format!("{pid}\t{}\tprobe-count/webviews\n", self.webviews.len());
+        text += &format!("{pid}\t{}\tprobe-count/pipelines\n", self.pipelines.len());
+        for pipeline in self.pipelines.values() {
+            // Up to the page of the tab: the first document that its frame does not show, if any.
+            let mut current = pipeline;
+            let state = loop {
+                let Some(context) = self.browsing_contexts.get(&current.browsing_context_id) else {
+                    break "no-context";
+                };
+                if context.pipeline_id != current.id {
+                    let held = self
+                        .webviews
+                        .get(&current.webview_id)
+                        .is_some_and(|webview| webview.session_history.holds(current.id));
+                    break if held { "kept" } else { "not-shown-not-held" };
+                }
+                let Some(parent) = context.parent_pipeline_id else {
+                    break if self.webviews.contains_key(&current.webview_id) {
+                        "shown"
+                    } else {
+                        "no-webview"
+                    };
+                };
+                match self.pipelines.get(&parent) {
+                    Some(parent) => current = parent,
+                    None => break "parent-gone",
+                }
+            };
+            let frame =
+                pipeline.browsing_context_id != BrowsingContextId::from(pipeline.webview_id);
+            text += &format!(
+                "{pid}\t0\tprobe-pipeline/{state}/{}/{}\n",
+                if frame { "frame" } else { "page" },
+                pipeline.id,
+            );
+        }
+        if let Ok(mut out) = servo_base::probe::CONSTELLATION.lock() {
+            *out = text;
+        }
+    }
+
     #[servo_tracing::instrument(skip_all)]
     fn trim_kept_pages(&mut self) {
         let most = pref!(session_history_max_kept_pages) as usize;
