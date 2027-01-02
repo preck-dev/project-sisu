@@ -1259,13 +1259,13 @@ mod tests {
     /// it for each of these places of the pointer. The page of 2,000 pixels becomes
     /// `content` long after the first.
     fn drags(
+        page: PipelineId,
         way_back: Option<f32>,
         offset: f32,
         from: f32,
         content: f32,
         places: &[(f32, f32)],
     ) -> Vec<f32> {
-        let page = pipeline();
         let mut pointer = BarPointer::default();
         press_at(&mut pointer, page, offset, from);
         let mut offset = offset;
@@ -1301,6 +1301,7 @@ mod tests {
 
     #[test]
     fn far_beside_the_bar_the_page_is_back_where_the_drag_began() {
+        let page = pipeline();
         let ratio = 1500. / 373.;
         let page_at = 100. + 100. * ratio;
         // 120 pixels beside the zone, which begins at 486, and beside the window.
@@ -1312,18 +1313,20 @@ mod tests {
             (620., 140.),
         ];
         near(
-            &drags(Some(120.), 100., 40., 2000., &places),
+            &drags(page, Some(120.), 100., 40., 2000., &places),
             &[page_at, 100., page_at, 100., page_at],
         );
-        near(&drags(None, 100., 40., 2000., &places), &[page_at; 5]);
+        near(&drags(page, None, 100., 40., 2000., &places), &[page_at; 5]);
     }
 
     #[test]
     fn a_page_that_grows_while_it_is_back_goes_on_from_where_the_drag_was() {
+        let page = pipeline();
         let ratio = 1500. / 373.;
         let page_at = 100. + 100. * ratio;
         near(
             &drags(
+                page,
                 Some(120.),
                 100.,
                 40.,

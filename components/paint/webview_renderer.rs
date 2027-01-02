@@ -2380,7 +2380,7 @@ pub(crate) fn note_frame_tree_change(
 mod tests {
     use std::cell::{Cell, LazyCell};
 
-    use embedder_traits::{EventLoopWaker, RefreshDriver, ScreenGeometry};
+    use embedder_traits::{EventLoopWaker, MouseButtonEvent, RefreshDriver, ScreenGeometry};
     use paint_api::display_list::{
         AxesScrollSensitivity, ScrollableNodeInfo, SpatialTreeNodeInfo, TouchAction,
     };
@@ -2502,6 +2502,8 @@ mod tests {
         servo_config::prefs::set(preferences);
         let mut renderer = renderer();
         renderer.root_pipeline_id = Some(page(1));
+        // The default is 0, which would leave the bar without a zone.
+        renderer.hidpi_scale_factor = Scale::new(1.0);
         renderer.rect = DeviceRect::from_size(DeviceSize::new(500.0, 500.0));
         renderer.scroll_viewport_by_key(LayoutVector2D::new(0.0, 500.0), false);
         assert!(renderer.scroll_glides_running());
