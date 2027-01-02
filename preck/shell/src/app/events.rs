@@ -49,6 +49,10 @@ pub(super) fn subscription(windows: &Windows) -> Subscription<Routed> {
     if windows.apps().any(|app| app.hand.is_down()) {
         subscriptions.push(listen!(pointer_at));
     }
+    // A full row scrolls a step for each picture while a tab is held near an end of it.
+    if windows.apps().any(|app| app.drag_scrolls()) {
+        subscriptions.push(window::frames().map(|now| Routed::Every(Message::DragScroll(now))));
+    }
     if windows.apps().any(|app| app.load != Load::Idle) {
         subscriptions.push(Subscription::run(load_steps).map(Routed::Every));
     }

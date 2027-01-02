@@ -146,6 +146,7 @@ impl App {
         let private = self.kind.is_private();
         let row_paint = if private { paint.private_row() } else { paint };
         let ids: Vec<_> = self.tabs.iter().map(|tab| tab.id).collect();
+        let lifted = self.lifted(&strip);
         let tab_row = watch(
             tab_view::tab_row(
                 row_paint,
@@ -161,8 +162,9 @@ impl App {
                     button_keyboard: focus == Focus::Button(Command::NewTab),
                     scale: self.pixel_scale(),
                     marks: &self.tab_marks(),
-                    pointed: self.pointed_tab(),
-                    hints: tab_menu.is_none(),
+                    pointed: self.held_tab().or_else(|| self.pointed_tab()),
+                    hints: tab_menu.is_none() && lifted.is_none(),
+                    lifted,
                     marked: self.drag_mark(),
                     groups: &groups,
                     label_keyboard: match focus {

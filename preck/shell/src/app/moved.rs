@@ -156,13 +156,25 @@ pub(super) fn move_between(from: &mut App, to: &mut App, id: TabId) -> Option<Mo
 
 impl App {
     /// The pointer is at `at` while the button is held that was pressed on the row.
-    pub(super) fn pointer_at(&mut self, at: Point) {
+    pub(super) fn pointer_at(&mut self, at: Point) -> Task<Message> {
         // Along the row it is the row that tells a drag from a press (`Hand::dragging`), in its
         // own coordinates. A pull out of the row is a drag however straight it goes.
         if out_of_row(at, self.window_width) {
             self.hand.pulled_out();
         }
         self.drag.at = Some(at);
+        if out_of_row(at, self.window_width) {
+            // A hold that was running marks nothing while the tab is leaving.
+            self.let_go_of_onto();
+            Task::none()
+        } else if self.tabs_pointer.is_none() {
+            // What is held follows the pointer also where the row itself does not hear of
+            // it: a little above or below, and over what stands beside it.
+            self.drag_to(at.x - self.row_left())
+        } else {
+            // The row hears of the pointer itself, and sooner: this position may be an old one.
+            Task::none()
+        }
     }
 
     /// How far from the window's left edge the row of tabs begins.
@@ -171,8 +183,9 @@ impl App {
     }
 
     /// The button was let go, wherever the pointer is. A tab that was dragged out of the row is
-    /// asked to leave the window (rule WN5); over the row, the row has seen to it already.
-    pub(super) fn let_go_outside(&mut self) {
+    /// asked to leave the window (rule WN5). Over the row, the row has seen to it already;
+    /// just beside it, where the row does not hear of the pointer, it is dropped here as there.
+    pub(super) fn let_go_outside(&mut self) -> Task<Message> {
         if let Some(at) = self.drag.at &&
             self.hand.is_moving() &&
             out_of_row(at, self.window_width) &&
@@ -184,8 +197,15 @@ impl App {
                 place,
                 group,
             });
+        } else if self.tabs_pointer.is_none() &&
+            self.drag
+                .at
+                .is_none_or(|at| !out_of_row(at, self.window_width))
+        {
+            return self.drop_held().1;
         }
         self.hand.release();
+        Task::none()
     }
 
     /// Puts a tab that was dragged out, and may not go where it was let go, back in the place and

@@ -27,6 +27,7 @@ use iced::{
     mouse, touch, window,
 };
 
+use crate::drawing::{Drawer, Draws as _};
 use crate::motion::{self, Tween};
 use crate::paint::Paint;
 
@@ -935,6 +936,8 @@ struct SlotState<K> {
     drawn: Tween<2>,
     /// Whether it has not yet been in a picture.
     fresh: bool,
+    /// Whether it was held and has not yet come to its place: it stays above the others.
+    landing: bool,
 }
 
 struct SlotsState<K> {
@@ -968,7 +971,21 @@ pub struct Slots<'a, K, Message> {
     ghost: Option<Ghost<K>>,
     /// How far from the left edge of what is seen a thing on its way is still drawn.
     reach: f32,
+    held: Option<Lift<K>>,
 }
+
+/// What is held by the pointer: which things, how far from their places they are drawn, and
+/// the colour and corner of the ground under them.
+struct Lift<K> {
+    keys: Vec<K>,
+    by: f32,
+    colour: Color,
+    corner: f32,
+    inset: f32,
+}
+
+/// How far the shadow of what is held reaches.
+const LIFT_SHADOW: f32 = 6.0;
 
 impl<'a, K: Copy + PartialEq + 'static, Message: 'a> Slots<'a, K, Message> {
     pub fn new(
@@ -988,7 +1005,30 @@ impl<'a, K: Copy + PartialEq + 'static, Message: 'a> Slots<'a, K, Message> {
             motion,
             ghost: None,
             reach: 0.0,
+            held: None,
         }
+    }
+
+    /// Draws the things of `keys` `by` pixels from their places, above all the others and with
+    /// one ground and shadow under them: the first of `keys` in the row, `inset` from the edges
+    /// of its place. They go there at once; let go, they slide from there to their places.
+    pub fn lift(mut self, keys: Vec<K>, by: f32, colour: Color, corner: f32, inset: f32) -> Self {
+        self.held = Some(Lift {
+            keys,
+            by,
+            colour,
+            corner,
+            inset,
+        });
+        self
+    }
+
+    /// How far from its place the thing of `key` is held, if it is.
+    fn held_by(&self, key: K) -> Option<f32> {
+        self.held
+            .as_ref()
+            .filter(|held| held.keys.contains(&key))
+            .map(|held| held.by)
     }
 
     /// Leaves a face of this colour and corner where something of `which` has gone, shrinking.
@@ -1030,6 +1070,7 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
                     key: place.key,
                     drawn: Tween::at([place.x, place.width]),
                     fresh: false,
+                    landing: false,
                 })
                 .collect(),
             gone: Vec::new(),
@@ -1067,10 +1108,18 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
                         key: place.key,
                         drawn: Tween::at([place.x, place.width]),
                         fresh: true,
+                        landing: false,
                     },
                     Tree::new(content),
                 ),
             };
+            let mut slot = slot;
+            // Also when no picture is made before it is let go.
+            if let Some(by) = self.held_by(place.key) {
+                slot.drawn = Tween::at([place.x + by, place.width]);
+                slot.fresh = false;
+                slot.landing = true;
+            }
             state.slots.push(slot);
             tree.children.push(child);
         }
@@ -1165,6 +1214,12 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
         let snap = !self.motion || state.now.is_none() || state.stamp != self.stamp;
         let mut moving = false;
         for (slot, place) in state.slots.iter_mut().zip(&self.places) {
+            if let Some(by) = self.held_by(place.key) {
+                slot.drawn = Tween::at([place.x + by, place.width]);
+                slot.fresh = false;
+                slot.landing = true;
+                continue;
+            }
             let end = [place.x, place.width];
             if snap {
                 slot.drawn = Tween::at(end);
@@ -1176,7 +1231,9 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
                 slot.drawn.go(end, motion::TABS, now);
             }
             slot.fresh = false;
-            moving |= slot.drawn.moving(now);
+            let slides = slot.drawn.moving(now);
+            slot.landing &= slides;
+            moving |= slides;
         }
         if snap {
             state.gone.clear();
@@ -1277,16 +1334,24 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
                 }
             }
         }
-        for (((content, tree), layout), (slot, place)) in self
-            .contents
-            .iter()
-            .zip(&tree.children)
-            .zip(layout.children())
-            .zip(state.slots.iter().zip(&self.places))
-        {
-            let [x, width] = state
-                .now
-                .map_or([place.x, place.width], |now| slot.drawn.value(now));
+        // What is held, or on its way home from there, is drawn last, over the rest. It has no
+        // layer more than at rest: its ground is in the layer of the first of it.
+        let layouts: Vec<Layout<'_>> = layout.children().collect();
+        let mut order: Vec<usize> = (0..self.places.len()).collect();
+        order.sort_by_key(|&at| {
+            self.held_by(self.places[at].key).is_some() || state.slots[at].landing
+        });
+        let mut ground = self.held.as_ref();
+        for at in order {
+            let (content, tree, layout) = (&self.contents[at], &tree.children[at], layouts[at]);
+            let (slot, place) = (&state.slots[at], &self.places[at]);
+            let held = self.held_by(place.key);
+            let [x, width] = match (held, state.now) {
+                (Some(by), _) => [place.x + by, place.width],
+                (None, Some(now)) => slot.drawn.value(now),
+                (None, None) => [place.x, place.width],
+            };
+            let held = held.is_some();
             let width = if slot.fresh && self.motion && state.now.is_some() {
                 0.0
             } else {
@@ -1308,12 +1373,14 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
                     ..*viewport
                 }
                 .intersection(viewport)
-            } else if moved.x == 0.0 && !cut {
+            } else if moved.x == 0.0 && !cut && !held {
                 layout.bounds().intersection(viewport)
             } else {
+                // The layer of what is held has room for the shadow at its sides.
+                let shadow = if held { LIFT_SHADOW } else { 0.0 };
                 Rectangle {
-                    x: (origin.x + x).round(),
-                    width: width.round().max(1.0),
+                    x: (origin.x + x).round() - shadow,
+                    width: width.round().max(1.0) + 2.0 * shadow,
                     ..layout.bounds()
                 }
                 .intersection(viewport)
@@ -1321,7 +1388,34 @@ impl<K: Copy + PartialEq + 'static, Message> Widget<Message, Theme, Renderer>
             let Some(seen) = seen.filter(|seen| seen.width >= 1.0) else {
                 continue;
             };
+            // The processor draws no shadow (`raised.rs`): it would stay behind the held tab.
+            let shadow = match renderer.drawer() {
+                Drawer::Card => iced::Shadow {
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+                    offset: Vector::new(0.0, 1.0),
+                    blur_radius: LIFT_SHADOW,
+                },
+                Drawer::Processor => iced::Shadow::default(),
+            };
             renderer.with_layer(seen, |renderer| {
+                // One ground under all that is held: the first of it is a tab, the band of an
+                // open group, or the label of a folded one, and each is as wide as the whole.
+                if held && let Some(lift) = ground.take() {
+                    let face = Rectangle {
+                        x: (origin.x + x).round(),
+                        width: width.round(),
+                        ..layout.bounds()
+                    };
+                    renderer.fill_quad(
+                        Quad {
+                            bounds: face.shrink(lift.inset),
+                            border: border::rounded(lift.corner),
+                            shadow,
+                            ..Quad::default()
+                        },
+                        lift.colour,
+                    );
+                }
                 renderer.with_translation(moved, |renderer| {
                     content.as_widget().draw(
                         tree,
@@ -1853,6 +1947,47 @@ pub(crate) mod tests {
             held.tree.state.downcast_ref::<SlotsState<u32>>().gone.len(),
             1
         );
+    }
+
+    #[test]
+    fn what_was_held_stays_above_the_others_until_it_is_home() {
+        let start = Instant::now();
+        let lifted = |by: Option<f32>| -> Element<'static, u32> {
+            let items = [1_u32, 2]
+                .iter()
+                .enumerate()
+                .map(|(at, &key)| {
+                    let place = Place {
+                        key,
+                        x: 100.0 * at as f32,
+                        y: 0.0,
+                        width: 100.0,
+                        height: 30.0,
+                        clips: true,
+                    };
+                    (place, Space::new().into())
+                })
+                .collect();
+            let slots = Slots::new(items, Length::Fill, 30.0, 0.0, true);
+            match by {
+                Some(by) => slots.lift(vec![1], by, Color::WHITE, 0.0, 0.0),
+                None => slots,
+            }
+            .into()
+        };
+        let landing = |held: &Held<'_>| -> Vec<bool> {
+            let state = held.tree.state.downcast_ref::<SlotsState<u32>>();
+            state.slots.iter().map(|slot| slot.landing).collect()
+        };
+        let mut held = Held::new(lifted(None));
+        held.picture(start, None);
+        held = held.view(lifted(Some(60.0)));
+        held.picture(start + MS, None);
+        held = held.view(lifted(None));
+        assert!(held.picture(start + 10 * MS, None), "it slides home");
+        assert_eq!(landing(&held), [true, false]);
+        held.picture(start + 400 * MS, None);
+        assert_eq!(landing(&held), [false, false]);
     }
 
     #[test]

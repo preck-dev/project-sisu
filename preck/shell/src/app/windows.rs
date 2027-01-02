@@ -243,10 +243,10 @@ impl Windows {
         if matches!(message, Message::WindowFocused) {
             self.raise(id);
         }
-        // Only noted: the pointer moves often, and nothing on screen follows from it.
-        if let Message::PointerAt(point) = message {
-            self.open[at].1.pointer_at(point);
-            return Task::none();
+        // The pointer moves often, and nothing that other windows see follows from it: at
+        // most, what is dragged along this window's row moves.
+        if matches!(message, Message::PointerAt(_)) {
+            return scoped(id, self.open[at].1.update(message));
         }
         self.tell_of_others(at);
         let task = scoped(id, self.open[at].1.update(message));

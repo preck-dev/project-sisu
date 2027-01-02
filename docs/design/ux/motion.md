@@ -23,6 +23,9 @@ A movement shows what happened: where a tab went, where a menu came from. It is 
 | A tab that opens | It grows from nothing where it stands | 150 ms | ease-out |
 | A tab that closes | Its face shrinks to nothing while the others close over it | 150 ms | ease-out |
 | Tabs, group labels and bands, the button that opens a tab | They slide to their new places | 150 ms | ease-out |
+| A dragged tab, or a dragged group | It is under the pointer, raised, with a shadow | while it is held | with the pointer, no delay |
+| The same, let go or put back with Escape | It slides from where it is into its place | 150 ms | ease-out |
+| A full row, with something held near an end | The row scrolls | while it is held there | up to 900 pixels a second, faster nearer the end |
 | A menu, the menu of a tab or of a tab group, the site panel, the downloads panel, a question, a notification, the suggestions | Comes down 8 px and unrolls; goes back up | 120 ms in, 80 ms out | ease-out |
 | The find bar | Slides down from under the toolbar, and back | 150 ms in, 100 ms out | ease-out |
 | The sidebar of Bookmarks, History and Downloads | Slides in from the left, and out | 180 ms in, 150 ms out | ease-out |
@@ -35,7 +38,7 @@ Nothing else moves. Choosing a tab, going to another page and resizing the windo
 
 1. **A click or a key acts at once.** Every widget is laid out where it ends; only the drawing is on its way. A press in the middle of a movement goes to what is there at the end, and a second one starts from where the first had come.
 2. **The accessibility tree has the end state at once.** What has been closed is gone from the tree while its picture is still going, and it takes no press and no key.
-3. **Less motion.** When the system asks for it (read on Windows only), or with the setting `accessibility.motion` at "Reduce motion", nothing moves: every change is made at once and the loading line stands still. The setting `accessibility.motion_pages`, which tells web pages, is another thing and does not change the window.
+3. **Less motion.** When the system asks for it (read on Windows only), or with the setting `accessibility.motion` at "Reduce motion", nothing moves: every change is made at once and the loading line stands still. A dragged tab still follows the pointer, and a full row still scrolls under it: that is the person's own movement. The setting `accessibility.motion_pages`, which tells web pages, is another thing and does not change the window.
 4. **High contrast.** Colours change at once, because a mix of the two colours of a change can be hard to read. Things still slide.
 5. **A window in which nothing happens draws nothing.** A widget asks for another picture only while something of it is moving.
 6. **Going to a tab moves nothing** of that tab: its find bar and sidebar are just there. A question comes once: in a low window it changes its place without coming again. A sidebar that is already seen, on Settings or as rows, is just there as a column too.
