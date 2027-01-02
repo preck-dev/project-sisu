@@ -10,4 +10,4 @@ The `cargo test` steps of this crate in the two build workflows, one row for eac
 
 | Command | Runs on | What it is |
 | --- | --- | --- |
-| `cargo test -p servo-media-av1 --features media-video-in-page-process` | Linux, Windows | The AV1 decoder gives, from MP4 and WebM, the pictures that FFmpeg gives, 8 and 10 bit. Without the feature the crate is empty, so `./mach test-unit` has nothing of it; the step installs NASM where it is missing. |
+| `cargo test -p servo-media-av1 --features media-video-in-page-process` | Linux, Windows | The AV1 decoder gives, from MP4 and WebM, the pictures that FFmpeg gives, 8 and 10 bit. Pictures in AVIF: transparency, turned, mirrored and cropped ones, the first of a moving one, the limits, damaged files. Without the feature the crate is empty, so `./mach test-unit` has nothing of it; the step installs NASM where it is missing. |

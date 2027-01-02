@@ -181,3 +181,37 @@ fn test_unmultiply_matches_rounded_division() {
     transform_inplace(&mut unmultiplied, Multiply::UnMultiply, false, false);
     assert_eq!(unmultiplied, expected, "transform_inplace");
 }
+
+const AVIF: &[u8] = include_bytes!("../../media/decoders/av1/testdata/alpha.avif");
+
+/// Without the feature no process decodes AV1, whatever a server sends.
+#[cfg(not(feature = "media-video-in-page-process"))]
+#[test]
+fn test_avif_is_not_decoded() {
+    const { assert!(!pixels::DECODES_AVIF) };
+    let codec = DefaultImageCodec::default();
+    assert!(load_from_memory(&codec, AVIF, CorsStatus::Safe).is_none());
+}
+
+/// The left half is opaque, and the right half half transparent. Its colours are multiplied.
+#[cfg(feature = "media-video-in-page-process")]
+#[test]
+fn test_avif_is_decoded_and_premultiplied() {
+    const { assert!(pixels::DECODES_AVIF) };
+    let codec = DefaultImageCodec::default();
+    let image = load_from_memory(&codec, AVIF, CorsStatus::Safe).expect("not decoded");
+    assert_eq!((image.metadata.width, image.metadata.height), (64, 48));
+    assert!(!image.is_opaque);
+    let pixels = image.pixels.load();
+    for (x, y, expected) in [
+        (8, 8, [255, 0, 0, 255]),
+        (56, 8, [0, 128, 0, 128]),
+        (8, 40, [0, 0, 255, 255]),
+        (56, 40, [128, 128, 128, 128]),
+    ] {
+        let at = (y * 64 + x) * 4;
+        for (found, expected) in pixels[at..at + 4].iter().zip(expected) {
+            assert!(found.abs_diff(expected) <= 6, "{:?}", &pixels[at..at + 4]);
+        }
+    }
+}

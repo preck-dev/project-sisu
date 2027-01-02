@@ -100,20 +100,30 @@ A proposal. Symphonia reads the container (MP4 or ADTS) and hands the raw AAC fr
 
 ## Still pictures in AVIF
 
-We have no decoder for AVIF, so such a picture arrives and stays empty. Of the 200 sites counted for [#2704](https://github.com/preck-dev/project-sisu/issues/2704), two showed this ([#2804](https://github.com/preck-dev/project-sisu/issues/2804)). Looked at on 2 January 2027:
+Built for [#2829](https://github.com/preck-dev/project-sisu/issues/2829), **in development builds only**: AVIF is a picture of AV1, so it is decoded by the same decoder, in the same place and behind the same feature as video ([The gate](#the-gate)). No published build shows it until the media process decodes AV1 there.
 
-- **The format is AVIF** (the first four broken pictures of each site).
-- **The page did not ask for it:** no broken picture seen was in a `<picture>` element or named AVIF in its address. (`<source type="image/avif">` is already passed over.)
-- **The servers choose by `Accept`, and our value already gets PNG** from both, for an address that no cache holds yet. Firefox's value gets AVIF.
-- **A shared cache in front of them does not look at `Accept`:** it gives everybody the format that the first visitor got. So the pictures of these pages came as AVIF for all six values tried, `*/*` and values without `image/*` among them. One server even says `Vary: Accept`.
+**Why it is needed.** Of the 200 sites counted for [#2704](https://github.com/preck-dev/project-sisu/issues/2704), two showed empty pictures ([#2804](https://github.com/preck-dev/project-sisu/issues/2804)). Looked at on 2 January 2027, they were AVIF that the page had not asked for. The servers choose by `Accept`, and ours gets PNG, but a shared cache in front of them gives everybody the format that the first visitor got.
 
-So `Accept` stays as it is: another value would not bring these pictures back, and a rare one tells people apart. **They stay empty wherever a cache holds the AVIF copy, until we decode AVIF.**
+| Question | Answer |
+| --- | --- |
+| Where | `components/media/decoders/av1`: `container.rs` reads the file, without `unsafe`; `avif.rs` decodes. `components/pixels` hands it to everything that shows pictures. |
+| In which process | That of the page, where its other pictures are decoded; with one process, the only one. |
+| What a build without the feature does | The code is not in it. Such a picture is a broken one, as before. |
+| What is told to others | `pixels::DECODES_AVIF`. By it `Accept` for pictures takes Firefox's value, which names AVIF and WebP (a value of our own would tell our users apart), and `<source type="image/avif">` is taken. |
 
-A proposal for that, after [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has chosen the AV1 decoder and the walled-off place it runs in:
+**What is shown:** 8 and 10 bit (12 is decoded but not tested), transparency, multiplied with the colours or not, `clap` (crop), then `irot` (turn), then `imir` (mirror). Of a moving picture, its primary picture, or the first one of its film if it has none.
 
-1. The AVIF container is read in Rust, and its AV1 data, with that of the transparency, is decoded by that same decoder, in that same place. Pictures get limits on size and memory like other pictures.
-2. Still pictures first; animated AVIF later.
-3. Only with the decoder does `image/avif` join `Accept`, the types that `<source>` takes and the sniffing of pictures.
+**What is not:** a picture put together from a grid of others, or one that needs a property we do not know, is a broken picture. A moving picture stands still. HDR and ICC profiles are not mapped.
+
+| Limit | Value |
+| --- | --- |
+| Pixels | 8192 × 4320, checked by the decoder for each frame before it takes memory for it |
+| Frames that one coded picture may be made of | 4. More is refused before decoding. |
+| Time | After 10 s no further frame is begun, and the picture is a broken one. A frame that is begun is finished: `rav1d` cannot be stopped inside one, and its work is bounded by the pixels. |
+| Bytes of the coded picture | Not more than the file has: a file cannot name the same bytes again and again |
+| Threads | 4 for each picture |
+
+The fuzz target is `components/media/decoders/av1/fuzz`. It is run privately, never as a GitHub job. `rav1d` has the C interface of dav1d, so a panic inside it ends the process. Version 1.1.0 did so at every broken picture when it worked on one picture at a time, so the decoder always works on two, for video too.
 
 ## The steps
 

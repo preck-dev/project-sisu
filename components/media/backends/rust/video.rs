@@ -202,103 +202,6 @@ impl Buffer for Bgra {
     }
 }
 
-/// How the samples of a picture become red, green and blue, in 16.16 fixed point.
-pub(crate) struct Colour {
-    black: i32,
-    luma: i32,
-    red_v: i32,
-    green_u: i32,
-    green_v: i32,
-    blue_u: i32,
-}
-
-impl Colour {
-    /// `matrix` is the number of ITU-T H.273. A file that names none is taken for BT.709 from
-    /// 720 rows on, and for BT.601 below.
-    pub(crate) fn new(matrix: u32, full_range: bool, height: usize) -> Self {
-        let (red, blue) = match matrix {
-            1 => (0.2126, 0.0722),
-            9 | 10 => (0.2627, 0.0593),
-            4..=7 => (0.299, 0.114),
-            _ if height >= 720 => (0.2126, 0.0722),
-            _ => (0.299, 0.114),
-        };
-        let green = 1. - red - blue;
-        let (black, luma, chroma) = if full_range {
-            (0, 1., 1.)
-        } else {
-            (16, 255. / 219., 255. / 224.)
-        };
-        let fixed = |value: f64| (value * 65536.).round() as i32;
-        Self {
-            black,
-            luma: fixed(luma),
-            red_v: fixed(2. * (1. - red) * chroma),
-            green_u: fixed(2. * blue * (1. - blue) / green * chroma),
-            green_v: fixed(2. * red * (1. - red) / green * chroma),
-            blue_u: fixed(2. * (1. - blue) * chroma),
-        }
-    }
-
-    pub(crate) fn bgra(&self, y: u8, u: u8, v: u8) -> [u8; 4] {
-        let y = (i32::from(y) - self.black) * self.luma + 32768;
-        let (u, v) = (i32::from(u) - 128, i32::from(v) - 128);
-        let byte = |value: i32| (value >> 16).clamp(0, 255) as u8;
-        [
-            byte(y + self.blue_u * u),
-            byte(y - self.green_u * u - self.green_v * v),
-            byte(y + self.red_v * v),
-            255,
-        ]
-    }
-}
-
-/// The sample at `at` of a row, in 8 bits.
-fn sample(row: &[u8], at: usize, depth: u8) -> u8 {
-    if depth > 8 {
-        let value = u16::from_ne_bytes([row[2 * at], row[2 * at + 1]]);
-        (value >> (depth - 8)).min(255) as u8
-    } else {
-        row[at]
-    }
-}
-
-pub(crate) fn to_bgra(picture: &Picture) -> Option<Vec<u8>> {
-    let (width, height) = (picture.width(), picture.height());
-    let depth = picture.bit_depth();
-    let (matrix, full_range) = picture.colour();
-    let colour = Colour::new(matrix, full_range, height);
-    let chroma = picture.plane_size(1);
-    let mut out = Vec::with_capacity(width * height * 4);
-    for row in 0..height {
-        let luma = picture.row(0, row)?;
-        let planes = match chroma {
-            Some((chroma_width, chroma_height)) => {
-                let at = row / height.div_ceil(chroma_height);
-                let halved = width.div_ceil(chroma_width);
-                Some((picture.row(1, at)?, picture.row(2, at)?, halved))
-            },
-            None => None,
-        };
-        for column in 0..width {
-            let y = sample(luma, column, depth);
-            let (u, v) = planes.map_or((128, 128), |(u, v, halved)| {
-                (
-                    sample(u, column / halved, depth),
-                    sample(v, column / halved, depth),
-                )
-            });
-            // Matrix 0: the planes are green, blue and red.
-            out.extend_from_slice(&if matrix == 0 {
-                [u, y, v, 255]
-            } else {
-                colour.bgra(y, u, v)
-            });
-        }
-    }
-    Some(out)
-}
-
 fn time_of(picture: &Picture) -> f64 {
     picture.timestamp() as f64 / MICROSECONDS
 }
@@ -463,7 +366,8 @@ fn show(
     renderer: &Mutex<dyn VideoFrameRenderer>,
     picture: &Picture,
 ) -> Result<(), String> {
-    let frame = to_bgra(picture)
+    let frame = picture
+        .to_bgra()
         .and_then(|bytes| {
             VideoFrame::new(
                 picture.width() as i32,
@@ -500,22 +404,7 @@ pub fn spawn(
 
 #[cfg(test)]
 mod tests {
-    use super::{Colour, VideoQueue};
-
-    #[test]
-    fn colours_of_the_limited_and_the_full_range() {
-        let limited = Colour::new(6, false, 64);
-        assert_eq!(limited.bgra(16, 128, 128), [0, 0, 0, 255]);
-        assert_eq!(limited.bgra(235, 128, 128), [255, 255, 255, 255]);
-        // Red in BT.601.
-        assert_eq!(limited.bgra(81, 90, 240), [0, 0, 254, 255]);
-        // Red in BT.709, which a file without a matrix is taken for from 720 rows on.
-        assert_eq!(
-            Colour::new(2, false, 720).bgra(63, 102, 240),
-            [0, 1, 255, 255]
-        );
-        assert_eq!(Colour::new(1, true, 64).bgra(255, 128, 128), [255; 4]);
-    }
+    use super::VideoQueue;
 
     #[test]
     fn the_queue_keeps_what_is_from_the_last_key_frame_before_the_clock() {

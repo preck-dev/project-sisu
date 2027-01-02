@@ -13,6 +13,14 @@ description.workspace = true
 name = "pixels"
 path = "lib.rs"
 
+[features]
+# AVIF, decoded by the AV1 decoder in the process of the page, for development and tests. No
+# release names it (docs/design/media-rust.md, "The gate"). Building rav1d takes NASM on x86.
+media-video-in-page-process = [
+    "dep:servo-media-av1",
+    "servo-media-av1/media-video-in-page-process",
+]
+
 [dependencies]
 euclid = { workspace = true }
 ico = { workspace = true }
@@ -23,6 +31,7 @@ malloc_size_of_derive = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_bytes = { workspace = true }
 servo-base = { workspace = true }
+servo-media-av1 = { workspace = true, optional = true }
 webrender_api = { workspace = true }
 
 [dev-dependencies]

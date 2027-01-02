@@ -731,5 +731,6 @@ fn is_supported_image_mime_type(input: &str) -> bool {
         return true;
     }
 
-    SUPPORTED_IMAGE_MIME_TYPES.contains(&mime_type_essence)
+    SUPPORTED_IMAGE_MIME_TYPES.contains(&mime_type_essence) ||
+        (pixels::DECODES_AVIF && mime_type_essence == "image/avif")
 }

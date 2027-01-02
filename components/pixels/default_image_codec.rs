@@ -340,6 +340,39 @@ where
     })
 }
 
+#[cfg(feature = "media-video-in-page-process")]
+fn decode_avif(buffer: &[u8]) -> Option<DecodedRasterImage> {
+    let mut picture = servo_media_av1::avif::decode(buffer)
+        .inspect_err(|error| debug!("AVIF decoding error: {error}"))
+        .ok()?;
+    let is_opaque = if !picture.has_alpha {
+        true
+    } else if picture.premultiplied {
+        picture
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255)
+    } else {
+        rgba8_premultiply_inplace(&mut picture.rgba)
+    };
+    let (width, height) = (picture.width, picture.height);
+    Some(DecodedRasterImage {
+        metadata: ImageMetadata { width, height },
+        format: PixelFormat::RGBA8,
+        frames: vec![ImageFrame {
+            delay: None,
+            byte_range: 0..picture.rgba.len(),
+            width,
+            height,
+        }],
+        bytes: picture.rgba,
+        is_opaque,
+        loop_count: None,
+    })
+}
+
 #[derive(Default)]
 pub struct DefaultImageCodec;
 
@@ -377,6 +410,11 @@ impl DefaultImageCodec {
     fn decode(buffer: &[u8]) -> Option<DecodedRasterImage> {
         #[cfg(test)]
         assert_ne!(buffer, tests::PANICS);
+
+        #[cfg(feature = "media-video-in-page-process")]
+        if servo_media_av1::avif::is_avif(buffer) {
+            return decode_avif(buffer);
+        }
 
         let image_fmt_result = detect_image_format(buffer);
         match image_fmt_result {

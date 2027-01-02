@@ -1,0 +1,48 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The fuzz target of the pictures in AVIF. Run it privately, never as a GitHub job, with the
+# files of ../testdata as the first inputs (building rav1d takes NASM on x86):
+# cargo +nightly fuzz run --fuzz-dir components/media/decoders/av1/fuzz avif CORPUS
+
+[package]
+name = "servo-media-av1-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# A workspace of its own: the browser's does not build with a sanitizer.
+[workspace]
+
+[workspace.dependencies]
+servo-media-av1 = { path = "..", features = ["media-video-in-page-process"] }
+
+[workspace.lints]
+
+[lints]
+workspace = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+servo-media-av1 = { workspace = true }
+
+[[bin]]
+name = "avif"
+path = "fuzz_targets/avif.rs"
+test = false
+doc = false
+bench = false
+
+# The decoder counts on numbers that wrap, as its C original does and as an optimised build does.
+# With the checks on, the fuzzer finds only those. Ours keep them. Both lines are needed: Cargo
+# passes on only what differs from the profile, and `cargo fuzz` turns both on beside it.
+[profile.release.package.rav1d]
+debug-assertions = true
+overflow-checks = false

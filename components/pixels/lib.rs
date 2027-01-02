@@ -34,6 +34,10 @@ use webrender_api::{
     ImageDescriptor, ImageDescriptorFlags, ImageFormat as WebRenderImageFormat, ImageKey,
 };
 
+/// Whether this build shows AVIF: only where a process of a page may decode AV1
+/// (`docs/design/media-rust.md`, "The gate"). `Accept` and `<source>` name it by this.
+pub const DECODES_AVIF: bool = cfg!(feature = "media-video-in-page-process");
+
 pub use crate::decoder_panic::{catch_decoder_panic, is_catching_decoder_panic};
 pub use crate::default_image_codec::DefaultImageCodec;
 use crate::default_image_codec::ImageFormat;

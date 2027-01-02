@@ -26,7 +26,7 @@ use servo_media_player::{Player, PlayerEvent};
 use super::{Capture, Element, Options, Pace};
 use crate::reader::Reader;
 use crate::sound::{CHANNELS, RATE};
-use crate::video::{Hooks, to_bgra};
+use crate::video::Hooks;
 
 const WEBM: &[u8] = include_bytes!("testdata/av1.webm");
 const MP4: &[u8] = include_bytes!("testdata/av1.mp4");
@@ -98,7 +98,7 @@ fn pictures() -> Vec<Vec<u8>> {
     decoder.finish(&mut decoded).expect("not finished");
     let pictures: Vec<_> = decoded
         .iter()
-        .map(|picture| to_bgra(picture).expect("no picture"))
+        .map(|picture| picture.to_bgra().expect("no picture"))
         .collect();
     assert_eq!(pictures.len(), 12);
     pictures

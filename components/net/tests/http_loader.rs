@@ -1359,6 +1359,38 @@ fn test_load_uses_explicit_accept_from_headers_in_load_data() {
     );
 }
 
+/// `Accept` names AVIF in a build that decodes it, and in no other.
+#[test]
+fn test_accept_of_a_picture_names_avif_only_if_it_is_decoded() {
+    let handler =
+        move |request: HyperRequest<Incoming>,
+              response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            let accept = request.headers()[header::ACCEPT].to_str().unwrap();
+            assert_eq!(accept.contains("image/avif"), pixels::DECODES_AVIF);
+            assert!(accept.ends_with("image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5"));
+            *response.body_mut() = make_body(b"Yay!".to_vec());
+        };
+    let (server, url) = make_server(handler);
+
+    let request = RequestBuilder::new(None, url, Referrer::NoReferrer)
+        .method(Method::GET)
+        .destination(Destination::Image)
+        .origin(mock_origin())
+        .pipeline_id(Some(TEST_PIPELINE_ID))
+        .policy_container(Default::default())
+        .build();
+    let response = fetch(request, None);
+    let _ = server.close();
+    assert!(
+        response
+            .internal_response
+            .unwrap()
+            .status
+            .code()
+            .is_success()
+    );
+}
+
 #[test]
 fn test_load_sets_default_accept_to_html_xhtml_xml_and_then_anything_else() {
     let handler =

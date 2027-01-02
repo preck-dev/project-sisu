@@ -103,9 +103,13 @@ media-gstreamer = ["dep:servo-media-gstreamer", "dep:gstreamer"]
 # Sound through the backend that is written in Rust (docs/design/media-rust.md). With
 # `media-gstreamer` on too, that one is used.
 media-rust = ["dep:servo-media-rust"]
-# AV1 pictures with `media-rust`, decoded in the process of the page: for development and tests.
-# No release names it (docs/design/media-rust.md, "The gate").
-media-video-in-page-process = ["media-rust", "servo-media-rust?/media-video-in-page-process"]
+# AV1 pictures with `media-rust`, and AVIF, decoded in the process of the page: for development and
+# tests. No release names it (docs/design/media-rust.md, "The gate").
+media-video-in-page-process = [
+    "media-rust",
+    "pixels/media-video-in-page-process",
+    "servo-media-rust?/media-video-in-page-process",
+]
 
 # Allows multiprocess and ipc mode. If enabled this still needs the correct preference flags to use multi process mode.
 multiprocess = [
