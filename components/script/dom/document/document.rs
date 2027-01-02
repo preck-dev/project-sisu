@@ -221,6 +221,7 @@ use crate::dom::performance::performancecontainertiming::PerformanceContainerTim
 use crate::dom::performance::performanceentry::PerformanceEntry;
 use crate::dom::performance::performancepainttiming::PerformancePaintTiming;
 use crate::dom::processinginstruction::ProcessingInstruction;
+use crate::dom::promise::Promise;
 use crate::dom::range::Range;
 use crate::dom::resizeobserver::{ResizeObservationDepth, ResizeObserver};
 use crate::dom::sanitizer::Sanitizer;
@@ -3678,6 +3679,14 @@ impl Document {
             url,
             ScriptThread::is_private(),
         )
+    }
+
+    /// Whether this document has what its site keeps for itself, the cookies with it: a secure
+    /// one with an origin of its own that is not embedded in another site, or is let by the
+    /// settings (`GlobalScope::is_embedded`). For a fully active document.
+    fn has_storage_access(&self) -> bool {
+        let global = self.window.as_global_scope();
+        self.origin().is_tuple() && global.is_secure_context() && !global.is_embedded()
     }
 
     /// <https://html.spec.whatwg.org/multipage/#cookie-averse-document-object>
@@ -8367,6 +8376,33 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
         // > The exitFullscreen() method steps are to return the result of running exit fullscreen
         // > on this.
         self.overlay_handler().exit_fullscreen(cx)
+    }
+
+    /// <https://privacycg.github.io/storage-access/#dom-document-hasstorageaccess>
+    fn HasStorageAccess(&self, cx: &mut CurrentRealm) -> RootedPromise {
+        let promise = Promise::new_in_realm(cx);
+        if !self.is_fully_active() {
+            promise.reject_error(cx, Error::InvalidState(None));
+            return promise;
+        }
+        promise.resolve_native(cx, &self.has_storage_access());
+        promise
+    }
+
+    /// <https://privacycg.github.io/storage-access/#dom-document-requeststorageaccess>
+    ///
+    /// Nothing is granted here: a document that has no access is refused, as by a person who
+    /// says no (`docs/design/third-party.md`).
+    fn RequestStorageAccess(&self, cx: &mut CurrentRealm) -> RootedPromise {
+        let promise = Promise::new_in_realm(cx);
+        if !self.is_fully_active() {
+            promise.reject_error(cx, Error::InvalidState(None));
+        } else if self.has_storage_access() {
+            promise.resolve_native(cx, &());
+        } else {
+            promise.reject_error(cx, Error::NotAllowed(None));
+        }
+        promise
     }
 
     // check-tidy: no specs after this line
