@@ -118,8 +118,11 @@ impl Tab {
             opts.hard_fail = false;
             builder.opts(opts)
         });
-        // `nextest` ends a test after 20 seconds, without its message.
-        servo_test.set_deadline(FIRST_PAGE_LIMIT + Duration::from_secs(4));
+        // `nextest` ends a test without its message: after 20 seconds, in CI on Windows after
+        // 60. There a busy machine took more than 34 for one of these tests (issue #2816).
+        servo_test.set_deadline(
+            FIRST_PAGE_LIMIT + Duration::from_secs(if cfg!(windows) { 20 } else { 4 }),
+        );
         let asked: Arc<Mutex<Vec<String>>> = Arc::default();
         let record = asked.clone();
         let (server, url) = make_server(
