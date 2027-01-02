@@ -1155,7 +1155,8 @@ fn a_keepalive_request_can_be_counted(
 /// narrower rule ([`tab_of_the_process`]).
 ///
 /// **A request without a page** passes, unless it is a `keepalive` one: there is nothing to add
-/// its bytes to (the network panics at it). The engine's requests all name a page.
+/// its bytes to (the network panics at it). It goes on under a page that is no page of the engine
+/// ([`count_for_a_page_that_is_known`]). The engine's requests all name a page.
 ///
 /// A worker's manager has no namespace of its own, and a service worker's manager is given no
 /// page: it names the page that registered the worker. No number of such a process is refused.
@@ -1192,17 +1193,23 @@ fn a_page_of_the_process_asks(
 /// is a page that went longer ago than [`RELEASED_GRACE`](crate::RELEASED_GRACE): the network
 /// may have forgotten that it went, and would give the request no time limit. All such requests
 /// of one process count for one page, which is no page of the engine.
+///
+/// So does every request that names no page (#2738): the network takes that for one of the browser
+/// itself, and would answer it out of what the browser's own requests left in the cache. Under
+/// that page it shares with no page and not with the browser.
 fn count_for_a_page_that_is_known(record: &ProcessRecord, message: &mut CoreResourceMsg) {
     let (CoreResourceMsg::Fetch(builder, _) | CoreResourceMsg::FetchRedirect(builder, ..)) =
         message
     else {
         return;
     };
-    if builder.keep_alive &&
-        builder
-            .pipeline_id
-            .is_some_and(|page| !record.was_given_pipeline(page) || record.has_gone(page))
-    {
+    let is_known = match builder.pipeline_id {
+        None => false,
+        Some(page) => {
+            !builder.keep_alive || (record.was_given_pipeline(page) && !record.has_gone(page))
+        },
+    };
+    if !is_known {
         builder.pipeline_id = Some(record.page_of_unknown_numbers());
     }
 }

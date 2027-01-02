@@ -49,7 +49,7 @@ use net_traits::request::{
     RedirectMode, Referrer, Request, RequestBody, RequestBuilder, RequestClient, RequestMode,
 };
 use net_traits::response::{CacheState, Response, ResponseBody, ResponseType};
-use net_traits::third_party::{self, Above};
+use net_traits::third_party::{self, Above, NetworkPartition};
 use net_traits::{
     FetchTaskTarget, IncludeSubdomains, NetworkError, ReferrerPolicy, get_current_locale,
 };
@@ -527,9 +527,16 @@ fn test_cors_preflight_cache_fetch() {
     // The response from the CORS-preflight cache was used
     assert_eq!(1, counter.load(Ordering::SeqCst));
 
-    // The entry exists in the CORS-preflight cache
-    assert_eq!(true, cache.match_method(&wrapped_request2, &Method::GET));
-    assert_eq!(true, cache.match_method(&wrapped_request3, &Method::GET));
+    // The entry exists in the CORS-preflight cache, in the part of requests that name no page
+    let partition = NetworkPartition::of_the_browser();
+    assert_eq!(
+        true,
+        cache.match_method(&wrapped_request2, &partition, &Method::GET)
+    );
+    assert_eq!(
+        true,
+        cache.match_method(&wrapped_request3, &partition, &Method::GET)
+    );
 
     match *fetch_response0.body.lock() {
         ResponseBody::Done(ref body) => assert_eq!(&**body, ACK),

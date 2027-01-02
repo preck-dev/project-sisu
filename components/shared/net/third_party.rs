@@ -501,6 +501,23 @@ impl NetworkPartition {
     pub fn inner(&self) -> Option<&Site> {
         self.inner.as_ref()
     }
+
+    /// The two sites with a space between them, for a key on disk. No site has a space in it, and
+    /// nothing stands for the second one if there is none. `None` if a site is opaque, as the
+    /// browser's own is: it is none outside this run.
+    pub fn in_words(&self) -> Option<String> {
+        fn word(site: &Site) -> Option<String> {
+            match site {
+                Site::Opaque(_) => None,
+                Site::Tuple { scheme, host } => Some(format!("{}://{host}", scheme.as_str())),
+            }
+        }
+        let inner = match &self.inner {
+            Some(inner) => word(inner)?,
+            None => String::new(),
+        };
+        Some(format!("{} {inner}", word(&self.top)?))
+    }
 }
 
 /// The site in the address field above `page`, `None` for the page of a tab and for one that is
@@ -1023,6 +1040,22 @@ mod tests {
         ] {
             assert!(!other.is_of_the_site_of(&sub), "{other:?}");
         }
+    }
+
+    #[test]
+    fn a_partition_in_words_says_both_sites_and_none_that_is_opaque() {
+        let own = "http://127.0.0.1:8000/";
+        assert_eq!(
+            partition(A, None).in_words().as_deref(),
+            Some("https://a.com ")
+        );
+        assert_eq!(
+            partition(A, Some(own)).in_words().as_deref(),
+            Some("https://a.com http://127.0.0.1")
+        );
+        assert_eq!(partition("data:,x", None).in_words(), None);
+        assert_eq!(partition(A, Some("data:,x")).in_words(), None);
+        assert_eq!(NetworkPartition::of_the_browser().in_words(), None);
     }
 
     #[test]

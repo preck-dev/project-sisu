@@ -6362,6 +6362,30 @@ impl Document {
         }
     }
 
+    /// The top-level site and the own site of this document, or `None` if one of them is opaque or
+    /// not known. What a script thread keeps of one document for another goes by this pair: a
+    /// document without one shares with nobody (`docs/design/kept-apart.md`).
+    ///
+    /// Both are those that the document was made with. The tab may show another page by now, so it
+    /// is not asked, and an address is not either: that of `about:srcdoc` or of a sandboxed
+    /// document does not say whose it is.
+    pub(crate) fn sites_to_share_by(&self) -> Option<(Site, Site)> {
+        // An opaque origin is like no other, so it has no site.
+        let site = |origin: &ImmutableOrigin| match Site::from_origin(origin) {
+            Site::Opaque(_) => None,
+            site => Some(site),
+        };
+        let own = site(self.origin().immutable())?;
+        let ancestors = self.internal_ancestor_origin_objects_list();
+        let top_level = match ancestors.as_ref()?.last() {
+            Some(origin) => site(origin)?,
+            None if self.window().is_top_level() => own.clone(),
+            // A frame whose container could not be asked.
+            None => return None,
+        };
+        Some((top_level, own))
+    }
+
     /// <https://fetch.spec.whatwg.org/#determine-the-network-partition-key>
     pub(crate) fn determine_the_network_partition_key(&self) -> Option<Site> {
         // Step 1. Let topLevelOrigin be environment’s top-level origin.

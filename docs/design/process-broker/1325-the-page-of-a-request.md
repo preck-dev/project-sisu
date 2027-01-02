@@ -16,7 +16,7 @@ A request names its page (`pipeline_id`). The network adds up the bytes of the `
 | A page that went longer ago | It is passed on. A `keepalive` request counts for one page that the first process keeps for the process (the stand-in). The network keeps a list of pages that are gone, by time and at least the last 1,024, and gives no time limit to a request of one that has dropped off it. A shared worker goes on naming the page that made it. |
 | A number that the process made and that no page was given under | It is passed on. A `keepalive` request counts for the stand-in. |
 | Another number | Refused. |
-| No page | Refused if it is a `keepalive` request, else passed on. The engine's requests all name a page. |
+| No page | Refused if it is a `keepalive` request, else passed on for the stand-in (#2738): the network takes a request without a page for the browser's own, and would answer it out of the browser's part of the cache ([kept apart by site](../kept-apart.md#for-the-network)). The stand-in shares with no page, and has no cookies. The engine's requests all name a page. |
 
 The process makes the numbers of its frames itself, and a frame may ask for something before the constellation has heard of it, so such a number cannot be refused. It cannot count for itself either: a process can make up any number of them. The frame's first `keepalive` requests may therefore count apart from its later ones.
 

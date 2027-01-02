@@ -118,4 +118,4 @@ The Tab key moves the keyboard one step at a time, into a frame or to the page a
 
 ## Not kept apart
 
-The HTTP cache, the cache of preflights, TLS sessions and connections. [The design](kept-apart.md) for that, and for keeping cookies and storage apart instead of refusing them, is not built. With the process split on, the frames of one embedded site share a process across the sites that one tab has shown, while history keeps those pages, and what that process holds in memory is not kept apart.
+TLS sessions and connections. [The design](kept-apart.md) for that, and for keeping cookies and storage apart instead of refusing them, is not built. (The HTTP cache, the cache of preflights and HSTS are kept apart by it.) With the process split on, the frames of one embedded site share a process across the sites that one tab has shown, while history keeps those pages, and what that process holds in memory is not kept apart.

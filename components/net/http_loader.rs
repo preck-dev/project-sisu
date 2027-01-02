@@ -1356,6 +1356,7 @@ pub(crate) async fn http_fetch(
 ) -> Response {
     // This is a new async fetch, reset the channel we are waiting on
     *done_chan = None;
+    let partition = fetch_params.network_partition();
     // Step 1. Let request be fetchParams’s request.
     let request = &mut fetch_params.request;
 
@@ -1416,7 +1417,8 @@ pub(crate) async fn http_fetch(
         if cors_preflight_flag {
             let (method_mismatch, header_mismatch) = {
                 let mut cors_cache = context.state.cors_cache.write();
-                let method_cache_match = cors_cache.match_method(request, &request.method);
+                let method_cache_match =
+                    cors_cache.match_method(request, &partition, &request.method);
 
                 // > There is no method cache entry match for request's method using request, and either
                 // > request's method is not a CORS-safelisted method or request's use-CORS-preflight flag
@@ -1429,7 +1431,7 @@ pub(crate) async fn http_fetch(
                 let header_mismatch = request
                     .cors_unsafe_header_names()
                     .iter()
-                    .any(|name| !cors_cache.match_header(request, name));
+                    .any(|name| !cors_cache.match_header(request, &partition, name));
                 (method_mismatch, header_mismatch)
             };
 
@@ -1437,8 +1439,7 @@ pub(crate) async fn http_fetch(
             if method_mismatch || header_mismatch {
                 // Step 4.1.1. Let preflightResponse be the result of running
                 // CORS-preflight fetch given request.
-                let partition = fetch_params.network_partition.clone();
-                let preflight_response = cors_preflight_fetch(request, partition, context).await;
+                let preflight_response = cors_preflight_fetch(request, &partition, context).await;
                 // Step 4.1.2. If preflightResponse is a network error, then return preflightResponse.
                 if let Some(error) = preflight_response.get_network_error() {
                     return Response::network_error(error.clone());
@@ -1887,6 +1888,11 @@ async fn http_network_or_cache_fetch(
     // Step 7. Let the revalidatingFlag be unset.
     let mut revalidating_flag = false;
 
+    // Step 8.23 Set httpCache to the result of determining the HTTP cache partition, given
+    // httpRequest. (Asked for once: a request whose partition is not known would get a new one
+    // each time.)
+    let partition = fetch_params.network_partition();
+
     // TODO(#33616): Step 8. Run these steps, but abort when fetchParams is canceled:
     // Step 8.1. If request’s traversable for user prompts is "no-traversable"
     // and request’s redirect mode is "error", then set httpFetchParams to fetchParams and httpRequest to request.
@@ -2107,6 +2113,7 @@ async fn http_network_or_cache_fetch(
         let mut cache_guard = block_for_cache_ready(
             context,
             http_request,
+            &partition,
             done_chan,
             &mut revalidating_flag,
             &mut response,
@@ -2131,7 +2138,7 @@ async fn http_network_or_cache_fetch(
                     .await;
 
             let http_request = &mut http_fetch_params.request;
-            let request_key = CacheKey::new(http_request);
+            let request_key = CacheKey::new(http_request, &partition);
             cache_guard = context
                 .state
                 .http_cache
@@ -2366,11 +2373,12 @@ async fn http_network_or_cache_fetch(
 async fn block_for_cache_ready<'a>(
     context: &'a FetchContext,
     http_request: &mut Request,
+    partition: &NetworkPartition,
     done_chan: &mut DoneChannel,
     revalidating_flag: &mut bool,
     response: &mut Option<Response>,
 ) -> CachedResourcesOrGuard<'a> {
-    let entry_key = CacheKey::new(http_request);
+    let entry_key = CacheKey::new(http_request, partition);
     let guard_result = context.state.http_cache.get_or_guard(entry_key).await;
 
     match guard_result {
@@ -2378,8 +2386,6 @@ async fn block_for_cache_ready<'a>(
             *done_chan = None;
         },
         CachedResourcesOrGuard::Value(ref cached_resources) => {
-            // TODO(#33616): Step 8.23 Set httpCache to the result of determining the
-            // HTTP cache partition, given httpRequest.
             // Step 8.25.1 Set storedResponse to the result of selecting a response from the httpCache,
             //              possibly needing validation, as per the "Constructing Responses from Caches"
             //              chapter of HTTP Caching, if any.
@@ -3481,7 +3487,7 @@ impl Drop for BackpressureGuard {
 /// `network_partition` is that of `request`: a preflight does not pass `main_fetch`.
 async fn cors_preflight_fetch(
     request: &Request,
-    network_partition: Option<NetworkPartition>,
+    network_partition: &NetworkPartition,
     context: &FetchContext,
 ) -> Response {
     // Step 1. Let preflight be a new request whose method is `OPTIONS`, URL list is a clone
@@ -3546,7 +3552,7 @@ async fn cors_preflight_fetch(
     let mut fetch_params = FetchParams::new(
         preflight.clone(),
         ResourceFetchTiming::new(ResourceTimingType::None).into(),
-        network_partition,
+        Some(network_partition.clone()),
     );
 
     send_early_httprequest_to_devtools(&preflight, context);
@@ -3671,7 +3677,7 @@ async fn cors_preflight_fetch(
             // Step 7.13 For each method in methods for which there is no method cache entry match using request,
             // create a new cache entry with request, max-age, method, and null.
             for method in &methods {
-                cors_cache.match_method_and_update(request, method, max_age);
+                cors_cache.match_method_and_update(request, network_partition, method, max_age);
             }
 
             // Step 7.14 For each headerName in headerNames for which there is a header-name cache entry match using request,
@@ -3679,7 +3685,12 @@ async fn cors_preflight_fetch(
             // Step 7.15 For each headerName in headerNames for which there is no header-name cache entry match using request,
             // create a new cache entry with request, max-age, null, and headerName.
             for header_name in &header_names {
-                cors_cache.match_header_and_update(request, header_name, max_age);
+                cors_cache.match_header_and_update(
+                    request,
+                    network_partition,
+                    header_name,
+                    max_age,
+                );
             }
         }
 

@@ -6,7 +6,7 @@
 
 # Storage, the HTTP cache and connections kept apart by site (#2391, with #2126)
 
-**State, 2 January 2027:** a design, built in part. Of [the steps](#the-steps), step 1 (#2737: each request has its partition) and step 4 (#2738: HSTS) are built. Nothing else is kept apart by it yet. The code was read on `dev` at `0d0436f9f0`, not run. What is built, the refusal, is in [third-party.md](third-party.md).
+**State, 2 January 2027:** a design, built in part. Of [the steps](#the-steps), step 1 (#2737: each request has its partition), step 4 (HSTS) and step 2 (the HTTP cache, preflights, texts of `<style>` elements; both #2738) are built. Connections, cookies, storage and workers are not kept apart by it yet. The code was read on `dev` at `0d0436f9f0`, not run. What is built, the refusal, is in [third-party.md](third-party.md).
 
 **In short.**
 
@@ -43,9 +43,9 @@ Ordinary and private pages have separate stores throughout (`HttpState`, `Storag
 
 | What | Where | Key today | On disk in the window |
 | --- | --- | --- | --- |
-| HTTP cache in memory | `http_cache.rs`, `CacheKey::new`, `CacheKey::from_url` | the address | no |
-| HTTP cache on disk | `disk_cache.rs`, `DiskCache::get`, `store` | the address as text | off (`network_http_disk_cache_enabled`) |
-| Preflights | `fetch/cors_cache.rs`, `match_headers` | origin, address, credentials, and the top-level site **as the page's process gives it**. Workers give none (`GlobalScope::request_client`, `dedicatedworkerglobalscope.rs`) | no |
+| HTTP cache in memory | `http_cache.rs`, `CacheKey::new`, `CacheKey::from_url` | **Built (#2738):** the partition and the address | no |
+| HTTP cache on disk | `disk_cache.rs`, `DiskCache::get`, `store`; `CacheKey::on_disk` | **Built (#2738):** both sites and the address as text | off (`network_http_disk_cache_enabled`) |
+| Preflights | `fetch/cors_cache.rs`, `match_headers` | **Built (#2738):** origin, address, credentials and the partition, also for workers | no |
 | Connections, also HTTP/2 | `connector.rs`, `create_http_client`: one client of `hyper-util` for each proxy configuration (`Road`), whose pool goes by scheme, host and port | scheme, host, port | no |
 | TLS sessions | the same client's `rustls::ClientConfig`, whose store goes by server name | server name | no |
 | TLS of WebSockets | `http_loader.rs`, `http_network_fetch`: a new configuration for each | shared with nothing | no |
@@ -80,7 +80,7 @@ Embedded documents are refused IndexedDB, the Cache API and both kinds of worker
 | --- | --- | --- |
 | Pictures, web fonts | one `ImageCache` and one `FontContext` for each document (`script_thread.rs`) | the document: nothing to do |
 | Compiled scripts | `components/script/boa/runtime/kept_scripts.rs`, `pair` | top-level site and own site: **apart already**. Workers share with nobody |
-| Texts of `<style>` elements | `components/script/dom/css/stylesheetcontentscache.rs`, `StylesheetContentsCacheKey` | text, base address and quirks mode, in one script thread, while an element uses it |
+| Texts of `<style>` elements | `components/script/dom/css/stylesheetcontentscache.rs`, `StylesheetContentsCacheKey` | **Built (#2738):** text, base address, quirks mode, top-level site and own site, in one script thread, while an element uses it |
 
 These two tables and the ones above are the list that #2126 asks for.
 
@@ -106,6 +106,7 @@ pub struct NetworkPartition {
 | A document in a frame, for anything | the top of `Above` | none if it is not embedded, else its own site |
 | A worker | as the page in whose name it asks | the same |
 | The browser itself, no page named | a partition of its own, shared with no page | none |
+| A content process that names no page (no honest one does) | an opaque site of that process: the broker has it ask for [a stand-in](process-broker/1325-the-page-of-a-request.md) | its own site |
 | A page that was never noted | an opaque site, so shared with nobody | none |
 
 - **The cache and the preflights use the whole key. Connections and TLS sessions use `top` and whether there is an `inner`.** Two embedded sites in one page cannot ask the cache about each other; a connection for each of them too would cost many handshakes. Chromium cuts at the same place.
@@ -168,7 +169,7 @@ pub enum Kept {
 
 **Workers (#2126).** `shared_worker_managers`, `shared_worker_channels` and `ServiceWorkerManagerKey` get `worker_partition`. So do the places that look pages up by origin for a service worker (`handle_request_from_service_worker_manager`, `ForwardDOMMessage`, `serviceworker_updates.rs`), `RegistrantsKey` in `third_party.rs`, and the broker's record of a manager. `WorkerKey::top_level_site`, which the process gives, goes. An embedded document may start a worker where `Kept` is not `Refused`. Workers are apart even where the cookies are not, because a worker asks the network in the name of the page that started it: one worker for two top sites would carry answers from one partition into the other.
 
-**Texts of `<style>` elements.** The key gets the pair that `kept_scripts.rs` works out. A document without a pair shares with nobody.
+**Texts of `<style>` elements.** The key gets the pair that `kept_scripts.rs` works out (now `Document::sites_to_share_by`). A document without a pair shares with nobody.
 
 ## What stays shared, and can be learned
 

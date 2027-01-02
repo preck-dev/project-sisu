@@ -900,6 +900,7 @@ pub async fn main_fetch(
 
                 let origin = request.origin.clone();
                 let url = request.current_url();
+                let partition = fetch_params.network_partition();
 
                 // Substep 2. Let corsWithPreflightResponse be the result of running override fetch
                 // given "http-fetch", fetchParams, and true.
@@ -911,7 +912,7 @@ pub async fn main_fetch(
                         .state
                         .cors_cache
                         .write()
-                        .clear_entries_for_origin_and_url(&origin, &url);
+                        .clear_entries_for_origin_and_url(&origin, &url, &partition);
                 }
                 // Substep 4. Return corsWithPreflightResponse.
                 cors_with_preflight_response
