@@ -331,9 +331,15 @@ const DEFAULT_POLICY: &str = "globalThis.heard = [];
 const COUNT_REPORTS: &str = "globalThis.reports = 0;
     document.addEventListener('securitypolicyviolation', () => { reports++; });";
 
-/// Compiles an empty module.
-const COMPILE_WASM: &str =
-    "new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); return true;";
+/// Whether the policy refuses to compile an empty module. It is a `CompileError` then. What the policy allows is a
+/// `RangeError` in this program, which has no compiler.
+#[track_caller]
+fn policy_refuses_wasm(window: &mut RealWindow) -> bool {
+    window.throws(
+        "WebAssembly.CompileError",
+        "new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));",
+    )
+}
 
 /// Row 8, trusted types: the default policy is a function of the page, so it would read what a content script writes.
 #[test]
@@ -388,9 +394,9 @@ fn trusted_types_of_a_page_refuse_an_isolated_world_nothing_and_report_nothing()
 fn a_strict_world_does_not_compile_webassembly_where_the_page_may() {
     in_two_worlds(STRICT, |page, world| {
         page.in_isolated_world(world, |content| {
-            assert!(content.throws("WebAssembly.CompileError", COMPILE_WASM));
+            assert!(policy_refuses_wasm(content));
         });
-        page.check(COMPILE_WASM);
+        assert!(!policy_refuses_wasm(page));
     });
 }
 
@@ -401,12 +407,12 @@ fn an_open_world_compiles_webassembly_where_the_page_may_not_and_reports_nothing
         thread.with_window(page, |page| {
             run(page, COUNT_REPORTS);
             set_policy_of_the_page(page, "script-src 'none'");
-            page.in_isolated_world(world, |content| content.check(COMPILE_WASM));
+            page.in_isolated_world(world, |content| assert!(!policy_refuses_wasm(content)));
         });
         run_what_is_queued(thread, page);
         thread.with_window(page, |page| {
             page.check("return reports === 0;");
-            assert!(page.throws("WebAssembly.CompileError", COMPILE_WASM));
+            assert!(policy_refuses_wasm(page));
         });
         run_what_is_queued(thread, page);
         thread.with_window(page, |page| page.check("return reports === 1;"));
