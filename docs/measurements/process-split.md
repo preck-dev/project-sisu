@@ -362,12 +362,17 @@ Until issue #1170 a tab kept the process of every site that it had left, up to 2
 first address that was typed in a tab was added after it.
 
 Now the first address that the person gives a tab takes the place of `about:blank`, and the histories of all tabs
-together keep at most 8 left pages alive (`session_history_max_kept_pages`). The one that was left longest ago goes
+together keep at most 3 left pages alive (`session_history_max_kept_pages`). The one that was left longest ago goes
 first, and is loaded again, with its `history.state`, if the history goes back to it. It is put where it was
 scrolled to, unless it has been scrolled meanwhile. A window that a page opened keeps its `about:blank` behind an
 address that the person gives it, as before: the page may have written into it.
 
-**8** is what the limit on memory leaves room for. Ten tabs of small pages on Linux take 528 MiB with the
+**3** since issue #2638; it was 8, which the limit on memory leaves room for with small pages only. A page of a
+large site costs about 170 MB on Windows (private memory of one tab after 20 changes between two such sites in one
+process, less that with one page, by 8: an estimate from one run). Whoever goes back more than three pages, counted
+over all tabs, sees the page load again, and what was typed there is gone. The measurements below were made with 8.
+
+For small pages 8 was inside the limit. Ten tabs of small pages on Linux take 528 MiB with the
 split and may take 680 (twice 340). A kept page costs about 17 MiB there (the table above), so 8 of them add
 about 136 MiB. This is a sum of the two measurements: ten tabs with 8 kept pages were not measured. On
 Windows ten small pages were only probably inside the limit before, and kept pages add to that.

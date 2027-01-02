@@ -15,7 +15,7 @@ use symphonia::core::codecs::video::well_known::{
     CODEC_ID_AV1, CODEC_ID_H264, CODEC_ID_VP8, CODEC_ID_VP9,
 };
 
-use super::Reader;
+use super::{PACKET_LIMIT, Reader};
 use crate::mp4;
 
 const AV1_WEBM: &[u8] = include_bytes!("testdata/av1.webm");
@@ -94,6 +94,68 @@ fn test_mp4_and_webm_that_break_off_or_lie_end() {
             lying[at..end].fill(0xff);
             read_to_the_end(&lying);
         }
+    }
+}
+
+const LIVE_WEBM: &[u8] = include_bytes!("testdata/live.webm");
+
+/// `av1.mp4` with a first sample of `size` bytes.
+fn mp4_with_a_sample_of(size: usize) -> Vec<u8> {
+    let mut file = AV1_MP4.to_vec();
+    let table = file
+        .windows(4)
+        .position(|name| name == b"stsz")
+        .expect("no table of sizes");
+    // The name, the version, the size of all samples if it is one, and their number.
+    let first = table + 16;
+    file[first..first + 4].copy_from_slice(&(size as u32).to_be_bytes());
+    file.resize(file.len() + size, 0);
+    file
+}
+
+/// `live.webm`, which names no length for the whole, with one more cluster: a block of `size`
+/// bytes for the first track.
+fn webm_with_a_block_of(size: usize) -> Vec<u8> {
+    let mut file = LIVE_WEBM.to_vec();
+    // A cluster of unknown length, and its time.
+    file.extend_from_slice(&[
+        0x1f, 0x43, 0xb6, 0x75, 0x01, 255, 255, 255, 255, 255, 255, 255,
+    ]);
+    file.extend_from_slice(&[0xe7, 0x82, 0x40, 0x00]);
+    // A simple block: its length in 8 bytes, the track, the time, the flags.
+    file.push(0xa3);
+    file.extend_from_slice(&(1u64 << 56 | (size as u64 + 4)).to_be_bytes());
+    file.extend_from_slice(&[0x81, 0x00, 0x00, 0x80]);
+    file.resize(file.len() + size, 0);
+    file
+}
+
+/// The size of the largest packet, and the error that ended the reading, if one did.
+fn largest_packet(file: &[u8]) -> (usize, Option<String>) {
+    let mut reader = open(file).expect("the file is not opened");
+    let mut largest = 0;
+    loop {
+        match reader.next_packet() {
+            Ok(Some(read)) => largest = largest.max(read.packet.data.len()),
+            Ok(None) => return (largest, None),
+            Err(error) => return (largest, Some(error.to_string())),
+        }
+    }
+}
+
+#[test]
+fn test_one_packet_has_a_limit() {
+    let refused = |end: &Option<String>| {
+        end.as_ref()
+            .is_some_and(|error| error.contains("larger than the limit"))
+    };
+    for file in [mp4_with_a_sample_of, webm_with_a_block_of] {
+        let large = PACKET_LIMIT - 1024 * 1024;
+        // A WebM cluster of unknown length has no clean end, so only the limit is asked about.
+        let (largest, end) = largest_packet(&file(large));
+        assert!(largest == large && !refused(&end), "{largest} {end:?}");
+        let (largest, end) = largest_packet(&file(PACKET_LIMIT + 1024 * 1024));
+        assert!(largest < 1024 * 1024 && refused(&end), "{largest} {end:?}");
     }
 }
 

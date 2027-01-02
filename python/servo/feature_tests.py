@@ -155,7 +155,7 @@ class BoaGlueStep(unittest.TestCase):
         command = "cargo test --locked -p script_tests --no-default-features --features boa,gc-stress"
         workflow = (TOP_DIR / ".github" / "workflows" / "build-linux.yml").read_text(encoding="utf-8")
         lines = [line.strip() for line in workflow.splitlines() if line.strip().startswith(command)]
-        self.assertEqual(lines, [f"{command} -- glue:: size_of::"])
+        self.assertEqual(lines, [f"{command} -- glue:: isolated_worlds:: size_of::"])
 
 
 def run_tests() -> bool:

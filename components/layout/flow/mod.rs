@@ -1626,7 +1626,8 @@ impl IndependentFormattingContext {
                 preferred_aspect_ratio,
                 containing_block_for_children.inline_size(),
             ),
-        );
+        )
+        .with_content_based_minimum(self.has_content_based_minimum());
 
         let layout = self.layout(
             layout_context,
@@ -1852,6 +1853,7 @@ impl IndependentFormattingContext {
                 is_table,
                 compute_ratio_dependent_block_size(preferred_aspect_ratio, inline_size),
             )
+            .with_content_based_minimum(self.has_content_based_minimum())
         };
 
         // The final inline size can depend on the available space, which depends on where
@@ -2914,7 +2916,8 @@ impl IndependentFormattingContext {
             block_stretch_size,
             is_table,
             compute_ratio_dependent_block_size(preferred_aspect_ratio, inline_size),
-        );
+        )
+        .with_content_based_minimum(self.has_content_based_minimum());
 
         let IndependentFormattingContextLayoutResult {
             content_inline_size_for_table,
