@@ -86,11 +86,11 @@ mod windows {
     use crate::windows_lockdown_probe::{
         A_CHANNEL_MADE_BY_NAME, A_CHANNEL_THAT_IS_ASKED_FOR, A_MESSAGE,
         A_MESSAGE_FROM_THE_USERS_DESKTOP, A_MESSAGE_TO_THE_FIRST_PROCESS, A_TOKEN, Answer,
-        CHANNELS_AT_STEP_TWO, CHANNELS_TIMED, DONE, FROM_THE_CHILD, FROM_THE_FIRST_PROCESS,
-        FromChild, HOLD, NO_TOKEN, Probe, Report, STEP_TWO_WITHOUT_THE_STARTING_TOKEN, THE_DESKTOP,
-        THE_PRIVILEGES_OF_THE_STARTING_TOKEN, THE_TOKEN_AT_STEP_TWO, THE_TOKEN_AT_THE_BEGINNING,
-        THE_TOKEN_IS_PUT_BACK, THE_TOKEN_IS_TAKEN_OFF, THE_USERS_DESKTOP, Targets, WAITING,
-        many_bytes,
+        CHANNELS_AT_STEP_TWO, CHANNELS_TIMED, DONE, ENTERED_AS_THE_ENGINE_DOES, FROM_THE_CHILD,
+        FROM_THE_FIRST_PROCESS, FromChild, HOLD, NO_TOKEN, Probe, Report,
+        STEP_TWO_WITHOUT_THE_STARTING_TOKEN, THE_DESKTOP, THE_PRIVILEGES_OF_THE_STARTING_TOKEN,
+        THE_TOKEN_AT_STEP_TWO, THE_TOKEN_AT_THE_BEGINNING, THE_TOKEN_IS_PUT_BACK,
+        THE_TOKEN_IS_TAKEN_OFF, THE_USERS_DESKTOP, Targets, WAITING, many_bytes,
     };
 
     /// The pieces of the lockdown of a media process with Windows' decoder, as a child is told
@@ -399,6 +399,9 @@ mod windows {
             .unwrap_or_default();
         if let Some(channels) = channels_at_step_two {
             found.push((CHANNELS_AT_STEP_TWO.to_owned(), channels));
+        }
+        if engines.is_some() {
+            found.push((ENTERED_AS_THE_ENGINE_DOES.to_owned(), "yes".to_owned()));
         }
         let bootstrap = match entered {
             Ok(bootstrap) => bootstrap,

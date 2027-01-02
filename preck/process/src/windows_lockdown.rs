@@ -361,7 +361,10 @@ impl WindowsLockdown {
     /// under: a token and any of the other pieces, with commas between them. **`--sandbox` does
     /// not read it** (issue #945): it is always the pieces of
     /// [`TURNED_ON`](WindowsLockdown::TURNED_ON), whatever the environment of the first
-    /// process says. The probe's child reads it, to know what to find itself under.
+    /// process says. The probe's child reads it, to know what to find itself under. The one
+    /// exception (issue #2828): a media process reads it in `enter`, where the first process set
+    /// it to exactly the pieces of `SystemDecoderLockdown`. The first process's own variable
+    /// still changes nothing.
     pub const VARIABLE: &'static str = "PRECK_WINDOWS_LOCKDOWN";
 
     /// The pieces that are turned on: what `--sandbox` puts on a content process. Since issue
@@ -891,7 +894,9 @@ fn require_that_new_machine_code_is_refused() -> io::Result<()> {
 /// What `--sandbox` gets on Windows: the pieces that are turned on
 /// ([`WindowsLockdown::TURNED_ON`]; until issue #270 it was the test token of issue #91). Nothing
 /// in the environment changes them: a program that could write a variable of the user's could
-/// otherwise ask for less, without a word (issue #945).
+/// otherwise ask for less, without a word (issue #945). The one exception is a media child
+/// (issue #2828): where its variable, which the first process set, names exactly the pieces of
+/// Windows' decoder, it enters by those. The first process's own variable still changes nothing.
 pub(crate) fn for_this_process() -> Arc<dyn Lockdown> {
     Arc::new(ForThisProcess(
         WindowsLockdown::from_description(WindowsLockdown::TURNED_ON)

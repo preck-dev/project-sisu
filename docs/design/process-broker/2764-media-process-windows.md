@@ -143,8 +143,8 @@ Both AppContainer kinds, against a content process's lockdown:
 - **They are looser.** In the measurement of [5.1](../process-lockdown-windows.md#51-the-tokens) an AppContainer read a
   file of Windows and the user's registry, loaded libraries, and could listen on a port. It reads what every AppContainer
   may read. The registry is the one to weigh: a fault in a decoder could read what the user's programs keep there.
-- Its connection to a port of the same computer got no answer. That it reaches no other computer is what Microsoft says
-  of a container without the network capabilities; it was not tried.
+- Its connection to a port of the same computer got no answer: it timed out. A connection to another computer was
+  refused by Windows (10013) in the test of the decoder's lockdown.
 - **The program must be readable by every AppContainer.** A folder under `Program Files` is; one that the user unpacked
   somewhere may not be, and then the process does not start. It must not be started with a looser token instead.
 - **A profile** is an entry in the user's registry and a folder, made for each process and deleted with it. One is left
@@ -165,7 +165,8 @@ That is about what a browser's graphics process has, not what a page's process h
 nothing, the lockdown that it takes by itself knows these pieces when the first process names them. Nothing in the
 browser starts such a process yet.
 
-- The job lets it commit 1 GiB at most, and the first process is told to hold it to 256 threads.
+- The job lets it commit 1 GiB at most, and the first process is told to hold it to 256 threads. Whether that limit also
+  counts shared memory (`CreateFileMapping`) was not tried.
 - `the_decoders_process_opens_nothing_makes_no_connection_and_starts_nothing`
   (`preck/process/tests/windows_lockdown.rs`) tries on a real child: the user's files, a connection to this computer
   and one to another (refused by Windows, and not merely unanswered), a program, more memory than the limit, and the

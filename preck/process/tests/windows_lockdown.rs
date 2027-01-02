@@ -64,10 +64,10 @@ use crate::windows_lockdown_probe::{
     A_CHANNEL_MADE_BY_NAME, A_CHANNEL_THAT_IS_ASKED_FOR, A_MESSAGE,
     A_MESSAGE_FROM_THE_USERS_DESKTOP, A_MESSAGE_TO_THE_FIRST_PROCESS, A_TOKEN, Answer,
     CHANNELS_ASKED_FOR, CHANNELS_AT_STEP_TWO, CHANNELS_MADE_ITSELF, CHANNELS_TIMED, DONE,
-    FROM_THE_CHILD, FROM_THE_FIRST_PROCESS, FromChild, HEARD, HOLD, NO_CHANNELS, NO_TOKEN, Probe,
-    Report, STEP_TWO_WITHOUT_THE_STARTING_TOKEN, THE_DESKTOP, THE_PRIVILEGES_OF_THE_STARTING_TOKEN,
-    THE_TOKEN_AT_STEP_TWO, THE_TOKEN_AT_THE_BEGINNING, THE_TOKEN_IS_PUT_BACK,
-    THE_TOKEN_IS_TAKEN_OFF, Targets, WAITING, many_bytes,
+    ENTERED_AS_THE_ENGINE_DOES, FROM_THE_CHILD, FROM_THE_FIRST_PROCESS, FromChild, HEARD, HOLD,
+    NO_CHANNELS, NO_TOKEN, Probe, Report, STEP_TWO_WITHOUT_THE_STARTING_TOKEN, THE_DESKTOP,
+    THE_PRIVILEGES_OF_THE_STARTING_TOKEN, THE_TOKEN_AT_STEP_TWO, THE_TOKEN_AT_THE_BEGINNING,
+    THE_TOKEN_IS_PUT_BACK, THE_TOKEN_IS_TAKEN_OFF, Targets, WAITING, many_bytes,
 };
 
 const CHILD: &str = env!("CARGO_BIN_EXE_preck-process-windows-lockdown-child");
@@ -1967,6 +1967,7 @@ fn the_decoders_process_opens_nothing_makes_no_connection_and_starts_nothing() {
 
     for (name, required) in [
         ("the launcher starts the child", "yes"),
+        (ENTERED_AS_THE_ENGINE_DOES, "yes"),
         ("from outside: AppContainer", "yes"),
         ("from outside: policy: no Win32k calls", "on"),
         ("from outside: policy: no child processes", "on"),
