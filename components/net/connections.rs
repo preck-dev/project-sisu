@@ -330,6 +330,7 @@ impl Open {
 struct Closer {
     closing: AtomicBool,
     reader: AtomicWaker,
+    writer: AtomicWaker,
 }
 
 impl Closer {
@@ -340,6 +341,7 @@ impl Closer {
     fn close(&self) {
         self.closing.store(true, Ordering::SeqCst);
         self.reader.wake();
+        self.writer.wake();
     }
 }
 
@@ -989,6 +991,13 @@ impl ConnectionHandle {
         }
     }
 
+    /// Closes the connection, with whatever is on it: a read finds its end, a write fails.
+    pub(crate) fn close(&self) {
+        if let Some(open) = self.limits.state.lock().open.get(&self.id) {
+            open.closer.close();
+        }
+    }
+
     pub(crate) fn begin_request(&self, asker: Asker) -> RequestOn {
         let mut state = self.limits.state.lock();
         state.next_id += 1;
@@ -1127,6 +1136,7 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Counted<T> {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
+        self.place.closer.writer.register(cx.waker());
         if self.place.closer.is_closing() {
             return Poll::Ready(Err(closed_here()));
         }
@@ -1138,6 +1148,7 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Counted<T> {
         cx: &mut Context<'_>,
         bufs: &[IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
+        self.place.closer.writer.register(cx.waker());
         if self.place.closer.is_closing() {
             return Poll::Ready(Err(closed_here()));
         }
@@ -1149,6 +1160,7 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Counted<T> {
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.place.closer.writer.register(cx.waker());
         Pin::new(&mut self.stream).poll_flush(cx)
     }
 
