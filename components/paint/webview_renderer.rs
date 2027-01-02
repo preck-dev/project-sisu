@@ -194,6 +194,7 @@ pub(crate) struct WebViewRenderer {
 }
 
 impl WebViewRenderer {
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn new(
         renderer_webview: Box<dyn WebViewTrait>,
         viewport_details: ViewportDetails,

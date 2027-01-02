@@ -375,6 +375,7 @@ impl BarPointer {
     }
 
     /// A button went down.
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn pressed(
         &mut self,
         bars: Option<PageBars>,
@@ -580,6 +581,7 @@ fn thumb_transform(
 
 /// The values that the bindings of the bars have now. Every transaction that moves the page
 /// has to carry them.
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn values(
     bars: &PageBars,
     keys: BarKeys,
