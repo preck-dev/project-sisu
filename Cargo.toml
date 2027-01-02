@@ -303,7 +303,7 @@ stylo_traits = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a
 surfman = "0.14.0"
 svgtypes = "0.16"
 swapper = "0.1"
-symphonia = { version = "0.6.1", default-features = false, features = ["adpcm", "flac", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+symphonia = { version = "0.6.1", default-features = false, features = ["adpcm", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 symphonia-opus = "0.1.3"
 syn = { version = "2", default-features = false, features = ["clone-impls", "derive", "parsing"] }
 synstructure = "0.13"

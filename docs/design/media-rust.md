@@ -13,7 +13,7 @@
 | Question | Answer |
 | --- | --- |
 | The stack | A backend of its own, `components/media/backends/rust`, behind the traits in `components/media`, beside `dummy` and GStreamer. Chosen at build time: a feature `media-rust`, and `./mach build --media-stack rust`. The default does not change. |
-| Reading files and decoding | [Symphonia](https://github.com/pdeljanov/Symphonia) 0.6 with only `mp3`, `flac`, `vorbis`, `pcm`, `adpcm`, `wav` and `ogg`. No `aac`, no `opt-simd`. |
+| Reading files and decoding | [Symphonia](https://github.com/pdeljanov/Symphonia) 0.6 with only `mp3`, `flac`, `vorbis`, `pcm`, `adpcm`, `wav`, `ogg`, `isomp4` and `mkv` (WebM). No `aac`, no `opt-simd`. |
 | Opus | `symphonia-opus`, a decoder that plugs into Symphonia. |
 | Sample rate | `rubato`, to the one format that is played: 48,000 samples a second, two channels, 32-bit floating point. |
 | Output | `cpal`: WASAPI on Windows, ALSA on Linux (which PipeWire and PulseAudio serve through their ALSA plug-ins). |
@@ -64,6 +64,7 @@ The `unsafe` column counts lines that hold the word in `src`, in the version nam
 - `buffered` is an estimate from the bytes held, the length of the file and the duration.
 - A file that breaks off plays as far as it goes, and then ends or fails as the element's rules say for a fetch that broke.
 - A known limit: a seek in an MP3 file reads every frame from the start, or from the current place when it goes forward, so a far seek in a long file downloads all that is before it.
+- A known limit: a seek in a WebM file reads it from the start, as for MP3. Symphonia's seek by cues is not used: it gives wrong times for files as FFmpeg writes them.
 - A change of speed changes the pitch too. Nothing plays backwards. Of a chain of Ogg streams only the first plays.
 - `canPlayType` answers from a fixed table of the types above: `probably` with a codec that is decoded, `maybe` for a container without one, nothing else.
 - `decodeAudioData` runs the same readers over the whole buffer.
@@ -216,7 +217,7 @@ A picture costs more processor time here than at full speed. Why `vp9dec` goes f
 | A published build | One process | Several processes |
 | --- | --- | --- |
 | **Linux** | **Does not play.** The first process would have to read the media process. Waits for the window to run several processes, which it does not today (nearest issue: [#700](https://github.com/preck-dev/project-sisu/issues/700)); then the cell to the right holds. | Plays in the media process once [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there, [#460](https://github.com/preck-dev/project-sisu/issues/460) is closed (the media process on by default; today it needs a preference), `--sandbox` is on by default ([#700](https://github.com/preck-dev/project-sisu/issues/700): the media process starts only with it, [section 8 of the media process note](process-broker/454-media-process.md), so closing #460 alone does not start it) and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. |
-| **Windows** | **Does not play,** for the same reason. | Plays in the media process once [#2764](https://github.com/preck-dev/project-sisu/issues/2764) has made one, [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there, a published build starts it and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. Starting it waits for the same kind of switch as on Linux: `--sandbox` on by default on Windows (no open issue names that), unless #2764 has the process start without it. #2764 also lists what else is missing before it can be on by default. |
+| **Windows** | **Does not play,** for the same reason. | Plays in the media process once [#2764](https://github.com/preck-dev/project-sisu/issues/2764) has made one, [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has put AV1 there, a published build starts it and [#1595](https://github.com/preck-dev/project-sisu/issues/1595) has audited it. Starting it waits for the same kind of switch as on Linux: `--sandbox` on by default on Windows ([#2784](https://github.com/preck-dev/project-sisu/issues/2784)), unless #2764 has the process start without it. #2764 also lists what else is missing before it can be on by default. |
 
 **With one process AV1 waits for several processes.** The player would sit in the first process and read the answers of the media process, and the media process's design rules that out: the first process reads nothing from it. No reader for those answers is built there.
 
@@ -268,6 +269,14 @@ It would not bring video sooner either: that lockdown is not yet a boundary. The
 | The same for AV1 and VP9 | No (no decoders) | Yes |
 
 The lockdown for Windows' decoders is written from that table and read by the Senior before it is built.
+
+## Reading MP4 and WebM (step 2)
+
+Built for [#2698](https://github.com/preck-dev/project-sisu/issues/2698): the reader lists video tracks with their codec and size, and gives their packets with times. **Nothing decodes or shows a picture yet**, and `canPlayType` says nothing for video. The sound of such a file plays if it is Vorbis or Opus.
+
+Symphonia does not say which packet is a key frame, so the first bytes of the picture are read (`keyframe.rs`: AV1, VP9, VP8, and H.264 with lengths before its units). The limit on tags ([Broken and hostile files](#broken-and-hostile-files)) holds here too. The 32 MiB of compressed bytes held is not a limit on one packet: a WebM block or an MP4 sample is read whole, at the size that the file names, and can be larger. A limit on that is still to be added.
+
+A packet's time from WebM is when it is presented. From MP4 it is when it is decoded: Symphonia applies neither `ctts` nor edit lists, so with B-frames or an edit list the two differ. [#2828](https://github.com/preck-dev/project-sisu/issues/2828) (H.264) has to take that into account.
 
 ## Media Source Extensions (step 3)
 
