@@ -28,8 +28,8 @@ use url::Url;
 
 use crate::common::{ServoTest, evaluate_javascript};
 use crate::{
-    CONTENT_PROCESS_LIST_VARIABLE, FIRST_PAGE_LIMIT, content_processes, first_page_seen, kill,
-    page_limit, spin_for_at_most,
+    CONTENT_PROCESS_LIST_VARIABLE, FIRST_PAGE_LIMIT, content_processes, content_processes_since,
+    first_page_seen, kill, page_limit, spin_for_at_most,
 };
 
 tests![
@@ -118,8 +118,11 @@ impl Tab {
             opts.hard_fail = false;
             builder.opts(opts)
         });
-        // `nextest` ends a test after 20 seconds, without its message.
-        servo_test.set_deadline(FIRST_PAGE_LIMIT + Duration::from_secs(4));
+        // `nextest` ends a test without its message: after 20 seconds, in CI on Windows after
+        // 60. There a busy machine took more than 34 for one of these tests (issue #2816).
+        servo_test.set_deadline(
+            FIRST_PAGE_LIMIT + Duration::from_secs(if cfg!(windows) { 20 } else { 4 }),
+        );
         let asked: Arc<Mutex<Vec<String>>> = Arc::default();
         let record = asked.clone();
         let (server, url) = make_server(
@@ -213,10 +216,7 @@ impl Tab {
         self.until("a new content process", || {
             content_processes(&self.list).len() > before.len()
         });
-        content_processes(&self.list)
-            .into_iter()
-            .filter(|process| !before.contains(process))
-            .collect()
+        content_processes_since(&self.list, &before)
     }
 
     /// Kills the one process that was started by `step`, after `ready` has happened.

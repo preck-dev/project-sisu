@@ -114,12 +114,14 @@ fn serve(
 }
 
 /// Takes the descriptors of `process` away, does `then`, and gives the title of the page once it
-/// is no longer `title`.
+/// says how the request ended.
+///
+/// The title that the `WebView` holds can be behind the one that a script sees, so the wait is
+/// for an outcome and not for a change: "ready" or "asked" may still be on its way (issue #2901).
 fn title_without_descriptors(
     servo_test: &ServoTest,
     webview: &WebView,
     process: u32,
-    title: &str,
     then: impl FnOnce(),
 ) -> Option<String> {
     // No new descriptor: only the three standard streams are below the limit.
@@ -127,7 +129,12 @@ fn title_without_descriptors(
     then();
     servo_test.spin_for(
         || "the request to be over".to_owned(),
-        || webview.page_title().as_deref() == Some(title),
+        || {
+            matches!(
+                webview.page_title().as_deref(),
+                None | Some("ready" | "asked")
+            )
+        },
     );
     set_descriptor_limit(process, before);
     webview.page_title()
@@ -154,7 +161,7 @@ fn test_multiprocess_a_body_with_no_shared_memory_is_a_network_error() {
         wait_for_title(&servo_test, &webview, "asked"),
         "the stream was not asked for its piece"
     );
-    let title = title_without_descriptors(&servo_test, &webview, process, "asked", || {});
+    let title = title_without_descriptors(&servo_test, &webview, process, || {});
     assert_eq!(title.as_deref(), Some("TypeError"));
     server.close();
 }
@@ -203,7 +210,7 @@ fn test_multiprocess_a_lost_message_about_a_body_is_a_network_error() {
         || "the preflight to reach the server".to_owned(),
         || !asked.load(Ordering::SeqCst),
     );
-    let title = title_without_descriptors(&servo_test, &webview, process, "ready", || {
+    let title = title_without_descriptors(&servo_test, &webview, process, || {
         go_on.store(true, Ordering::SeqCst)
     });
     assert_eq!(title.as_deref(), Some("TypeError"));

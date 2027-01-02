@@ -12,6 +12,7 @@ curl
 g++
 git
 gperf
+libasound2-dev
 libdbus-1-dev
 libgl1-mesa-dri
 libgles2-mesa-dev
