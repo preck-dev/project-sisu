@@ -491,25 +491,31 @@ const BOXES: [(&str, &str); 25] = [
     ),
     // The last cell that the viewport has room for. Its lines: a colour of the words' own;
     // none for their fill, in an inner box; none at all; and beside them, a table's row.
+    // The `X` of Ahem is a square, so its edges are as sharp as those of a box.
     (
         "background cut to text",
-        "<div style='position: absolute; left: 8px; font: bold 28px/30px sans-serif; \
+        "<div style='position: absolute; left: 8px; font: 20px/30px ahem; \
          --blue: rgb(0,100,200)'>\
-         <div style='background: var(--blue); background-clip: text; color: var(--blue)'>HHH</div>\
+         <div style='background: var(--blue); background-clip: text; color: var(--blue)'>X X</div>\
          <div style='background: var(--blue); background-clip: text; color: var(--blue); \
-         -webkit-text-fill-color: transparent'><span>HHH</span></div>\
-         <div style='background: var(--blue); background-clip: text; color: transparent'>HHH</div>\
+         -webkit-text-fill-color: transparent'><span>X X</span></div>\
+         <div style='background: var(--blue); background-clip: text; color: transparent'>X X</div>\
          </div>\
          <table style='position: absolute; left: 72px; top: 30px; border-spacing: 0'>\
          <tr style='background: rgb(0,100,200); background-clip: text; color: rgb(0,100,200)'>\
-         <td style='font: bold 28px/30px sans-serif; -webkit-text-fill-color: transparent'>\
-         H<br>H</td></tr></table>",
+         <td style='font: 20px/30px ahem; -webkit-text-fill-color: transparent'>\
+         X<br>X</td></tr></table>",
     ),
 ];
 
 fn page_of_boxes() -> Url {
+    let ahem = font_face(
+        "ahem",
+        "font/ttf",
+        include_bytes!("../../../tests/wpt/tests/fonts/Ahem.ttf"),
+    );
     let mut html = format!(
-        "<!DOCTYPE html><style>
+        "<!DOCTYPE html><style>{ahem}
         body {{ margin: 0; background: rgb({}, {}, {}) }}
         .c {{ position: absolute; width: 100px; height: 100px }}
         .b {{ position: absolute; left: 10px; top: 10px; width: 80px; height: 80px;
@@ -531,7 +537,7 @@ fn page_of_boxes() -> Url {
         "<script>
             document.body.offsetWidth;
             document.getElementById('scrolled').scrollTop = 100;
-            document.title = 'ready';
+            document.fonts.ready.then(() => { document.title = 'ready'; });
         </script>",
     );
     Url::parse(&format!(
