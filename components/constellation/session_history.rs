@@ -396,6 +396,26 @@ impl JointSessionHistory {
         }
     }
 
+    /// The names of the entries of the page `pipeline_id` as they follow each other, the first
+    /// one first: the order that [`Self::split_lost_document`] asks for their new ids in.
+    /// Empty if no change leads from one entry of the page to another.
+    pub(crate) fn entry_keys_in_order(
+        &self,
+        pipeline_id: PipelineId,
+    ) -> Vec<Option<HistoryEntryKey>> {
+        let mut keys = Vec::new();
+        // The future is stored with the next entry last.
+        for diff in self.past.iter().chain(self.future.iter().rev()) {
+            if let Some([old_entry_key, new_entry_key]) = diff.entry_keys(pipeline_id) {
+                if keys.is_empty() {
+                    keys.push(old_entry_key);
+                }
+                keys.push(new_entry_key);
+            }
+        }
+        keys
+    }
+
     /// The process of the document of `pipeline_id` in `browsing_context_id` is gone: every
     /// entry that the document made loads it again. The entries that it added with `pushState`
     /// or by fragment navigation become documents of their own, each with its own address, so
@@ -1019,6 +1039,37 @@ mod tests {
             namespace_id: PipelineNamespaceId(1),
             index: Index::new(index).expect("an index"),
         }
+    }
+
+    #[test]
+    fn the_names_of_a_pages_entries_come_in_their_order() {
+        let url = ServoUrl::parse("https://example.org/").unwrap();
+        let id = |index| PipelineId {
+            namespace_id: PipelineNamespaceId(2),
+            index: Index::new(index).expect("an index"),
+        };
+        PipelineNamespace::install(PipelineNamespaceId(4));
+        let keys = [
+            HistoryEntryKey::new(),
+            HistoryEntryKey::new(),
+            HistoryEntryKey::new(),
+        ];
+        let added = |old: usize, new: usize| SessionHistoryDiff::Hash {
+            old_entry_key: Some(keys[old]),
+            new_entry_key: Some(keys[new]),
+            pipeline_reloader: NeedsToReload::No(id(1)),
+            old_history_state_id: None,
+            old_url: url.clone(),
+            new_history_state_id: None,
+            new_url: url.clone(),
+        };
+        // The history is at the second of three entries.
+        let history = JointSessionHistory {
+            past: vec![added(0, 1)],
+            future: vec![added(1, 2)],
+        };
+        assert_eq!(history.entry_keys_in_order(id(1)), keys.map(Some));
+        assert!(history.entry_keys_in_order(id(2)).is_empty());
     }
 
     /// The entries of a lost document load it again, each at its own address, and the one the

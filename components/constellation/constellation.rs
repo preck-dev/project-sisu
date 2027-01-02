@@ -5665,13 +5665,30 @@ where
         pipeline_id: PipelineId,
     ) -> Option<NeedsToReload> {
         let load_data = load_from_history(self.refresh_load_data(pipeline_id)?);
+        let on_entry = self.pipelines.get(&pipeline_id)?.history_entry_key;
         let webview = self.webviews.get_mut(&webview_id)?;
-        Some(webview.session_history.split_lost_document(
+        let mut entry_keys = webview.session_history.entry_keys_in_order(pipeline_id);
+        // History has cut all but one of the page's entries, or it never had another: the one
+        // that the page is on, which a reload may have renamed.
+        if entry_keys.is_empty() {
+            entry_keys.push(on_entry);
+        }
+        // The first entry stays with the lost page's id.
+        let mut documents = vec![pipeline_id];
+        let present = webview.session_history.split_lost_document(
             browsing_context_id,
             pipeline_id,
             load_data,
-            PipelineId::new,
-        ))
+            || {
+                let id = PipelineId::new();
+                documents.push(id);
+                id
+            },
+        );
+        webview
+            .kept_entry_scrolls
+            .split_lost_page(pipeline_id, documents.into_iter().zip(entry_keys));
+        Some(present)
     }
 
     /// Shows the crash page in the frame `browsing_context_id`, whose page `pipeline_id` is
