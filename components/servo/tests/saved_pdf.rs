@@ -251,6 +251,8 @@ fn page_of_text() -> Url {
         <p style='transform: translate(100px, 0)'>Moved</p>
         <p style='visibility: hidden'>Unseen</p>
         <input type=password value=sekret>
+        <p style='writing-mode: vertical-rl; text-orientation: upright; position: absolute;
+                  left: 200px; top: 480px; width: 40px; height: auto'>HI</p>
         <div style='height: 2000px'></div>
         <script>
             document.body.offsetWidth;
@@ -329,4 +331,20 @@ fn test_the_text_read_back_from_the_pdf_is_the_pages() {
 
     // The password stays hidden.
     assert_eq!(sheet.text_of_line(9), "●●●●●●", "{all}");
+
+    // Upright vertical text: a column of 40 pixels from 200 to 240 and from 480 down, so in
+    // points its middle is at 165 and its top at 360. Each letter stands in the middle, the
+    // second below the first.
+    let mut column: Vec<_> = sheet.glyphs.iter().filter(|glyph| glyph.y > 360.).collect();
+    column.sort_by(|a, b| a.y.total_cmp(&b.y));
+    let text: String = column.iter().map(|glyph| glyph.text.as_str()).collect();
+    assert_eq!(text, "HI", "{all}");
+    for glyph in &column {
+        // The width of the shape is in thousandths of the font's size, 15 points.
+        let middle = glyph.x + glyph.width * 15. / 2000.;
+        assert!((middle - 165.).abs() < 2., "{middle} {all}");
+    }
+    assert!(column[0].y > 368. && column[0].y < 380., "{all}");
+    let step = column[1].y - column[0].y;
+    assert!(step > 10. && step < 25., "{all}");
 }

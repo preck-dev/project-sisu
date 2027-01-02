@@ -54,8 +54,7 @@ pub(crate) fn write(
             .union(&fragment_tree.scrollable_overflow())
             .max_x()
             .to_f32_px();
-        let scale =
-            (paper.width / width.max(1.)).clamp(FEWEST_POINTS_FOR_A_PIXEL, POINTS_FOR_A_PIXEL);
+        let scale = points_for_a_pixel(paper.width, width);
         let mut surface = sheet.surface();
         surface.push_transform(&Transform::from_scale(scale, scale));
         paint_pdf_page(&mut surface, stacking_context_tree);
@@ -67,6 +66,12 @@ pub(crate) fn write(
         log::warn!("The PDF could not be written: {error:?}");
         PdfError::Failed
     })
+}
+
+/// How many points of the PDF a CSS pixel of a page becomes that is `page_width` pixels wide,
+/// on a sheet that is `sheet_width` points wide.
+fn points_for_a_pixel(sheet_width: f32, page_width: f32) -> f32 {
+    (sheet_width / page_width.max(1.)).clamp(FEWEST_POINTS_FOR_A_PIXEL, POINTS_FOR_A_PIXEL)
 }
 
 /// Whether `language` is made of ASCII letters, digits and `-` only, and not empty.
@@ -136,6 +141,17 @@ mod tests {
             );
         }
         assert!(text(PaperSize::A4, "title", "zh-Hant-TW").contains("/Lang(zh-Hant-TW)"));
+    }
+
+    #[test]
+    fn a_wide_page_is_made_smaller_to_fit_the_sheet_down_to_half() {
+        // Narrower than the sheet: never made larger.
+        assert_eq!(points_for_a_pixel(600., 100.), 0.75);
+        assert_eq!(points_for_a_pixel(600., 0.), 0.75);
+        // Wider: as wide as the sheet.
+        assert_eq!(points_for_a_pixel(600., 1200.), 0.5);
+        // Too wide: half, and the rest is cut off.
+        assert_eq!(points_for_a_pixel(600., 10_000.), 0.375);
     }
 
     #[test]

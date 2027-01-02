@@ -256,7 +256,9 @@ impl PdfPainter<'_, '_> {
         if fragment.font.synthetic_bold() {
             self.surface.set_stroke(Some(Stroke {
                 paint: paint.into(),
-                width: size / 24.,
+                // Half of it lies outside the shape, so the glyph grows by a forty-eighth of
+                // the em, as its advance does.
+                width: size / 48.,
                 opacity,
                 ..Default::default()
             }));
@@ -287,21 +289,27 @@ impl PdfPainter<'_, '_> {
         }
 
         if fragment.orientation == TypesetOrientation::VerticalUpright {
-            // Each glyph stands below the one before it, in the middle of the line.
-            for placed in &glyphs {
-                let start = Point::from_xy(
-                    x - placed.advance.to_f32_px() / 2.,
-                    y + placed.start.to_f32_px() + size * 0.88,
-                );
-                self.surface.draw_glyphs(
-                    start,
-                    std::slice::from_ref(&placed.glyph),
-                    font.clone(),
-                    &text,
-                    size,
-                    false,
-                );
-            }
+            // Each glyph follows the one before it downwards. Its offset, shaped from top to
+            // bottom, already puts it in the middle of the line and below that point. One call
+            // for all of them, so that a cluster of several gives its characters once.
+            let column: Vec<KrillaGlyph> = glyphs
+                .iter()
+                .map(|placed| {
+                    let mut glyph = placed.glyph.clone();
+                    glyph.x_advance = 0.;
+                    // Upwards is positive here.
+                    glyph.y_advance = -placed.advance.to_f32_px() / size;
+                    glyph
+                })
+                .collect();
+            self.surface.draw_glyphs(
+                Point::from_xy(x, y + glyphs[0].start.to_f32_px()),
+                &column,
+                font.clone(),
+                &text,
+                size,
+                false,
+            );
         } else {
             let right_to_left = fragment
                 .shaped_text_slice
