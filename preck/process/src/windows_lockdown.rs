@@ -1849,6 +1849,9 @@ fn put_in_a_job(
 mod tests {
     use std::process::Command;
 
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+
     use super::{Capabilities, Piece, WindowsLockdown, require_that_new_machine_code_is_refused};
     use crate::{ChildKind, Lockdown};
 
@@ -1947,11 +1950,38 @@ mod tests {
         }
     }
 
-    /// Windows knows each capability by the name that the pieces use.
+    /// Windows makes an identifier of any name, also of one that it does not know, so each
+    /// name is held against its identifier: `S-1-15-3-1024-` and the SHA-256 sum of the name
+    /// in capitals.
     #[test]
-    fn windows_gives_an_identifier_for_each_capability() {
+    fn each_capability_has_the_identifier_of_its_name() {
         let names: Vec<&str> = Piece::CAPABILITIES.iter().map(|(_, name)| *name).collect();
-        assert_eq!(Capabilities::new(&names).unwrap().list.len(), names.len());
+        let capabilities = Capabilities::new(&names).unwrap();
+        let identifiers: Vec<String> = capabilities
+            .list
+            .iter()
+            .map(|capability| {
+                let mut text: *mut u16 = std::ptr::null_mut();
+                // SAFETY: a valid identifier, and where the address of the text is written.
+                // The text ends in a zero, is read up to it, and is freed once.
+                #[allow(unsafe_code)]
+                unsafe {
+                    assert_ne!(ConvertSidToStringSidW(capability.Sid, &mut text), 0);
+                    let length = (0..).take_while(|&index| *text.add(index) != 0).count();
+                    let said = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+                    LocalFree(text.cast());
+                    said
+                }
+            })
+            .collect();
+        assert_eq!(
+            identifiers,
+            [
+                "S-1-15-3-1024-2405443489-874036122-4286035555-1823921565-1746547431-2453885448-3625952902-991631256",
+                "S-1-15-3-1024-1692970155-4054893335-185714091-3362601943-3526593181-1159816984-2199008581-497492991",
+                "S-1-15-3-1024-1065365936-1281604716-3511738428-1654721687-432734479-3232135806-4053264122-3456934681",
+            ]
+        );
     }
 
     /// The test's own process is under no ban, so the try gets its memory: `enter` of a process
