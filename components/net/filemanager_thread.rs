@@ -26,7 +26,7 @@ use net_traits::filemanager_thread::{
 };
 use net_traits::policy_container::BlobUrlPolicy;
 use net_traits::response::{Response, ResponseBody};
-use net_traits::third_party::BlobPartition;
+use net_traits::third_party::Partition;
 use parking_lot::{Mutex, RwLock};
 use profile_traits::generic_callback::GenericCallback;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -90,7 +90,7 @@ struct FileStoreEntry {
     outstanding_tokens: FxHashSet<Uuid>,
     /// Whose fetches of the blob URL are answered: one for each that made the URL
     /// (`net_traits::third_party`).
-    partitions: Vec<BlobPartition>,
+    partitions: Vec<Partition>,
     /// What the page that is loaded from the URL takes over from the one that made it.
     policy: Option<Box<BlobUrlPolicy>>,
 }
@@ -181,7 +181,7 @@ impl FileManager {
         id: Uuid,
         file_token: &FileTokenCheck,
         origin: ImmutableOrigin,
-        partition: &BlobPartition,
+        partition: &Partition,
         response: &mut Response,
         range: Option<ByteRange>,
     ) -> Result<(), BlobURLStoreError> {
@@ -205,7 +205,7 @@ impl FileManager {
         blob_buf: BlobBuf,
         set_valid: bool,
         origin: ImmutableOrigin,
-        partition: BlobPartition,
+        partition: Partition,
     ) -> bool {
         self.store
             .promote_memory(id, blob_buf, set_valid, origin, partition)
@@ -751,7 +751,7 @@ impl FileManagerStore {
         rel_pos: RelativePos,
         type_string: String,
         origin_in: ImmutableOrigin,
-        partition: BlobPartition,
+        partition: Partition,
     ) -> Result<Uuid, BlobURLStoreError> {
         match self.inc_ref(&parent_id, &origin_in) {
             Ok(_) => {
@@ -1038,7 +1038,7 @@ impl FileManagerStore {
         blob_buf: BlobBuf,
         set_valid: bool,
         origin: ImmutableOrigin,
-        partition: BlobPartition,
+        partition: Partition,
     ) -> bool {
         let mut entries = self.entries.write();
         let Entry::Vacant(vacant) = entries.entry(id) else {
@@ -1057,7 +1057,7 @@ impl FileManagerStore {
     }
 
     /// Answer the fetches of `partition` too, if `origin_in` is the entry's.
-    fn open_to(&self, id: &Uuid, partition: BlobPartition, origin_in: &ImmutableOrigin) {
+    fn open_to(&self, id: &Uuid, partition: Partition, origin_in: &ImmutableOrigin) {
         if let Some(entry) = self.entries.write().get_mut(id) &&
             entry.origin == *origin_in &&
             !entry.partitions.contains(&partition)
@@ -1066,7 +1066,7 @@ impl FileManagerStore {
         }
     }
 
-    fn partitions_of(&self, id: &Uuid, origin_in: &ImmutableOrigin) -> Vec<BlobPartition> {
+    fn partitions_of(&self, id: &Uuid, origin_in: &ImmutableOrigin) -> Vec<Partition> {
         self.entries
             .read()
             .get(id)
@@ -1075,7 +1075,7 @@ impl FileManagerStore {
             .unwrap_or_default()
     }
 
-    fn is_open_to(&self, id: &Uuid, partition: &BlobPartition) -> bool {
+    fn is_open_to(&self, id: &Uuid, partition: &Partition) -> bool {
         self.entries
             .read()
             .get(id)

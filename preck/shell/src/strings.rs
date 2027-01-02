@@ -622,6 +622,7 @@ mod tests {
             assert!(!lower.contains("donat"), "{text:?}");
             assert!(!lower.contains("search engine"), "{text:?}");
             assert!(!lower.contains("qwant"), "{text:?}");
+            assert!(!lower.contains("brave"), "{text:?}");
         }
     }
 

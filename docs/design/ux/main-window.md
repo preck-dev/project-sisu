@@ -58,7 +58,7 @@ Four palettes of twelve roles each (Background, Surface, Raised, Border, Text, M
 
 ![Sketch 2. The address field holds the words rust bo, and a list under it has the line that says what Enter will do and three rows, each with an icon, a title, an address and its kind.](main-window/02-suggestions.png)
 
-The field with the ring; the list as wide as the field; the Enter line, "Enter: search with Qwant for “rust bo”", on a raised row; rows of icon, title, address with the site name strong, and the kind at the right ("Switch to tab", "Bookmark", "History"). Built by #551.
+The field with the ring; the list as wide as the field; the Enter line, "Enter: search with Qwant for “rust bo”" (the default when the drawing was made; since 1 January 2027 it is Brave Search), on a raised row; rows of icon, title, address with the site name strong, and the kind at the right ("Switch to tab", "Bookmark", "History"). Built by #551.
 
 ### 3. The site button's panel
 

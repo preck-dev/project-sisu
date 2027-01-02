@@ -1143,6 +1143,8 @@ fn goes_to_another_site(request: &WebResourceRequest, tab: Option<&str>) -> bool
         .page_url
         .as_ref()
         .map(|page| page.as_str())
+        // The first process knows no page for it (check 45): that says nothing of the site.
+        .filter(|page| *page != preck_blocker::request::UNKNOWN_PAGE)
         .or(tab)
         .is_some_and(|page| of_another_site(address.as_str(), page))
 }
@@ -3651,6 +3653,13 @@ mod another_site_tests {
         other.page_url = None;
         assert!(goes_to_another_site(&other, Some("https://shop.example/")));
         assert!(!goes_to_another_site(&other, None));
+
+        // A page that the first process does not know is not a site of its own.
+        let mut own = request("https://shop.example/picture");
+        own.page_url =
+            Some(ServoUrl::parse(preck_blocker::request::UNKNOWN_PAGE).expect("an address"));
+        assert!(!goes_to_another_site(&own, Some("https://shop.example/")));
+        assert!(!goes_to_another_site(&own, None));
 
         // Redirected to a sign-in on another site, and back again.
         let mut redirected = request("https://shop.example/account");

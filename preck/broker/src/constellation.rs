@@ -710,6 +710,7 @@ fn check_what_it_names(record: &ProcessRecord, message: &Message) -> Result<(), 
         M::ChangeRunningAnimationsState(_) |
         M::LoadFinished { .. } |
         M::AbortLoadUrl |
+        M::StopNavigationForDocumentOpen |
         M::Stopped |
         M::JointSessionHistoryLength(_) |
         M::ActivateDocument |
@@ -991,6 +992,7 @@ pub fn named(message: &ScriptToConstellationMessage) -> Vec<Named> {
         M::LoadFinished { .. } |
         M::LoadUrl(..) |
         M::AbortLoadUrl |
+        M::StopNavigationForDocumentOpen |
         M::Stopped |
         M::NavigatedToFragment(..) |
         M::TraverseHistory(_) |
@@ -1297,6 +1299,7 @@ pub fn worker_may_send(message: &ScriptToConstellationMessage) -> bool {
         M::LoadFinished { .. } |
         M::LoadUrl(..) |
         M::AbortLoadUrl |
+        M::StopNavigationForDocumentOpen |
         M::Stopped |
         M::NavigatedToFragment(..) |
         M::TraverseHistory(_) |

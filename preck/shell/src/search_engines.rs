@@ -8,12 +8,12 @@
 //! level (issue #2666). Every sentence has its source in `docs/design/ux/search-engines.md`.
 //!
 //! A level is not written down: it follows from three questions, the same for all, answered only
-//! from the engine's own privacy policy. Nobody can pay for a level or for a place in the list.
+//! from the engine's own privacy policy and its help pages. Nobody can pay for a level or for a place in the list.
 //! Nothing here uses the network.
 
 use url::Url;
 
-/// How private an engine is by its own privacy policy. The order is the order of the list.
+/// How private an engine is by its own privacy policy and help pages. The order is the order of the list.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Level {
     High,
@@ -49,10 +49,10 @@ pub const QUESTIONS: [&str; 3] = [
 ];
 
 /// Said over the list: whose words the short sentences are.
-pub const SHORT_SOURCE: &str = "Each sentence says what the engine's own privacy policy says.";
+pub const SHORT_SOURCE: &str = "Each level and sentence follows from the engine's own privacy policy and help pages, as we read them on 1 January 2027.";
 
 pub const HOW_HEADING: &str = "How we decide";
-pub const HOW_SOURCE: &str = "The answers come only from each engine's own privacy policy, read without an account and with optional cookies refused. We do not check what a company does.";
+pub const HOW_SOURCE: &str = "The answers come only from each engine's own privacy policy and its help pages on privacy, partners and advertising, read without an account and with optional cookies refused. Where a company has a policy for Europe, we read that one. We do not check what a company does.";
 pub const HOW_LEVELS: &str = "High: yes to all three. Medium: yes to question 3, and no or not stated for question 1 or 2. Low: no or not stated for question 3.";
 
 /// One engine of the list.
@@ -122,23 +122,10 @@ impl Engine {
 }
 
 /// The engine that a profile starts with, and that an unknown value gives.
-pub const DEFAULT: &str = "qwant";
+pub const DEFAULT: &str = "brave";
 
 /// The list, sorted by level and then by name.
 pub const ENGINES: [Engine; 9] = [
-    Engine {
-        id: "brave",
-        name: "Brave Search",
-        address: "https://search.brave.com/search",
-        parameter: "q",
-        answers: [true, true, true],
-        why: "By its own privacy policy, it keeps nothing that links a search to you, does not share your IP address and builds no profile of you.",
-        short: "Keeps nothing that links a search to you; no profile.",
-        keeps: "the words of searches with the device type, country, language and date; IP addresses only for seconds, against bots.",
-        results: "its own index.",
-        country: "United States",
-        policy: "https://search.brave.com/help/privacy-policy",
-    },
     Engine {
         id: "duckduckgo",
         name: "DuckDuckGo",
@@ -160,7 +147,7 @@ pub const ENGINES: [Engine; 9] = [
         answers: [true, true, true],
         why: "By its own privacy policy, it records no IP address, sends no identifier to anyone and makes no profile.",
         short: "Records no IP address and makes no profile.",
-        keeps: "the search words, without your IP address, in logs for 90 days; words that were searched at least 20 times stay longer, in statistics; the words and your country also go to an advertising partner.",
+        keeps: "the search words, without your IP address, in logs for 90 days; words that were searched at least 20 times stay longer, in statistics; the words and your country also go to advertising partners.",
         results: "its own index.",
         country: "United Kingdom",
         policy: "https://www.mojeek.com/about/privacy/",
@@ -177,6 +164,19 @@ pub const ENGINES: [Engine; 9] = [
         results: "Google and Microsoft Bing.",
         country: "Netherlands",
         policy: "https://www.startpage.com/en/privacy-policy",
+    },
+    Engine {
+        id: "brave",
+        name: "Brave Search",
+        address: "https://search.brave.com/search",
+        parameter: "q",
+        answers: [true, false, true],
+        why: "By its own privacy policy and help pages, it keeps nothing that links a search to you and builds no profile of you, but it sends some shopping searches to Amazon with a shortened IP address.",
+        short: "No profile; some shopping searches also go to Amazon.",
+        keeps: "the words of searches with the device type, country, language and date; IP addresses only for seconds, against bots; questions to its AI answers go to another company, without your IP address.",
+        results: "its own index.",
+        country: "United States",
+        policy: "https://search.brave.com/help/privacy-policy",
     },
     Engine {
         id: "ecosia",
@@ -205,6 +205,19 @@ pub const ENGINES: [Engine; 9] = [
         policy: "https://help.qwant.com/hc/en-us/articles/51727570783761-Privacy-policy",
     },
     Engine {
+        id: "yahoo",
+        name: "Yahoo",
+        address: "https://search.yahoo.com/search",
+        parameter: "p",
+        answers: [false, false, true],
+        why: "By its own privacy policy for Europe, it makes an advertising profile of you only with your consent, but it shares your searches and technical identifiers with its search partners.",
+        short: "Profiles only with consent; shares searches with partners.",
+        keeps: "your searches, for as long as it says it needs them.",
+        results: "Microsoft Bing.",
+        country: "Ireland",
+        policy: "https://legal.yahoo.com/ie/en/yahoo/privacy/index.html",
+    },
+    Engine {
         id: "bing",
         name: "Bing",
         address: "https://www.bing.com/search",
@@ -223,25 +236,12 @@ pub const ENGINES: [Engine; 9] = [
         address: "https://www.google.com/search",
         parameter: "q",
         answers: [false, false, false],
-        why: "By its own privacy policy, it can show you ads based on your interests and activity, searches among them.",
+        why: "By its own privacy policy, it can show you ads based on your interests and activity, searches among them, depending on your settings.",
         short: "Can show ads based on your searches and activity.",
-        keeps: "your searches and IP address; in server logs, part of the address is removed after 9 months.",
+        keeps: "your searches and IP address; in its logs of advertising data, part of the address is removed after 9 months.",
         results: "Google's own search.",
         country: "United States",
         policy: "https://policies.google.com/privacy",
-    },
-    Engine {
-        id: "yahoo",
-        name: "Yahoo",
-        address: "https://search.yahoo.com/search",
-        parameter: "p",
-        answers: [false, false, false],
-        why: "By its own privacy policy, ads may be fitted to your searches, and your search and IP address may be shared with its search partners.",
-        short: "May fit ads to searches and share your IP with partners.",
-        keeps: "your searches, for as long as it says it needs them.",
-        results: "Microsoft Bing.",
-        country: "United States",
-        policy: "https://legal.yahoo.com/us/en/yahoo/privacy/products/searchservices/index.html",
     },
 ];
 
@@ -250,7 +250,7 @@ pub fn find(id: &str) -> Option<&'static Engine> {
     ENGINES.iter().find(|engine| engine.id == id)
 }
 
-/// The engine to search with for this value of the setting: Qwant for a value that names none.
+/// The engine to search with for this value of the setting: Brave Search for a value that names none.
 pub fn engine(id: &str) -> &'static Engine {
     find(id)
         .or_else(|| find(DEFAULT))
@@ -267,15 +267,15 @@ mod tests {
         assert_eq!(
             listed,
             [
-                (Level::High, "Brave Search"),
                 (Level::High, "DuckDuckGo"),
                 (Level::High, "Mojeek"),
                 (Level::High, "Startpage"),
+                (Level::Medium, "Brave Search"),
                 (Level::Medium, "Ecosia"),
                 (Level::Medium, "Qwant"),
+                (Level::Medium, "Yahoo"),
                 (Level::Low, "Bing"),
                 (Level::Low, "Google"),
-                (Level::Low, "Yahoo"),
             ]
         );
     }
@@ -301,14 +301,14 @@ mod tests {
 
     /// The default is named in one place, [`DEFAULT`].
     #[test]
-    fn the_default_engine_is_qwant() {
-        assert_eq!(DEFAULT, "qwant");
+    fn the_default_engine_is_brave_search() {
+        assert_eq!(DEFAULT, "brave");
     }
 
     #[test]
-    fn an_unknown_value_gives_qwant() {
-        for value in ["", "x", "Qwant", "GOOGLE"] {
-            assert_eq!(engine(value).id, "qwant", "{value:?}");
+    fn an_unknown_value_gives_brave_search() {
+        for value in ["", "x", "Brave", "GOOGLE"] {
+            assert_eq!(engine(value).id, "brave", "{value:?}");
         }
         assert_eq!(engine("mojeek").name, "Mojeek");
     }
@@ -334,10 +334,15 @@ mod tests {
     }
 
     #[test]
+    fn the_line_over_the_list_carries_the_day_of_reading() {
+        assert!(SHORT_SOURCE.contains(READ_ON));
+    }
+
+    #[test]
     fn every_engine_says_where_its_sentence_comes_from() {
         let page = include_str!("../../../docs/design/ux/search-engines.md");
         for engine in &ENGINES {
-            assert!(engine.why.starts_with("By its own privacy policy, "));
+            assert!(engine.why.starts_with("By its own privacy policy"));
             assert!(engine.policy.starts_with("https://"));
             assert!(page.contains(engine.policy), "{}", engine.name);
             assert!(page.contains(engine.why), "{}", engine.name);
