@@ -78,8 +78,10 @@ impl App {
             Focus::Group(id) => self.reveal_in_row(Hit::Label(id)),
             _ => self.reveal_question(),
         };
-        // The suggestions close when the keyboard leaves the field that is typed in (rule G3).
-        if focus != Focus::Address && !(stays && self.in_search(focus)) {
+        // The suggestions close when the keyboard leaves the field that is typed in (rule G3):
+        // those under the search field also when it goes to the address field.
+        let left_search = self.suggestions_below && !self.in_search(focus);
+        if left_search || (focus != Focus::Address && !(stays && self.in_search(focus))) {
             self.close_panel_of_field();
         }
         if focus != Focus::Page {

@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::settings::profile::change;
+use crate::sites::edit::Control;
 use crate::window_kind::WindowKind;
 
 /// A window of this kind on its new tab page, with one closed page.
@@ -176,4 +177,130 @@ fn the_background_is_drawn_again_for_a_new_size_only_once_it_has_rested() {
         .backdrop(crate::backdrop::Backdrop::Dusk)
         .expect("a picture");
     assert_ne!(dusk.id(), second.id());
+}
+
+fn often_window() -> App {
+    let mut app = window(WindowKind::Ordinary);
+    for site in ["one", "two", "three"] {
+        for _ in 0..4 {
+            app.note_visits(vec![crate::tab::Visited::Visit {
+                url: format!("https://{site}.example/"),
+                title: None,
+            }]);
+        }
+    }
+    app.refresh_tiles();
+    assert_eq!(app.tiles.len(), 3, "three sites visited often");
+    app
+}
+
+#[test]
+fn sites_often_switched_off_leaves_the_keyboard_on_the_switch() {
+    let mut app = often_window();
+    let _ = app.toggle_customise();
+    let _ = app.update(Message::NewTab(NewTabSaid::Panel(PanelItem::Often)));
+    assert_eq!(app.tiles.len(), 0);
+    assert_eq!(
+        app.stop_of(Stop::Panel(PanelItem::Often)).map(Focus::Stop),
+        Some(app.focus)
+    );
+}
+
+#[test]
+fn sites_often_switched_on_leaves_the_keyboard_on_the_switch() {
+    let mut app = often_window();
+    set(&mut app, "new_tab.sites_often", "off");
+    app.refresh_tiles();
+    assert_eq!(app.tiles.len(), 0);
+    let _ = app.toggle_customise();
+    let _ = app.update(Message::NewTab(NewTabSaid::Panel(PanelItem::Often)));
+    assert_eq!(app.tiles.len(), 3);
+    assert_eq!(
+        app.stop_of(Stop::Panel(PanelItem::Often)).map(Focus::Stop),
+        Some(app.focus)
+    );
+}
+
+#[test]
+fn the_search_switch_leaves_the_keyboard_on_itself() {
+    let mut app = often_window();
+    let _ = app.toggle_customise();
+    let _ = app.update(Message::NewTab(NewTabSaid::Panel(PanelItem::Search)));
+    assert_eq!(
+        app.stop_of(Stop::Panel(PanelItem::Search)).map(Focus::Stop),
+        Some(app.focus)
+    );
+}
+
+#[test]
+fn a_new_tile_leaves_the_keyboard_in_the_search_field() {
+    let mut app = often_window();
+    let _ = app.update(Message::NewTab(NewTabSaid::Typed("closed".to_owned())));
+    assert!(app.in_search(app.focus));
+    for _ in 0..4 {
+        app.note_visits(vec![crate::tab::Visited::Visit {
+            url: "https://four.example/".to_owned(),
+            title: None,
+        }]);
+    }
+    let _ = app.update(Message::PointerDown);
+    assert!(app.in_search(app.focus));
+}
+
+#[test]
+fn the_address_field_takes_the_suggestions_from_under_the_search_field() {
+    let mut app = window(WindowKind::Ordinary);
+    let _ = app.type_search("closed".to_owned());
+    assert!(app.suggestions.is_some());
+    let _ = app.set_focus(Focus::Address);
+    assert!(app.suggestions_under_search(app.paint).is_none());
+}
+
+#[test]
+fn a_new_tile_in_front_leaves_the_keyboard_on_its_site() {
+    let mut app = often_window();
+    let last = app.tiles[2].address.clone();
+    let place = app.stop_of(Stop::Tiles(Control::Tile(2))).expect("a tile");
+    let _ = app.set_focus(Focus::Stop(place));
+    let (pinned, _) = app
+        .sites
+        .borrow_mut()
+        .edit(|sites| sites.pin("Four", "https://four.example/"));
+    pinned.expect("room for a pin");
+    app.refresh_tiles();
+    let Focus::Stop(index) = app.focus else {
+        panic!("the keyboard left the tiles");
+    };
+    let Some(Stop::Tiles(Control::Tile(tile))) = app.page_stops().get(index).copied() else {
+        panic!("not on a tile");
+    };
+    assert_eq!(app.tiles[tile].address, last);
+}
+
+#[test]
+fn the_close_question_takes_what_is_typed_in_the_search_field() {
+    let mut app = window(WindowKind::Private);
+    app.close_question = Some(crate::close_question::Stop::Keep);
+    let typed = Message::NewTab(NewTabSaid::Typed("behind".to_owned()));
+    assert!(app.close_question_takes(&typed).is_some());
+}
+
+#[test]
+fn fewer_suggestions_fit_under_several_rows_of_tiles() {
+    let mut app = often_window();
+    app.window_width = 600.0;
+    app.window_height = 800.0;
+    let rows = |app: &mut App| {
+        let search = app.stop_of(Stop::Search).expect("a search field");
+        app.focus = Focus::Stop(search);
+        app.suggestion_rows()
+    };
+    let one = rows(&mut app);
+    let tile = app.tiles[0].clone();
+    app.tiles = vec![tile; 12];
+    let three = rows(&mut app);
+    // Two more rows of tiles, each higher than two rows of suggestions.
+    assert!(three + 4 <= one, "{one} with one row, {three} with three");
+    set(&mut app, "new_tab.sites", "off");
+    assert!(rows(&mut app) > one);
 }

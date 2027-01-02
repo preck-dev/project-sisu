@@ -136,6 +136,21 @@ fn per_row(width: f32) -> usize {
     (((width - 2.0 * MARGIN + look::GAP) / (slot + look::GAP)).floor() as usize).max(1)
 }
 
+/// The height that one row of tiles takes, with its ring and the room after it.
+pub const TILE_ROW: f32 = TILE_HEIGHT + 2.0 * (look::RING_WIDTH + look::RING_GAP) + look::GAP;
+
+/// How many places the row of tiles has: the tiles, and \"Add a site\" while one more can be
+/// pinned.
+fn places(tiles: &[Tile]) -> usize {
+    let can_add = tiles.iter().filter(|tile| tile.pinned).count() < MAX_PINNED;
+    tiles.len() + usize::from(can_add)
+}
+
+/// How many rows these tiles take in a page of this width.
+pub fn tile_rows(width: f32, tiles: &[Tile]) -> usize {
+    places(tiles).div_ceil(per_row(width))
+}
+
 /// The ring of the keyboard round a stop, there also without the focus so that nothing moves.
 fn stop<'a, M: 'a>(
     paint: Paint,
@@ -640,7 +655,6 @@ pub fn view<'a, M: Clone + 'static>(
         focus,
         ..
     } = page;
-    let can_add = tiles.iter().filter(|tile| tile.pinned).count() < MAX_PINNED;
     let plain = backdrop.is_none();
     let content = responsive(move |size| {
         if private {
@@ -662,11 +676,7 @@ pub fn view<'a, M: Clone + 'static>(
                 _ => None,
             })
             .collect();
-        let places = if shows.sites {
-            tiles.len() + usize::from(can_add)
-        } else {
-            0
-        };
+        let places = if shows.sites { places(tiles) } else { 0 };
         for first in (0..places).step_by(per_row) {
             let mut line = row![].spacing(look::GAP);
             for index in first..places.min(first + per_row) {

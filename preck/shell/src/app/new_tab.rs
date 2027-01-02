@@ -21,7 +21,7 @@ use crate::start_page::{PanelItem, Shows, Stop};
 const SIZE_RESTS_AFTER: Duration = Duration::from_millis(200);
 
 /// What is above the panel of suggestions under the search field, over what is above the one
-/// under the address field: the top of the page, a row of tiles and the field.
+/// under the address field: the top of the page, one row of tiles and the field.
 const ABOVE_SEARCH: f32 = 260.0;
 
 impl App {
@@ -41,7 +41,7 @@ impl App {
         self.shows_new_tab() && self.customising == Some(self.tabs.active().id)
     }
 
-    fn stop_of(&self, wanted: Stop) -> Option<usize> {
+    pub(super) fn stop_of(&self, wanted: Stop) -> Option<usize> {
         self.page_stops().iter().position(|stop| *stop == wanted)
     }
 
@@ -58,11 +58,19 @@ impl App {
     /// How many rows of suggestions fit under the field that is typed in.
     pub(super) fn suggestion_rows(&self) -> usize {
         let above = if self.in_search(self.focus) {
-            ABOVE_SEARCH
+            ABOVE_SEARCH + (self.tile_rows() as f32 - 1.0) * new_tab_view::TILE_ROW
         } else {
             0.0
         };
         suggest_view::rows_that_fit(self.window_height - above)
+    }
+
+    /// How many rows of tiles stand above the search field, \"Add a site\" among them.
+    fn tile_rows(&self) -> usize {
+        if !self.new_tab_shows().sites {
+            return 0;
+        }
+        new_tab_view::tile_rows(self.window_width, &self.tiles)
     }
 
     pub(super) fn new_tab_said(&mut self, said: NewTabSaid) -> Task<Message> {
@@ -181,7 +189,8 @@ impl App {
         if changed.ok {
             self.apply_profile(&changed.after);
         }
-        // What is above the panel in the round of Tab may have gone or come.
+        // What is above the panel in the round of Tab may have gone or come, the tiles too.
+        self.refresh_tiles();
         let place = self.stop_of(Stop::Panel(item));
         self.set_focus(place.map_or(Focus::Page, Focus::Stop))
     }
