@@ -6,7 +6,7 @@
 
 # Calls with camera and microphone: what it takes
 
-**Status:** a study ([#2702](https://github.com/preck-dev/project-sisu/issues/2702)), 1 January 2027. Nothing of it is built and nothing in the browser changes. It prepares "Calls and screen sharing" of the [roadmap](../../ROADMAP.md). Screen sharing itself is not looked at here.
+**Status:** a study ([#2702](https://github.com/preck-dev/project-sisu/issues/2702)), 1 January 2027; the calls with browsers ([#2821](https://github.com/preck-dev/project-sisu/issues/2821)) are of 2 January. Nothing of it is built and nothing in the browser changes. It prepares "Calls and screen sharing" of the [roadmap](../../ROADMAP.md). Screen sharing itself is not looked at here.
 
 ## The recommendation
 
@@ -23,7 +23,7 @@
 | Echo | Windows' own where the device has it, otherwise `sonora` (Rust). `sonora` is not measured yet. |
 | Addresses | No local address is ever given to a page. With a proxy there are no calls, as today (XP12). |
 
-The largest risk is not in this table: call services are made for Google's library, which every major browser uses. Two Rust libraries that understand each other do not show that Meet or Discord works. Step 2 below therefore tests against Chromium and Firefox before anything is built on top.
+The largest risk is not in this table: call services are made for Google's library, which every major browser uses. Outside the browser `rtc` has now carried calls with Chrome and Firefox ([below](#against-chrome-and-firefox)), on one computer. That does not show that Meet or Discord works: no service was tried, and one call without a picture is not explained yet.
 
 ## 1. The two libraries
 
@@ -49,7 +49,7 @@ Both are state machines without sockets, threads or clocks of their own: the pro
 | --- | --- | --- |
 | The model of the standard: offer and answer in all states, transceivers, `rollback`, `pranswer` | Has it | Has offer and answer with an interface of its own. Its README says "no" to a PeerConnection API. No `rollback` or `pranswer` was found |
 | `getStats` in the standard's form | Has it | Has statistics in a form of its own |
-| A client for TURN (relays) | Has it | Left to the program |
+| A client for TURN (relays) | Has it, beside the connection: the program joins the two | Left to the program |
 | Names instead of addresses (mDNS) | Has it | Not found |
 | Estimating the bandwidth | Has it, without probing: after a drop it recovers slowly (its open issue 441) | Has it, with probing modelled on Google's |
 | A buffer that adapts to a shaky network | Has a jitter buffer; not tried | Fixed only |
@@ -78,17 +78,79 @@ The time until the calling side was connected, 40 short calls for each row:
 
 The times at 20 % loss count only the calls whose calling side was connected: 34, 38, 40 and 36 of 40, from the top row down. The others gave up, so the real middle is a little later than the table says. With 40 calls the differences at 20 % are too small to rank the libraries. The 200 ms when `rtc` calls `str0m` came every time; the cause was not looked for.
 
-**Not tried:** a real network, a router in between, TURN, a browser on the other side, video, data channels.
+**Not tried here:** a real network, a router in between. TURN, video, data channels and a browser on the other side are in the next part.
+
+### Against Chrome and Firefox
+
+**Yes to `rtc`:** it carried calls with both browsers, with one fault whose cause is open (b) and with additions of ours (next part).
+
+[`browsers.sh`](calls/trial/browsers.sh) makes calls between a library and a real browser on one computer ([#2821](https://github.com/preck-dev/project-sisu/issues/2821)): Google Chrome 158, which stands for Chromium here, and Firefox 161, both without a window. A call has Opus sound, VP8 video and 40 messages on a data channel, all of them both ways. Every picture and every sound says which one it is, so a mix-up shows. Each case ran 3 times with the library offering and 3 times with the browser offering. A second run added 6 times each for four of the cases: no loss, 10 %, tracks, and the new port that nobody is told of. The two cases with several sizes have one direction each, because a browser sends several sizes only in its own offer. The limits were set before the first run.
+
+Calls passed, of those made:
+
+| Case | `rtc`, Chrome | `rtc`, Firefox | `str0m`, Chrome | `str0m`, Firefox |
+| --- | --- | --- | --- | --- |
+| Sound, video, messages | 17 of 18 (a) | 18 of 18 | 18 of 18 | 18 of 18 |
+| The same, 1 % lost and 1 % late | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 |
+| The same, 5 % and 5 % | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 |
+| The same, 10 % and 10 % | 17 of 18 (b) | 18 of 18 | 13 of 18 (c) | 16 of 18 (c) |
+| Tracks added, removed, stopped, swapped (second run only) | 12 of 12 | 12 of 12 | 12 of 12 | 6 of 12 (d) |
+| Three sizes of one picture, from the browser | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| Three sizes, from the library | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| A new address, told by a new offer | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 |
+| A new port that nobody is told of | 18 of 18 | 0 of 18 (e) | 18 of 18 | 0 of 18 (e) |
+| Through a relay, UDP | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 |
+| Through a relay, TCP | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 |
+
+In calls that the browser offers, `str0m` names no streams in its answer, and no public way to set them was found. A page then finds its tracks in streams with random names. Calls that failed only by this count as passed here.
+
+- (a) In the first run the number in one picture of about 600 was read wrongly at the browser. It did not come again in the 12 calls of the second run. The cause is not known.
+- (b) **Open.** In one call of the first run, offered by Chrome, the browser showed no picture in 20 seconds, while sound, messages and the pictures to the library went on. The browser asked for 456 lost packets again, and no request for a key picture reached our program. It did not come again in the 12 calls of the second run, which counted these requests on both sides, so its cause was not found.
+- (c) Too few pictures reached the browser in three calls with Chrome (43, 44 and 49 %, where the limit is 50 %) and in one with Firefox (41 %). In one more with Chrome the first picture was read wrongly. The last failure in each column was the trial's own fault, mended for the second run: it used the data channel before it was ready.
+- (d) When the library had made the first offer and Firefox added tracks, Firefox refused the answer of `str0m` ("no codecs in common").
+- (e) Firefox did not follow to the new port with either library, so this does not rank them. A new offer with an ICE restart brought sound and pictures back in all 24 calls of the second run, within 1 to 4 s of it.
+
+**On a bad line `rtc` brought more pictures to the browser.** At 10 % lost and 10 % late it was 89 % of those filmed in the middle, and 77 to 102 % apart from the call (b) and one in which the page counted 126 %. Why a page counts more than 100 % was not looked into. With `str0m` it was 63 % in the middle, and 41 to 95 %.
+
+**`rtc` connects slowly when it makes the offer**, because it waits before it uses a way that it has not been told of, and longer before it uses a relay. Without loss:
+
+| `rtc` offers | As delivered | Without these waits |
+| --- | --- | --- |
+| Chrome, direct | 1.6 s | 0.07 to 0.17 s |
+| Firefox, direct | 1.0 s | 0.02 s |
+| Chrome, relay by UDP | 3.3 s | 0.24 s |
+| Firefox, relay by UDP | 2.0 s | 0.04 to 0.08 s |
+
+After a change of address the picture stood still for 2.5 to 6 s with Chrome, with both libraries, and for 0.05 to 1.1 s with Firefox.
+
+**Not tried:** a real network, a router in between, a real camera, a real service, Chrome or Firefox on Windows, H.264.
+
+### What we have to add to `rtc`
+
+Seen while writing the trial, with version 0.22.0-alpha.2:
+
+| What | Why | In the trial |
+| --- | --- | --- |
+| The way through a relay | The TURN client is a part of its own beside the connection. The program asks for the relay's address, gives it to the connection, asks for permission for each address, and on TCP cuts the stream into messages | `net.rs` |
+| Requests for a key picture | The library keeps the other side's reports to itself unless an interceptor of the program marks them. Without one our encoder never learns that a picture is wanted | `KeyRequests` in `with_rtc.rs` |
+| Several sizes of one picture, sending | The program writes the names of the media section and of the size into the header of each packet | `write` in `with_rtc.rs` |
+| Order and gaps of pictures | The library hands on packets. Its `SampleBuilder` puts pictures together, but the program sets its limits and asks for a key picture after a gap | `meet`, `drain` in `with_rtc.rs` |
+| Shorter waits before a way is taken | The table above | `rtc-prompt` in `with_rtc.rs` |
+| A new offer when the line goes silent | Firefox does not follow to a new port by itself | `moved` in `page.html` |
+| A test against a live Firefox | The makers' own suite drives Chrome; for Firefox it holds a recorded offer only | `browsers.sh` |
+
+**Read in its source, not shown by a run:** `handle_rtcp_message` passes a bundle of reports on, or drops it, by the first stream that its first report names. A request for a key picture behind a report on an unknown stream would be lost. In the second run every request that reached the library also reached our program. We take the requests in our own interceptor, which sees them before that place.
 
 ### Why `rtc`
 
-In the trial both did the work. The difference is what we would have to write. A page speaks to `RTCPeerConnection`, whose rules fill a long standard, and `rtc` is built along those rules. With `str0m` we would write that layer, a TURN client and the statistics ourselves.
+Between themselves both did the work. Against the browsers `rtc` did better: it names the streams in its answers, Firefox took its answer when tracks were added, and on a bad line more pictures arrived. `str0m` connected sooner when it made the offer. The larger difference is what we would have to write. A page speaks to `RTCPeerConnection`, whose rules fill a long standard, and `rtc` is built along those rules. With `str0m` we would write that layer, a TURN client and the statistics ourselves.
 
 Against it: `rtc` moves very fast, depends on one person, and 0.22 breaks its interface. So:
 
 - Our trait stands between the engine and the library, so that the library can be replaced.
 - The version is pinned, and raised only when our tests against Chromium and Firefox pass.
-- **Change to `str0m`** if `rtc` fails against the two browsers in step 2, or if its upkeep stops.
+- **The call without a picture (b) is looked into before step 6:** many calls at 10 % loss, offered by Chrome, with the counters that the second run had.
+- **Change to `str0m`** if that fault turns out to be the library's and is not mended, if `rtc` fails against the two browsers once it is built in, or if its upkeep stops.
 
 ## 2. Encoders
 
@@ -214,7 +276,7 @@ All behind `dom_webrtc_enabled`, which stays off until step 8. The sizes are rou
 | Step | Content | Size |
 | --- | --- | --- |
 | 1. Datagrams | UDP in the door of `components/net`; only to addresses that answered; limits; refused with a proxy; a row in the leak test; a broker check. The Senior reads it | 1,500 |
-| 2. Data channels | `rtc` behind our trait in place of GStreamer's; the states of `RTCPeerConnection` ([#591](https://github.com/preck-dev/project-sisu/issues/591)); STUN and TURN; no local addresses. **Tests against Chromium and Firefox: here it shows whether `rtc` is right** | 4,000 |
+| 2. Data channels | `rtc` behind our trait in place of GStreamer's; the states of `RTCPeerConnection` ([#591](https://github.com/preck-dev/project-sisu/issues/591)); STUN and TURN; no local addresses. What [`rtc` lacks](#what-we-have-to-add-to-rtc) for relays, waits and a silent line. **Tests against Chromium and Firefox, from the trial, now with our engine** | 4,000 |
 | 3. Microphone | `getUserMedia` for sound with the question, the sign and the stop; device names only after a yes; echo, with a measurement of `sonora` | 3,000 |
 | 4. Calls with sound | Opus both ways, a buffer against a shaky network, tracks, `replaceTrack`, `getStats` | 3,500 |
 | 5. Camera | The camera's process, on both systems; the picture of oneself | 2,500 |
@@ -229,6 +291,7 @@ Screen sharing comes after that and needs a study of its own. The web platform t
 [`calls/trial`](calls/trial) is a workspace of its own and no part of the browser's build. `job.sh` runs everything as a [job by hand](../checks.md): on Linux in two parts, the sound, then the encoders and the VP8 decoder; on Windows the encoders and the decoder. The clip is `FourPeople` (1280 x 720) of [media.xiph.org](https://media.xiph.org/video/derf/), every second picture. The speech is `speech.wav` of the web platform tests, 3 seconds.
 
 - What the programs printed is in [`calls/trial/results`](calls/trial/results). `linux-1` is the run on the faster machine, before the sound trial numbered its frames, so its sound part is left out. `vp8` is the decoder, from a later run.
+- The calls with browsers are run by `browsers.sh`, also as a job by hand on Linux, with Chrome in part 1 and Firefox in part 2. `chrome-1` and `firefox-1` are the full run, `chrome-2` and `firefox-2` the second one (6 rounds, `rtc` and `str0m` only, and of the lossy lines only 10 %). Lines with `rtc-prompt` are `rtc` without its waits. In `chrome-1` and `firefox-1` two kinds of fault are the trial's own and were mended afterwards: every `came in the stream` of `rtc` in `tracks` (the page kept the name of a track's first stream), and every `after a restart` in `rebind` (the library was told its old port).
 - The trial has no `Cargo.lock` in the repository. The libraries and encoders are pinned; what they bring is taken new at each run.
 - The machines are shared virtual ones. Differences of a few per cent mean nothing.
 - On Windows processor time is counted in cycles. Windows' usual counter missed up to half of it in a first run.
