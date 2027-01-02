@@ -23,6 +23,43 @@ const SCROLL_ZONE: f32 = 40.0;
 /// How fast the row scrolls with the pointer at its end or beyond, in logical pixels a second.
 const SCROLL_SPEED: f32 = 900.0;
 
+/// How far, in logical pixels, lies between the front edge that passes a middle one way and the
+/// one that passes it back, half of it on each side, so that nothing flickers. Also how far the
+/// hand has to come back before it counts as going the other way.
+const GIVE: f32 = 8.0;
+
+/// Which way the hand is going, by the left edge of what it holds. A tremble does not turn it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Heading {
+    farthest: f32,
+    leftward: bool,
+}
+
+impl Heading {
+    pub fn new(left: f32) -> Heading {
+        Heading {
+            farthest: left,
+            leftward: false,
+        }
+    }
+
+    /// Takes note of where the hand is now and answers whether it is going to the right.
+    pub fn follow(&mut self, left: f32) -> bool {
+        let back = if self.leftward {
+            left - self.farthest
+        } else {
+            self.farthest - left
+        };
+        if back > GIVE {
+            self.leftward = !self.leftward;
+            self.farthest = left;
+        } else if back < 0.0 {
+            self.farthest = left;
+        }
+        !self.leftward
+    }
+}
+
 /// What a dragged tab does where the hand has it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Pull {
@@ -49,21 +86,19 @@ impl Span {
         self.x + self.width / 2.0
     }
 
-    /// Whether what is held has passed `other`, moving to that side, and whether it covers it
-    /// without having passed it. It has passed when its middle has passed the middle of the
-    /// other. One that is wider than the other has passed once it covers it, so that it can
-    /// also pass what stands at an end of the row, where its middle cannot get to.
+    /// Whether what is held has passed `other`, which stands to that side of it, and whether it
+    /// is onto it without having passed it. It has passed when its front edge, the one towards
+    /// the other, has passed the middle of the other. It is onto the other from where that edge
+    /// is a quarter of the narrower of the two over its face.
     fn against(self, other: Span, rightward: bool) -> (bool, bool) {
-        let half = self.width.min(other.width) / 2.0;
-        // Half a pixel, so that the sums of the row's places do not keep an end out of reach.
+        let near = self.width.min(other.width) / 4.0;
         if rightward {
-            let lead = self.x + self.width - half;
-            let passed = lead >= other.middle() - 0.5;
-            (passed, !passed && lead >= other.x)
+            let front = self.x + self.width;
+            let passed = front >= other.middle() + GIVE / 2.0;
+            (passed, !passed && front >= other.x + near)
         } else {
-            let lead = self.x + half;
-            let passed = lead <= other.middle() + 0.5;
-            (passed, !passed && lead <= other.x + other.width)
+            let passed = self.x <= other.middle() - GIVE / 2.0;
+            (passed, !passed && self.x <= other.x + other.width - near)
         }
     }
 }
@@ -129,11 +164,14 @@ pub fn scroll_speed(strip: &Strip, x: f32) -> f32 {
 }
 
 /// What the tab in the place `from`, in the group `own`, does when the hand has its left edge at
-/// `left`, counted from the left edge of the whole row. `span` answers the first and the last
-/// place of the tabs of a group.
+/// `left`, counted from the left edge of the whole row, and is going to the right or not
+/// (`rightward`): it is only onto what stands that way, so that what it has just passed, and
+/// still lies half over, is not marked. `span` answers the first and the last place of the tabs
+/// of a group.
 pub fn pull(
     strip: &Strip,
     left: f32,
+    rightward: bool,
     from: usize,
     own: Option<GroupId>,
     span: impl Fn(GroupId) -> Option<(usize, usize)>,
@@ -162,11 +200,12 @@ pub fn pull(
         };
     }
     let mut onto = None;
-    for (beside, rightward) in [(me.checked_sub(1), false), (Some(me + 1), true)] {
+    for (beside, on_right) in [(me.checked_sub(1), false), (Some(me + 1), true)] {
         let Some(placed) = beside.and_then(|at| strip.items.get(at)) else {
             continue;
         };
-        let (passed, covers) = held.against(face(placed), rightward);
+        let (passed, covers) = held.against(face(placed), on_right);
+        let covers = covers && on_right == rightward;
         match placed.entry {
             Entry::Tab { index, group } => {
                 if passed {
@@ -186,7 +225,7 @@ pub fn pull(
                 if passed {
                     // A folded group is passed whole. An open one is entered between its label
                     // and its first tab, from the left, and left to the left of the label.
-                    let (place, group) = match (rightward, folded) {
+                    let (place, group) = match (on_right, folded) {
                         (true, true) => (last, None),
                         (true, false) => (first - 1, Some(group)),
                         (false, _) => (first, None),
@@ -203,8 +242,8 @@ pub fn pull(
 }
 
 /// Which way the group whose label is dragged moves when the hand has its left edge at `left`:
-/// -1, 1 or not at all. It moves when it passes the middle of what stands beside it, which is a
-/// tab in no group or another group whole (rule GR7).
+/// -1, 1 or not at all. It moves when its front edge passes the middle of what stands beside it,
+/// which is a tab in no group or another group whole (rule GR7).
 pub fn group_step(strip: &Strip, left: f32, dragged: GroupId) -> isize {
     let of = |placed: &Placed| match placed.entry {
         Entry::Label { group, .. } => Some(group),

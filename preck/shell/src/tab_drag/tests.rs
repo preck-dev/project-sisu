@@ -34,6 +34,7 @@ fn lay_out(tabs: &Tabs) -> Strip {
 struct Row {
     tabs: Tabs,
     ids: Vec<TabId>,
+    heading: Heading,
 }
 
 impl Row {
@@ -43,7 +44,19 @@ impl Row {
             tabs.open(Tab::default());
         }
         let ids = tabs.iter().map(|tab| tab.id).collect();
-        Row { tabs, ids }
+        Row {
+            tabs,
+            ids,
+            heading: Heading::default(),
+        }
+    }
+
+    /// The tab with this number is taken, where it stands.
+    fn take(&mut self, number: usize) -> f32 {
+        let from = self.tabs.place_of(self.ids[number]).expect("a tab");
+        let left = self.face(Hit::Tab(from)).x;
+        self.heading = Heading::new(left);
+        left
     }
 
     fn group(&mut self, places: std::ops::RangeInclusive<usize>) -> GroupId {
@@ -78,20 +91,23 @@ impl Row {
             .expect("in sight")
     }
 
-    /// Where the left edge of a held tab is when its middle is this far across a face.
+    /// Where the left edge of a held tab is when its right edge is this far across a face.
     fn over(&self, hit: Hit, part: f32) -> f32 {
         let face = self.face(hit);
         let width = lay_out(&self.tabs).tab_width;
-        face.x + face.width * part - width / 2.0
+        face.x + face.width * part - width
     }
 
     /// Holds the tab with this number with its left edge at `left`, until it moves no more.
     fn drag(&mut self, number: usize, left: f32) -> Option<Hit> {
+        let rightward = self.heading.follow(left);
         for _ in 0..24 {
             let from = self.tabs.place_of(self.ids[number]).expect("a tab");
             let own = self.tabs.get(from).and_then(|tab| tab.group);
             let tabs = &self.tabs;
-            match pull(&lay_out(tabs), left, from, own, |id| tabs.span(id)) {
+            match pull(&lay_out(tabs), left, rightward, from, own, |id| {
+                tabs.span(id)
+            }) {
                 Pull::Stay => return None,
                 Pull::Onto(hit) => return Some(hit),
                 Pull::Put { place, group } => {
@@ -122,57 +138,63 @@ impl Row {
 }
 
 #[test]
-fn tb7_a_neighbour_slides_aside_when_the_middle_passes_its_middle() {
+fn tb7_a_neighbour_makes_room_once_the_front_edge_passes_its_middle() {
     let mut row = Row::new(3);
     let start = row.state();
-    let second = row.face(Hit::Tab(1));
-    let width = second.width;
-    // The held tab's middle, a pixel short of the neighbour's.
-    assert_eq!(
-        row.drag(0, second.middle() - width / 2.0 - 1.0),
-        Some(Hit::Tab(1))
-    );
+    let taken = row.take(0);
+    let width = row.face(Hit::Tab(0)).width;
+    // The front edge 3 pixels past the neighbour's middle.
+    let there = row.over(Hit::Tab(1), 0.5);
+    assert_eq!(row.drag(0, there + 3.0), Some(Hit::Tab(1)));
     assert_eq!(row.state(), start, "nothing has moved");
-    assert_eq!(row.drag(0, second.middle() - width / 2.0 + 1.0), None);
+    assert_eq!(row.drag(0, there + 5.0), None);
     let swapped = [(1, None), (0, None), (2, None)];
     assert_eq!(row.state(), swapped);
-    // The neighbour stands on the other side now: a pointer that trembles moves nothing.
-    for by in [-3.0, 3.0, -3.0, 0.0] {
-        row.drag(0, second.middle() - width / 2.0 + by);
+    assert!(
+        there + 5.0 - taken < 0.6 * width,
+        "after about half a tab of travel"
+    );
+    // The neighbour stands on the other side now: a hand that trembles moves nothing.
+    for by in [1.0, 8.0, 1.0, 8.0, 5.0] {
+        row.drag(0, there + by);
         assert_eq!(row.state(), swapped, "{by}");
     }
-    // And back, when the middle passes it again.
+    // And back, when the other edge passes the neighbour's middle in its new place.
     let first = row.face(Hit::Tab(0));
-    row.drag(0, first.middle() - width / 2.0 + 2.0);
+    row.drag(0, first.middle() - 3.0);
     assert_eq!(row.state(), swapped);
-    row.drag(0, first.middle() - width / 2.0 - 1.0);
+    row.drag(0, first.middle() - 5.0);
     assert_eq!(row.state(), start);
 }
 
 #[test]
-fn tb7_a_tab_gets_to_both_ends_of_the_row() {
-    let mut row = Row::new(4);
-    let group = row.group(0..=0);
-    row.tabs.select(1);
-    row.tabs.toggle_folded(group).expect("folds");
-    // As far to the left as it is drawn: it passes a folded label, which is narrower than it.
-    let strip = lay_out(&row.tabs);
-    let left = held_at(&strip, -500.0, strip.tab_width, 0.0);
-    row.drag(3, left);
-    assert_eq!(row.state()[0], (3, None));
-    let strip = lay_out(&row.tabs);
-    let right = held_at(&strip, 5000.0, strip.tab_width, 0.0);
-    row.drag(3, right);
-    assert_eq!(row.state()[3], (3, None));
+fn tb7_a_tab_gets_to_both_ends_of_the_row_past_a_narrower_label() {
+    for (folded_at, dragged) in [(0, 3), (3, 0)] {
+        let mut row = Row::new(4);
+        let group = row.group(folded_at..=folded_at);
+        row.tabs.select(1);
+        row.tabs.toggle_folded(group).expect("folds");
+        row.take(dragged);
+        // As far as it is drawn, to the end where the folded label is and back to the other.
+        for far in if folded_at == 0 {
+            [-500.0, 5000.0]
+        } else {
+            [5000.0, -500.0]
+        } {
+            let strip = lay_out(&row.tabs);
+            row.drag(dragged, held_at(&strip, far, strip.tab_width, 0.0));
+            let end = if far < 0.0 { 0 } else { 3 };
+            assert_eq!(row.state()[end], (dragged, None), "{far}");
+        }
+    }
 }
 
 #[test]
-fn gr5_a_tab_that_covers_another_is_onto_it() {
+fn gr5_a_tab_a_quarter_over_another_is_onto_it() {
     let mut row = Row::new(3);
-    let second = row.face(Hit::Tab(1));
-    // From short of its face to short of its middle.
-    assert_eq!(row.drag(0, second.x - second.width / 2.0 - 2.0), None);
-    for part in [0.01, 0.25, 0.49] {
+    row.take(0);
+    assert_eq!(row.drag(0, row.over(Hit::Tab(1), 0.2)), None);
+    for part in [0.26, 0.4, 0.5] {
         assert_eq!(
             row.drag(0, row.over(Hit::Tab(1), part)),
             Some(Hit::Tab(1)),
@@ -182,30 +204,38 @@ fn gr5_a_tab_that_covers_another_is_onto_it() {
 }
 
 #[test]
+fn gr5_a_tab_that_was_just_passed_is_not_marked_until_the_hand_comes_back() {
+    let mut row = Row::new(3);
+    row.take(0);
+    let past = row.over(Hit::Tab(1), 0.5) + 7.0;
+    // It lies half over the one that it has passed.
+    assert_eq!(row.drag(0, past), None);
+    assert_eq!(row.drag(0, past), None);
+    assert_eq!(row.drag(0, past - 7.0), None, "a tremble");
+    assert_eq!(row.drag(0, past - 9.0), Some(Hit::Tab(0)));
+    assert_eq!(row.state()[0], (1, None), "not passed back");
+}
+
+#[test]
 fn gr6_an_open_group_is_joined_between_its_label_and_its_first_tab() {
     let mut row = Row::new(3);
     let group = row.group(1..=2);
     let start = row.state();
-    let label = row.face(Hit::Label(group));
-    let width = lay_out(&row.tabs).tab_width;
-    // The leading part of the tab, as wide as the label, is what passes the label.
-    let leading = |middle: f32| middle + label.width / 2.0 - width;
-    assert_eq!(
-        row.drag(0, leading(label.middle() - 2.0)),
-        Some(Hit::Label(group))
-    );
+    row.take(0);
+    let there = row.over(Hit::Label(group), 0.5);
+    assert_eq!(row.drag(0, there + 3.0), Some(Hit::Label(group)));
     assert_eq!(row.state(), start);
     // Past the label it is in the group, in the same place in the list.
-    row.drag(0, leading(label.middle() + 2.0));
+    row.drag(0, there + 5.0);
     assert_eq!(
         row.state(),
         [(0, Some(group)), (1, Some(group)), (2, Some(group))]
     );
     // And leaves it to the left again when it has passed the label that way.
     let label = row.face(Hit::Label(group));
-    row.drag(0, label.x + 2.0);
+    row.drag(0, label.middle() - 3.0);
     assert_eq!(row.state()[0], (0, Some(group)));
-    row.drag(0, label.x - 1.0);
+    row.drag(0, label.middle() - 5.0);
     assert_eq!(row.state(), start);
 }
 
@@ -215,8 +245,9 @@ fn gr6_a_tab_leaves_its_group_at_the_outer_edge_of_the_band() {
     let group = row.group(1..=2);
     let band = lay_out(&row.tabs).bands[0];
     let half = lay_out(&row.tabs).tab_width / 2.0;
+    row.take(2);
     // Its middle within the band, it stays.
-    assert_eq!(row.drag(2, band.right - half - 1.0), None);
+    assert_eq!(row.drag(2, band.right - half - 1.0), Some(Hit::Tab(3)));
     assert_eq!(row.state()[2], (2, Some(group)));
     // Past the edge it leaves, and stands right beside the group.
     row.drag(2, band.right - half + 1.0);
@@ -225,6 +256,7 @@ fn gr6_a_tab_leaves_its_group_at_the_outer_edge_of_the_band() {
         [(0, None), (1, Some(group)), (2, None), (3, None)]
     );
     // The first of the group leaves before the label.
+    row.take(1);
     let label = row.face(Hit::Label(group));
     row.drag(1, label.x - 1.0);
     assert_eq!(row.state(), [(0, None), (1, None), (2, None), (3, None)]);
@@ -234,8 +266,9 @@ fn gr6_a_tab_leaves_its_group_at_the_outer_edge_of_the_band() {
 fn gr6_a_tab_put_between_two_tabs_of_a_group_joins_it() {
     let mut row = Row::new(3);
     let group = row.group(0..=1);
+    row.take(2);
     // From the right, past the middle of the last tab of the group.
-    row.drag(2, row.over(Hit::Tab(1), 0.45));
+    row.drag(2, row.face(Hit::Tab(1)).middle() - 5.0);
     assert_eq!(
         row.state(),
         [(0, Some(group)), (2, Some(group)), (1, Some(group))]
@@ -246,7 +279,8 @@ fn gr6_a_tab_put_between_two_tabs_of_a_group_joins_it() {
 fn gr5_a_tab_of_the_same_group_is_not_marked() {
     let mut row = Row::new(3);
     row.group(0..=2);
-    assert_eq!(row.drag(0, row.over(Hit::Tab(1), 0.25)), None);
+    row.take(0);
+    assert_eq!(row.drag(0, row.over(Hit::Tab(1), 0.4)), None);
 }
 
 #[test]
@@ -255,14 +289,12 @@ fn gr5_a_folded_group_is_marked_on_its_label_and_passed_whole() {
     let group = row.group(1..=2);
     // The shown tab is the first, so the group folds.
     row.tabs.toggle_folded(group).expect("folds");
-    let label = row.face(Hit::Label(group));
-    let width = lay_out(&row.tabs).tab_width;
-    let right_edge_at = |x: f32| x - width;
+    row.take(0);
     assert_eq!(
-        row.drag(0, right_edge_at(label.x + label.width * 0.75)),
+        row.drag(0, row.over(Hit::Label(group), 0.5)),
         Some(Hit::Label(group))
     );
-    row.drag(0, right_edge_at(label.x + label.width + 1.0));
+    row.drag(0, row.over(Hit::Label(group), 1.0));
     assert_eq!(
         row.state(),
         [(1, Some(group)), (2, Some(group)), (0, None), (3, None)]
@@ -309,6 +341,7 @@ fn any_drag_settles_and_keeps_the_groups_together() {
             let id = row.tabs.get(place).expect("a tab").id;
             let number = row.ids.iter().position(|other| *other == id).expect("ours");
             let width = lay_out(&row.tabs).content_width() as usize;
+            row.take(number);
             row.drag(number, random(width + 200) as f32 - 200.0);
             row.side_by_side();
         }
@@ -320,6 +353,7 @@ fn any_drag_settles_and_keeps_the_groups_together() {
 fn a_trembling_hand_makes_nothing_flicker() {
     for number in [0, 2, 5, 7] {
         let mut row = mixed_row();
+        row.take(number);
         let width = lay_out(&row.tabs).content_width() as i32;
         let there = (-150..width).step_by(3);
         for left in there.clone().chain(there.rev()) {
@@ -341,22 +375,49 @@ fn a_trembling_hand_makes_nothing_flicker() {
 }
 
 #[test]
-fn gr7_a_group_passes_what_stands_beside_it_at_its_middle() {
+fn gr7_a_group_passes_what_stands_beside_it_at_its_front_edge() {
     let mut row = Row::new(5);
     let group = row.group(1..=1);
     let other = row.group(2..=3);
     row.tabs.colour_group(other, Colour::Teal);
     let strip = lay_out(&row.tabs);
     let held = group_span(&strip, group).expect("in the row");
+    // The group is wider than the tab on its left.
     let first = row.face(Hit::Tab(0));
-    // The group is wider than the tab: it has passed once it covers it.
-    assert_eq!(group_step(&strip, first.x + 2.0, group), 0);
-    assert_eq!(group_step(&strip, first.x, group), -1);
-    // The other group is wider: the middle of the held one has to pass its middle.
+    assert_eq!(group_step(&strip, first.middle() - 3.0, group), 0);
+    assert_eq!(group_step(&strip, first.middle() - 5.0, group), -1);
+    // And narrower than the group on its right.
     let beside = group_span(&strip, other).expect("in the row");
-    let at = beside.middle() - held.width / 2.0;
-    assert_eq!(group_step(&strip, at - 1.0, group), 0);
-    assert_eq!(group_step(&strip, at + 1.0, group), 1);
+    let at = beside.middle() - held.width;
+    assert_eq!(group_step(&strip, at + 3.0, group), 0);
+    assert_eq!(group_step(&strip, at + 5.0, group), 1);
+}
+
+#[test]
+fn gr7_a_wide_group_gets_to_both_ends_and_does_not_flicker() {
+    let mut row = Row::new(5);
+    let group = row.group(1..=3);
+    let folded = row.group(4..=4);
+    row.tabs.select(0);
+    row.tabs.toggle_folded(folded).expect("folds");
+    // As far as it is drawn, past a tab and past a folded label, both narrower than it.
+    for (far, first) in [(-500.0, 0), (5000.0, 2), (-500.0, 0)] {
+        for _ in 0..4 {
+            let strip = lay_out(&row.tabs);
+            let width = group_span(&strip, group).expect("in the row").width;
+            let by = group_step(&strip, held_at(&strip, far, width, 0.0), group);
+            if by != 0 {
+                row.tabs.move_group(group, by);
+            }
+        }
+        assert_eq!(row.tabs.span(group).expect("has tabs").0, first, "{far}");
+        let strip = lay_out(&row.tabs);
+        let width = group_span(&strip, group).expect("in the row").width;
+        assert_eq!(
+            group_step(&strip, held_at(&strip, far, width, 0.0), group),
+            0
+        );
+    }
 }
 
 #[test]

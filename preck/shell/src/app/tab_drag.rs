@@ -20,7 +20,9 @@ use super::{App, Message};
 use crate::group_row::{Hit, Strip};
 use crate::tab::TabId;
 use crate::tab::group::{Group, GroupId};
-use crate::tab_drag::{HOLD, Pull, group_span, group_step, held_at, pull, scroll_speed, tab_span};
+use crate::tab_drag::{
+    HOLD, Heading, Pull, group_span, group_step, held_at, pull, scroll_speed, tab_span,
+};
 use crate::tab_view::{Lifted, Taken};
 use crate::{strings, tab_view};
 
@@ -59,6 +61,8 @@ pub(super) struct Drag {
     x: f32,
     /// How far right of the left edge of what is held it was taken.
     grab: f32,
+    /// Which way the hand is taking it, which says what it may be dropped onto.
+    heading: Heading,
     /// When the row last scrolled by itself.
     scrolled: Option<Instant>,
     /// The number of the hold that is being timed, so that an earlier one marks nothing.
@@ -76,7 +80,9 @@ impl App {
             Hit::Tab(place) => tab_span(&strip, place),
         };
         self.drag.x = x;
-        self.drag.grab = x + self.tab_scroll - face.map_or(0.0, |face| face.x);
+        let left = face.map_or(0.0, |face| face.x);
+        self.drag.grab = x + self.tab_scroll - left;
+        self.drag.heading = Heading::new(left);
         self.drag.scrolled = None;
     }
 
@@ -149,6 +155,7 @@ impl App {
     }
 
     fn drag_tab(&mut self, tab: TabId, left: f32) -> Task<Message> {
+        let rightward = self.drag.heading.follow(left);
         // A pointer that jumped passes more than one thing.
         for _ in 0..2 * self.tabs.len() {
             let Some(from) = self.tabs.place_of(tab) else {
@@ -156,7 +163,8 @@ impl App {
             };
             let own = self.tabs.get(from).and_then(|tab| tab.group);
             let tabs = &self.tabs;
-            match pull(&self.strip_now(), left, from, own, |id| tabs.span(id)) {
+            let strip = self.strip_now();
+            match pull(&strip, left, rightward, from, own, |id| tabs.span(id)) {
                 Pull::Stay => break,
                 Pull::Put { place, group } => {
                     if (place, group) == (from, own) {

@@ -106,7 +106,7 @@ fn gr5_a_tab_held_on_another_is_marked_and_dropped_makes_a_group() {
     move_to(&mut app, x);
     assert_eq!(app.tabs.place_of(ids[0]), Some(3));
     // Back over part of the tab that is now before it.
-    let back = at(&app, Hit::Tab(2), 0.75);
+    let back = at(&app, Hit::Tab(2), 1.1);
     assert!(back < onto);
     move_to(&mut app, back);
     assert_eq!(app.drag_mark(), None, "not before the half second");
@@ -127,7 +127,7 @@ fn gr5_letting_go_without_the_mark_groups_nothing() {
     let (mut app, _) = window();
     press(&mut app, Hit::Tab(3));
     let before = state(&app);
-    let x = at(&app, Hit::Tab(2), 0.75);
+    let x = at(&app, Hit::Tab(2), 1.1);
     move_to(&mut app, x);
     release(&mut app);
     assert_eq!(state(&app), before);
@@ -140,13 +140,13 @@ fn gr5_letting_go_without_the_mark_groups_nothing() {
 fn gr5_a_hold_that_was_left_marks_nothing() {
     let (mut app, _) = window();
     press(&mut app, Hit::Tab(3));
-    let x = at(&app, Hit::Tab(2), 0.75);
+    let x = at(&app, Hit::Tab(2), 1.1);
     move_to(&mut app, x);
     let first = app.drag.hold;
     // Off it, and back: the time starts again.
     let x = at(&app, Hit::Tab(3), 0.5);
     move_to(&mut app, x);
-    let x = at(&app, Hit::Tab(2), 0.75);
+    let x = at(&app, Hit::Tab(2), 1.1);
     move_to(&mut app, x);
     send(&mut app, Message::TabHeld(first));
     assert_eq!(app.drag_mark(), None);
@@ -162,9 +162,9 @@ fn gr5_a_tab_dropped_on_a_folded_label_joins_the_group_and_opens_it() {
     let ids: Vec<TabId> = state(&app).iter().map(|tab| tab.0).collect();
     let _ = app.toggle_group(group);
     press(&mut app, Hit::Tab(3));
-    // Part of the tab lies over the label: its left quarter.
+    // Part of the tab lies over the label: short of the middle, seen from the right.
     let half = app.strip_now().tab_width / 2.0;
-    let x = at(&app, Hit::Label(group), 0.25) + half;
+    let x = at(&app, Hit::Label(group), 0.6) + half;
     move_to(&mut app, x);
     wait(&mut app);
     assert_eq!(app.drag_mark(), Some(Hit::Label(group)));
