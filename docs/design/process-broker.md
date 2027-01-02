@@ -211,6 +211,8 @@ The sources are the Chrome Platform Status entry for ORB and the comments of Fir
 - The blocked answer is a network error. A page's `fetch(url, { mode: "no-cors" })` of such a page is rejected in several processes (the promise is resolved with an opaque response in one), which is what Chromium does with ORB (`ERR_BLOCKED_BY_ORB`); the smoke test shows it.
 - The answer to a service worker's `fetch(url, { mode: "no-cors" })` that the worker hands on to a page as an opaque response is the same answer, so a service worker of a content process cannot proxy a cross-site HTML or JSON answer to a page. Service workers are off by default.
 - `Set-Cookie` and `Set-Cookie2` are taken out of the headers of an answer that is allowed. A page's script never sees them, the network has stored the cookies already, and a process that has been taken over must not read the `HttpOnly` cookie that a site set in an answer to an image.
+- The first 1445 bytes of an answer, or its end, are waited for before it is sniffed, not 1024: the resource header of the MIME Sniffing standard. An MP3 file without an ID3 tag is known by the header of its second frame, which begins up to 1441 bytes in (a 320 kbit/s frame is longer than 1024).
+- FLAC, which the MIME Sniffing standard has no row for, is sniffed as audio: `fLaC` followed by the header of the STREAMINFO block.
 
 #### How often the check changes what a page gets (#940)
 

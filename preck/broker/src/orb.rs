@@ -62,6 +62,11 @@
 //!   A page's script never sees them, the network has stored the cookies already, and a
 //!   process that has been taken over must not read the value of an `HttpOnly` cookie that the
 //!   other site set in that answer.
+//! * **1445 bytes** are waited for, not 1024: the resource header of the MIME Sniffing standard.
+//!   An MP3 file without a tag is known by the header of its second frame, which begins up to
+//!   1441 bytes in.
+//! * **FLAC**, which the MIME Sniffing standard has no row for, is sniffed as audio: `fLaC`
+//!   followed by the header of the STREAMINFO block.
 //!
 //! What is not touched: answers that the network does not mark opaque (same-origin and
 //! CORS-allowed ones, and navigations). Those are what the page may read.

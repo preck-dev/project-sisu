@@ -87,7 +87,7 @@ fn sound_of_another_site_plays(multiprocess: bool) {
         .url(url.url().into_url())
         .delegate(Rc::new(WebViewDelegateImpl::default()))
         .build();
-    let played = wait_for_title_within(&servo_test, &webview, "played", Duration::from_secs(60));
+    let played = wait_for_title_within(&servo_test, &webview, "played", Duration::from_secs(45));
     let title = webview.page_title();
     let _ = server.close();
     let _ = sounds.close();
