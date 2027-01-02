@@ -18,8 +18,8 @@ use storage_traits::indexeddb::{
 };
 use vedro::{DATABASE_FILE, database_in, keep_in_memory};
 
-use crate::indexeddb::IndexedDBDescription;
 use crate::indexeddb::engines::{KvsEngine, KvsTransaction};
+use crate::indexeddb::{IndexedDBDescription, backend_error_from_sqlite_error};
 use crate::shared::{DB_INIT_PRAGMAS, DB_PRAGMAS};
 
 mod create;
@@ -975,7 +975,14 @@ impl KvsEngine for SqliteEngine {
         write_version(&self.connection, version)
     }
 
-    fn commit(&self, writer: Writer, version: Option<u64>) -> Result<(), Self::Error> {
+    fn commit(&self, writer: Writer, version: Option<u64>) -> Result<(), BackendError> {
+        self.commit_writer(writer, version)
+            .map_err(backend_error_from_sqlite_error)
+    }
+}
+
+impl SqliteEngine {
+    fn commit_writer(&self, writer: Writer, version: Option<u64>) -> Result<(), Error> {
         // Whatever comes of this, the transaction is over: a connection that is dropped
         // without having committed rolls back.
         let mut writing = std::mem::replace(&mut *writer.lock(), WriterState::Ended);

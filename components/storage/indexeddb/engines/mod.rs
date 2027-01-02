@@ -6,8 +6,10 @@ use std::collections::VecDeque;
 
 use malloc_size_of::MallocSizeOf;
 use malloc_size_of_derive::MallocSizeOf;
+#[cfg(test)]
+use storage_traits::indexeddb::CreateObjectResult;
 use storage_traits::indexeddb::{
-    AsyncOperation, CreateObjectResult, IndexedDBIndex, IndexedDBTxnMode, KeyPath,
+    AsyncOperation, BackendError, IndexedDBIndex, IndexedDBTxnMode, KeyPath,
 };
 
 pub use self::sqlite::{SqliteEngine, Writer};
@@ -54,7 +56,7 @@ pub trait KvsEngine: MallocSizeOf {
 
     /// Make what was written through `writer` part of the database, together with a new version
     /// of the database if there is one. On an error nothing of either is kept.
-    fn commit(&self, writer: Writer, version: Option<u64>) -> Result<(), Self::Error>;
+    fn commit(&self, writer: Writer, version: Option<u64>) -> Result<(), BackendError>;
 
     fn key_generator_current_number(&self, store_name: &str) -> Result<Option<i64>, Self::Error>;
     fn key_path(&self, store_name: &str) -> Result<Option<KeyPath>, Self::Error>;

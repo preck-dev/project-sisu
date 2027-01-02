@@ -581,9 +581,7 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
         if writer.is_none() && version.is_none() {
             return Ok(());
         }
-        self.engine
-            .commit(writer.unwrap_or_default(), version)
-            .map_err(backend_error_from_sqlite_error)
+        self.engine.commit(writer.unwrap_or_default(), version)
     }
 
     /// Commit for the callbacks that waited for it, and end the transaction if its page is
