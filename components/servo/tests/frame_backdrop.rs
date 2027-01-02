@@ -23,6 +23,12 @@ const AROUND_INVERTED: [u8; 3] = [55, 55, 255];
 const INVERTING: &str = "<div style='position: absolute; top: 0; left: 0; width: 100px; \
                          height: 100px; backdrop-filter: invert(1)'></div>";
 
+/// The same box in a `<foreignObject>` of an inline SVG.
+const INVERTING_IN_SVG: &str = "<svg style='position: absolute; top: 0; left: 0' width='100' \
+                                height='100'><foreignObject width='100' height='100'>\
+                                <div style='width: 100px; height: 100px; \
+                                backdrop-filter: invert(1)'></div></foreignObject></svg>";
+
 /// The colors at these points of a picture of the page.
 #[track_caller]
 fn check(body: &str, expected: &[((u32, u32), [u8; 3])]) {
@@ -99,6 +105,20 @@ fn test_a_backdrop_filter_in_the_page_itself() {
 fn test_a_backdrop_filter_in_a_frame_does_not_see_the_page_around() {
     let body = frame("srcdoc", 0, INVERTING) + &frame("data", 100, INVERTING);
     check(&body, &[((50, 50), AROUND), ((150, 50), AROUND)]);
+}
+
+#[test]
+fn test_a_backdrop_filter_in_a_foreign_object_of_the_page_itself() {
+    // The control for the frame below.
+    check(
+        INVERTING_IN_SVG,
+        &[((50, 50), AROUND_INVERTED), ((150, 50), AROUND)],
+    );
+}
+
+#[test]
+fn test_a_backdrop_filter_in_a_foreign_object_in_a_frame_does_not_see_the_page_around() {
+    check(&frame("data", 0, INVERTING_IN_SVG), &[((50, 50), AROUND)]);
 }
 
 #[test]
