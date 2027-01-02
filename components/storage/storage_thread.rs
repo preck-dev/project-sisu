@@ -4,7 +4,6 @@
 
 #[cfg(feature = "storage-sql-conformance")]
 use std::path::PathBuf;
-#[cfg(feature = "storage-sql-conformance")]
 use std::sync::Arc;
 #[cfg(feature = "storage-sql-conformance")]
 use std::thread::{self, JoinHandle};
@@ -21,9 +20,10 @@ use storage_traits::webstorage_thread::WebStorageThreadMsg;
 #[cfg(feature = "storage-sql-conformance")]
 use vedro_sql::{Provider, conformance};
 
+use crate::client_storage::{new_client_storage, new_client_storage_in_memory};
+use crate::quota::{Limits, Quota, disk_size};
 use crate::{
-    CacheStorageThreadFactory, ClientStorageThreadFactory, DataDirectory, IndexedDBThreadFactory,
-    WebStorageThreadFactory,
+    CacheStorageThreadFactory, DataDirectory, IndexedDBThreadFactory, WebStorageThreadFactory,
 };
 
 enum StorageThreadType<'a> {
@@ -54,17 +54,25 @@ fn new_storage_thread_group(
     let web_storage_channel = generic_channel::channel()?;
     let cache_storage_channel = generic_channel::channel()?;
     let label = storage_thread_type.label();
+    // The limits of IndexedDB, counted for both threads below.
+    let quota = Arc::new(Quota::new(match storage_thread_type {
+        StorageThreadType::Public(directory) => Limits::of_disk(disk_size(&directory.path())),
+        StorageThreadType::Private => Limits::private(),
+    }));
     // IndexedDB keeps its databases where client storage says.
     let client_storage: ClientStorageThreadHandle = match storage_thread_type {
         StorageThreadType::Public(directory) => {
-            ClientStorageThreadFactory::new(directory, client_storage_channel)
+            new_client_storage(directory, client_storage_channel, quota.clone())
         },
-        StorageThreadType::Private => ClientStorageThreadFactory::in_memory(client_storage_channel),
+        StorageThreadType::Private => {
+            new_client_storage_in_memory(client_storage_channel, quota.clone())
+        },
     };
     let idb: GenericSender<IndexedDBThreadMsg> = IndexedDBThreadFactory::new(
         mem_profiler_chan.clone(),
         format!("indexedDB-reporter-{label}{suffix}"),
         idb_channel,
+        quota,
     );
 
     let storage_dir = match storage_thread_type {

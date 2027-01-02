@@ -146,7 +146,8 @@ pub(super) fn fill(
     index_name: String,
     records: Vec<(IndexedDBKeyType, Vec<IndexedDBKeyType>)>,
 ) -> BackendResult<()> {
-    let failed = |error: Error| BackendError::DbErr(format!("{error:?}"));
+    // A full disk is `QuotaExceeded`, as for any other write.
+    let failed = super::write_error;
     let savepoint = Savepoint::new(connection).map_err(failed)?;
     for (primary_key, keys) in records {
         let primary_key = encoding::serialize(&primary_key);
