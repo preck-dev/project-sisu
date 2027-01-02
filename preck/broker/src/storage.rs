@@ -213,7 +213,9 @@ pub fn web_storage_rule(
 
 fn check_sync_operation(record: &ProcessRecord, operation: &SyncOperation) -> Result<(), Refused> {
     match operation {
-        SyncOperation::GetDatabases(_, origin) => storage_of(record, "GetDatabases", origin),
+        SyncOperation::GetDatabases(_, storage_key) => {
+            storage_of(record, "GetDatabases", storage_key.origin())
+        },
         SyncOperation::UpgradeVersion(_, origin, ..) => {
             storage_of(record, "UpgradeVersion", origin)
         },
@@ -238,20 +240,19 @@ fn check_sync_operation(record: &ProcessRecord, operation: &SyncOperation) -> Re
             storage_of(record, "TransactionFinished", origin)
         },
         SyncOperation::CloseDatabase(origin, ..) => storage_of(record, "CloseDatabase", origin),
-        SyncOperation::OpenDatabase(_, origin, _, _, _, proxy) => {
-            storage_of(record, "OpenDatabase", origin)?;
+        SyncOperation::OpenDatabase(_, storage_key, _, _, _, proxy) => {
+            storage_of(record, "OpenDatabase", storage_key.origin())?;
             bottle_of(record, "OpenDatabase", proxy.bottle_id)
         },
-        SyncOperation::DeleteDatabase(_, origin, _, proxy, _) => {
-            storage_of(record, "DeleteDatabase", origin)?;
+        SyncOperation::DeleteDatabase(_, storage_key, _, _, proxy) => {
+            storage_of(record, "DeleteDatabase", storage_key.origin())?;
             bottle_of(record, "DeleteDatabase", proxy.bottle_id)
         },
         SyncOperation::Version(_, origin, _) => storage_of(record, "Version", origin),
-        SyncOperation::AbortPendingUpgrades {
-            origin, proxy_map, ..
-        } => {
-            storage_of(record, "AbortPendingUpgrades", origin)?;
-            bottle_of(record, "AbortPendingUpgrades", proxy_map.bottle_id)
+        // It names no bottle: the thread takes the one that each request to open came with, which
+        // was checked then.
+        SyncOperation::AbortPendingUpgrades { origin, .. } => {
+            storage_of(record, "AbortPendingUpgrades", origin)
         },
         SyncOperation::NotifyEndOfVersionChange { origin, .. } => {
             storage_of(record, "NotifyEndOfVersionChange", origin)
@@ -419,21 +420,14 @@ pub fn check_client_storage(
     message: &ClientStorageThreadMessage,
 ) -> Result<(), Refused> {
     match message {
-        ClientStorageThreadMessage::ObtainBottleMap { origin, .. } => {
-            storage_of(record, "ObtainBottleMap", origin)
+        ClientStorageThreadMessage::ObtainBottleMap { storage_key, .. } => {
+            storage_of(record, "ObtainBottleMap", storage_key.origin())
         },
         ClientStorageThreadMessage::CreateDatabase { bottle_id, .. } => {
             bottle_of(record, "CreateDatabase", *bottle_id)
         },
         ClientStorageThreadMessage::DeleteDatabase { bottle_id, .. } => {
             bottle_of(record, "DeleteDatabase", *bottle_id)
-        },
-        ClientStorageThreadMessage::Persisted { origin, .. } => {
-            storage_of(record, "Persisted", origin)
-        },
-        ClientStorageThreadMessage::Persist { origin, .. } => storage_of(record, "Persist", origin),
-        ClientStorageThreadMessage::Estimate { origin, .. } => {
-            storage_of(record, "Estimate", origin)
         },
         // Sent after an authority such as the constellation approves a key for a new connection;
         // a content process does not approve its own.
@@ -544,30 +538,20 @@ pub fn client_storage_rule(
             ClientStorageThreadMessage::ObtainBottleMap {
                 storage_type,
                 webview,
+                storage_key,
                 storage_identifier,
-                origin,
                 sender,
             } => match interpose(record, sender) {
                 Ok(sender) => {
                     return Some(ClientStorageThreadMessage::ObtainBottleMap {
                         storage_type,
                         webview,
+                        storage_key,
                         storage_identifier,
-                        origin,
                         sender,
                     });
                 },
                 Err(refused) => refused,
-            },
-            ClientStorageThreadMessage::Persist { origin, sender, .. } => {
-                // **Check 29, persistence.** What the process says of the permission does not
-                // count: the first process has seen what the window answered.
-                let permission_granted = record.was_allowed_to_persist(&origin);
-                return Some(ClientStorageThreadMessage::Persist {
-                    origin,
-                    permission_granted,
-                    sender,
-                });
             },
             message => return Some(message),
         },
@@ -765,7 +749,9 @@ pub(crate) fn gate_connection(
 // The Cache API.
 
 /// **Check 2, the handle of a cache (F43).** The answer to `OpenCache` is a handle to that cache,
-/// and what a process sends through it (`CacheOperation`) does not come past a gate: it is read on
+/// and the answer to `CachesForMatch` is one to each cache of the origin, all through one sender:
+/// the number in the handle says which cache is meant, and a process can write any number there.
+/// What a process sends through it (`CacheOperation`) does not come past a gate: it is read on
 /// the router thread that all processes share. So no process is given one, **whatever
 /// `dom_serviceworker_enabled` says**, until the handle has a gate of its own (section 6.0a of
 /// `docs/design/process-broker.md`). With the preference on, an honest page asks, so the refusal
@@ -783,17 +769,22 @@ pub fn check_cache_storage(
     message: &CacheStorageThreadMessage,
 ) -> Result<(), Refused> {
     match message {
-        CacheStorageThreadMessage::HasCache { proxy, origin, .. } => {
-            storage_of(record, "HasCache", origin)?;
+        CacheStorageThreadMessage::CachesForMatch { .. } => no_handle_to_a_cache("CachesForMatch"),
+        CacheStorageThreadMessage::HasCache {
+            storage_key, proxy, ..
+        } => {
+            storage_of(record, "HasCache", storage_key.origin())?;
             bottle_of(record, "HasCache", proxy.bottle_id)
         },
         CacheStorageThreadMessage::OpenCache { .. } => no_handle_to_a_cache("OpenCache"),
-        CacheStorageThreadMessage::DeleteCache { proxy, origin, .. } => {
-            storage_of(record, "DeleteCache", origin)?;
+        CacheStorageThreadMessage::DeleteCache {
+            storage_key, proxy, ..
+        } => {
+            storage_of(record, "DeleteCache", storage_key.origin())?;
             bottle_of(record, "DeleteCache", proxy.bottle_id)
         },
-        CacheStorageThreadMessage::CacheNames { origin, .. } => {
-            storage_of(record, "CacheNames", origin)
+        CacheStorageThreadMessage::CacheNames { storage_key, .. } => {
+            storage_of(record, "CacheNames", storage_key.origin())
         },
         CacheStorageThreadMessage::Exit(_) => first_process_only("Exit"),
         CacheStorageThreadMessage::EndPrivateSession => first_process_only("EndPrivateSession"),
@@ -809,10 +800,16 @@ pub fn cache_storage_rule(
         Err(refused) => {
             record.turn_away(CACHE_STORAGE, &refused);
             // The page's promise is rejected; without an answer it would wait for ever.
-            if let CacheStorageThreadMessage::OpenCache { callback, .. } = message {
-                let _ = callback.send(CacheStorageThreadResponse::OpenCacheResult(Err(
-                    refused.reason
-                )));
+            match message {
+                CacheStorageThreadMessage::OpenCache { callback, .. } => {
+                    let _ = callback.send(CacheStorageThreadResponse::OpenCacheResult(Err(
+                        refused.reason,
+                    )));
+                },
+                CacheStorageThreadMessage::CachesForMatch { callback, .. } => {
+                    let _ = callback.send(Err(refused.reason));
+                },
+                _ => {},
             }
             None
         },

@@ -1419,7 +1419,7 @@ where
         // event loop. This must match the logic in the ScriptThread when determining
         // the proper origin. The parent's event loop is not taken for being the parent's:
         // a frame of another site that goes to `about:blank` must stay out of it.
-        if load_data.url.matches_about_blank() || load_data.url.as_str() == "about:srcdoc" {
+        if load_data.url.matches_about_blank() || load_data.url.is_about_srcdoc() {
             if let Some(creator) = load_data
                 .creator_pipeline_id
                 .and_then(|pipeline_id| self.pipelines.get(&pipeline_id))
@@ -4752,13 +4752,14 @@ where
         pipeline_id: PipelineId,
         algorithm: ServiceWorkerAlgorithm,
     ) {
-        let origin = match &algorithm {
-            ServiceWorkerAlgorithm::StartRegister(job) => job.storage_key.clone(),
-            ServiceWorkerAlgorithm::Unregister(job) => job.storage_key.clone(),
+        let storage_key = match &algorithm {
+            ServiceWorkerAlgorithm::StartRegister(job) => &job.storage_key,
+            ServiceWorkerAlgorithm::Unregister(job) => &job.storage_key,
             ServiceWorkerAlgorithm::MatchServiceWorkerRegistration { storage_key, .. } => {
-                storage_key.clone()
+                storage_key
             },
         };
+        let origin = storage_key.origin().clone();
 
         let Ok(is_private) = self.check_origin_against_pipeline(&pipeline_id, &origin) else {
             return warn!(
@@ -4959,6 +4960,7 @@ where
         }
     }
 
+    /// <https://html.spec.whatwg.org/multipage/#concept-storage-broadcast>
     #[servo_tracing::instrument(skip_all)]
     fn handle_broadcast_storage_event(
         &self,
@@ -4991,6 +4993,12 @@ where
         .iter()
         .filter_map(|interested_id| self.pipelines.get(interested_id));
 
+        // Step 3. Let remoteStorages be all Storage objects excluding storage whose:
+        // type is storage's type
+        // relevant settings object's origin is same origin with storage's relevant settings object's origin
+        // and, if type is "session", whose relevant settings object's associated Document's
+        // node navigable's traversable navigable is thisDocument's node navigable's
+        // traversable navigable.
         for pipeline in interested {
             if pipeline.id == pipeline_id || pipeline.origin() != origin {
                 continue;
@@ -5011,13 +5019,6 @@ where
                 continue;
             }
 
-            // https://html.spec.whatwg.org/multipage/#concept-storage-broadcast
-            // "Step 3. Let remoteStorages be all Storage objects excluding storage whose:
-            // type is storage's type
-            // relevant settings object's origin is same origin with storage's relevant settings object's origin
-            // and, if type is "session", whose relevant settings object's associated Document's
-            // node navigable's traversable navigable is thisDocument's node navigable's
-            // traversable navigable."
             if storage == WebStorageType::Session &&
                 pipeline.webview_id != source_pipeline.webview_id
             {
@@ -6978,6 +6979,7 @@ where
     }
 
     #[servo_tracing::instrument(skip_all)]
+    #[expect(clippy::fn_params_excessive_bools)]
     fn handle_subframe_load_finished(
         &mut self,
         pipeline_id: PipelineId,
@@ -7161,9 +7163,18 @@ where
 
         // The page that the frame shows is the constellation's to say, not the process's
         // (docs/design/process-broker.md, check 17).
+        // Script has looked at a page of the parent's own event loop itself, and has settled
+        // what a frame asked for, where the person's activation counts too.
+        let parent_event_loop = self
+            .pipelines
+            .get(&parent_pipeline_id)
+            .map(|parent| parent.event_loop.id());
         let history_handling =
             frame_load::history_handling(history_handling, browsing_context.pipeline_id, |page| {
-                Some(self.pipelines.get(&page)?.completely_loaded)
+                let shown = self.pipelines.get(&page)?;
+                let settled_by_script =
+                    frame_request.is_some() || parent_event_loop == Some(shown.event_loop.id());
+                (!settled_by_script).then_some(shown.completely_loaded)
             });
 
         let replace = if history_handling == NavigationHistoryBehavior::Replace {
@@ -9208,6 +9219,7 @@ where
         }
     }
 
+    #[expect(clippy::fn_params_excessive_bools)]
     #[servo_tracing::instrument(skip_all)]
     fn handle_load_finished_message(
         &mut self,

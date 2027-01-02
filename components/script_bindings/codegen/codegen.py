@@ -1223,10 +1223,12 @@ def getJSToNativeConversionInfo(
     if type.isEnum():
         assert not isEnforceRange and not isClamp
 
-        if type.nullable():
-            raise TypeError("We don't support nullable enumerated arguments yet")
         # pyrefly: ignore  # missing-attribute
-        enum = type.inner.identifier.name
+        enum = type.unroll().inner.identifier.name
+        declType = CGGeneric(enum)
+        if type.nullable():
+            declType = CGWrapper(declType, pre="Option<", post=">")
+
         if invalidEnumValueFatal:
             handleInvalidEnumValueCode = failureCode or f"throw_type_error(cx, error.as_ref()); {exceptionCode}"
         else:
@@ -1235,12 +1237,19 @@ def getJSToNativeConversionInfo(
         template = fromJSValTemplate("()", handleInvalidEnumValueCode, exceptionCode)
 
         if defaultValue is not None:
-            assert defaultValue.type.tag() == IDLType.Tags.domstring
-            default = f"{enum}::{getEnumValueName(defaultValue.value)}"
+            if type.nullable():
+                if defaultValue.value is not None:
+                    assert defaultValue.type.tag() == IDLType.Tags.domstring
+                    default = f"Some({enum}::{getEnumValueName(defaultValue.value)})"
+                else:
+                    default = "None"
+            else:
+                assert defaultValue.type.tag() == IDLType.Tags.domstring
+                default = f"{enum}::{getEnumValueName(defaultValue.value)}"
         else:
             default = None
 
-        return handleOptional(template, CGGeneric(enum), default)
+        return handleOptional(template, declType, default)
 
     if type.isCallback():
         assert not isEnforceRange and not isClamp
@@ -4908,7 +4917,7 @@ class CGMethodPromiseWrapper(CGAbstractExternMethod):
             let cx = &mut cx;
             return exception_to_promise(cx, (*args).rval());
             """,
-                methodName=self.method.identifier.name,
+                methodName=CGDictionary.makeMemberName(self.method.identifier.name),
                 args=", ".join(arg.name for arg in self.args),
             )
         )
@@ -8344,7 +8353,8 @@ class CGDictionary(CGThing):
         self, dictionary: IDLDictionary, descriptorProvider: DescriptorProvider, config: Configuration
     ) -> None:
         self.dictionary = dictionary
-        derivesList = config.getDictConfig(dictionary.identifier.name).get("derives", [])
+        dictConfig = config.getDictConfig(dictionary.identifier.name)
+        derivesList = dictConfig.get("derives", [])
         self.manualImpls = list(filter(lambda t: traitRequiresManualImpl(t, self.dictionary), derivesList))
         self.derives = list(filter(lambda t: not traitRequiresManualImpl(t, self.dictionary), derivesList))
         if all(
@@ -8372,6 +8382,10 @@ class CGDictionary(CGThing):
             )
             for member in dictionary.members
         ]
+        for member, info in self.memberInfo:
+            if member.identifier.name in dictConfig.get("code_units", []):
+                assert member.type.isDOMString() and not member.type.nullable() and member.defaultValue is None
+                info.declType = CGGeneric("crate::str::CodeUnits<std::sync::Arc<[u16]>>")
 
         self.parentNeedsToBeTraced = self.dictionary.parent and type_needs_tracing(self.dictionary.parent)
 

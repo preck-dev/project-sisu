@@ -52,6 +52,7 @@ components/script_bindings/buffer_source.rs
 components/script_bindings/callback.rs
 components/script_bindings/constructor.rs
 components/script_bindings/conversions.rs
+components/script_bindings/domstring.rs
 components/script_bindings/import.rs
 components/script_bindings/interface.rs
 components/script_bindings/interfaces.rs

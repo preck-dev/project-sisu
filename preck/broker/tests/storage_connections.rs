@@ -15,7 +15,6 @@ use embedder_traits::{EmbedderMsg, PermissionAnswer, PermissionFeature, Permissi
 use ipc_channel::ipc;
 use preck_broker::storage::{
     MOST_CONNECTION_MESSAGE_BYTES, MOST_UNANSWERED_STORAGE_REQUESTS, check_connection_message,
-    client_storage_rule,
 };
 use preck_broker::{
     MOST_STORAGE_CONNECTIONS, ProcessRecord, RELEASED_GRACE, constellation, embedder,
@@ -300,9 +299,9 @@ fn window_answers(world: &World, answer: PermissionAnswer) {
     assert_eq!(answered.recv().expect("an answer"), answer);
 }
 
-/// What reaches the storage thread as the permission of a `persist()` that says `said`, on a
-/// connection and in the message of its own.
-fn persist_reaches(world: &World, connection: &Connection, said: bool) -> [bool; 2] {
+/// What reaches the storage thread as the permission of a `persist()` that says `said` on a
+/// connection.
+fn persist_reaches(world: &World, connection: &Connection, said: bool) -> bool {
     // The engine's client end writes the request; it is taken from it and sent to the gate.
     let (requests, written) = channel();
     let (backend, _) = callback(move |message| {
@@ -332,33 +331,20 @@ fn persist_reaches(world: &World, connection: &Connection, said: bool) -> [bool;
     else {
         panic!("no persist()");
     };
-    let (sender, _dropped) = callback(|_: Result<bool, String>| {});
-    let message = ClientStorageThreadMessage::Persist {
-        origin: own(),
-        permission_granted: said,
-        sender,
-    };
-    let Some(ClientStorageThreadMessage::Persist {
-        permission_granted: in_message,
-        ..
-    }) = client_storage_rule(&world.record, message)
-    else {
-        panic!("no persist()");
-    };
-    [on_connection, in_message]
+    on_connection
 }
 
 #[test]
 fn check_29_persistence_is_what_the_window_allowed_and_not_what_the_process_says() {
     let world = world();
     let connection = connect(&world);
-    assert_eq!(persist_reaches(&world, &connection, true), [false, false]);
+    assert!(!persist_reaches(&world, &connection, true));
     window_answers(&world, PermissionAnswer::NotNow);
-    assert_eq!(persist_reaches(&world, &connection, true), [false, false]);
+    assert!(!persist_reaches(&world, &connection, true));
     window_answers(&world, PermissionAnswer::Allow);
-    assert_eq!(persist_reaches(&world, &connection, false), [true, true]);
+    assert!(persist_reaches(&world, &connection, false));
     window_answers(&world, PermissionAnswer::Deny);
-    assert_eq!(persist_reaches(&world, &connection, true), [false, false]);
+    assert!(!persist_reaches(&world, &connection, true));
     assert_eq!(world.record.refused(), 0);
 }
 

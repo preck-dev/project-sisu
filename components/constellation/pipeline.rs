@@ -195,6 +195,7 @@ impl Drop for Pipeline {
 
 impl Pipeline {
     /// Possibly starts a script thread, in a new process if requested.
+    #[expect(clippy::fn_params_excessive_bools)]
     pub(crate) fn spawn<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory>(
         new_pipeline_info: NewPipelineInfo,
         event_loop: Rc<EventLoop>,
@@ -251,6 +252,7 @@ impl Pipeline {
 
     /// Creates a new `Pipeline`, after it has been spawned in its [`EventLoop`].
     #[expect(clippy::too_many_arguments)]
+    #[expect(clippy::fn_params_excessive_bools)]
     pub fn new_already_spawned(
         id: PipelineId,
         browsing_context_id: BrowsingContextId,
