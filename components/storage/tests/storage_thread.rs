@@ -698,9 +698,10 @@ fn test_storage_threads_go_on_when_client_storage_has_left() {
     // Both still read their channels.
     let (sender, receiver) = generic_channel::channel().unwrap();
     GenericSend::send(&threads, CacheStorageThreadMessage::Exit(sender.into())).unwrap();
-    receiver
-        .try_recv_timeout(ANSWER)
-        .expect("cache storage left");
+    assert!(
+        receiver.try_recv_timeout(ANSWER).is_ok(),
+        "cache storage left"
+    );
     let (sender, receiver) = generic_channel::channel().unwrap();
     GenericSend::send(
         &threads,
