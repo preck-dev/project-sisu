@@ -397,13 +397,15 @@ The words are those of [section 5.6 of the UX direction](../ux-direction.md#56-h
 
 Deleting stored data is the kind of action for which the W3C asks for a step to review and confirm,[1] and offering a confirmation before a person commits to such an action is one of the best-known usability heuristics.[22] Chrome warns likewise that deleting cookies may sign a person out.[20] Focus starts on "Cancel", the less destructive answer.[15] Escape is "Cancel".
 
+In a private window the explanation says which part goes (SD2, SD7): "You will be signed out of example.org in private windows, and what it has stored in private windows will be removed. Open pages of example.org in private windows will be reloaded."
+
 **SD4. It acts on the site named in the question,** which is fixed when the question is shown. If the tab moves to another site meanwhile, the panel closes (SP3) and nothing is cleared.
 
 **SD5. Afterwards, the open pages of that site are reloaded,** in every tab of the same kind of window. A page left running would write its data back within moments, and "cleared" would not be true. A page that is the answer to a form the person sent is not reloaded (SW4): its panel shows "Reload and send the form again". The panel returns to its ordinary contents with focus on the place where the button was.
 
 **SD6. When the site has stored nothing,** the button is replaced by the sentence "This site has stored nothing on this computer." (Not built with issue #2876: the engine cannot say whether it keeps cached files of a site, so the window cannot know that the sentence is true. The button is always there.)
 
-**SD7. Ordinary and private windows are apart.** In an ordinary window the button clears what the site stored in ordinary windows; in a private window, what it stored in private windows, and the section adds: "In a private window, what a site stores is deleted when the last private window is closed."
+**SD7. Ordinary and private windows are apart.** In an ordinary window the button clears what the site stored in ordinary windows; in a private window, what it stored in private windows, and the section adds: "In a private window, what a site stores is deleted when the last private window is closed." The question of SD3 says "in private windows" too.
 
 **SD8. "Settings for all sites"** is the last line of the panel. It closes the panel and opens the settings at "Privacy and protection" (#79). Firefox ends its panel the same way (seen).
 

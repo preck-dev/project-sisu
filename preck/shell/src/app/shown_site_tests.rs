@@ -122,9 +122,22 @@ fn the_question_about_the_data_clears_nothing_once_the_page_has_crashed() {
     app.tabs.active_mut().page.crashed = Some("gone".to_owned());
     let _ = app.settle(Task::none());
     assert!(!controls(&app).contains(&Control::ClearConfirm));
+    assert_ne!(app.access_state().focus, Focus::Panel(Control::ClearCancel));
     let _ = app.panel_press(Control::ClearConfirm);
     assert_eq!(app.cleared_site, None);
     assert!(!app.site.is_open());
+}
+
+#[test]
+fn the_question_about_the_data_is_not_there_again_after_a_reload() {
+    let mut app = window(Some(PAGE));
+    let _ = app.panel_press(Control::ClearData);
+    assert!(controls(&app).contains(&Control::ClearConfirm));
+    app.tabs.active_mut().page.crashed = Some("gone".to_owned());
+    let _ = app.settle(Task::none());
+    app.tabs.active_mut().page.crashed = None;
+    names_the_site(&mut app);
+    assert!(!controls(&app).contains(&Control::ClearConfirm));
 }
 
 #[test]

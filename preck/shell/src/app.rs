@@ -1219,6 +1219,11 @@ impl App {
         self.remember_tabs();
         // The connection of a page of ours is the one of a page that could not be loaded.
         self.site.set_failed(self.ours().is_some());
+        // A question about a site's data does not outlast its page: a load that failed or a
+        // crash leaves the panel on its first view (issue #2914).
+        if crate::site::site_key(&self.page_address()).is_none() {
+            self.site.drop_question();
+        }
         self.refresh_bookmarks();
         self.refresh_history();
         self.refresh_tiles();
