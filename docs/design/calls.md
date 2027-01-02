@@ -23,7 +23,7 @@
 | Echo | Windows' own where the device has it, otherwise `sonora` (Rust). `sonora` is not measured yet. |
 | Addresses | No local address is ever given to a page. With a proxy there are no calls, as today (XP12). |
 
-The largest risk is not in this table: call services are made for Google's library, which every major browser uses. Outside the browser `rtc` has now carried calls with Chrome and Firefox ([below](#against-chrome-and-firefox)), on one computer. That does not show that Meet or Discord works: no service was tried, and one call without a picture is not explained yet.
+The largest risk is not in this table: call services are made for Google's library, which every major browser uses. Outside the browser `rtc` has now carried calls with Chrome and Firefox ([below](#against-chrome-and-firefox)), on one computer. That does not show that Meet or Discord works: and no service was tried.
 
 ## 1. The two libraries
 
@@ -132,18 +132,29 @@ After a change of address the picture stood still for 2.5 to 6 s with Chrome, wi
 
 One call of the first run (b), offered by Chrome at 10 % lost and 10 % late, showed no picture in 20 seconds ([#2896](https://github.com/preck-dev/project-sisu/issues/2896)). Its start was repeated in calls of 8 seconds that look only at the first picture. Every datagram was written down.
 
-| Calls, all offered by Chrome | No picture |
-| --- | --- |
-| The dice of that call | 35 of 260 |
+| Calls, all offered by Chrome | No picture | Requests for a key picture: at the library, at our program |
+| --- | --- | --- |
+| The dice of that call | 35 of 260 | 1,555, 217 |
+| Other dice for each call | 11 of 260 | 515, 95 |
+| The same other dice, with a key picture of our own (`rtc-key`) | 0 of 260 | 119, 83 |
+| Our first 60 ms lost on purpose, else a good line | 0 of 40 | 45, 45 |
+| The same on a bad line, other dice | 1 of 120 | 196, 155 |
+| The same, 90 of these dice, with a key picture of our own | 0 of 90 | 63, 62 |
+| The dice of that call, requests read by our interceptor (`rtc-taken`) | TAKEN-SAME |
+| The other dice, requests read by our interceptor | TAKEN-NEW |
+
+So at 10 % lost and 10 % late about one call in 24 began without a picture. That call's own dice are worse than most: one in 7. The same dice do not make the same call, because the moment of each datagram differs.
 
 **Two things have to come together:**
 
 1. **The first key picture is lost.** `rtc` sends as soon as its own side of the handshake is done. If the last message of the handshake is late or lost, Chrome throws away what comes before it ("Received non-DTLS packet before DTLS complete"). Chrome only asks again for packets that are missing after the first one it took, so the key picture does not come again.
-2. **The library drops the request for a new one.** Chrome sends the request in one datagram behind its receiver report. `handle_rtcp_message` passes on all or nothing, by the first stream that the first report names, and it does not know our stream of packets sent again. As soon as Chrome has received one packet of that stream, its report names both streams, and every request behind it is lost.
+2. **The library drops the request for a new one.** Chrome sends the request in one datagram behind its receiver report. `handle_rtcp_message` passes on all or nothing, by the first stream that the first report names, and it does not know our stream of packets sent again. As soon as Chrome has received one packet of that stream, its report names both streams, and every request behind it is lost. A request behind a report that names no stream yet is dropped too.
 
-In the 35 failed calls Chrome asked 1,402 times. 1,231 requests reached the library and none our program. In the 225 good calls 217 did. Where the datagrams were kept (the 35 and 3 good calls), their sizes tell a request behind a report on one stream from one behind a report on two: every one of the first kind reached our program, and none of the second. That Chrome names the stream of packets sent again first is read in its source, not seen, since the reports are encrypted.
+So the requests were sent and arrived, and were not handed on: in the 46 failed calls of the first two rows Chrome asked 1,842 times, 1,625 requests reached the library, and none our program. Where the datagrams were kept (those 46 and 6 good calls), their sizes tell on how many streams the report in front of a request is: behind a report on one stream every request reached our program, behind a report on two or on none not one did. That Chrome names the stream of packets sent again first is read in its source, not seen, since the reports are encrypted.
 
 The start of a call is only where it shows most. By the same rule every later request is lost too, once a packet has been sent again.
+
+**A key picture of our own mends the start, not the cause.** It is sent when the first sound, picture or report of the other side arrives, for then its handshake is surely done. No call of 350 failed with it. But in 36 of them a later request still did not reach our program, and by the same rule the picture would stand still again when a later one is needed (not tried).
 
 **What we do:** our own interceptor reads the requests, before the library sorts the reports (`rtc-taken` in `with_rtc.rs`). The library mended its side on 25 December 2026 ([pull request 484](https://github.com/webrtc-rs/rtc/pull/484)), after the version tried here, and no release has it yet. We keep our interceptor then too: it does not depend on how the library sorts.
 
@@ -312,6 +323,7 @@ Screen sharing comes after that and needs a study of its own. The web platform t
 
 - What the programs printed is in [`calls/trial/results`](calls/trial/results). `linux-1` is the run on the faster machine, before the sound trial numbered its frames, so its sound part is left out. `vp8` is the decoder, from a later run.
 - The calls with browsers are run by `browsers.sh`, also as a job by hand on Linux, with Chrome in part 1 and Firefox in part 2. `chrome-1` and `firefox-1` are the full run, `chrome-2` and `firefox-2` the second one (6 rounds, `rtc` and `str0m` only, and of the lossy lines only 10 %). Lines with `rtc-prompt` are `rtc` without its waits. In `chrome-1` and `firefox-1` two kinds of fault are the trial's own and were mended afterwards: every `came in the stream` of `rtc` in `tracks` (the page kept the name of a track's first stream), and every `after a restart` in `rebind` (the library was told its old port).
+- The calls that look only at the first picture (`TRIAL_CASES=begin`) are in `begin-*.txt`, one file for each row of [their table](#the-call-without-a-picture), in the same order: `same-dice`, `new-dice`, `new-dice-key`, `blind-good-line`, `blind-bad-line`, `blind-bad-line-key`, `same-dice-taken`, `new-dice-taken`. The head of `browsers.sh` names the settings.
 - The trial has no `Cargo.lock` in the repository. The libraries and encoders are pinned; what they bring is taken new at each run.
 - The machines are shared virtual ones. Differences of a few per cent mean nothing.
 - On Windows processor time is counted in cycles. Windows' usual counter missed up to half of it in a first run.
