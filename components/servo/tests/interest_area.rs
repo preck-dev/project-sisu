@@ -331,6 +331,38 @@ fn test_lists_are_cut_while_the_person_scrolls_too() {
     assert_eq!(number(&test, &webview, BURST), 3.0);
 }
 
+/// `#near` begins six viewports below the top: outside what is listed around a page at rest, and
+/// inside what is listed while the person scrolls it.
+const NEAR: &str = "<!DOCTYPE html><style>\
+    body { margin: 0 } \
+    div { height: 20px } \
+    .gap { height: 3000px } \
+    .far { height: 20000px } \
+    </style><div id=a></div><div class=gap></div><div id=near></div><div class=far></div><div></div>\
+    <script>\
+    function change() { \
+        document.body.style.color = document.body.style.color == 'red' ? 'blue' : 'red'; \
+        ServoTestUtils.forceLayout(); \
+        return ServoTestUtils.leftOutOfLastList(); \
+    } \
+    </script>";
+
+#[test]
+fn test_more_is_listed_while_the_person_scrolls() {
+    let (test, webview) = open(NEAR, "burst");
+    // At rest `#near`, the box after it and the last box are left out.
+    assert_eq!(number(&test, &webview, BURST), 3.0);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while number(&test, &webview, "scrollY") == 0.0 {
+        webview.notify_scroll_event(
+            Scroll::Delta(DeviceVector2D::new(0., 10.).into()),
+            DevicePoint::new(100., 100.).into(),
+        );
+        assert!(Instant::now() < deadline, "The page never scrolled");
+    }
+    assert_eq!(number(&test, &webview, BURST), 1.0);
+}
+
 /// 4,000 rows. `change()` changes one of them and has the page listed again.
 const ROWS: &str = "<!DOCTYPE html><style>body { margin: 0 } div { height: 20px } \
     #box { height: 100px; overflow: auto } #box div { height: 400px } \

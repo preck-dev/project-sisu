@@ -26,6 +26,7 @@ use style::values::computed::AnimationFillMode;
 use stylo_atoms::Atom;
 
 use crate::dom::animationeffect::AnimationEffect;
+use crate::dom::animations::eventorder::CompositeOrder;
 use crate::dom::bindings::codegen::Bindings::AnimationBinding::{
     AnimationMethods, AnimationPlayState, AnimationReplaceState,
 };
@@ -62,6 +63,8 @@ pub(crate) struct CssStatus {
     pub(crate) finished: bool,
     pub(crate) fills_forwards: bool,
     pub(crate) pending: bool,
+    /// When it reaches or reached its end, in seconds of the document's timeline.
+    pub(crate) end: f64,
 }
 
 #[derive(Clone, Copy, JSTraceable, MallocSizeOf, PartialEq)]
@@ -119,6 +122,8 @@ pub(crate) struct Animation {
     replace_state: Cell<AnimationReplaceState>,
     /// The place of the animation in the composite order: the order of creation.
     sequence: u64,
+    /// The composite order of a CSS object while `finish()` changes its times.
+    order_before_finish: DomRefCell<Option<CompositeOrder>>,
     /// The element that holds the animation while the document does not.
     parked_on: MutNullableDom<Element>,
     finished_promise: DomRefCell<Option<TracedPromise>>,
@@ -142,6 +147,7 @@ impl Animation {
             finish_notified: Default::default(),
             replace_state: Cell::new(AnimationReplaceState::Active),
             sequence: NEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed),
+            order_before_finish: Default::default(),
             parked_on: Default::default(),
             finished_promise: Default::default(),
             ready_promise: Default::default(),
@@ -458,7 +464,64 @@ impl Animation {
     fn notify_finished(&self, cx: &mut JSContext) {
         if !self.finish_notified.replace(true) {
             self.resolve_promise(cx, &self.finished_promise);
-            self.queue_event(Atom::from("finish"), self.current_time());
+            self.queue_event(
+                Atom::from("finish"),
+                self.current_time(),
+                self.end_in_document_time(),
+            );
+        }
+    }
+
+    /// The time on the document's timeline that is `time`, in milliseconds, on this one's.
+    fn in_document_time(&self, time: f64) -> Option<f64> {
+        let now = self.document().current_animation_timeline_value();
+        Some(now - (self.timeline_time()? - time) / 1000.)
+    }
+
+    /// When the animation reached the end that it is at: the scheduled time of its `finish`
+    /// event. Not later than now, whatever a script has set.
+    fn end_in_document_time(&self) -> Option<f64> {
+        let now = self.document().current_animation_timeline_value();
+        let end = if self.css.is_some() {
+            self.css_status()?.end
+        } else {
+            let rate = self.playback_rate.get();
+            let boundary = if rate < 0. { 0. } else { self.end_time() };
+            self.in_document_time(self.start_time.get()? + boundary / rate)?
+        };
+        Some(end.min(now))
+    }
+
+    /// The place of the animation in the composite order, among those of its owning element.
+    fn composite_order(&self) -> CompositeOrder {
+        if let Some(order) = self.order_before_finish.borrow().as_ref() {
+            return order.clone();
+        }
+        let script = CompositeOrder::Script {
+            sequence: self.sequence,
+        };
+        let Some(source) = self.css.as_ref() else {
+            return script;
+        };
+        let key = AnimationSetKey::new(source.node.to_opaque(), source.pseudo_element);
+        let sets = self.document().animation_manager().sets();
+        let sets = sets.sets.read();
+        let Some(set) = sets.get(&key) else {
+            return script;
+        };
+        if source.is_transition {
+            set.transitions
+                .iter()
+                .rev()
+                .find(|transition| {
+                    *transition.property_animation.property_id().name() == *source.name
+                })
+                .map_or(script, CompositeOrder::of_transition)
+        } else {
+            set.animations
+                .iter()
+                .position(|animation| animation.name == source.name)
+                .map_or(script, |index| CompositeOrder::CssAnimation { index })
         }
     }
 
@@ -473,13 +536,28 @@ impl Animation {
         }
     }
 
-    pub(crate) fn queue_event(&self, name: Atom, current_time: Option<f64>) {
+    pub(crate) fn queue_event(
+        &self,
+        name: Atom,
+        current_time: Option<f64>,
+        scheduled_time: Option<f64>,
+    ) {
         self.document().script_animations().queue_event(
             self,
             name,
             current_time,
             self.timeline_time(),
+            scheduled_time,
+            self.composite_order(),
         );
+    }
+
+    /// Queues an event that is due now: one that a call of script or this update causes.
+    pub(crate) fn queue_event_now(&self, name: Atom, current_time: Option<f64>) {
+        let now = self
+            .timeline_time()
+            .and_then(|time| self.in_document_time(time));
+        self.queue_event(name, current_time, now);
     }
 
     /// <https://drafts.csswg.org/web-animations-1/#ready>: run the pending play or pause task.
@@ -584,6 +662,7 @@ impl Animation {
                 finished: transition.state == AnimationState::Finished,
                 fills_forwards: false,
                 pending: transition.state == AnimationState::Pending,
+                end: transition.start_time + transition.property_animation.duration,
             });
         }
         let animation = set.animations.iter().find(|animation| {
@@ -612,6 +691,7 @@ impl Animation {
                 AnimationFillMode::Forwards | AnimationFillMode::Both
             ),
             pending: animation.state == AnimationState::Pending,
+            end: animation.started_at + animation.current_iteration_duration(),
         })
     }
 
@@ -623,7 +703,8 @@ impl Animation {
         let document = self.document();
         let now = document.current_animation_timeline_value();
         let key = AnimationSetKey::new(source.node.to_opaque(), source.pseudo_element);
-        let sets = document.animation_manager().sets();
+        let manager = document.animation_manager();
+        let sets = manager.sets();
         {
             let mut sets = sets.sets.write();
             let Some(set) = sets.get_mut(&key) else {
@@ -635,11 +716,16 @@ impl Animation {
                         continue;
                     }
                     match change {
-                        CssChange::Finish => {
-                            transition.start_time = now - transition.property_animation.duration;
-                            transition.state = AnimationState::Finished;
+                        CssChange::Finish => manager.finish_transition(
+                            &key,
+                            transition,
+                            now,
+                            document.window().pipeline_id(),
+                        ),
+                        CssChange::Cancel => {
+                            manager.forget_unsent_finish(&key, &source.name);
+                            transition.state = AnimationState::Canceled;
                         },
-                        CssChange::Cancel => transition.state = AnimationState::Canceled,
                         // The style system cannot hold a transition.
                         CssChange::Pause | CssChange::Play => {},
                     }
@@ -672,9 +758,16 @@ impl Animation {
     }
 
     /// The style system has dropped the CSS animation or transition before its end.
-    pub(crate) fn css_was_canceled(&self, cx: &mut JSContext) {
+    pub(crate) fn css_was_canceled(&self, cx: &mut JSContext, order: CompositeOrder, time: f64) {
         self.abort_promise(cx, &self.finished_promise);
-        self.queue_event(Atom::from("cancel"), None);
+        self.document().script_animations().queue_event(
+            self,
+            Atom::from("cancel"),
+            None,
+            self.timeline_time(),
+            Some(time),
+            order,
+        );
     }
 }
 
@@ -875,13 +968,24 @@ impl AnimationMethods<crate::DomTypeHolder> for Animation {
         }
         if self.css.is_some() {
             self.change_css(cx, CssChange::Cancel);
+            // The events of a cancel are queued at once, not with the next rendering update.
+            // Without a reflow: the style that still asks for it would start it again before
+            // the script that cancels it can change that style.
+            if let Some(source) = self.css.as_ref() {
+                let document = self.document();
+                let key = AnimationSetKey::new(source.node.to_opaque(), source.pseudo_element);
+                document
+                    .animation_manager()
+                    .queue_canceled_events(document.window(), &key);
+                document.script_animations().tell_canceled(cx);
+            }
             return;
         }
         if self.pending.replace(PendingTask::None) != PendingTask::None {
             self.abort_promise(cx, &self.ready_promise);
         }
         self.abort_promise(cx, &self.finished_promise);
-        self.queue_event(Atom::from("cancel"), None);
+        self.queue_event_now(Atom::from("cancel"), None);
         self.finish_notified.set(false);
         self.hold_time.set(None);
         self.start_time.set(None);
@@ -891,8 +995,12 @@ impl AnimationMethods<crate::DomTypeHolder> for Animation {
     /// <https://drafts.csswg.org/web-animations-1/#finishing-an-animation-section>
     fn Finish(&self, cx: &mut JSContext) -> ErrorResult {
         if self.css.is_some() {
+            // The change moves the start time of a transition, and with it the generation.
+            let order = self.composite_order();
+            *self.order_before_finish.borrow_mut() = Some(order);
             self.change_css(cx, CssChange::Finish);
             self.update_finished_state(cx, true, true);
+            self.order_before_finish.borrow_mut().take();
             return Ok(());
         }
         let rate = self.playback_rate.get();

@@ -81,7 +81,7 @@ The owner's decisions that the issue records:
 | Decision | Here |
 | --- | --- |
 | About has no "how to help" and no donation line (decision 4) | [EL5](#32-the-rules) and [EB7](#57-about). No string mentions donations, and a search for "donate" finds nothing and says nothing more ([section 6.3](#63-searches-worked)) |
-| Search shows Qwant as the default engine (decision 2) | [Section 5.3](#53-search) |
+| Search shows Brave Search as the default engine (decision 2, changed on 1 January 2027, issue #2711) | [Section 5.3](#53-search) |
 | Privacy and protection lets the person switch between User-friendly and Privacy first (decision 3) | [EP1 to EP4](#52-privacy-and-protection) |
 | Settings are in English only for the first release (decision 7) | [EX2](#12-every-word); there is no language setting, and the search says so ([EF7](#61-the-rules)) |
 
@@ -222,7 +222,11 @@ General
     Ask where to save each file  [switch, `downloads.ask`]
   New tab page
     Show how much was blocked  [switch, `new_tab.blocked_count`]
+    Your sites  [switch, `new_tab.sites`]
     Add sites I visit often  [switch, `new_tab.sites_often`]
+    Search field  [switch, `new_tab.search`]
+    Cards  [switch, `new_tab.cards`]
+    Background  [choice, `new_tab.background`]
   Pages
     Run pages in processes of their own  [switch, `pages.separate_processes`; Windows only]
   Scrolling
@@ -267,7 +271,7 @@ Privacy and protection
 Search
   Search engine
     Search engine  [choice, `search.engine`]
-    Show suggestions from Qwant as you type  [switch, `search.suggestions`]
+    Show suggestions from Brave Search as you type  [switch, `search.suggestions`]
 Appearance
   Palette
     Palette  [choice of one, `appearance.palette`]
@@ -363,7 +367,7 @@ Every thing on the page because of which something leaves the computer, or becau
 | Privacy and protection | Where your location comes from | The system finds the position, and what it sends is its maker's | With "A place you choose": nothing. With "This computer's location service", the words of rule LS2 of [the research on the location](../location.md#63-with-the-systems-service) for the system that the browser runs on: on Windows, what Microsoft says that the computer sends to Microsoft; on Linux, that services on the internet may be asked, which ones being set on the computer |
 | Privacy and protection | Your answers to sites | A site gets or can find out | Nothing is sent: the list is on this computer. A site with a row "always allowed" gets the thing without a question |
 | Search | Search engine | The browser sends | The text of a search, to the search engine, when you press Enter, with what any site learns from a visit: the internet address, and what the browser tells every site about itself |
-| Search | Show suggestions from Qwant as you type | The browser sends | Off: nothing. On: the text typed so far, to the search engine's suggestion service, each time it changes, with the internet address and the name and version of the browser |
+| Search | Show suggestions from Brave Search as you type | The browser sends | Off: nothing. On: the text typed so far, to the search engine's suggestion service, each time it changes, with the internet address and the name and version of the browser |
 | Accessibility | Ask websites for less motion | A site gets or can find out | Nothing is sent. Every page can tell that you asked for less motion (changed with #852) |
 | Accessibility | Zoom for web pages | A site gets or can find out | Nothing is sent. A page can work out the zoom from the sizes it measures |
 | About | Check now | The browser sends | When pressed: the request for the index and, when there is a newer version, for it, and for newer lists while the lists' switch is on, to the makers' host, which sees the internet address and the time |
@@ -385,7 +389,11 @@ The table that opens each of the sections 5.1 to 5.7 was printed by the model. "
 | `downloads.folder` | Save downloaded files in (folder) | Files you download are saved in this folder. | the system's folder for downloads, for this account | the system's folder for downloads, for this account | Nothing | [the UX direction](../ux-direction.md#59-settings), section 5.9, "downloads folder" |
 | `downloads.ask` | Ask where to save each file (switch) | Each file you download waits in the downloads panel, with its name and folder, until you choose Save. Nothing is fetched while it waits. | `off`: Off | `off`: Off | Nothing | [Downloads](downloads.md), rule DL3 (issue #348) |
 | `new_tab.blocked_count` | Show how much was blocked (switch) | The new tab page shows one line that counts the requests blocked in the last 7 days, counted on this computer and sent nowhere. | `on`: On | `on`: On | Nothing | [the UX direction](../ux-direction.md#55-the-new-tab-page), section 5.5: the line "can be hidden". Shown when the new tab page has that line, which waits for the blocker |
+| `new_tab.sites` | Your sites (switch) | The new tab page shows your sites in a row, and the button that adds one. | `on`: On | `on`: On | Nothing | issue #2661 |
 | `new_tab.sites_often` | Add sites I visit often (switch) | The new tab page shows, after the sites you pinned, the ones you visit often, read from the history on this computer. | `on`: On | `on`: On | Nothing | issue #2662: nothing is fetched for a tile. None with the history off |
+| `new_tab.search` | Search field (switch) | The new tab page has a field that searches with the chosen search engine or opens an address. | `on`: On | `on`: On | Nothing | issue #2661 |
+| `new_tab.cards` | Cards (switch) | The new tab page shows how much was blocked and the pages that were closed last, each where there is something to show. | `on`: On | `on`: On | Nothing | issue #2661 |
+| `new_tab.background` | Background (choice) | The drawn picture behind the new tab page. It is not shown in high contrast or in a private window. | `night`: Night | `night`: Night | Nothing | issue #2661 |
 | `pages.separate_processes` | Run pages in processes of their own (switch) | A page that fails then usually does not end the whole browser, and the browser uses more memory. This does not protect you from a harmful page. It takes effect when you next start the browser. | `on`: On | `on`: On | Nothing | [the process split](../process-split/README.md), issue #2584. Shown on Windows |
 | `scrolling.middle_button` | Scroll with the middle button (switch) | A click with the middle mouse button on a page shows a sign, and the page moves the way you move the pointer from it. | `on`: On (Windows); elsewhere `off`: Off | the same | Nothing | issue #1227 |
 | `network.proxy` | Proxy (choice) | Decides whether this browser connects to sites itself or sends everything, names included, through a proxy, which then sees which sites you contact. | `none`: No proxy | `none`: No proxy | `none`: nothing more. `system`, `manual`: every request and name lookup goes to the proxy | [the design of proxy settings](../proxy.md), sections 2 and 5 (changed with the proxy, #539) |
@@ -550,12 +558,12 @@ The drawing shows a person in User-friendly who had turned on, by hand, the aski
 
 | Name | On the page | Its sentence | Usual value in User-friendly | In Privacy first | What leaves the computer | Asked for by |
 | --- | --- | --- | --- | --- | --- | --- |
-| `search.engine` | Search engine (choice) | What you type in the address field that is not an address is sent to this search engine when you press Enter. | `qwant`: Qwant | `qwant`: Qwant | The text of a search, to the search engine, when you press Enter, with what any site learns from a visit: the internet address, and what the browser tells every site about itself | [the address field](address-field.md#53-the-engine-is-a-setting), sections 5.3 and 5.4, and section 10 |
-| `search.suggestions` | Show suggestions from Qwant as you type (switch) | Each letter you type in the address field is sent to Qwant as you type it, before you press Enter. | `off`: Off | `off`: Off | Off: nothing. On: the text typed so far, to the search engine's suggestion service, each time it changes, with the internet address and the name and version of the browser | [the address field](address-field.md#6-the-switch-for-suggestions-from-the-search-engine), section 6, and section 10. Shown when it is known that the engine's suggestion service may be called (follow-up 12 of the address field) |
+| `search.engine` | Search engine (choice) | What you type in the address field that is not an address is sent to this search engine when you press Enter. | `brave`: Brave Search | `brave`: Brave Search | The text of a search, to the search engine, when you press Enter, with what any site learns from a visit: the internet address, and what the browser tells every site about itself | [the address field](address-field.md#53-the-engine-is-a-setting), sections 5.3 and 5.4, and section 10 |
+| `search.suggestions` | Show suggestions from Brave Search as you type (switch) | Each letter you type in the address field is sent to Brave Search as you type it, before you press Enter. | `off`: Off | `off`: Off | Off: nothing. On: the text typed so far, to the search engine's suggestion service, each time it changes, with the internet address and the name and version of the browser | [the address field](address-field.md#6-the-switch-for-suggestions-from-the-search-engine), section 6, and section 10. Shown when it is known that the engine's suggestion service may be called (follow-up 12 of the address field) |
 
 **EQ1. The engine is chosen from the list of engines,** each with the one honest line that [section 5.3 of the address field](address-field.md#53-the-engine-is-a-setting) gives it in the file of engines. That line is the file's, and is not a string of this document. The list and its lines are in [search-engines.md](search-engines.md) (issue #2666): the window shows every engine at once, each in one row with a circle, its letter, its name, one short sentence and the badge of its level; the engine in use is marked "In use" and is in view when the category opens (issue #2689). "Details" opens, for one engine at a time, why it has its level, what it says it keeps, where its results come from, the company's country, the date and a button to its policy. Under the list stands "How we decide" with the three questions.
 
-**EQ2. The switch for suggestions stands beside the engine,** with the label, the sentence and the two paragraphs behind "What is sent" of [section 6.2 of the address field](address-field.md#62-the-wording), unchanged; the model looks each of them up in that document. The label and the sentence name the engine that is set. With an engine that has no suggestion address the switch cannot be turned on, and says "Example Search does not offer suggestions." Changing the engine turns the switch off and says "Turned off because the search engine changed." Whether Qwant's suggestion service may be called by this browser at all is not yet known ([follow-up 12 of that specification](address-field.md#12-proposed-follow-ups)). Until it is, the switch can be built and tested; its row in the table above names that as the condition under which it is shown (EE10), which is this document's reading.
+**EQ2. The switch for suggestions stands beside the engine,** with the label, the sentence and the two paragraphs behind "What is sent" of [section 6.2 of the address field](address-field.md#62-the-wording), unchanged; the model looks each of them up in that document. The label and the sentence name the engine that is set. With an engine that has no suggestion address the switch cannot be turned on, and says "Example Search does not offer suggestions." Changing the engine turns the switch off and says "Turned off because the search engine changed." Whether an engine's suggestion service may be called by this browser at all is not yet known; Brave Search's address is looked at when suggestions are built ([follow-up 12 of that specification](address-field.md#12-proposed-follow-ups)). Until it is, the switch can be built and tested; its row in the table above names that as the condition under which it is shown (EE10), which is this document's reading.
 
 **EQ3. Nothing else.** No engine is put first for money, there is no row of partner engines, and no "search with" keywords: none is asked for.
 
@@ -762,8 +770,8 @@ For a profile with one site to keep, one site where blocking is off and two answ
 | 2 | `friendly` | Privacy and protection: Protection mode | 1 setting matches "friendly". | Part of a name that is written with a hyphen |
 | 3 | `third party` | Privacy and protection: Cookies of a site shown inside another site; About: Licences and notices | 2 settings match "third party". | Other words: the page says "a site shown inside another site" (EF4). The licences are found by the same two words |
 | 4 | `https` | Privacy and protection: Pages without encryption | 1 setting matches "https". | Another word for "encryption" |
-| 5 | `ip` | General: Proxy (changed with the proxy, #588); Privacy and protection: Keep the blocking lists up to date; Search: Show suggestions from Qwant as you type; About: Check now; About: Check for updates automatically | 5 settings match "ip". | Another word for "the internet address", and a word of what suggestions send |
-| 6 | `qwant` | Search: Search engine; Search: Show suggestions from Qwant as you type | 2 settings match "qwant". | The engine's name stands in the names and sentences where the engine is meant |
+| 5 | `ip` | General: Proxy (changed with the proxy, #588); Privacy and protection: Keep the blocking lists up to date; Search: Show suggestions from Brave Search as you type; About: Check now; About: Check for updates automatically | 5 settings match "ip". | Another word for "the internet address", and a word of what suggestions send |
+| 6 | `brave` | Search: Search engine; Search: Show suggestions from Brave Search as you type | 2 settings match "brave". | The engine's name stands in the names and sentences where the engine is meant |
 | 7 | `8 weeks` | Privacy and protection: Take back an allowance that has not been used for | 1 setting matches "8 weeks". | Two words, both found in one setting, in any order |
 | 8 | `weeks 8` | Privacy and protection: Take back an allowance that has not been used for | 1 setting matches "weeks 8". | The same, the other way round |
 | 9 | `ctrl l` | Keyboard: Commands and their keys | 1 setting matches "ctrl l". | The keys of a command (EK1) |
@@ -772,7 +780,7 @@ For a profile with one site to keep, one site where blocking is off and two answ
 | 12 | `shortcut` | Keyboard: Commands and their keys | 1 setting matches "shortcut". | Another word for "keys" |
 | 13 | `reset` | nothing | No setting matches "reset". (the button "Put all settings back" is shown under the line) | The button at the end of General is not a setting and is not among the results; it is shown under the line (EF8) |
 | 14 | `cook` | Privacy and protection: Protection mode; Privacy and protection: Cookies of a site shown inside another site; Privacy and protection: Cookies and site data on close; Privacy and protection: Sites to keep; Privacy and protection: Clear browsing data | 5 settings match "cook". | The beginning of a word is enough |
-| 15 | `sent` | General: Show how much was blocked; Privacy and protection: Cookies of a site shown inside another site; Privacy and protection: Your place; Search: Search engine; Search: Show suggestions from Qwant as you type; About: Report a problem | 6 settings match "sent". | A word of several sentences: the results stand in the order of the page |
+| 15 | `sent` | General: Show how much was blocked; Privacy and protection: Cookies of a site shown inside another site; Privacy and protection: Your place; Search: Search engine; Search: Show suggestions from Brave Search as you type; About: Report a problem | 6 settings match "sent". | A word of several sentences: the results stand in the order of the page |
 | 16 | `administrator` | About: Check for updates automatically | 1 setting matches "administrator". | A setting that the file fixes (EA6) |
 | 17 | `administrator` | nothing | No setting matches "administrator". | Nothing is fixed in this copy |
 | 18 | `language` | nothing | No setting matches "language". This browser is in English only for now, so it has no language setting. | No setting, and a sentence that says why (EF7) |
@@ -809,7 +817,7 @@ For a profile with one site to keep, one site where blocking is off and two answ
 | Take back an allowance that has not been used for | expire, revoke, unused, permission |
 | Your answers to sites | permission, permissions, allowed, blocked, revoke |
 | Search engine | default search, provider, web search |
-| Show suggestions from Qwant as you type | autocomplete, predictions, keystrokes |
+| Show suggestions from Brave Search as you type | autocomplete, predictions, keystrokes |
 | Colours | theme, dark mode, night, color, colors, scheme |
 | Text size of the browser's own windows | font, bigger, larger, scale |
 | Show the bookmarks bar | favourites, favorites, toolbar |
@@ -864,13 +872,13 @@ Each sentence is a claim about the browser, and is shipped only while it is true
 |                                                                            |
 | Search                                                                     |
 |  Search engine                                                             |
-|   Show suggestions from Qwant as you type                          [ Off ] |
-|       Each letter you type in the address field is sent to Qwant as you    |
-|       type it, before you press Enter.                                     |
+|   Show suggestions from Brave Search as you type                   [ Off ] |
+|       Each letter you type in the address field is sent to Brave Search    |
+|       as you type it, before you press Enter.                              |
 |       What is sent                                                         |
-|         Sent to Qwant: the text in the address field, each time it changes |
-|         while you type. As with any connection, Qwant also sees your IP    |
-|         address and the name and version of this browser.                  |
+|         Sent to Brave Search: the text in the address field, each time it  |
+|         changes while you type. As with any connection, Brave Search also  |
+|         sees your IP address and the name and version of this browser.     |
 |         Not sent: cookies, or anything else that identifies you or this    |
 |         copy of the browser; the page you are on; your history, bookmarks  |
 |         or open tabs; anything you type in a private window; text that     |
@@ -915,7 +923,7 @@ The switch for suggestions is found by "IP", a word of what "What is sent" folds
 | Deleting cookies and site data at close | "Cookies and site data will again be deleted when you close the browser, and you will be signed out of every site that is not on "Sites to keep"." |
 | Checking for updates | "This browser will again ask its makers' server about once a day whether there is a newer version." |
 | Keeping the lists up to date | "This browser will again ask its makers' server about once a day for newer blocking lists." |
-| The usual search engine | "What you search for will be sent to Qwant." |
+| The usual search engine | "What you search for will be sent to Brave Search." |
 
 (Changed with own requests, #233.) The two rows about the checks apply only in a profile of a release that has the check on by default. Where a check is off by default it does not go back to on, and there is nothing to warn of (EU6).
 
@@ -942,8 +950,8 @@ A made-up profile: Privacy first, with deleting at close turned off by hand, ano
 |       Cookies and site data will again be deleted when you close the       |
 |       browser, and you will be signed out of every site that is not        |
 |       on "Sites to keep".                                                  |
-|   Search engine: "Example Search" becomes "Qwant".                         |
-|       What you search for will be sent to Qwant.                           |
+|   Search engine: "Example Search" becomes "Brave Search".                  |
+|       What you search for will be sent to Brave Search.                    |
 |   Colours: "Dark" becomes "The same as the system".                        |
 |   Keyboard: 2 commands get their own keys back.                            |
 | [ ] Also put back the text size and the settings under Accessibility       |
@@ -963,7 +971,7 @@ A made-up profile: Privacy first, with deleting at close turned off by hand, ano
 | # | The profile | Asks | The question lists | And warns | The box | Afterwards |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Nothing has been changed | no: "Nothing to put back: no setting has been changed." | nothing | nothing | not shown | No setting carries the mark. The mode is User-friendly |
-| 2 | User-friendly; the search engine is Example Search, colours are dark | yes | Search engine: "Example Search" becomes "Qwant". Colours: "Dark" becomes "The same as the system". | What you search for will be sent to Qwant. | not shown | No setting carries the mark. The mode is User-friendly |
+| 2 | User-friendly; the search engine is Example Search, colours are dark | yes | Search engine: "Example Search" becomes "Brave Search". Colours: "Dark" becomes "The same as the system". | What you search for will be sent to Brave Search. | not shown | No setting carries the mark. The mode is User-friendly |
 | 3 | Privacy first, with deleting at close turned off by hand | yes | Cookies and site data on close: "Kept" becomes "Deleted, except for sites you choose to keep". | Cookies and site data will again be deleted when you close the browser, and you will be signed out of every site that is not on "Sites to keep". | not shown | No setting carries the mark. The mode is Privacy first |
 | 4 | A profile of a release that has both checks on by default; both were turned off | yes | Keep the blocking lists up to date: "Off" becomes "On". Check for updates automatically: "Off" becomes "On". | This browser will again ask its makers' server about once a day for newer blocking lists. This browser will again ask its makers' server about once a day whether there is a newer version. | not shown | No setting carries the mark. The mode is User-friendly |
 | 5 | Zoom at 150%, a stronger focus outline, dark colours; the box is not ticked | yes | Colours: "Dark" becomes "The same as the system". | nothing | shown, not ticked | Still changed: `accessibility.strong_focus`, `accessibility.zoom`. The mode is User-friendly |
@@ -988,6 +996,11 @@ Rows 7, 12 and 14 are the cases in which the question has no rows: only a settin
 | `downloads.folder` | Put back to its usual value |
 | `downloads.ask` | Put back to its usual value |
 | `new_tab.blocked_count` | Put back to its usual value |
+| `new_tab.sites` | Put back to its usual value |
+| `new_tab.sites_often` | Put back to its usual value |
+| `new_tab.search` | Put back to its usual value |
+| `new_tab.cards` | Put back to its usual value |
+| `new_tab.background` | Put back to its usual value |
 | `pages.separate_processes` | Put back to its usual value |
 | `scrolling.middle_button` | Put back to its usual value |
 | `network.proxy` | Left alone (changed with the proxy, #539) |
@@ -1206,7 +1219,7 @@ The other specifications proposed names "for #79, which owns how settings are na
 
 **EN1. A name is two words with a dot between,** in small letters, with an underscore inside a word where it is needed: the part of the browser, then the thing. The names that the five specifications proposed are taken as they are. A name is never given a new meaning; a setting that changes its meaning gets a new name.
 
-**EN2. One readable file in the profile.** The settings are kept in one text file that a person can open and read, in the profile, which is theirs ([section 4.1 of the UX direction](../ux-direction.md#41-patterns-that-serve-a-business-we-do-not-have): "its data is in files the person owns"). It holds the mode, the values that differ from the usual ones, and the lists. A new profile has no value of its own (the two defaults of EN4 are written down beside the settings, and are no values of its person; changed with own requests, #233); that is what test T1 of the address field means by "the default settings". The form of the file is for whoever builds it.
+**EN2. One readable file in the profile.** The settings are kept in one text file that a person can open and read, in the profile, which is theirs ([section 4.1 of the UX direction](../ux-direction.md#41-patterns-that-serve-a-business-we-do-not-have): "its data is in files the person owns"). It holds the mode, the values that differ from the usual ones (a choice of the proxy or of the search engine is held even when it is the usual one), and the lists. A new profile has no value of its own (the two defaults of EN4 are written down beside the settings, and are no values of its person; changed with own requests, #233); that is what test T1 of the address field means by "the default settings". The form of the file is for whoever builds it.
 
 **EN3. A change is written when it is made** (EE5), so that a crash loses none.
 
@@ -1224,6 +1237,11 @@ The other specifications proposed names "for #79, which owns how settings are na
 | `downloads.folder` | a folder | the system's folder for downloads, for this account | the system's folder for downloads, for this account | this document |
 | `downloads.ask` | `on`, `off` | `off` | `off` | this document |
 | `new_tab.blocked_count` | `on`, `off` | `on` | `on` | this document |
+| `new_tab.sites` | `on`, `off` | `on` | `on` | issue #2661 |
+| `new_tab.sites_often` | `on`, `off` | `on` | `on` | issue #2661 |
+| `new_tab.search` | `on`, `off` | `on` | `on` | issue #2661 |
+| `new_tab.cards` | `on`, `off` | `on` | `on` | issue #2661 |
+| `new_tab.background` | `night`, `dusk`, `forest` | `night` | `night` | issue #2661 |
 | `scrolling.middle_button` | `on`, `off` | `on` on Windows, else `off` | the same | issue #1227 |
 | `network.proxy` | `none`, `system`, `manual` | `none` | `none` | the design of proxy settings |
 | `network.proxy_server` | none, or `http://` or `socks5://`, then an optional user name, the server and the port; never a password | none | none | the design of proxy settings |
@@ -1243,7 +1261,7 @@ The other specifications proposed names "for #79, which owns how settings are na
 | `permissions.clipboard_read` | `ask`, `block` | `ask` | `ask` | permission prompts, section 16 |
 | `permissions.take_back_after_weeks` | `4`, `8`, `26` | `8` | `8` | permission prompts, section 16 |
 | protected video | `on`, `off` | `on` | `on` | permission prompts, rule PV4, which gives it neither a name nor values: the row keeps a place for it |
-| `search.engine` | an engine of [the list of engines](search-engines.md) | `qwant` | `qwant` | the address field, section 10 |
+| `search.engine` | an engine of [the list of engines](search-engines.md) | `brave` | `brave` | the address field, section 10 |
 | `search.suggestions` | `off`, `on` | `off` | `off` | the address field, section 10 |
 | `appearance.palette` | `fjord`, `birch`, `aurora`, `kaamos` | `fjord` | `fjord` | [palette.md](palette.md) |
 | `appearance.theme` | `system`, `light`, `dark` | `system` | `system` | this document |

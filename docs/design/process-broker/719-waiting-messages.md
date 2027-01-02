@@ -26,6 +26,37 @@ every half of the bound and, before it puts the next marker, waits until the win
 one or the queue is gone. The window takes messages only when it runs its loop, so the number is
 large: a page that logs 10,000 lines is not held to a few in each round.
 
+**Painting: what is too much is dropped.** What a process says to painting passes its rules on the
+router's thread, which all processes share and which cannot wait. So it is counted there, for each
+process until its `Gate:paint` has passed it on, by what it holds in memory: its serialized size,
+its shared memory, and the size of the values that reading it made; and `Gate:paint` waits when
+painting has not taken 16 MiB or 8,192 messages of it (a marker, as for the window; twice that and
+one message can be there). A display list counts with its items and with what its information
+holds: scroll frames, embedded pages and container timing candidates. At most 1 GiB or 65,536
+messages wait for `Gate:paint`
+(`MOST_BYTES_WAITING_FOR_PAINTING`, `MOST_MESSAGES_WAITING_FOR_PAINTING`); one larger message is
+taken when nothing waits. The process is not ended: a drop bounds the memory, and an honest page
+that is ahead of a busy window loses a picture and not the tab. The most that honest pages were
+seen to leave waiting for painting is 30 MiB and 128 messages (#719).
+
+Over the bound, each kind of message that a process may send is one of three:
+
+| Over the bound | Kinds |
+|---|---|
+| **Gives back**, goes on | `RemoveFonts` that names something the process added; the deletions in an `UpdateImages` (the rest of that message is dropped) |
+| **Awaited**, goes on while fewer than 69,632 messages wait in all (the bound in number and 4,096 more) | `GenerateImageKeysForPipeline` (the image cache waits for the batch and asks for no other), `DelayNewFrameForCanvas` (the document is not rendered until painting answers; its keys are taken out, so painting waits for no picture), `GenerateFrame` (which brings that answer), `StopScrollGlide` (the page takes no offset of the node until the answer), `PipelineExited` |
+| **May be dropped** | `SendDisplayList`, `UpdateEpoch`, `UpdateProperties`, `SendInitialTransaction`, `ScrollNodeByDelta`, `ScrollNodeByKey`, `SmoothScrollNode`, `ScrollViewportByKey`, `Viewport`, `GenerateImageKey` (the closed reply is the answer), images that are added or changed, `AddFont`, `AddFontInstance` |
+
+A message that is dropped goes with what it holds, as one does for which the process has no
+descriptor left (#744): its picture or font is lost, and that is no refusal that counts. After a
+dropped display list or epoch the window keeps the old picture until the page draws again, and a
+screenshot of a page that does nothing waits until then. A new kind of message is dropped unless
+`is_awaited` names it; `paint_waiting.rs` does not compile until it is listed there.
+
+A dropped `ScrollNodeByKey`, `SmoothScrollNode` or `ScrollViewportByKey` starts a glide that painting
+never answers, so the page counts the node as gliding until a later glide of it ends, a scroll jumps
+or it returns from the back/forward cache (#2716); that costs only speed.
+
 **In total, for all processes.** The constellation's readers are one for all processes, so their
 bounds are what all of them together can have waiting there. The window's bound is for each
 process; its large messages, of 2 MiB and more, share 64 MiB besides (`UNTAKEN_BYTES_OF_ALL`), in
@@ -65,9 +96,8 @@ a gate with a thread of its own, not in a route on the router's thread.
   gates hold in their hands;
 - client storage and cache storage: the constellation sends into the same channels and must not
   wait behind a process;
-- painting's queues; among what waits there is `UpdateProperties` (#2192), up to about 110 KB
-  in one message. Painting only takes its values in and gives the last ones to the next frame,
-  but the number of messages that wait has no bound;
+- a total over all processes for what waits for painting, and painting's channel of a service
+  worker manager (`admit_paint_relay`, F21);
 - the service worker managers' channels to the constellation;
 - the constellation's queue of redirected page loads (`redirect_receiver`, #941), which has no
   bound;
@@ -84,4 +114,10 @@ rounds every 16 ms within 5 s; at most about 32 pictures of 1 byte wait; measuri
 descriptor (`measure_descriptors.rs`); what is read late after a long wait is not counted; a document
 announced first is read first; and the gate goes on when the queue is dropped. Messages of 8 MiB, as data and as shared memory, wait for the
 constellation by their bytes, and four processes with messages of 24 MiB have two waiting for the
-window. These tests run on Linux only.
+window. `paint_waiting.rs`: with painting taking nothing, of 100 pictures of 1 MiB and a bound of 32 MiB
+only some wait, the deletion of one still arrives, and later pictures are taken again; small
+messages are bounded in number; a page whose pictures are taken loses none; every kind that a
+process may send arrives as itself, and over a full bound only what is awaited does; what is
+awaited has its own bound; 100 deletions count by their size in memory; and of display lists with
+many scroll frames and no items only a few are passed on while painting takes none. These tests run on
+Linux only.

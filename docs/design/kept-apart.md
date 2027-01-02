@@ -148,7 +148,7 @@ pub enum Kept {
 **Connections and TLS sessions.** The pool of `hyper-util` cannot take a key of ours: its `PoolKey` is a private pair of scheme and authority. So `Road` holds **one client for each partition**, made when it is first asked for:
 
 - Each client gets a clone of the TLS configuration **with a new `Resumption`**. A clone alone would go on sharing the store of sessions. The verifier, the gate and the limits are shared as they are now.
-- At most 64 clients; the one that was used longest ago goes first. That closes its idle connections; requests that are under way keep theirs. A request that shares with nobody gets a client that is not kept, as it would push out another. A change of the proxy drops all of them, as it drops the one client now (XP10).
+- At most 64 clients; the one that was used longest ago goes first. That closes its idle connections; requests that are under way keep theirs. A request that shares with nobody gets a client that is not kept, as it would push out another. A change of the proxy drops all of them, as it drops the one client now (XP10). Each comes with a second one that keeps no connection, for the repeat of a request that a closed connection lost (#2786); the two share their store of sessions, and go together.
 - Also behind a proxy. Firefox leaves that out; we see no reason to.
 - `ConnectionLimits`: the quarter of the places that one destination site may have is counted for each destination **and `top`**. One tab can then no longer fill, or watch, the share that another tab's site has at the same destination. The bound on all connections, and the half for one tab, stay. This closes most of what [connections.md](connections.md#what-a-page-can-learn) has under "Left".
 

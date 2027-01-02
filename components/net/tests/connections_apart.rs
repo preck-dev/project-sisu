@@ -7,12 +7,11 @@
 //! Connections and TLS sessions are kept apart by the site in the address field
 //! (`docs/design/kept-apart.md`). Counted at the server.
 
-use std::convert::Infallible;
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
 use std::time::Duration;
+use std::{io, thread};
 
 use http::Method;
 use http::header::{self, HeaderValue};
@@ -100,9 +99,15 @@ impl Site {
                         noted
                             .lock()
                             .push(stream.get_ref().1.handshake_kind().unwrap());
+                        let answered = AtomicUsize::new(0);
                         let service = service_fn(move |request: hyper::Request<Incoming>| {
                             let (arrived, released) = (arrived.clone(), released.clone());
+                            let before = answered.fetch_add(1, Ordering::SeqCst);
                             async move {
+                                // Closes the connection if it was used before.
+                                if request.uri().path() == "/lost" && before > 0 {
+                                    return Err(io::Error::other("lost"));
+                                }
                                 if request.uri().path() == "/slow" {
                                     arrived.fetch_add(1, Ordering::SeqCst);
                                     released.notified().await;
@@ -117,7 +122,7 @@ impl Site {
                                         .headers_mut()
                                         .insert(name, HeaderValue::from_static(value));
                                 }
-                                Ok::<_, Infallible>(response)
+                                Ok::<_, io::Error>(response)
                             }
                         });
                         let stream = TokioIo::new(stream);
@@ -342,6 +347,27 @@ fn test_requests_of_nobody_keep_no_client() {
     }
     assert_eq!(site.road.clients(), 1);
     assert!(!site.connects(&[], Some(&a)));
+}
+
+/// A request that a closed connection lost is sent again over a new one (issue #2786), which takes
+/// up a TLS session of the same site at the top and of no other.
+#[test]
+fn test_a_repeat_takes_up_the_tls_sessions_of_its_site() {
+    let site = Site::new("http/1.1", false);
+    for page in [A, B] {
+        let document = origin(page);
+        for (path, handshake) in [
+            ("/", HandshakeKind::Full),
+            ("/lost", HandshakeKind::Resumed),
+        ] {
+            assert_eq!(
+                site.ask(Method::GET, &[], Some(&document), path),
+                [handshake],
+                "{page}, {path}"
+            );
+        }
+    }
+    assert_eq!(site.road.clients(), 2);
 }
 
 /// Clearing the cookies of every site, or the cached files, closes idle connections and forgets TLS
