@@ -234,6 +234,14 @@ async function stillKept() {
     db.close();
 }
 
+// Holds the script thread for a while: the page cannot say meanwhile that it has exited.
+async function busy() {
+    setTimeout(() => {
+        const end = Date.now() + 3000;
+        while (Date.now() < end) {}
+    }, 0);
+}
+
 async function persist() {
     check(await navigator.storage.persist() === true, 'not persistent');
 }
@@ -422,6 +430,13 @@ fn run_step(multiprocess: bool, step: &str) {
             // so the write fails.
             run(&other_url, "refusedPastTheTotal");
             in_tab("stillKept");
+            // A closed tab keeps nothing, also before its script thread has let go of the
+            // page. With one process, the other page would wait for that thread too.
+            if multiprocess {
+                // Not `in_tab`: its answer would come only when the thread is free again.
+                run_function(&servo_test, &tab, "busy");
+                std::thread::sleep(Duration::from_millis(300));
+            }
             drop(tab);
             run(&other_url, "() => keep(0, 4)");
             assert_eq!(sites_with_indexeddb(&servo_test), ["127.0.0.1"]);

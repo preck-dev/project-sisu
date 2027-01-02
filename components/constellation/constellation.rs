@@ -1716,6 +1716,7 @@ where
             .pipelines
             .values()
             .filter(|pipeline| pipeline.event_loop.is_private() == is_private)
+            .filter(|pipeline| !pipeline.left_its_tab)
             .map(|pipeline| pipeline.origin())
             .filter(|origin| origin.is_tuple())
             .map(|origin| origin.ascii_serialization().into_owned())
@@ -13061,6 +13062,13 @@ where
 
         // The page holds no lock from now on, also if it is busy and releases late.
         self.release_screen_wake_lock(pipeline_id);
+
+        // Storage hears of this at once: what is asked next may need the site's room.
+        if let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) {
+            pipeline.left_its_tab = true;
+            let is_private = pipeline.event_loop.is_private();
+            self.tell_storage_of_tabs(is_private);
+        }
 
         // Note, we don't remove the pipeline now, we wait for the message to come back from
         // the pipeline.
