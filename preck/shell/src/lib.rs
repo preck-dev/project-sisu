@@ -233,6 +233,8 @@ mod colour_dialog;
 #[cfg(feature = "window")]
 pub mod content_process;
 #[cfg(feature = "window")]
+pub mod crash;
+#[cfg(feature = "window")]
 pub mod download_manager;
 #[cfg(feature = "window")]
 pub mod download_view;

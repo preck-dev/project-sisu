@@ -179,6 +179,32 @@ fn end(pid: u32) {
     }
 }
 
+/// Makes the content process `pid` crash, as a fault of its own would.
+#[cfg(target_os = "linux")]
+fn crash_in(pid: u32) {
+    let status = Command::new("kill")
+        .args(["-SEGV", &pid.to_string()])
+        .status();
+    assert!(status.expect("kill").success());
+}
+
+/// As above: a thread that the system starts in it runs into a breakpoint, which nothing there
+/// handles.
+#[cfg(target_os = "windows")]
+fn crash_in(pid: u32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Diagnostics::Debug::DebugBreakProcess;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_ALL_ACCESS};
+
+    // SAFETY: the calls take a number and the handle that the first of them gives.
+    unsafe {
+        let process = OpenProcess(PROCESS_ALL_ACCESS, 0, pid);
+        assert!(!process.is_null(), "the content process cannot be opened");
+        assert_ne!(DebugBreakProcess(process), 0, "no breakpoint in it");
+        CloseHandle(process);
+    }
+}
+
 fn until(engine: &Engine, what: &str, done: impl Fn(&Engine) -> bool) {
     let started = Instant::now();
     while !done(engine) {
@@ -240,6 +266,10 @@ fn a_tab_whose_content_process_ends_shows_that_it_crashed_and_the_other_goes_on(
     // Under the system's lockdown too where the run asks for it.
     processes::as_asked();
 
+    // Issue #2797: what a crashed content process leaves is written by this process.
+    let profile = tempfile::tempdir().expect("a profile");
+    preck_shell::crash::keep_in(profile.path());
+
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port on the loopback address");
     let port = listener.local_addr().unwrap().port();
     let seen = Seen::default();
@@ -266,10 +296,32 @@ fn a_tab_whose_content_process_ends_shows_that_it_crashed_and_the_other_goes_on(
     type_into_field(&engine, "a", "a");
     engine.select_tab(0);
 
-    end(of_first[0]);
+    crash_in(of_first[0]);
     until(&engine, "the first tab is told of the crash", |engine| {
         engine.page_of(0).is_some_and(|page| page.crashed.is_some())
     });
+    // Issue #2797: the trace of that crash, with its places, and nothing of the page.
+    let file = profile
+        .path()
+        .join(preck_shell::crash::FOLDER)
+        .join(preck_shell::crash::file_name(1));
+    let trace = || std::fs::read_to_string(&file).unwrap_or_default();
+    let kind = if cfg!(windows) {
+        "exception 0x80000003"
+    } else {
+        "signal 11"
+    };
+    // The places in this program are not known to the test, whose own program is another, and
+    // are written as `?` here. Those of the system's libraries are known.
+    until(&engine, "the trace of the crash", |_| {
+        trace().contains("   0: ")
+    });
+    let trace = trace();
+    assert!(
+        trace.contains(&format!("process: content\nkind: {kind}\nplaces:\n   0: ")),
+        "{trace}"
+    );
+    assert!(!trace.contains(['/', '\\']), "{trace}");
     // A read that is sent before the crash page is there can find a page whose process has
     // ended. It is answered with an error, and `until` asks again.
     let shown = |engine: &Engine| {
