@@ -9,7 +9,7 @@ use malloc_size_of_derive::MallocSizeOf;
 #[cfg(test)]
 use storage_traits::indexeddb::CreateObjectResult;
 use storage_traits::indexeddb::{
-    AsyncOperation, BackendError, IndexedDBIndex, IndexedDBTxnMode, KeyPath,
+    AsyncOperation, BackendError, IndexedDBIndex, IndexedDBObjectStore, IndexedDBTxnMode, KeyPath,
 };
 
 pub use self::sqlite::{SqliteEngine, Writer};
@@ -80,6 +80,9 @@ pub trait KvsEngine: MallocSizeOf {
     fn object_store_names(&self) -> Result<Vec<String>, Self::Error>;
     fn object_store_ids(&self) -> Result<Vec<(i64, String)>, Self::Error>;
     fn indexes(&self, store_name: &str) -> Result<Vec<IndexedDBIndex>, Self::Error>;
+    /// Every object store with its indexes, read with a number of statements that does not
+    /// grow with the number of stores.
+    fn all_object_stores(&self) -> Result<Vec<IndexedDBObjectStore>, Self::Error>;
 
     fn version(&self) -> Result<u64, Self::Error>;
     #[cfg(test)]

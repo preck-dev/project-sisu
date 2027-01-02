@@ -125,7 +125,7 @@ enum WriteSlot {
 /// The version and the object stores of a database.
 struct Snapshot {
     version: u64,
-    object_stores: Vec<(i64, IndexedDBObjectStore)>,
+    object_stores: Vec<IndexedDBObjectStore>,
 }
 
 #[derive(MallocSizeOf)]
@@ -772,11 +772,17 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
         );
     }
 
+    /// Read on the storage thread, which serves every site, before each commit of a database
+    /// held in memory: so with the same few statements however many object stores there are.
+    /// The numbers of key generators are the committed ones.
     fn snapshot(&self) -> Option<Snapshot> {
         let snapshot = || -> DbResult<Snapshot> {
             Ok(Snapshot {
                 version: self.version().map_err(|error| error.to_string())?,
-                object_stores: self.object_stores()?,
+                object_stores: self
+                    .engine
+                    .all_object_stores()
+                    .map_err(|error| format!("{error:?}"))?,
             })
         };
         snapshot()
@@ -848,10 +854,10 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
     /// <https://w3c.github.io/IndexedDB/#key-generator-construct>
     fn object_store(&self, store_name: &str) -> DbResult<IndexedDBObjectStore> {
         if let Some(before) = self.before_the_commit() {
-            let (_, store) = before
+            let store = before
                 .object_stores
                 .iter()
-                .find(|(_, store)| store.name == store_name)
+                .find(|store| store.name == store_name)
                 .ok_or_else(|| format!("No object store {store_name}"))?;
             let mut store = store.clone();
             store.key_generator_current_number =
@@ -887,7 +893,7 @@ impl<E: KvsEngine> IndexedDBEnvironment<E> {
             return Ok(before
                 .object_stores
                 .iter()
-                .map(|(_, store)| store.name.clone())
+                .map(|store| store.name.clone())
                 .collect());
         }
         self.engine
@@ -2426,6 +2432,7 @@ impl IndexedDBManager {
                 .delete_database(proxy_map.bottle_id, db_name.clone())
                 .recv()
             else {
+                *processed = true;
                 if sender
                     .send(BackendResult::Err(BackendError::DbErr(
                         "Failed to communicate with client storage.".to_string(),
@@ -2437,6 +2444,7 @@ impl IndexedDBManager {
                 return;
             };
             if let Err(err) = response {
+                *processed = true;
                 if sender
                     .send(BackendResult::Err(BackendError::DbErr(format!(
                         "Client storage error: {err:?}"
@@ -3141,6 +3149,32 @@ mod tests {
             .expect("the answer");
         assert!(env.pending_abort_callbacks.is_empty());
         assert_eq!(committed(&base_dir), (0, 1));
+    }
+
+    #[test]
+    fn test_the_read_before_a_commit_does_not_ask_for_each_object_store() {
+        let directory = std::path::PathBuf::from("/vedro-memory/test-many-object-stores");
+        let description = IndexedDBDescription {
+            name: "test_db".to_string(),
+            origin: test_origin(),
+        };
+        let engine =
+            SqliteEngine::new(directory, true, &description, ThreadPool::global()).unwrap();
+        let (sender, _receiver) = generic_channel::channel().unwrap();
+        let env = IndexedDBEnvironment::new(engine, sender);
+        for number in 0..20_000 {
+            env.engine
+                .create_store(&format!("store {number}"), None, number % 2 == 0)
+                .unwrap();
+        }
+
+        let start = Instant::now();
+        let snapshot = env.snapshot().expect("a snapshot");
+        let took = start.elapsed();
+
+        assert_eq!(snapshot.object_stores.len(), 20_000);
+        // Several statements for each store take seconds here.
+        assert!(took < Duration::from_millis(500), "{took:?}");
     }
 
     #[test]

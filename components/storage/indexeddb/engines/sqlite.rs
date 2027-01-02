@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
@@ -14,7 +15,8 @@ use servo_base::threadpool::ThreadPool;
 use storage_traits::indexeddb::{
     AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, AsyncSchemaOperation,
     BackendError, CreateObjectResult, IndexKeys, IndexedDBIndex, IndexedDBKeyRange,
-    IndexedDBKeyType, IndexedDBRecord, IndexedDBTxnMode, IterationLimit, KeyPath, PutItemResult,
+    IndexedDBKeyType, IndexedDBObjectStore, IndexedDBRecord, IndexedDBTxnMode, IterationLimit,
+    KeyPath, PutItemResult,
 };
 use vedro::{DATABASE_FILE, database_in, is_held_in_memory, keep_in_memory};
 
@@ -1206,6 +1208,45 @@ impl KvsEngine for SqliteEngine {
         Ok(indexes)
     }
 
+    fn all_object_stores(&self) -> Result<Vec<IndexedDBObjectStore>, Self::Error> {
+        let mut indexes: HashMap<i32, Vec<IndexedDBIndex>> = HashMap::new();
+        let mut stmt = self
+            .connection
+            .prepare("SELECT * FROM object_store_index")?;
+        for row in stmt.query_map([], |row| {
+            let model = object_store_index_model::Model::try_from(row)?;
+            Ok((
+                model.object_store_id,
+                IndexedDBIndex {
+                    name: model.name,
+                    key_path: read_key_path(&model.key_path)?,
+                    unique: model.unique_index,
+                    multi_entry: model.multi_entry_index,
+                },
+            ))
+        })? {
+            let (store, index) = row?;
+            indexes.entry(store).or_default().push(index);
+        }
+
+        let mut stmt = self.connection.prepare("SELECT * FROM object_store")?;
+        stmt.query_map([], |row| {
+            let model = object_store_model::Model::try_from(row)?;
+            let number = Some(model.auto_increment).filter(|number| *number != 0);
+            Ok(IndexedDBObjectStore {
+                key_path: model
+                    .key_path
+                    .map(|key_path| read_key_path(&key_path))
+                    .transpose()?,
+                has_key_generator: number.is_some(),
+                key_generator_current_number: number,
+                indexes: indexes.remove(&model.id).unwrap_or_default(),
+                name: model.name,
+            })
+        })?
+        .collect()
+    }
+
     fn version(&self) -> Result<u64, Self::Error> {
         let version: i64 =
             self.connection
@@ -1338,8 +1379,8 @@ mod tests {
     };
     use storage_traits::indexeddb::{
         AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, BackendError,
-        CreateObjectResult, IndexedDBKeyRange, IndexedDBKeyType, IndexedDBTxnMode, IterationLimit,
-        KeyPath, PutItemResult,
+        CreateObjectResult, IndexedDBKeyRange, IndexedDBKeyType, IndexedDBObjectStore,
+        IndexedDBTxnMode, IterationLimit, KeyPath, PutItemResult,
     };
     use url::Host;
 
@@ -1457,6 +1498,55 @@ mod tests {
             .recv()
             .unwrap()
             .expect("Failed to delete database");
+    }
+
+    #[test]
+    fn test_all_object_stores_reads_what_the_reads_of_one_store_do() {
+        let (_data_directory, path, created, _proxy_map, _handle) =
+            create_db("test_db".to_string());
+        let db = SqliteEngine::new(
+            path,
+            created,
+            &IndexedDBDescription {
+                name: "test_db".to_string(),
+                origin: test_origin(),
+            },
+            get_pool(),
+        )
+        .unwrap();
+        db.create_store("plain", None, false).unwrap();
+        db.create_store("keyed", Some(KeyPath::String("id".to_string())), true)
+            .unwrap();
+        for (name, unique, multi_entry) in [("by name", true, false), ("by tag", false, true)] {
+            SqliteEngine::create_index(
+                &db.connection,
+                "keyed",
+                name.to_string(),
+                KeyPath::String(name.to_string()),
+                unique,
+                multi_entry,
+            )
+            .unwrap();
+        }
+
+        let mut all = db.all_object_stores().unwrap();
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        let one_by_one: Vec<IndexedDBObjectStore> = ["keyed", "plain"]
+            .into_iter()
+            .map(|name| {
+                let number = db.key_generator_current_number(name).unwrap();
+                IndexedDBObjectStore {
+                    name: name.to_string(),
+                    key_path: db.key_path(name).unwrap(),
+                    has_key_generator: number.is_some(),
+                    key_generator_current_number: number,
+                    indexes: db.indexes(name).unwrap(),
+                }
+            })
+            .collect();
+
+        assert_eq!(all[0].indexes.len(), 2);
+        assert_eq!(format!("{all:?}"), format!("{one_by_one:?}"));
     }
 
     #[test]
