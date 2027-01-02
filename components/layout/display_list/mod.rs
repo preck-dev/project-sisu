@@ -9,8 +9,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock};
 
 use app_units::{AU_PER_PX, Au};
-use clip::Clip;
 pub(crate) use clip::ClipId;
+use clip::{Clip, ClipChains, StackingContextTreeClipStore};
 use euclid::{Box2D, Point2D, Rect, Scale, SideOffsets2D, Size2D, UnknownUnit, Vector2D};
 use fonts::{FontMetrics, ShapedTextSlice, TypographicMode};
 use gradient::WebRenderGradient;
@@ -212,9 +212,11 @@ pub(crate) struct DisplayListBuilder<'a> {
     /// See <https://drafts.csswg.org/css-backgrounds/#body-background>.
     paint_body_background: bool,
 
-    /// A mapping from [`ClipId`] To WebRender [`ClipChainId`] used when building this WebRender
-    /// display list.
-    clip_map: Vec<ClipChainId>,
+    /// The clips of the `StackingContextTree`.
+    clip_store: &'a StackingContextTreeClipStore,
+
+    /// The WebRender [`ClipChainId`] of each of them that is in this display list.
+    clip_chains: ClipChains,
 
     /// An [`ImageResolver`] to use during display list construction.
     image_resolver: Arc<ImageResolver>,
@@ -393,7 +395,8 @@ impl DisplayListBuilder<'_> {
             moving: &stacking_context_tree.moving,
             inspector_highlight: highlighted_dom_node.map(InspectorHighlight::for_node),
             paint_body_background: true,
-            clip_map: Default::default(),
+            clip_store: &stacking_context_tree.clip_store,
+            clip_chains: Default::default(),
             image_resolver,
             mask_images,
             mask_budget: Default::default(),
@@ -414,10 +417,6 @@ impl DisplayListBuilder<'_> {
         builder.paint_info.caret_property_binding = None;
 
         builder.add_all_spatial_nodes();
-
-        for clip in stacking_context_tree.clip_store.0.iter() {
-            builder.add_clip_to_display_list(clip);
-        }
 
         // Add a single hit test that covers the entire viewport, so that WebRender knows
         // which pipeline it hits when doing hit testing.
@@ -504,14 +503,25 @@ impl DisplayListBuilder<'_> {
         self.paint_info.scroll_tree.webrender_id(id)
     }
 
-    fn clip_chain_id(&self, id: ClipId) -> ClipChainId {
-        match id {
-            ClipId::INVALID => ClipChainId::INVALID,
-            _ => *self
-                .clip_map
-                .get(id.0)
-                .expect("Should never try to get clip before adding it to WebRender display list"),
+    /// The chain of the clip `id` of the stacking context tree, which is put into the list with
+    /// those around it if it is not there yet.
+    fn clip_chain_id(&mut self, id: ClipId) -> ClipChainId {
+        if let Some(chain) = self.clip_chains.get(id) {
+            return chain;
         }
+        let store = self.clip_store;
+        for missing in self.clip_chains.missing(store, id) {
+            let clip = store.get(missing);
+            let parent = self
+                .clip_chains
+                .get(clip.parent_clip_id)
+                .expect("The clip around this one should be in the list");
+            let chain = self.add_clip_to_display_list(clip, parent);
+            self.clip_chains.set(missing, chain);
+        }
+        self.clip_chains
+            .get(id)
+            .expect("The clip should be in the list now")
     }
 
     pub(crate) fn add_all_spatial_nodes(&mut self) {
@@ -582,20 +592,13 @@ impl DisplayListBuilder<'_> {
         self.paint_info.scroll_tree = scroll_tree;
     }
 
-    /// Add the given [`Clip`] to the WebRender display list and create a mapping from
-    /// its [`ClipId`] to a WebRender [`ClipChainId`]. This happens:
-    ///  - When WebRender display list construction starts: All clips created during the
-    ///    `StackingContextTree` construction are added in one batch. These clips are used
-    ///    for things such as `overflow: scroll` elements.
+    /// Add the given [`Clip`] to the WebRender display list, inside the chain `parent`, and
+    /// return its [`ClipChainId`]. This happens:
+    ///  - The first time that something in the list is clipped by a clip of the
+    ///    `StackingContextTree`, as of an `overflow: scroll` element: see [`Self::clip_chain_id`].
     ///  - When a clip is added during WebRender display list construction for individual
     ///    items. In that case, this is called by [`Self::maybe_create_clip`].
-    pub(crate) fn add_clip_to_display_list(&mut self, clip: &Clip) -> ClipChainId {
-        assert_eq!(
-            clip.id.0,
-            self.clip_map.len(),
-            "Clips should be added in order"
-        );
-
+    fn add_clip_to_display_list(&mut self, clip: &Clip, parent: ClipChainId) -> ClipChainId {
         let spatial_id = self.spatial_id(clip.parent_scroll_node_id);
         let new_clip_id = if clip.radii.is_zero() {
             self.wr().define_clip_rect(spatial_id, clip.rect)
@@ -614,18 +617,15 @@ impl DisplayListBuilder<'_> {
         // used for primitives, but `None` is used for stacking contexts and clip chains. We convert
         // to the `Option<ClipChainId>` representation here. Just passing Some(ClipChainId::INVALID)
         // leads to a crash.
-        let parent_clip_chain_id = match self.clip_chain_id(clip.parent_clip_id) {
+        let parent_clip_chain_id = match parent {
             ClipChainId::INVALID => None,
             parent => Some(parent),
         };
-        let clip_chain_id = self.define_clip_chain(parent_clip_chain_id, [new_clip_id]);
-        self.clip_map.push(clip_chain_id);
-        clip_chain_id
+        self.define_clip_chain(parent_clip_chain_id, [new_clip_id])
     }
 
     /// Add a new clip to the WebRender display list being built. This only happens during
-    /// WebRender display list building and these clips should be added after all clips
-    /// from the `StackingContextTree` have already been processed.
+    /// WebRender display list building.
     fn maybe_create_clip(
         &mut self,
         state: &TraversalState,
@@ -637,13 +637,14 @@ impl DisplayListBuilder<'_> {
             return None;
         }
 
-        Some(self.add_clip_to_display_list(&Clip {
-            id: ClipId(self.clip_map.len()),
+        let parent = self.clip_chain_id(state.clip_id);
+        let clip = Clip {
             radii,
             rect,
             parent_scroll_node_id: state.spatial_id,
             parent_clip_id: state.clip_id,
-        }))
+        };
+        Some(self.add_clip_to_display_list(&clip, parent))
     }
 
     fn push_webrender_stacking_context_for_transform_if_necessary(
@@ -868,7 +869,7 @@ impl DisplayListBuilder<'_> {
     }
 
     fn common_properties(
-        &self,
+        &mut self,
         state: &TraversalState,
         clip_rect: units::LayoutRect,
         style: &ComputedValues,
@@ -1607,7 +1608,7 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
 impl InspectorHighlight {
     fn register_fragment_of_highlighted_dom_node(
         &mut self,
-        builder: &DisplayListBuilder,
+        builder: &mut DisplayListBuilder,
         traversal_state: &TraversalState,
         fragment: &Arc<BoxFragment>,
     ) {

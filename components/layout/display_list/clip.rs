@@ -12,8 +12,8 @@ use style::values::computed::position::Position;
 use style::values::computed::{Length, LengthPercentage};
 use style::values::generics::basic_shape::{GenericShapeRadius, ShapeBox, ShapeGeometryBox};
 use style::values::generics::position::GenericPositionOrAuto;
-use webrender_api::BorderRadius;
 use webrender_api::units::{LayoutPoint, LayoutRect, LayoutSideOffsets, LayoutSize};
+use webrender_api::{BorderRadius, ClipChainId};
 
 use super::{BuilderForBoxFragment, compute_margin_box_radius};
 use crate::fragment_tree::BoxFragmentWithStyle;
@@ -40,11 +40,47 @@ impl Default for ClipId {
 /// Only the former are stored in a [`ClipStore`].
 #[derive(Clone, MallocSizeOf)]
 pub(crate) struct Clip {
-    pub id: ClipId,
     pub radii: BorderRadius,
     pub rect: LayoutRect,
     pub parent_scroll_node_id: ScrollTreeNodeId,
     pub parent_clip_id: ClipId,
+}
+
+/// The clip chains of a display list that stand for clips of the [`StackingContextTreeClipStore`].
+/// A clip gets one only when something in the list is clipped by it, so that the clips of boxes
+/// that a list leaves out are not in it (issue #2939): a page of 20,000 rows with
+/// `overflow: hidden` has one for each row.
+#[derive(Default)]
+pub(crate) struct ClipChains(Vec<Option<ClipChainId>>);
+
+impl ClipChains {
+    /// The chain of `id` if it is in the list already. [`ClipId::INVALID`] always is.
+    pub(super) fn get(&self, id: ClipId) -> Option<ClipChainId> {
+        if id == ClipId::INVALID {
+            return Some(ClipChainId::INVALID);
+        }
+        self.0.get(id.0).copied().flatten()
+    }
+
+    /// The clips that the list still needs for `id`: it and those around it that are not in the
+    /// list yet, each after the one around it.
+    pub(super) fn missing(&self, store: &StackingContextTreeClipStore, id: ClipId) -> Vec<ClipId> {
+        let mut missing = Vec::new();
+        let mut next = id;
+        while self.get(next).is_none() {
+            missing.push(next);
+            next = store.get(next).parent_clip_id;
+        }
+        missing.reverse();
+        missing
+    }
+
+    pub(super) fn set(&mut self, id: ClipId, chain: ClipChainId) {
+        if self.0.len() <= id.0 {
+            self.0.resize(id.0 + 1, None);
+        }
+        self.0[id.0] = Some(chain);
+    }
 }
 
 /// A simple vector of [`Clip`] that is built during `StackingContextTree` construction.
@@ -67,7 +103,6 @@ impl StackingContextTreeClipStore {
     ) -> ClipId {
         let id = ClipId(self.0.len());
         self.0.push(Clip {
-            id,
             radii,
             rect,
             parent_scroll_node_id,
@@ -319,4 +354,40 @@ fn compute_shape_radius_for_ellipse(
         },
     };
     LayoutSize::new(radius_x, radius_y)
+}
+
+#[cfg(test)]
+mod tests {
+    use webrender_api::PipelineId;
+
+    use super::*;
+
+    fn add(store: &mut StackingContextTreeClipStore, parent: ClipId) -> ClipId {
+        store.add(
+            BorderRadius::zero(),
+            LayoutRect::zero(),
+            ScrollTreeNodeId { index: 0 },
+            parent,
+        )
+    }
+
+    #[test]
+    fn a_clip_is_listed_when_it_is_used_and_after_the_one_around_it() {
+        let mut store = StackingContextTreeClipStore::default();
+        let outer = add(&mut store, ClipId::INVALID);
+        let unused = add(&mut store, outer);
+        let middle = add(&mut store, outer);
+        let inner = add(&mut store, middle);
+
+        let mut chains = ClipChains::default();
+        assert!(chains.missing(&store, ClipId::INVALID).is_empty());
+        assert_eq!(chains.missing(&store, inner), [outer, middle, inner]);
+
+        for (number, id) in chains.missing(&store, inner).into_iter().enumerate() {
+            chains.set(id, ClipChainId(number as u64, PipelineId::dummy()));
+        }
+        assert_eq!(chains.get(unused), None);
+        assert!(chains.missing(&store, middle).is_empty());
+        assert_eq!(chains.missing(&store, unused), [unused]);
+    }
 }
