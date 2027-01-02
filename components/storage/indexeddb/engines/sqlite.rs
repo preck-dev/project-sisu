@@ -3,9 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use log::{info, warn};
 use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
+use rusqlite::backup::{Backup, StepResult};
 use rusqlite::types::Type;
 use rusqlite::{Connection, Error, OptionalExtension, params};
 use sea_query::{Condition, Expr, ExprTrait, IntoCondition, SqliteQueryBuilder};
@@ -16,7 +18,7 @@ use storage_traits::indexeddb::{
     BackendError, CreateObjectResult, IndexedDBIndex, IndexedDBKeyRange, IndexedDBKeyType,
     IndexedDBRecord, IndexedDBTxnMode, IterationLimit, KeyPath, PutItemResult,
 };
-use vedro::{DATABASE_FILE, database_in, keep_in_memory};
+use vedro::{DATABASE_FILE, database_in, is_held_in_memory, keep_in_memory};
 
 use crate::indexeddb::engines::{KvsEngine, KvsTransaction};
 use crate::indexeddb::{IndexedDBDescription, backend_error_from_sqlite_error};
@@ -84,6 +86,9 @@ fn read_key_path(stored: &[u8]) -> Result<KeyPath, Error> {
 /// The transaction of the database's file that the requests of one readwrite or upgrade
 /// transaction run in, batch after batch. What is written in it is part of the database only once
 /// it is committed: rolling it back, or ending the process, leaves the database as it was.
+///
+/// A database held in memory lets nobody read it while a transaction writes in it, so there the
+/// requests run in a copy of it, and the commit puts the copy in its place.
 #[derive(Clone, Default)]
 pub struct Writer(Arc<Mutex<WriterState>>);
 
@@ -114,14 +119,46 @@ impl WriterState {
     /// The connection to write through, which is opened at the first use. `None` once ended.
     fn begin(&mut self, path: &Path) -> Result<Option<&Connection>, Error> {
         if matches!(self, WriterState::NotBegun) {
-            let connection = Connection::open(path)?;
-            keep_in_memory(&connection, path)?;
+            let mut connection = open_database(path)?;
+            if is_held_in_memory(path) {
+                let mut copy = Connection::open_in_memory()?;
+                copy.execute_batch("PRAGMA encoding = 'UTF-16'; PRAGMA temp_store = MEMORY;")?;
+                copy_database(&connection, &mut copy)?;
+                connection = copy;
+            }
             connection.execute_batch("PRAGMA synchronous = NORMAL; BEGIN IMMEDIATE;")?;
             *self = WriterState::Open(connection);
         }
         match self {
             WriterState::Open(connection) => Ok(Some(connection)),
             _ => Ok(None),
+        }
+    }
+}
+
+fn open_database(path: &Path) -> Result<Connection, Error> {
+    let connection = Connection::open(path)?;
+    keep_in_memory(&connection, path)?;
+    Ok(connection)
+}
+
+/// Puts what the database of `from` holds in the place of what the one of `to` holds. A database
+/// in memory takes nothing while another connection reads it, so this waits for the readers.
+fn copy_database(from: &Connection, to: &mut Connection) -> Result<(), Error> {
+    let backup = Backup::new(from, to)?;
+    let started = Instant::now();
+    loop {
+        match backup.step(-1)? {
+            StepResult::Done => return Ok(()),
+            _ if started.elapsed() < Duration::from_secs(5) => {
+                std::thread::sleep(Duration::from_millis(1));
+            },
+            _ => {
+                return Err(Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    None,
+                ));
+            },
         }
     }
 }
@@ -999,7 +1036,11 @@ impl SqliteEngine {
         if let Some(version) = version {
             write_version(connection, version)?;
         }
-        connection.execute_batch("COMMIT;")
+        connection.execute_batch("COMMIT;")?;
+        if is_held_in_memory(&self.db_path) {
+            copy_database(connection, &mut open_database(&self.db_path)?)?;
+        }
+        Ok(())
     }
 }
 

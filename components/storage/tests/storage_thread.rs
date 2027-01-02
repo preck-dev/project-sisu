@@ -22,8 +22,8 @@ use storage_traits::client_storage::{
     StorageType,
 };
 use storage_traits::indexeddb::{
-    AsyncSchemaOperation, BackendError, IndexedDBThreadMsg, IndexedDBTxnMode, KeyPath,
-    SyncOperation,
+    AsyncSchemaOperation, BackendError, ConnectionMsg, IndexedDBThreadMsg, IndexedDBTxnMode,
+    KeyPath, SyncOperation,
 };
 use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use uuid::Uuid;
@@ -253,7 +253,21 @@ fn test_end_of_private_session_empties_indexeddb() {
         )),
     )
     .unwrap();
-    opened.recv().unwrap();
+    let ConnectionMsg::Upgrade { transaction, .. } = opened.recv().unwrap() else {
+        panic!("a new database is upgraded");
+    };
+    let (callback, committed) = idb_callback();
+    GenericSend::send(
+        &threads,
+        IndexedDBThreadMsg::Sync(SyncOperation::Commit(
+            callback,
+            origin(),
+            "db".to_string(),
+            transaction,
+        )),
+    )
+    .unwrap();
+    committed.recv().unwrap().result.unwrap();
     let databases = || {
         let (callback, receiver) = idb_callback();
         GenericSend::send(

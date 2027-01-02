@@ -2702,8 +2702,19 @@ mod tests {
         env.start_transaction(test_origin(), "test_db".to_string(), 1, Some(sender));
         receiver.recv().unwrap().unwrap();
 
+        let records = || {
+            let database = vedro::database_in(&directory, vedro::DATABASE_FILE);
+            rusqlite::Connection::open(database)
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM object_data", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
         assert_eq!(env.object_store_names(), Ok(vec!["books".to_string()]));
+        assert_eq!(records(), 0);
         env.commit_transaction(1).unwrap();
+        assert_eq!(records(), 1);
     }
 
     #[test]

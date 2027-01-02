@@ -74,19 +74,19 @@ pub fn database_in(directory: &Path, file_name: &str) -> PathBuf {
     }
 }
 
+/// Whether `database`, as [`database_in`] gave it, is held in memory and is no file.
+pub fn is_held_in_memory(database: &Path) -> bool {
+    database
+        .to_str()
+        .is_some_and(|database| database.ends_with("?vfs=memdb"))
+}
+
 /// Stop SQLite from writing files of its own for a database that is held in memory: the journal
 /// of a transaction, and the temporary tables of a large statement. Does nothing for a database
 /// that is a file.
 pub fn keep_in_memory(connection: &Connection, database: &Path) -> rusqlite::Result<()> {
-    if database
-        .to_str()
-        .is_some_and(|database| database.ends_with("?vfs=memdb"))
-    {
-        // A transaction that spilled its cache into the database before its commit would keep
-        // every reader out until it ends.
-        connection.execute_batch(
-            "PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY; PRAGMA cache_spill = OFF;",
-        )?;
+    if is_held_in_memory(database) {
+        connection.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY;")?;
     }
     Ok(())
 }
