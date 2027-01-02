@@ -5474,22 +5474,42 @@ impl Document {
             "domContentLoadedEventEnd" => {
                 self.navigation_timing().dom_content_loaded_event_end.get()
             },
+            "domLoading" => self.navigation_timing().dom_loading.get(),
             "domComplete" => self.navigation_timing().dom_complete.get(),
             "loadEventStart" => self.navigation_timing().load_event_start.get(),
             "loadEventEnd" => self.navigation_timing().load_event_end.get(),
-            "redirectStart" | "redirectEnd" | "secureConnectionStart" | "responseEnd" => self
-                .resource_fetch_timing()
-                .as_ref()
-                .and_then(|resource_fetch_timing| match name {
-                    "redirectStart" => resource_fetch_timing.redirect_start,
-                    "redirectEnd" => resource_fetch_timing.redirect_end,
-                    "secureConnectionStart" => resource_fetch_timing
-                        .final_connection_timing_info
-                        .as_ref()
-                        .and_then(|info| info.secure_connection_start_time),
-                    "responseEnd" => resource_fetch_timing.response_end,
+            // The times of the request, each as `PerformanceTiming` gives it.
+            "redirectStart" |
+            "redirectEnd" |
+            "fetchStart" |
+            "domainLookupStart" |
+            "domainLookupEnd" |
+            "connectStart" |
+            "connectEnd" |
+            "secureConnectionStart" |
+            "requestStart" |
+            "responseStart" |
+            "responseEnd" => self.resource_fetch_timing().as_ref().and_then(|timing| {
+                let connection = timing.final_connection_timing_info.as_ref();
+                match name {
+                    "redirectStart" => timing.redirect_start,
+                    "redirectEnd" => timing.redirect_end,
+                    "fetchStart" => timing.fetch_start,
+                    // `domainLookupEnd` too: the end of the lookup is not recorded.
+                    "domainLookupStart" | "domainLookupEnd" => {
+                        connection.and_then(|info| info.domain_lookup_start_time)
+                    },
+                    "connectStart" => connection.and_then(|info| info.connection_start_time),
+                    "connectEnd" => connection.and_then(|info| info.connection_end_time),
+                    "secureConnectionStart" => {
+                        connection.and_then(|info| info.secure_connection_start_time)
+                    },
+                    "requestStart" => timing.request_start,
+                    "responseStart" => timing.response_start,
+                    "responseEnd" => timing.response_end,
                     _ => None,
-                }),
+                }
+            }),
             _ => {
                 return Err(Error::Operation(Some(format!(
                     "{name} hasn't been implemented."
