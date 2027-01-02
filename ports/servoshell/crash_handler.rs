@@ -18,12 +18,28 @@ static FILTER_WAITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 #[cfg(target_os = "windows")]
 const TRACE_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// The longest that writing a trace may take before the process is ended all the same: a crash
-/// inside the allocator leaves its lock held, and writing would wait for it for ever.
+/// A crash inside the allocator leaves its lock held, and writing the trace would wait for it
+/// for ever. The process is ended once the crashed thread has used no processor time for this
+/// long: it waits then. A trace that is being written may take longer, as it does while the
+/// names are looked up in a large debug build.
 #[cfg(target_os = "linux")]
-const TRACE_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+const TRACE_STANDSTILL_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// The bytes of the stack of the thread that holds a crashed process to [`TRACE_TIME_LIMIT`].
+/// The longest that writing a trace may take before the process is ended all the same, also when
+/// the crashed thread goes on using the processor.
+#[cfg(target_os = "linux")]
+const TRACE_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// [`TRACE_TIME_LIMIT`] in seconds. A test makes it shorter.
+#[cfg(target_os = "linux")]
+pub(crate) static TRACE_TIME_LIMIT_SECONDS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(TRACE_TIME_LIMIT.as_secs() as usize);
+
+/// How often the thread that holds a crashed process to those limits looks at it.
+#[cfg(target_os = "linux")]
+const LIMIT_LOOKS_PER_SECOND: u32 = 10;
+
+/// The bytes of the stack of the thread that holds a crashed process to the time limits.
 #[cfg(target_os = "linux")]
 const LIMIT_STACK_SIZE: usize = 64 * 1024;
 
@@ -242,8 +258,9 @@ fn map_stack(size: usize) -> *mut u8 {
     }
 }
 
-/// Start a thread that ends the process with `signal` once [`TRACE_TIME_LIMIT`] is over. False
-/// if the system refuses one, as it does in the compiler process under its lockdown.
+/// Start a thread that ends the process with `signal` once the calling thread has stood still for
+/// [`TRACE_STANDSTILL_LIMIT`], and after [`TRACE_TIME_LIMIT`] in any case. False if the system
+/// refuses a thread, as it does in the compiler process under its lockdown.
 ///
 /// The thread is made by the crash and not by [`install`], because a process must have one thread
 /// when it enters the lockdown. `pthread_create` allocates, so this is `clone` on a stack that is
@@ -263,6 +280,10 @@ fn start_time_limit(signal: i32) -> bool {
         let mut all: libc::sigset_t = std::mem::zeroed();
         let mut before: libc::sigset_t = std::mem::zeroed();
         libc::sigfillset(&mut all);
+        CRASHED_THREAD.store(
+            libc::syscall(libc::SYS_gettid) as i32,
+            std::sync::atomic::Ordering::SeqCst,
+        );
         libc::pthread_sigmask(libc::SIG_SETMASK, &all, &mut before);
         let thread = libc::clone(
             end_after_time_limit,
@@ -280,21 +301,55 @@ fn start_time_limit(signal: i32) -> bool {
     }
 }
 
+/// The thread that crashed, for the thread of [`start_time_limit`] to look at.
+#[cfg(target_os = "linux")]
+static CRASHED_THREAD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// The processor time that `thread` of this process has used, as seconds and nanoseconds. Zeros
+/// if the system does not say, which then counts as standing still.
+#[cfg(target_os = "linux")]
+fn processor_time(thread: i32) -> (libc::time_t, libc::c_long) {
+    // The kernel's number for the clock of one thread's processor time.
+    let clock: libc::clockid_t = (!thread << 3) | 6;
+    // SAFETY: a time of zeros is a valid value, which the system call writes. It takes nothing
+    // else but numbers.
+    unsafe {
+        let mut used: libc::timespec = std::mem::zeroed();
+        libc::syscall(libc::SYS_clock_gettime, clock, &raw mut used);
+        (used.tv_sec, used.tv_nsec)
+    }
+}
+
 /// The thread of [`start_time_limit`]. It shares the crashed thread's storage, so it makes system
 /// calls and nothing else: no lock, no memory, nothing of Rust's standard library. That is also
 /// why it sends the signal with `tgkill` and not with `raise`, which works on the C library's
 /// record of the calling thread, here that of the crashed one.
 #[cfg(target_os = "linux")]
 extern "C" fn end_after_time_limit(signal: *mut std::ffi::c_void) -> i32 {
+    use std::sync::atomic::Ordering;
+
     let signal = signal.addr() as i32;
-    let mut left = libc::timespec {
-        tv_sec: TRACE_TIME_LIMIT.as_secs() as libc::time_t,
-        tv_nsec: 0,
-    };
+    let crashed = CRASHED_THREAD.load(Ordering::SeqCst);
+    let looks = TRACE_TIME_LIMIT_SECONDS.load(Ordering::SeqCst) * LIMIT_LOOKS_PER_SECOND as usize;
+    let standstill_looks = TRACE_STANDSTILL_LIMIT.as_secs() as u32 * LIMIT_LOOKS_PER_SECOND;
+    let mut used = processor_time(crashed);
+    let mut stood_still = 0;
     // SAFETY: every pointer is to a value on this stack, and the calls take nothing else but
     // numbers.
     unsafe {
-        while libc::syscall(libc::SYS_nanosleep, &raw const left, &raw mut left) != 0 {}
+        for _ in 0..looks {
+            let mut left = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: (1_000_000_000 / LIMIT_LOOKS_PER_SECOND) as _,
+            };
+            while libc::syscall(libc::SYS_nanosleep, &raw const left, &raw mut left) != 0 {}
+            let now = processor_time(crashed);
+            stood_still = if now == used { stood_still + 1 } else { 0 };
+            used = now;
+            if stood_still >= standstill_looks {
+                break;
+            }
+        }
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = libc::SIG_DFL;
         libc::sigaction(signal, &action, std::ptr::null_mut());

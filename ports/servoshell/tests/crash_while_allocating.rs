@@ -37,7 +37,7 @@ mod linux {
     use std::os::unix::process::ExitStatusExt;
     use std::process::{Command, Stdio};
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::time::{Duration, Instant};
     use std::{env, thread};
 
@@ -57,6 +57,9 @@ mod linux {
     // SAFETY: each call is the system allocator's, under a lock.
     unsafe impl GlobalAlloc for Locking {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            if BUSY_MILLISECONDS.load(Ordering::SeqCst) != 0 {
+                work(BUSY_MILLISECONDS.swap(0, Ordering::SeqCst));
+            }
             let _lock = ALLOCATOR_LOCK.lock();
             // SAFETY: as the caller of this function promises.
             unsafe { System.alloc(layout) }
@@ -71,6 +74,25 @@ mod linux {
 
     #[global_allocator]
     static ALLOCATOR: Locking = Locking;
+
+    /// How long the next allocation keeps its thread working, once. Zero for not at all.
+    static BUSY_MILLISECONDS: AtomicU64 = AtomicU64::new(0);
+
+    /// Use this much processor time on this thread, and no memory.
+    fn work(milliseconds: u64) {
+        let used = || {
+            // SAFETY: a time of zeros is a valid value, which the system writes.
+            unsafe {
+                let mut time: libc::timespec = std::mem::zeroed();
+                libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time);
+                Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+            }
+        };
+        let end = used().saturating_add(Duration::from_millis(milliseconds));
+        while used() < end {
+            std::hint::spin_loop();
+        }
+    }
 
     /// Whether `malloc` is held too. Rust's standard library takes some of its memory from the
     /// system's allocator and not from [`ALLOCATOR`], a thread's record for one.
@@ -99,6 +121,7 @@ mod linux {
     /// Crash as a process does whose allocator aborts: on the thread that holds its lock.
     fn crash(lockdown: &str) {
         crash_handler::install();
+        let (lockdown, then) = lockdown.split_once(", ").unwrap_or((lockdown, "waits"));
         match lockdown {
             "none" => {},
             "no limit" => return crash_without_a_limit(),
@@ -110,7 +133,21 @@ mod linux {
                 .expect("the lockdown of the compiler"),
             other => panic!("no lockdown is called {other}"),
         }
-        let _held = ALLOCATOR_LOCK.lock();
+        // The lock stays held, so that the handler waits for ever, unless the test asks for a
+        // handler that works: for a while, or for ever.
+        let _held = match then {
+            "waits" => Some(ALLOCATOR_LOCK.lock()),
+            "works" => {
+                BUSY_MILLISECONDS.store(3_000, Ordering::SeqCst);
+                None
+            },
+            "never stops working" => {
+                crash_handler::TRACE_TIME_LIMIT_SECONDS.store(4, Ordering::SeqCst);
+                BUSY_MILLISECONDS.store(u64::MAX, Ordering::SeqCst);
+                None
+            },
+            other => panic!("the handler cannot be made to do: {other}"),
+        };
         // SAFETY: `raise` takes a number and reads no memory of ours.
         unsafe { libc::raise(libc::SIGSEGV) };
     }
@@ -195,6 +232,26 @@ mod linux {
         assert!(took >= Duration::from_secs(2), "{took:?}\n{error}");
     }
 
+    /// A trace that takes longer than a waiting thread is given is written to its end, as long as
+    /// the thread works: here under a lockdown and without one.
+    fn a_trace_that_takes_long_is_written() {
+        for lockdown in ["none, works", "content, works"] {
+            let (error, took) = crashed_run(lockdown);
+            assert!(took >= Duration::from_secs(3), "{took:?}\n{error}");
+            // The frame of this program's `main`, by its name or its place.
+            assert!(
+                error.matches("crash_while_allocating").count() >= 3,
+                "{lockdown}\n{error}"
+            );
+        }
+    }
+
+    /// A handler that works for ever is ended too, by the limit on the whole.
+    fn a_handler_that_never_stops_working_is_ended() {
+        let (_, took) = crashed_run("content, never stops working");
+        assert!(took >= Duration::from_secs(4), "{took:?}");
+    }
+
     /// The compiler's lockdown allows no second thread, so there is no time limit: the trace is
     /// then written without a thing that allocates, to its last frame.
     fn under_a_lockdown_without_threads() {
@@ -217,9 +274,17 @@ mod linux {
             return;
         }
 
-        let tests: [(&str, fn()); 4] = [
+        let tests: [(&str, fn()); 6] = [
             ("without_a_lockdown", without_a_lockdown),
             ("under_the_lockdown", under_the_lockdown),
+            (
+                "a_trace_that_takes_long_is_written",
+                a_trace_that_takes_long_is_written,
+            ),
+            (
+                "a_handler_that_never_stops_working_is_ended",
+                a_handler_that_never_stops_working_is_ended,
+            ),
             (
                 "under_a_lockdown_without_threads",
                 under_a_lockdown_without_threads,
