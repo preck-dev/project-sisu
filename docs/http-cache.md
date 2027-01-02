@@ -11,6 +11,19 @@ The network keeps answers in memory so that a page that is loaded again does not
 again (`components/net/http_cache.rs`). There is one such cache for ordinary browsing and one
 for private browsing.
 
+## Kept apart by site
+
+An answer is found only by a request of the same site below the same site in the address field
+(`CacheKey`, issue #2738, [the design](design/kept-apart.md)). So a page cannot learn by time what
+another site has loaded: the same picture in the pages of two sites is fetched and kept twice. A
+request that changes something at a server (`POST`, say) has the answers at its address asked for
+again in its own part only. There is no setting for it.
+
+On disk (off by default, `network_http_disk_cache_enabled`) the key is the two sites and the
+address. What a page without a site of its own loads (a sandboxed frame, a `data:` page) is not
+written to disk, and neither is what the browser itself asks for. The file of a version before
+begins empty.
+
 ## Limits
 
 Each of the two has both:
@@ -34,9 +47,9 @@ answer does not push out the rest. A body that broke off is not kept: nobody is 
 it. An answer that has left is fetched again when it is next needed.
 
 The limit is for the whole cache, not for each site. A page can notice that an answer has left
-the cache, as it can with the limit of addresses. A cache kept apart by site (issue #2391)
-keeps this one limit for all its parts together, so that keeping it apart gives no site a new
-way to learn about another from what it pushes out.
+the cache, as it can with the limit of addresses. All the parts of the cache together have this
+one limit, so that keeping them apart gives no site a new way to learn about another from what
+it pushes out.
 
 These limits are about the bodies only. The pictures that are decoded from them are kept by the
 page that shows them, and the text of its scripts by the script engine.

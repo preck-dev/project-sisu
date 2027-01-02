@@ -10,6 +10,7 @@ use base64::Engine;
 use embedder_traits::resources::ResourceBytes;
 use net::hsts::{HstsEntry, HstsList, HstsPreloadList};
 use net_traits::IncludeSubdomains;
+use net_traits::third_party::NetworkPartition;
 use servo_url::ServoUrl;
 
 #[test]
@@ -32,6 +33,38 @@ fn test_hsts_entry_is_expired_when_it_has_reached_its_max_age() {
     };
 
     assert!(entry.is_expired());
+}
+
+/// What every host of a cleared site asked for goes, and nothing of another site. The list that
+/// comes with the browser still holds.
+#[test]
+fn test_clearing_sites_forgets_what_their_hosts_asked_for() {
+    let mut list = HstsList::default();
+    for host in ["a.test", "www.a.test", "nota.test", "google.com"] {
+        let entry = HstsEntry::new(host.to_owned(), IncludeSubdomains::NotIncluded, None);
+        list.push(entry.unwrap());
+    }
+    list.clear_sites(&["a.test".to_owned(), "google.com".to_owned()]);
+    for (host, is_secure) in [
+        ("a.test", false),
+        ("www.a.test", false),
+        ("nota.test", true),
+        ("accounts.google.com", true),
+    ] {
+        assert_eq!(list.is_host_secure(host), is_secure, "{host}");
+    }
+}
+
+#[test]
+fn test_hsts_entry_with_the_largest_max_age_is_not_expired() {
+    let entry = HstsEntry::new(
+        "example.com".to_owned(),
+        IncludeSubdomains::NotIncluded,
+        Some(StdDuration::from_secs(u64::MAX)),
+    )
+    .unwrap();
+
+    assert!(!entry.is_expired());
 }
 
 #[test]
@@ -494,7 +527,8 @@ fn test_apply_hsts_rules_for_a_host_under_a_preloaded_ending() {
     let list = HstsList::default();
     let apply = |address: &str| {
         let mut url = ServoUrl::parse(address).unwrap();
-        list.apply_hsts_rules(&mut url);
+        // The list that comes with the browser holds for whoever asks.
+        list.apply_hsts_rules(&mut url, &NetworkPartition::of_nobody());
         url.into_string()
     };
 

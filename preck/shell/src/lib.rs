@@ -105,6 +105,8 @@ pub mod animate;
 pub mod appearance;
 pub mod autoscroll;
 pub mod backdrop;
+#[cfg(feature = "window")]
+pub mod backdrop_view;
 pub mod blocked_days;
 pub mod bookmarks;
 pub mod broken;

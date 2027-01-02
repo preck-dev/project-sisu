@@ -14,10 +14,11 @@ use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{Referrer, Request, RequestBuilder};
 use net_traits::response::{Response, ResponseBody};
 use net_traits::{ResourceFetchTiming, ResourceTimingType};
-use servo_base::id::TEST_PIPELINE_ID;
 use servo_config::prefs::Preferences;
 use servo_url::ServoUrl;
 use tokio::sync::mpsc::unbounded_channel as unbounded;
+
+use crate::noted_page;
 
 #[tokio::test]
 async fn test_refreshing_resource_sets_done_chan_the_appropriate_value() {
@@ -32,7 +33,7 @@ async fn test_refreshing_resource_sets_done_chan_the_appropriate_value() {
         UrlWithBlobClaim::new(url.clone(), None),
         Referrer::NoReferrer,
     )
-    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .pipeline_id(noted_page())
     .origin(url.origin())
     .build();
     let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
@@ -46,9 +47,9 @@ async fn test_refreshing_resource_sets_done_chan_the_appropriate_value() {
         *response.body.lock() = body.clone();
         // First, store the 'normal' response.
         let mut resource = {
-            let guard = cache.get_or_guard(CacheKey::new(&request)).await;
+            let guard = cache.get_or_guard(CacheKey::of_request(&request)).await;
             guard.insert(&request, &response);
-            cache.get_or_guard(CacheKey::new(&request)).await
+            cache.get_or_guard(CacheKey::of_request(&request)).await
         };
         // Second, mutate the response into a 304 response, and refresh the stored one.
         response.status = StatusCode::NOT_MODIFIED.into();
@@ -87,7 +88,7 @@ async fn test_skip_incomplete_cache_for_range_request_with_no_end_bound() {
         UrlWithBlobClaim::new(url.clone(), None),
         Referrer::NoReferrer,
     )
-    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .pipeline_id(noted_page())
     .origin(url.origin())
     .headers(headers)
     .build();
@@ -141,7 +142,7 @@ fn range_request(range: Option<&str>) -> net_traits::request::Request {
         UrlWithBlobClaim::new(url.clone(), None),
         Referrer::NoReferrer,
     )
-    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .pipeline_id(noted_page())
     .origin(url.origin())
     .headers(headers)
     .build()
@@ -296,7 +297,7 @@ async fn a_part_keeps_its_range_after_a_304() {
 
         let mut not_modified = stored_response(StatusCode::NOT_MODIFIED, None, vec![]);
         not_modified.headers.remove(CONTENT_LENGTH);
-        let mut resources = cache.get_or_guard(CacheKey::new(&request)).await;
+        let mut resources = cache.get_or_guard(CacheKey::of_request(&request)).await;
         let refreshed = refresh(
             &request,
             not_modified,
@@ -318,7 +319,7 @@ fn build_stale_while_revalidate_test_request() -> net_traits::request::Request {
         UrlWithBlobClaim::new(url.clone(), None),
         Referrer::NoReferrer,
     )
-    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .pipeline_id(noted_page())
     .origin(url.origin())
     .build()
 }
@@ -399,7 +400,7 @@ async fn test_stale_while_revalidate_not_used_when_request_demands_revalidation(
         UrlWithBlobClaim::new(url.clone(), None),
         Referrer::NoReferrer,
     )
-    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .pipeline_id(noted_page())
     .origin(url.origin())
     .headers(req_headers)
     .build();
@@ -431,7 +432,7 @@ async fn http_cache_get_items() {
         UrlWithBlobClaim::new(url.clone(), None),
         Referrer::NoReferrer,
     )
-    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .pipeline_id(noted_page())
     .origin(url.origin())
     .build();
     let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
@@ -468,7 +469,7 @@ async fn http_cache_size() {
             UrlWithBlobClaim::new(url.clone(), None),
             Referrer::NoReferrer,
         )
-        .pipeline_id(Some(TEST_PIPELINE_ID))
+        .pipeline_id(noted_page())
         .origin(url.origin())
         .build();
         let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
@@ -500,7 +501,7 @@ async fn http_cache_do_not_evict_unfinished_requests() {
             UrlWithBlobClaim::new(url.clone(), None),
             Referrer::NoReferrer,
         )
-        .pipeline_id(Some(TEST_PIPELINE_ID))
+        .pipeline_id(noted_page())
         .origin(url.origin())
         .build();
         let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
@@ -521,7 +522,7 @@ async fn http_cache_do_not_evict_unfinished_requests() {
             UrlWithBlobClaim::new(url.clone(), None),
             Referrer::NoReferrer,
         )
-        .pipeline_id(Some(TEST_PIPELINE_ID))
+        .pipeline_id(noted_page())
         .origin(url.origin())
         .build();
         let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
@@ -882,7 +883,7 @@ async fn answer_after_a_304(cache: &HttpCache, range: &str) -> Response {
     let request = range_request(Some(range));
     let mut not_modified = stored_response(StatusCode::NOT_MODIFIED, None, vec![]);
     not_modified.headers.remove(CONTENT_LENGTH);
-    let mut resources = cache.get_or_guard(CacheKey::new(&request)).await;
+    let mut resources = cache.get_or_guard(CacheKey::of_request(&request)).await;
     refresh(
         &request,
         not_modified,
@@ -1001,7 +1002,7 @@ fn limited_request(name: &str) -> Request {
         UrlWithBlobClaim::new(url.clone(), None),
         Referrer::NoReferrer,
     )
-    .pipeline_id(Some(TEST_PIPELINE_ID))
+    .pipeline_id(noted_page())
     .origin(url.origin())
     .build()
 }
@@ -1043,7 +1044,7 @@ async fn above_the_limit_of_bytes_what_was_used_longest_ago_leaves() {
     // The first is used again, so the second is now the one used longest ago.
     drop(
         cache
-            .get_or_guard(CacheKey::new(&limited_request("a")))
+            .get_or_guard(CacheKey::of_request(&limited_request("a")))
             .await,
     );
     store_and_trim(&cache, "i", 100).await;

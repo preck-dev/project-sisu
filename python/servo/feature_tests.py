@@ -30,6 +30,7 @@ def run(command: str, features: list[str], cargo_args: list[str], **options: boo
     base.target = SimpleNamespace(is_cross_build=lambda: False)
     base.features = features
     base.enable_media = False
+    base.media_rust = False
     # The real one runs `cargo metadata`. `command_base_tests.py` tests what is made of its answer.
     base.workspace_features = lambda env: {}
     output = io.StringIO()
@@ -154,7 +155,7 @@ class BoaGlueStep(unittest.TestCase):
         command = "cargo test --locked -p script_tests --no-default-features --features boa,gc-stress"
         workflow = (TOP_DIR / ".github" / "workflows" / "build-linux.yml").read_text(encoding="utf-8")
         lines = [line.strip() for line in workflow.splitlines() if line.strip().startswith(command)]
-        self.assertEqual(lines, [f"{command} -- glue:: size_of::"])
+        self.assertEqual(lines, [f"{command} -- glue:: isolated_worlds:: size_of::"])
 
 
 def run_tests() -> bool:

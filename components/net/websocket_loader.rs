@@ -25,6 +25,7 @@ use http::HeaderMap;
 use http::header::{self, HeaderName, HeaderValue};
 use log::{debug, trace, warn};
 use net_traits::request::{RequestBuilder, RequestMode, UnreadableReport};
+use net_traits::third_party::NetworkPartition;
 use net_traits::{CookieSource, MessageData, WebSocketDomAction, WebSocketNetworkEvent};
 use profile_traits::generic_callback::GenericCallback as ProfileGenericCallback;
 use servo_base::generic_channel::CallbackSetter;
@@ -134,6 +135,7 @@ fn process_ws_response(
     resource_url: &ServoUrl,
     protocols: &[String],
     takes_cookies: bool,
+    partition: &NetworkPartition,
 ) -> Result<Option<String>, Error> {
     trace!("processing websocket http response for {}", resource_url);
     let mut protocol_in_use = None;
@@ -164,12 +166,11 @@ fn process_ws_response(
         }
     }
 
-    if takes_cookies {
-        http_state
-            .hsts_list
-            .write()
-            .update_hsts_list_from_response(resource_url, response.headers());
-    }
+    http_state.hsts_list.write().update_hsts_list_from_response(
+        resource_url,
+        response.headers(),
+        partition,
+    );
 
     Ok(protocol_in_use)
 }
@@ -379,6 +380,7 @@ pub(crate) async fn start_websocket(
     resource_event_sender: ProfileGenericCallback<WebSocketNetworkEvent>,
     protocols: &[String],
     client: &net_traits::request::Request,
+    partition: &NetworkPartition,
     tls_config: TlsConfig,
     dom_action_receiver: CallbackSetter<WebSocketDomAction>,
     cancellation_listener: Arc<CancellationListener>,
@@ -407,7 +409,7 @@ pub(crate) async fn start_websocket(
     let mut door = Door::with_limits(road.proxy.clone(), road.gate.clone(), road.limits.clone());
 
     let admitted = Arc::new(Notify::new());
-    let mut asker = Asker::of(client, cancellation_listener.clone());
+    let mut asker = Asker::of(client, partition, cancellation_listener.clone());
     asker.admitted = Some(admitted.clone());
 
     // Race the entire connection attempt (including DNS, TCP and TLS) against
@@ -456,6 +458,7 @@ pub(crate) async fn start_websocket(
         &url,
         protocols,
         may_use_cookies(client, &url, http_state.is_private),
+        partition,
     )?;
 
     if !initiated_close.load(Ordering::SeqCst) {

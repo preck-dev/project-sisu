@@ -217,3 +217,22 @@ fn test_a_blob_without_a_type_is_shown_as_text() {
     server.close();
     assert_eq!(shown(), Ok(JSValue::String("text/plain".into())));
 }
+
+/// `Error.isError` is true for an object of an interface that inherits from `DOMException`
+/// (Web IDL). Asked of Boa only.
+#[cfg(not(feature = "spidermonkey"))]
+#[test]
+fn test_quota_exceeded_error_is_an_error() {
+    let servo_test = ServoTest::new();
+    let delegate = Rc::new(WebViewDelegateImpl::default());
+    let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
+        .delegate(delegate.clone())
+        .build();
+
+    let result = evaluate_javascript(
+        &servo_test,
+        webview,
+        "Error.isError(new QuotaExceededError())",
+    );
+    assert_eq!(result, Ok(JSValue::Boolean(true)));
+}

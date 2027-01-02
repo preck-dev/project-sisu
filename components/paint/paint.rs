@@ -1013,6 +1013,16 @@ impl Paint {
             .set_webview_hidden(webview_id, true)
     }
 
+    /// The release of a press that stands on this web view will not come (issue #2688).
+    pub fn cancel_press(&self, webview_id: WebViewId) {
+        if let Some(webview_renderer) = self
+            .painter_of_mut(webview_id)
+            .webview_renderer_mut(webview_id)
+        {
+            webview_renderer.cancel_press();
+        }
+    }
+
     pub fn set_hidpi_scale_factor(
         &self,
         webview_id: WebViewId,
@@ -1283,6 +1293,20 @@ impl Paint {
         }
         self.painter_of_mut(webview_id)
             .adjust_pinch_zoom(webview_id, pinch_zoom_delta, center);
+    }
+
+    /// How many scenes have been built in this process.
+    pub fn scenes_built_for_testing(&self) -> usize {
+        crate::painter::SCENES_BUILT.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// A part of the page fills the screen, or no longer does.
+    pub fn set_fullscreen(&self, webview_id: WebViewId, fullscreen: bool) {
+        if self.shutdown_state() != ShutdownState::NotShuttingDown {
+            return;
+        }
+        self.painter_of_mut(webview_id)
+            .set_fullscreen(webview_id, fullscreen);
     }
 
     pub fn pinch_zoom(&self, webview_id: WebViewId) -> f32 {

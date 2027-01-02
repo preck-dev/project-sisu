@@ -384,6 +384,7 @@ export function begin({ steps = ["terms", "mode"], mode = null, shipped, address
     record, // FR5: what is written in the profile
     sent: [], // FR2: what has left the computer; nothing in this model adds to it
     held: address, // FR8
+    later: [], // FR12
     opened: null,
     shipped,
     today,
@@ -394,6 +395,17 @@ export function begin({ steps = ["terms", "mode"], mode = null, shipped, address
 function open(state, view, focus = "heading") {
   return { ...state, view, focus, message: null, said: null };
 }
+
+// FR12: a second start while the screen is open. Its address is kept, and
+// nothing is asked of the network; at most 20.
+export const MOST_KEPT = 20;
+export function secondStart(state, address) {
+  if (!address || state.later.length >= MOST_KEPT) return state;
+  return { ...state, later: [...state.later, address] };
+}
+
+// What was kept, in the order in which it came: FR8 first, then FR12.
+const waiting = (state) => [...(state.held ? [state.held] : []), ...state.later];
 
 // FM10, FR5: the one write, at the end. FR9: the entry says which terms were
 // accepted and which notice was shown. FR11: when step 1 was shown again, one
@@ -411,7 +423,7 @@ function finish(state) {
       view: "done",
       focus: null,
       record: { ...state.before, entries: [...state.before.entries, entry] },
-      opened: ["what an ordinary start opens", ...(state.held ? [state.held] : [])], // FH2: no welcome page
+      opened: ["what an ordinary start opens", ...waiting(state)], // FH2: no welcome page
     };
   }
   return {
@@ -419,7 +431,7 @@ function finish(state) {
     view: "done",
     focus: null,
     record: { done: true, mode: state.choice, entries: [entry] },
-    opened: ["the welcome page", ...(state.held ? [state.held] : [])], // FH1, FH3
+    opened: ["the welcome page", ...waiting(state)], // FH1, FH3
   };
 }
 
@@ -438,7 +450,7 @@ export function activate(state, control) {
     case "step2/quit":
       // FN10: nothing written, nothing sent, the address given at start dropped.
       // FR11: at step 1 shown again, the record stays as it was.
-      return { ...state, view: "quit", focus: null, record: state.before, held: null };
+      return { ...state, view: "quit", focus: null, record: state.before, held: null, later: [] };
     case "privacy/back":
     case "terms/back":
       return open(state, "step1", state.from); // FK4
@@ -501,7 +513,7 @@ export function press(state, key) {
     case "Close":
       // The window's own close button, or the system's key for it (FN10).
       // From any view: the same as "Quit".
-      return { ...state, view: "quit", focus: null, record: state.before, held: null };
+      return { ...state, view: "quit", focus: null, record: state.before, held: null, later: [] };
     default:
       return state;
   }

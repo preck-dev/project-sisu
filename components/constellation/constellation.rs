@@ -196,6 +196,7 @@ use servo_constellation_traits::{
     SharedWorkerClientMessage, SharedWorkerConnect, SharedWorkerManagerMessage,
     SharedWorkerManagerSenders, StructuredSerializedData, TargetSnapshotParams, TraversalDirection,
     UserContentManagerAction, WindowSizeType, WorkerAnimationFrameTick,
+    service_worker_manager_channel,
 };
 use servo_url::{Host, ImmutableOrigin, OriginSnapshot, ServoUrl};
 use storage_traits::StorageThreads;
@@ -446,7 +447,7 @@ mod existing_contexts_tests {
 }
 
 /// Whether a browsing context shows the document of this pipeline.
-fn is_shown(
+pub(crate) fn is_shown(
     pipelines: &FxHashMap<PipelineId, Pipeline>,
     browsing_contexts: &FxHashMap<BrowsingContextId, BrowsingContext>,
     pipeline_id: PipelineId,
@@ -459,7 +460,7 @@ fn is_shown(
 }
 
 /// Whether every document above `browsing_context_id` is the one that its frame or tab shows.
-fn is_in_shown_page(
+pub(crate) fn is_in_shown_page(
     pipelines: &FxHashMap<PipelineId, Pipeline>,
     browsing_contexts: &FxHashMap<BrowsingContextId, BrowsingContext>,
     browsing_context_id: BrowsingContextId,
@@ -988,7 +989,9 @@ where
                 servo_base::threadboost::boost_thread(ThreadPriority::Elevated, BoostAffinity::Boost);
                 let (script_ipc_sender, script_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
-                let script_receiver = route_for_processes(script_ipc_receiver, opts::get().multiprocess);
+                let script_receiver =
+                    route_for_processes(script_ipc_receiver, opts::get().multiprocess)
+                        .expect("a thread to read a channel");
 
                 let (namespace_ipc_sender, namespace_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
@@ -1001,7 +1004,9 @@ where
                 let (media_ipc_sender, media_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
                 #[cfg(feature = "multiprocess")]
-                let media_receiver = route_for_processes(media_ipc_receiver, opts::get().multiprocess);
+                let media_receiver =
+                    route_for_processes(media_ipc_receiver, opts::get().multiprocess)
+                        .expect("a thread to read a channel");
 
                 #[cfg(feature = "multiprocess")]
                 let (redirect_sender, redirect_receiver) = unbounded();
@@ -1009,15 +1014,15 @@ where
                 let (background_hang_monitor_ipc_sender, background_hang_monitor_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
                 let background_hang_monitor_receiver =
-                    route_for_processes(background_hang_monitor_ipc_receiver, opts::get().multiprocess);
+                    route_for_processes(background_hang_monitor_ipc_receiver, opts::get().multiprocess)
+                        .expect("a thread to read a channel");
 
-                let (sw_manager_sender, sw_manager_ipc_receiver) =
-                    generic_channel::channel().expect("ipc channel failure");
-                let sw_manager_receiver = sw_manager_ipc_receiver.route_preserving_errors();
-                let (private_sw_manager_sender, private_sw_manager_ipc_receiver) =
-                    generic_channel::channel().expect("ipc channel failure");
-                let private_sw_manager_receiver =
-                    private_sw_manager_ipc_receiver.route_preserving_errors();
+                let (sw_manager_sender, sw_manager_receiver) =
+                    service_worker_manager_channel(opts::get().multiprocess)
+                        .expect("a channel for service worker managers");
+                let (private_sw_manager_sender, private_sw_manager_receiver) =
+                    service_worker_manager_channel(opts::get().multiprocess)
+                        .expect("a channel for service worker managers");
                 let (shared_worker_exit_sender, shared_worker_exit_receiver) = unbounded();
 
                 // If we are in multiprocess mode,
@@ -6079,6 +6084,10 @@ where
 
     #[servo_tracing::instrument(skip_all)]
     fn handle_set_has_system_focus(&mut self, webview_id: WebViewId, has_system_focus: bool) {
+        // Another window takes the release of a button that is held.
+        if !has_system_focus {
+            self.cancel_held_press(webview_id);
+        }
         let Some(webview) = self.webviews.get_mut(&webview_id) else {
             return warn!("Tried to focus a nonexistent WebView: {webview_id:?}");
         };
@@ -6123,6 +6132,26 @@ where
                 }
                 self.handled_warnings.push_back((thread_name, reason));
             },
+        }
+    }
+
+    /// Take away the press of a mouse button that stands on a page of this web view, and tell
+    /// the page (issue #2688).
+    fn cancel_held_press(&mut self, webview_id: WebViewId) {
+        let Some(press) = self
+            .webviews
+            .get_mut(&webview_id)
+            .and_then(ConstellationWebView::take_held_press)
+        else {
+            return;
+        };
+        self.pressed_mouse_buttons &= !press.buttons;
+        if let Some(pipeline) = self.pipelines.get(&press.pipeline_id) &&
+            let Err(error) = pipeline
+                .event_loop
+                .send(ScriptThreadMessage::CancelPress(press.pipeline_id))
+        {
+            warn!("Sending CancelPress to script failed ({error}).");
         }
     }
 
@@ -6774,10 +6803,11 @@ where
     /// the channel that its service worker managers answer on. `None` if not all of it can be
     /// made; [`Self::private_session_missing`] then says so.
     fn start_private_session(&mut self) -> Option<(ResourceThreads, StorageThreads)> {
-        let started = generic_channel::channel().and_then(|(sender, receiver)| {
+        let channel = service_worker_manager_channel(opts::get().multiprocess);
+        let started = channel.and_then(|(sender, receiver)| {
             let threads = (self.new_private_session_threads)(self.private_session)?;
             self.private_sw_manager_sender = sender;
-            self.private_sw_manager_receiver = receiver.route_preserving_errors();
+            self.private_sw_manager_receiver = receiver;
             Some(threads)
         });
         self.private_session_missing = started.is_none();
@@ -11490,6 +11520,13 @@ where
         if !webview.set_hidden(hidden) {
             return;
         }
+        // The release of a press that a hidden tab holds goes to the tab that is shown.
+        if hidden {
+            self.cancel_held_press(webview_id);
+        }
+        let Some(webview) = self.webviews.get_mut(&webview_id) else {
+            return;
+        };
         if !hidden {
             let has_focus = webview.has_system_focus();
             self.note_shown_tab(webview_id, has_focus);

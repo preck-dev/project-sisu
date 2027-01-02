@@ -299,8 +299,14 @@ fn test_local_persistence_and_estimate() {
         .recv()
         .unwrap()
         .unwrap();
+    // What counts is what the database holds.
     let payload = vec![0x5a; 8192];
-    std::fs::write(path.join("payload.bin"), &payload).unwrap();
+    let database = rusqlite::Connection::open(path.join(DATABASE_FILE)).unwrap();
+    database.execute("CREATE TABLE t (data BLOB)", []).unwrap();
+    database
+        .execute("INSERT INTO t (data) VALUES (?1)", [&payload])
+        .unwrap();
+    drop(database);
 
     let (cb, rx) = GenericCallback::new_blocking().unwrap();
     handle.estimate(origin, cb).unwrap();
@@ -628,4 +634,81 @@ fn test_closed_connection_still_answers_earlier_requests() {
         Ok(StorageManagerResponse::Estimate(Ok(_)))
     ));
     assert!(after.recv().unwrap().is_err());
+}
+
+#[test]
+fn test_only_indexeddb_databases_are_listed_and_unused_shelves_go() {
+    let storage_directory = tempfile::tempdir().unwrap();
+    let path = storage_directory.path().join("reg.sqlite");
+    let mut engine = SqliteEngine::new(storage_directory.path().to_owned()).unwrap();
+    let mut bottle = |identifier, origin: &str| {
+        engine
+            .obtain_a_storage_bottle_map(Shed::Local, identifier, origin)
+            .unwrap()
+    };
+    let indexeddb = bottle(StorageIdentifier::IndexedDB, "https://idb.example");
+    let caches = bottle(StorageIdentifier::Caches, "https://cache.example");
+    bottle(StorageIdentifier::IndexedDB, "https://unused.example");
+    bottle(StorageIdentifier::IndexedDB, "https://persistent.example");
+    engine.create_database(indexeddb, "a".to_owned()).unwrap();
+    engine.create_database(caches, "b".to_owned()).unwrap();
+    assert!(engine.persist("https://persistent.example", true).unwrap());
+
+    let listed = engine.databases().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].origin, "https://idb.example");
+
+    let shelves = || {
+        let registry = Connection::open(&path).unwrap();
+        let mut statement = registry
+            .prepare("SELECT origin FROM shelves ORDER BY origin;")
+            .unwrap();
+        statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>()
+    };
+    engine.drop_unused_shelves().unwrap();
+    assert_eq!(
+        shelves(),
+        [
+            "https://cache.example",
+            "https://idb.example",
+            "https://persistent.example"
+        ]
+    );
+    engine
+        .forget_persistence(&|origin| origin == "https://persistent.example")
+        .unwrap();
+    engine.drop_unused_shelves().unwrap();
+    assert_eq!(shelves(), ["https://cache.example", "https://idb.example"]);
+}
+
+#[test]
+fn test_a_directory_that_stayed_is_deleted_later() {
+    let storage_directory = tempfile::tempdir().unwrap();
+    let mut engine = SqliteEngine::new(storage_directory.path().to_owned()).unwrap();
+    let bottle = engine
+        .obtain_a_storage_bottle_map(
+            Shed::Local,
+            StorageIdentifier::IndexedDB,
+            "https://idb.example",
+        )
+        .unwrap();
+    let (path, _) = engine.create_database(bottle, "a".to_owned()).unwrap();
+
+    // The directory cannot be deleted: a file is in its place.
+    std::fs::remove_dir_all(&path).unwrap();
+    std::fs::write(&path, b"").unwrap();
+    assert!(engine.delete_database(bottle, "a".to_owned()).is_err());
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join(DATABASE_FILE), b"kept").unwrap();
+
+    // The next start.
+    drop(engine);
+    let mut engine = SqliteEngine::new(storage_directory.path().to_owned()).unwrap();
+    engine.remove_deleted_directories().unwrap();
+    assert!(!path.exists());
 }

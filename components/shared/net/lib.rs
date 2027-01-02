@@ -849,6 +849,8 @@ impl ResourceThreads {
         receiver.recv().unwrap_or_default()
     }
 
+    /// Clear the cookies of `sites`, and what else the network keeps for them
+    /// ([`CoreResourceMsg::DeleteCookiesForSites`]).
     pub fn clear_cookies_for_sites(&self, sites: &[&str]) {
         let sites = sites.iter().map(|site| site.to_string()).collect();
         let Some((sender, receiver)) = generic_channel::channel() else {
@@ -1096,6 +1098,10 @@ pub enum CoreResourceMsg {
     EmbedderClearSessionCookies(CookieOperationId),
     GetCookieDataForUrlAsync(CookieStoreId, ServoUrl, Option<String>),
     GetAllCookieDataForUrlAsync(CookieStoreId, ServoUrl, Option<String>),
+    /// Delete the cookies of these sites, which are given by name (registered domains or addresses,
+    /// without a scheme), and all else that the network keeps for them: answers in the cache,
+    /// preflights, idle connections, TLS sessions, what their hosts asked for by HSTS, and the
+    /// passwords of their HTTP sign-ins.
     DeleteCookiesForSites(Vec<String>, GenericSender<()>),
     /// This currently is used by unit tests and WebDriver only.
     /// When url is `None`, this clears cookies across all origins.

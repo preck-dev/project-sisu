@@ -19,6 +19,11 @@ partial namespace TestUtils {
   unsigned long long keptScriptBytes();
 };
 
+// Ours: how many texts of `<style>` elements this script thread keeps to share.
+partial namespace TestUtils {
+  unsigned long long keptStyleTexts();
+};
+
 // Ours: a promise that stays pending. Another thread held it and has let go of it before this returns.
 partial namespace TestUtils {
   [NewObject] Promise<undefined> promiseDroppedElsewhere();

@@ -1701,10 +1701,11 @@ pub const WAITING_BYTES_FOR_THE_CONSTELLATION: usize = 16 << 20;
 /// content process sends does not pile up in the first process (#719). The constellation never
 /// sends into such a channel itself. In a single process the queue stays without an end: a script
 /// thread and the constellation could otherwise each wait for the other to read.
+/// `None` if the thread that reads the channel cannot be started.
 pub fn route_for_processes<T>(
     receiver: GenericReceiver<T>,
     several_processes: bool,
-) -> RoutedReceiver<T>
+) -> Option<RoutedReceiver<T>>
 where
     T: for<'de> Deserialize<'de> + Serialize + Send + 'static,
 {
@@ -1714,7 +1715,7 @@ where
             WAITING_BYTES_FOR_THE_CONSTELLATION,
         )
     } else {
-        receiver.route_preserving_errors()
+        Some(receiver.route_preserving_errors())
     }
 }
 

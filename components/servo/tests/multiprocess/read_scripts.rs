@@ -6,7 +6,7 @@
 
 //! What the script engine keeps of the scripts that it has read is shared only by documents of the same site under
 //! a top-level page of the same site, and "clear the cache" empties it (issue #2381). SpiderMonkey keeps nothing
-//! of the kind, so these tests run on Boa only.
+//! of the kind, so the tests of scripts run on Boa only. The texts of `<style>` elements go by the same sites.
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
@@ -27,6 +27,8 @@ use crate::{first_page_seen, page_limit, spin_for_at_most};
 tests![
     test_scripts_are_shared_by_pairs_of_sites_in_one_process,
     test_scripts_are_shared_by_pairs_of_sites_in_several_processes,
+    test_style_sheets_are_shared_by_pairs_of_sites_in_one_process,
+    test_style_sheets_are_shared_by_pairs_of_sites_in_several_processes,
     test_a_late_frame_keeps_the_pair_of_its_own_page_in_one_process,
     test_a_late_frame_keeps_the_pair_of_its_own_page_in_several_processes,
     test_read_scripts_are_forgotten_in_one_process,
@@ -41,6 +43,13 @@ tests![
 const TELLS: &str = "<!DOCTYPE html><script>
 const tell = (name) => navigator.sendBeacon(`/told/${name}/${TestUtils.readerGroup()}`);
 tell(new URLSearchParams(location.search).get('name'));
+</script>";
+
+/// A document with a style sheet that tells the server how many its script thread keeps. Its
+/// address holds its name, and a sheet goes by the base address too.
+const STYLED: &str = "<!DOCTYPE html><base href='/'><style>p { color: red }</style><script>
+const name = new URLSearchParams(location.search).get('name');
+navigator.sendBeacon(`/told/${name}/${TestUtils.keptStyleTexts()}`);
 </script>";
 
 struct Tab {
@@ -88,6 +97,12 @@ impl Tab {
                 let mut kind = "text/html";
                 let body = match path {
                     "/tells" | "/sandboxed" => TELLS.to_owned(),
+                    "/styled" => STYLED.to_owned(),
+                    "/around-styled" => {
+                        format!(
+                            "<!DOCTYPE html><iframe src='http://127.0.0.2:{port}/styled?name={query}'></iframe>"
+                        )
+                    },
                     // Held in this thread of the server until the test says so.
                     "/late" => {
                         let mut left = 400;
@@ -287,6 +302,26 @@ fn test_scripts_are_shared_by_pairs_of_sites_in_several_processes() {
     if !cfg!(feature = "spidermonkey") {
         test_scripts_are_shared_by_pairs_of_sites(true);
     }
+}
+
+/// The texts of `<style>` elements go by the same pair, on both engines (#2738). All three frames
+/// have one script thread, as in the test above, and the pages before stay in the history with
+/// their frames, so what those use is still kept.
+fn test_style_sheets_are_shared_by_pairs_of_sites(multiprocess: bool) {
+    let tab = Tab::new(multiprocess);
+    let under_one = tab.number_in("localhost", "/around-styled?one", "one");
+    let under_two = tab.number_in("127.0.0.1", "/around-styled?two", "two");
+    let again = tab.number_in("localhost", "/around-styled?again", "again");
+    assert_eq!(under_two, under_one + 1, "under another site");
+    assert_eq!(again, under_two, "under the same site");
+}
+
+fn test_style_sheets_are_shared_by_pairs_of_sites_in_one_process() {
+    test_style_sheets_are_shared_by_pairs_of_sites(false);
+}
+
+fn test_style_sheets_are_shared_by_pairs_of_sites_in_several_processes() {
+    test_style_sheets_are_shared_by_pairs_of_sites(true);
 }
 
 /// The answer for a frame comes when the tab shows another page already, one of the frame's own site, which has the

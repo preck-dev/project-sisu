@@ -234,4 +234,19 @@ impl Site {
             },
         }
     }
+
+    /// Whether the name of this site, which is its host without the scheme, is one of `names`. An
+    /// opaque site has no name.
+    pub fn is_named(&self, names: &[String]) -> bool {
+        let Site::Tuple { host, .. } = self else {
+            return false;
+        };
+        names.contains(&host.to_string())
+    }
+}
+
+/// Whether the server of `url` is of one of the sites that are named `names`
+/// ([`Site::is_named`]).
+pub fn is_address_of_sites(url: &ServoUrl, names: &[String]) -> bool {
+    Site::from_origin(&url.origin()).is_named(names)
 }
