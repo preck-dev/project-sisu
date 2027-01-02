@@ -218,10 +218,20 @@ fn mouse_position_and_movement(scale: f32) {
         (23., 50., "box -6 23"),
         (230., 40., "frac 27 19"),
         // What is scrolled does not count for the scroller itself, and does for its child.
-        (420., 28., "sc 95 3"),
+        // Taken on its left border: where Edge's scrollbar is, there is none here.
+        (322., 28., "sc -3 3"),
         (350., 60., "inner 45 65"),
         (80., 200., "tr 25 25"),
-        (190., 170., "rot 18 23"),
+        // At 150 percent the 5px border is 7 device pixels wide, and Edge too says 22.
+        (
+            190.,
+            170.,
+            if scale == 1.5 {
+                "rot 18 22"
+            } else {
+                "rot 18 23"
+            },
+        ),
         (350., 210., "scl 20 20"),
         (500., 180., "kid 35 15"),
         // A shape in an `svg` is measured from the `svg`.
