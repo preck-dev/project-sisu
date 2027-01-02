@@ -6,7 +6,7 @@ use std::cell::Cell;
 
 use dom_struct::dom_struct;
 use embedder_traits::MouseButton;
-use euclid::Point2D;
+use euclid::{Point2D, Vector2D};
 use js::context::JSContext;
 use js::rust::HandleObject;
 use keyboard_types::Modifiers;
@@ -236,6 +236,10 @@ impl WheelEventMethods<crate::DomTypeHolder> for WheelEvent {
             init.deltaZ,
             init.deltaMode,
         );
+        event.upcast::<MouseEvent>().set_movement(Vector2D::new(
+            *init.parent.movementX,
+            *init.parent.movementY,
+        ));
 
         Ok(event)
     }

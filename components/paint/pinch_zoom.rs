@@ -37,6 +37,8 @@ impl PinchZoom {
 
     pub(crate) fn resize_unscaled_viewport(&mut self, webview_rect: DeviceRect) {
         self.unscaled_viewport_size = webview_rect.size();
+        // A smaller viewport may leave the offset outside of it.
+        self.set_transform(self.transform);
     }
 
     /// The boundary of the pinch zoom viewport relative to the unscaled viewport. For the
@@ -47,32 +49,36 @@ impl PinchZoom {
             self.unscaled_viewport_size.to_vector().to_size(),
         )
         .cast_unit();
-        self.transform
-            .inverse()
-            .expect("Should always be able to invert provided transform")
-            .outer_transformed_rect(&rect)
-    }
-
-    fn set_transform(&mut self, transform: Transform2D<f32, DevicePixel, DevicePixel>) {
-        let rect = Rect::new(
-            Point2D::origin(),
-            self.unscaled_viewport_size.to_vector().to_size(),
-        )
-        .cast_unit();
-        let mut rect = transform
+        let mut rect = self
+            .transform
             .inverse()
             .expect("Should always be able to invert provided transform")
             .outer_transformed_rect(&rect);
-        rect.origin = rect.origin.clamp(
-            Point2D::origin(),
-            (self.unscaled_viewport_size - rect.size)
-                .to_vector()
-                .to_point(),
-        );
-        let scale = self.unscaled_viewport_size.width / rect.width();
+        rect.size = self.viewport_size();
+        rect
+    }
+
+    /// The size of the pinch zoom viewport, relative to the unscaled viewport. It follows from
+    /// the zoom alone: taken from transformed corners, its last digits would change with the
+    /// offset, and script would get a `resize` or a `scroll` when only the page moved.
+    fn viewport_size(&self) -> DeviceSize {
+        self.unscaled_viewport_size / self.zoom_factor
+    }
+
+    fn set_transform(&mut self, transform: Transform2D<f32, DevicePixel, DevicePixel>) {
+        let origin = transform
+            .inverse()
+            .expect("Should always be able to invert provided transform")
+            .transform_point(Point2D::origin())
+            .clamp(
+                Point2D::origin(),
+                (self.unscaled_viewport_size - self.viewport_size())
+                    .to_vector()
+                    .to_point(),
+            );
         self.transform = Transform2D::identity()
-            .then_translate(Vector2D::new(-rect.origin.x, -rect.origin.y))
-            .then_scale(scale, scale);
+            .then_translate(Vector2D::new(-origin.x, -origin.y))
+            .then_scale(self.zoom_factor, self.zoom_factor);
     }
 
     pub(crate) fn set_zoom(&mut self, new_factor: f32, new_center: DevicePoint) {
@@ -156,6 +162,45 @@ impl PinchZoom {
         PinchZoomInfos {
             zoom_factor: Scale::new(self.zoom_factor),
             rect: self.pinch_zoom_rect_relative_to_unscaled_viewport() / viewport_scale,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use embedder_traits::WebViewVector;
+
+    use super::*;
+
+    /// A scroll that only moves the page, with the pinch zoom viewport at its end, changes
+    /// nothing that script reads of the `VisualViewport`, not even in the last digits.
+    #[test]
+    fn test_pan_at_the_end_leaves_the_visual_viewport_as_it_is() {
+        for (width, height) in [(1900., 1000.), (1280., 940.), (1280., 720.)] {
+            for zoom in [1.0, 1.5, 3.0] {
+                let rect = DeviceRect::from_size(DeviceSize::new(width, height));
+                let mut pinch_zoom = PinchZoom::new(rect);
+                pinch_zoom.set_zoom(zoom, DevicePoint::zero());
+                let css_scale = Scale::new(1.0);
+                let mut pan = |x, y| {
+                    pinch_zoom.pan_with_device_scroll(
+                        Scroll::Delta(WebViewVector::Device(DeviceVector2D::new(x, y))),
+                        css_scale,
+                    );
+                    pinch_zoom.get_pinch_zoom_infos_for_script(css_scale)
+                };
+
+                let at_end = pan(100000., 100000.);
+                for step in 0..1000 {
+                    let delta = 0.1 + (step % 97) as f32 * 0.613;
+                    let infos = pan(delta, delta);
+                    assert_eq!(
+                        (infos.rect, infos.zoom_factor),
+                        (at_end.rect, at_end.zoom_factor),
+                        "{width}x{height} at {zoom}, step {step}"
+                    );
+                }
+            }
         }
     }
 }

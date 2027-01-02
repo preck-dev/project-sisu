@@ -41,6 +41,8 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::task::{self, Poll, Waker};
 
+#[cfg(target_pointer_width = "64")]
+use boa_engine::builtins::error::StackTrace;
 use boa_engine::builtins::promise::{OperationType, Promise, PromiseState};
 #[cfg(target_pointer_width = "64")]
 use boa_engine::context::intrinsics::Intrinsics;
@@ -500,6 +502,12 @@ impl HostHooks for Hooks {
     #[cfg(target_pointer_width = "64")]
     fn has_error_data(&self, object: &JsObject) -> bool {
         super::dom::is_error_wrapper(object)
+    }
+
+    /// The `stack` of a `DOMException`, which is none of the engine's errors.
+    #[cfg(target_pointer_width = "64")]
+    fn error_stack(&self, object: &JsObject) -> Option<StackTrace> {
+        super::dom::error_stack(object).flatten()
     }
 
     /// A window proxy and a `Location` are given no private element (HTML's `HostEnsureCanAddPrivateElement`):

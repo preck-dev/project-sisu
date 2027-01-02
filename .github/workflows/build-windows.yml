@@ -976,8 +976,7 @@ jobs:
           try {
             Wait-PageServer 'http://127.0.0.1:8734/embedded.html'
             Read-Window 'embedded' @('--profile', $embeddedProfile, 'http://localhost:8734/embedded.html') @(
-              'sleep', '3000',
-              'expand', 'Site information', 'sleep', '1500',
+              'expand', 'Site information',
               'invoke', 'Allow on this site', 'sleep', '3000',
               'expect-focused', 'Button', 'Refuse again',
               'invoke', 'Refuse again', 'sleep', '3000',
@@ -1405,7 +1404,7 @@ jobs:
               'expect', 'Button', 'Downloads',
               'sleep', '3000',
               'focus', 'Downloads', 'expect-focused', 'Button', 'Downloads',
-              'expand', 'Downloads', 'sleep', '1500',
+              'expand', 'Downloads',
               'expect', 'Window', 'Downloads',
               'expect', 'List', 'Downloads',
               'expect', 'ListItem', 'download-sample.bin',
@@ -1476,7 +1475,7 @@ jobs:
               'expect', 'Edit', 'Address',
               'sleep', '3000',
               'focus', 'Site information', 'expect-focused', 'Button', 'Site information',
-              'expand', 'Site information', 'sleep', '1500',
+              'expand', 'Site information',
               'expect', 'Button', 'Show the question: Show notifications',
               'invoke', 'Show the question: Show notifications', 'sleep', '1500',
               'expect', 'Window', 'Show notifications?',
@@ -1503,7 +1502,7 @@ jobs:
               'expect', 'Edit', 'Address',
               'sleep', '3000',
               'focus', 'Site information', 'expect-focused', 'Button', 'Site information',
-              'expand', 'Site information', 'sleep', '1500',
+              'expand', 'Site information',
               'expect', 'Button', 'Show the question: Use your location',
               'invoke', 'Show the question: Use your location', 'sleep', '1500',
               'expect', 'Window', 'Use your location?',
