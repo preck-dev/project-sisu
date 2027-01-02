@@ -11829,6 +11829,7 @@ dependencies = [
  "servo-base",
  "servo-config",
  "servo-default-resources",
+ "servo-embedder-traits",
  "servo-malloc-size-of",
  "servo-net-traits",
  "servo-profile",
