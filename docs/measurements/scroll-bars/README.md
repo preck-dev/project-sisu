@@ -160,7 +160,7 @@ with 40,000, 316 and 340 ms with 100,000. The times with several processes were 
 | 100,000 | several | 2508 | 2606 |
 
 With 100,000 rows and one process the peak was not steady: before, 1281 MiB in three runs and
-1718 MiB in a fourth; after, 1718 MiB in all four. Why was not looked into. A page at rest has a whole list too (`drag-rest`, 20,000 rows: 545 MiB before, 547
-after).
+1718 MiB in a fourth; after, 1718 MiB in all four. Why was not looked into. A page at rest has a
+whole list too (`drag-rest`, 20,000 rows: 545 MiB before, 547 after).
 
 Not measured: a real screen, other screen rates, a touch screen, Boa.
