@@ -1769,7 +1769,8 @@ fn start_in_the_container_without_restriction(
     if made == 0 {
         return Err(io::Error::last_os_error());
     }
-    let token = owned(token);
+    // What comes out is a token for a process. A thread takes a copy that is one for threads.
+    let token = copy_of(&owned(token), TokenImpersonation)?;
     // SAFETY: `first_thread` is a valid thread handle with every right, and `token` a token
     // for threads that this function owns.
     #[allow(unsafe_code)]
