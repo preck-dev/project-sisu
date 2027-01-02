@@ -471,6 +471,42 @@ fn each_format_loops_without_ranges() {
     }
 }
 
+/// Without ranges, the last bytes of an Ogg file come after a seek has opened it again and
+/// before it seeks.
+#[test]
+fn a_file_that_is_complete_just_before_a_seek_is_opened_once_more() {
+    let (reached, at_the_seek) = mpsc::channel();
+    let (go, released) = mpsc::channel::<()>();
+    let mut first = true;
+    let mut element = Element::with(
+        VORBIS.to_vec(),
+        Options {
+            opened_again: Some(Box::new(move || {
+                if std::mem::take(&mut first) {
+                    reached.send(()).unwrap();
+                    released.recv().unwrap();
+                }
+            })),
+            ..Default::default()
+        },
+    );
+    element.player.set_seekable(false).unwrap();
+    element.served = element.file.len() * 3 / 4;
+    element.finished = false;
+    element.metadata();
+    element.player.play().unwrap();
+    element.until(|event| matches!(event, PlayerEvent::PositionChanged(_)));
+    element.player.seek(0.).unwrap();
+    at_the_seek
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the file is opened again");
+    element.served = element.file.len();
+    element.finished = true;
+    element.feed();
+    go.send(()).unwrap();
+    element.play_to_the_end();
+}
+
 /// Without ranges, and with a start that has left the window, the source cannot seek: the
 /// element is asked for the file from its start. The Opus file is smaller than the window.
 #[test]

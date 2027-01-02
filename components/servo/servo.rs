@@ -157,6 +157,11 @@ mod media_platform {
         ServoMedia::init::<GStreamerBackend>();
     }
 
+    /// The library opens its devices itself.
+    pub fn init_in_only_process() {
+        init();
+    }
+
     /// What the first process makes before any media process: the registry, by way of the
     /// library's scanner, and the table of `canPlayType`. No plug-in is loaded into it.
     #[cfg(feature = "multiprocess")]
@@ -244,6 +249,10 @@ mod media_platform {
         ServoMedia::init::<OhosBackend>();
     }
 
+    pub fn init_in_only_process() {
+        init();
+    }
+
     #[cfg(feature = "multiprocess")]
     pub fn media_process_setup() -> Result<servo_constellation::MediaProcessSetup, String> {
         Err("this build has no media library for a media process".to_owned())
@@ -266,11 +275,20 @@ mod media_platform {
 ))]
 mod media_platform {
     use super::ServoMedia;
+    /// In a content process: without the sound device (`docs/design/media-rust.md`).
     pub fn init() {
         #[cfg(feature = "media-rust")]
         ServoMedia::init::<servo_media_rust::RustBackend>();
         #[cfg(not(feature = "media-rust"))]
         ServoMedia::init::<servo_media_dummy::DummyBackend>();
+    }
+
+    /// In a browser that runs as one process, which may open the sound device.
+    pub fn init_in_only_process() {
+        #[cfg(feature = "media-rust")]
+        ServoMedia::init_with_backend(|| Box::new(servo_media_rust::RustBackend::with_device()));
+        #[cfg(not(feature = "media-rust"))]
+        init();
     }
 
     #[cfg(feature = "multiprocess")]
@@ -1293,7 +1311,7 @@ impl Servo {
         );
 
         if !opts.multiprocess {
-            media_platform::init();
+            media_platform::init_in_only_process();
         }
 
         // With `--sandbox` a content process has no media library and no debugging aids that

@@ -6,7 +6,7 @@
 
 # Media in Rust
 
-**Status:** design for step 1 ([#2697](https://github.com/preck-dev/project-sisu/issues/2697): sound). [The steps](#the-steps) 1 and 2 are built: the backend decodes and plays without a device. The published builds have no media ([licences-native.md, section 4](../licences-native.md#4-gstreamer-the-decision)), and that stays so until a change to the downloads is decided here.
+**Status:** design for step 1 ([#2697](https://github.com/preck-dev/project-sisu/issues/2697): sound). [The steps](#the-steps) 1 to 3 are built: the backend decodes, and plays on the output device where the browser runs as one process. The published builds have no media ([licences-native.md, section 4](../licences-native.md#4-gstreamer-the-decision)), and that stays so until a change to the downloads is decided here.
 
 ## The decisions
 
@@ -56,7 +56,7 @@ The `unsafe` column counts lines that hold the word in `src`, in the version nam
 - **The clock** (`currentTime`) follows what the pipe has taken, as in the media process.
 - Until the pipe is built, the Rust stack in a content process plays **without sound**: the samples are taken at the device's pace and dropped.
 
-**No device, or one that is taken away:** the samples are taken at 48,000 a second and dropped, and a device is looked for every second, as `sound::play` does today. The page sees nothing of it.
+**No device, or one that is taken away:** the samples are taken at 48,000 a second and dropped, and a device is looked for every second, as `sound::play` does today. A device that takes nothing for half a second counts as taken away, and one that does not open holds up nothing: it is opened on a thread of its own. The page sees nothing of it.
 
 ## The player
 
@@ -120,8 +120,8 @@ Each is a pull request; the numbers of the web platform tests for media and Web 
 
 1. This page.
 2. The backend and its choice at build time: reading and decoding of the five formats, the player (without a device), `canPlayType`, the limits.
-3. The output device, with one process. A program that is linked to `libasound.so.2` does not start where the library is missing; this step either loads it at run time or says so where the system libraries are listed.
-4. The sound of content processes. To be answered before it is built: how the clock learns on Windows what the pipe has taken (there is no `FIONREAD`); that content processes on Linux are refused `F_SETPIPE_SZ` and allowed `FIONREAD`; and that a stream ends with its process, not only with its pipe. Also open: with several processes, the first process's opaque response blocking refuses a FLAC file, or an MP3 without an ID3 tag, that a media element fetches from another site or from a `file:` page, because it does not know them by their bytes. This is so with every backend.
+3. The output device, with one process (`output.rs`, `device.rs`). The program is linked to `libasound.so.2` and does not start where the library is missing: [licences-native.md, section 2.1](../licences-native.md#21-libraries-that-the-programs-load-from-the-system) lists it. Loading it at run time would take `unsafe` of our own in the place of `cpal`. The clock follows what the mixer has taken, so it is ahead of the ear by what the device holds.
+4. The sound of content processes. To be answered before it is built: how the clock learns on Windows what the pipe has taken (there is no `FIONREAD`); that content processes on Linux are refused `F_SETPIPE_SZ` and allowed `FIONREAD`; and that a stream ends with its process, not only with its pipe.
 5. Web Audio: output and `decodeAudioData`.
 6. The fuzz target and the figures.
 

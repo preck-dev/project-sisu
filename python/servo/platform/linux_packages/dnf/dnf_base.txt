@@ -23,6 +23,7 @@ clang
 clang-libs
 llvm
 python3-devel
+alsa-lib-devel
 gstreamer1-devel
 gstreamer1-plugins-base-devel
 gstreamer1-plugins-good

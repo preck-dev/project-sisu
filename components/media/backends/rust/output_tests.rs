@@ -1,0 +1,153 @@
+// Copyright (c) Preck.Dev
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The mixer with devices that are made up.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::{Device, Mixer, PERIOD, PERIOD_SAMPLES, Stream};
+use crate::player::Output;
+
+/// What the devices of one test saw.
+#[derive(Default)]
+struct Seen {
+    opened: AtomicUsize,
+    closed: AtomicUsize,
+    heard: Mutex<Vec<f32>>,
+}
+
+/// Takes a period every 20 ms, and is unplugged after `lasts` of them.
+struct Fake {
+    seen: Arc<Seen>,
+    lasts: usize,
+}
+
+impl Device for Fake {
+    fn wait(&mut self) -> Result<(), String> {
+        thread::sleep(PERIOD);
+        match self.lasts {
+            0 => Err("unplugged".to_owned()),
+            _ => Ok(()),
+        }
+    }
+
+    fn play(&mut self, period: &[f32]) -> Result<(), String> {
+        self.lasts -= 1;
+        self.seen.heard.lock().unwrap().extend_from_slice(period);
+        Ok(())
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        self.seen.closed.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+fn mixer(lasts: usize) -> (Arc<Mixer>, Arc<Seen>) {
+    let seen = Arc::new(Seen::default());
+    let opened = seen.clone();
+    let mixer = Mixer::start(move || {
+        opened.opened.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(Fake {
+            seen: opened.clone(),
+            lasts,
+        }) as Box<dyn Device>)
+    })
+    .unwrap();
+    (mixer, seen)
+}
+
+/// Writes `periods` periods as a player does, and says how long that took.
+fn write(stream: &mut Stream, level: f32, periods: usize) -> Duration {
+    let started = Instant::now();
+    for _ in 0..periods * 2 {
+        stream.write(&[level; PERIOD_SAMPLES / 2]);
+    }
+    started.elapsed()
+}
+
+#[test]
+fn players_are_added_up_and_clamped() {
+    for (first, second, sum) in [(0.25, 0.5, 0.75), (0.75, 0.5, 1.)] {
+        let (mixer, seen) = mixer(usize::MAX);
+        let mut streams = [mixer.stream(), mixer.stream()];
+        thread::scope(|scope| {
+            for (stream, level) in streams.iter_mut().zip([first, second]) {
+                scope.spawn(move || write(stream, level, 20));
+            }
+        });
+        thread::sleep(Duration::from_millis(200));
+        let heard = seen.heard.lock().unwrap();
+        let together = heard.iter().filter(|sample| **sample == sum).count();
+        assert!(together >= 10 * PERIOD_SAMPLES, "{together}");
+        assert!(heard.iter().all(|sample| *sample <= 1.));
+        assert_eq!(seen.opened.load(Ordering::SeqCst), 1);
+    }
+}
+
+/// One second of sound takes about a second, whatever becomes of the device.
+fn assert_goes_on(took: Duration) {
+    assert!(
+        took > Duration::from_millis(700) && took < Duration::from_secs(5),
+        "{took:?}"
+    );
+}
+
+#[test]
+fn without_a_device_the_sound_is_taken_at_its_pace() {
+    let mixer = Mixer::start(|| Err("none".to_owned())).unwrap();
+    assert_goes_on(write(&mut mixer.stream(), 0.5, 50));
+}
+
+#[test]
+fn an_unplugged_device_does_not_stop_the_clock() {
+    let (mixer, seen) = mixer(5);
+    // 2.5 s: a device is looked for again after one.
+    let took = write(&mut mixer.stream(), 0.5, 125);
+    assert!(
+        took > Duration::from_millis(2000) && took < Duration::from_secs(8),
+        "{took:?}"
+    );
+    assert!(seen.opened.load(Ordering::SeqCst) >= 2);
+    assert!(seen.closed.load(Ordering::SeqCst) >= 1);
+}
+
+#[test]
+fn a_device_that_never_opens_holds_up_nothing() {
+    let opened = Arc::new(AtomicUsize::new(0));
+    let count = opened.clone();
+    let mixer = Mixer::start(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        loop {
+            thread::park();
+        }
+    })
+    .unwrap();
+    let took = write(&mut mixer.stream(), 0.5, 100);
+    assert!(
+        took > Duration::from_millis(1700) && took < Duration::from_secs(8),
+        "{took:?}"
+    );
+    // One that hangs is not followed by another.
+    assert_eq!(opened.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_device_is_closed_in_silence_and_opened_again() {
+    let (mixer, seen) = mixer(usize::MAX);
+    assert_eq!(seen.opened.load(Ordering::SeqCst), 0);
+    let mut stream = mixer.stream();
+    write(&mut stream, 0.5, 5);
+    thread::sleep(Duration::from_millis(3500));
+    assert_eq!(seen.closed.load(Ordering::SeqCst), 1);
+    write(&mut stream, 0.5, 5);
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(seen.opened.load(Ordering::SeqCst), 2);
+}
