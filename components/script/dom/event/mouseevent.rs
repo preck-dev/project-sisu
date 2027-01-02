@@ -790,6 +790,10 @@ impl MouseEventMethods<crate::DomTypeHolder> for MouseEvent {
             return;
         }
 
+        self.without_position.set(false);
+        self.offset_x_read.set(None);
+        self.offset_y_read.set(None);
+
         self.upcast::<UIEvent>().InitUIEvent(
             type_arg,
             can_bubble_arg,

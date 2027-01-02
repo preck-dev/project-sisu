@@ -87,7 +87,11 @@ const PAGE: &str = r#"<!DOCTYPE html><meta charset=utf-8><title>loading</title>
       said.push(event.offsetX, event.offsetY);
     }, {once: true});
     box.click();
-    return [read.offsetX, read.offsetY, unread.offsetX, unread.offsetY, ...said].join(' ');
+    const before = [read.offsetX, read.offsetY, unread.offsetX, unread.offsetY, ...said];
+    // Initialised again, the event no longer says what was read of it.
+    read.initMouseEvent('x', true, true, window, 0, 0, 0, 30, 40,
+      false, false, false, false, 0, null);
+    return [...before, read.offsetX, read.offsetY].join(' ');
   };
   window.synthetic = () => ['box', 'tr', 'scl', 'rect', 'BODY'].map(id => {
     const element = id == 'BODY' ? document.body : document.getElementById(id);
@@ -210,7 +214,7 @@ fn mouse_position_and_movement(scale: f32) {
             "box 71 173 3.5 -2, tr 45 25 3.5 -2, scl -105 15 3.5 -2, \
              rect -145 -195 3.5 -2, BODY 100 200 3.5 -2",
         ),
-        (page.script("kept()"), "71 173 100 200 0 0"),
+        (page.script("kept()"), "71 173 100 200 0 0 30 40"),
     ];
     for (x, y, expected) in [
         (70., 60., "box 41 33"),
