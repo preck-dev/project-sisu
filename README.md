@@ -131,7 +131,7 @@ The exit code is 0 when every check passed. Lines on the standard error say that
 target/debug/preck-shell https://example.org/
 ```
 
-Type an address and press Enter, click links, and go back, forward and reload with the buttons or with Alt+Left, Alt+Right and F5. Ctrl+T opens a tab, and Ctrl+, opens the settings. Text that is not an address is searched for with Qwant, or another engine chosen in Settings, when you press Enter; nothing is sent while you type. The window is built without GStreamer, so `<audio>` and `<video>` play nothing in it. [docs/shell.md](docs/shell.md#using-it) says what the window does, and its sections say what is not there.
+Type an address and press Enter, click links, and go back, forward and reload with the buttons or with Alt+Left, Alt+Right and F5. Ctrl+T opens a tab, and Ctrl+, opens the settings. Text that is not an address is searched for with Brave Search, or another engine chosen in Settings, when you press Enter; nothing is sent while you type. The window is built without GStreamer, so `<audio>` and `<video>` play nothing in it. [docs/shell.md](docs/shell.md#using-it) says what the window does, and its sections say what is not there.
 
 **Next:** [docs/headless.md](docs/headless.md) has every command and option, and says how to drive the engine from a WebDriver client of your own. Read its [security note](docs/headless.md#control-it-over-webdriver) first: the WebDriver server has no password, which is why it listens on `127.0.0.1` only by default. [docs/shell.md](docs/shell.md#building-and-running) has the commands for Windows and the window's self-check.
 
@@ -143,7 +143,7 @@ Everything in this table is on `dev`, and each row links to where it is document
 | --- | --- |
 | Build the engine and its test shell from source on Linux | [docs/building.md](docs/building.md#linux) |
 | Open a page in a window of our own, with an address bar, Back, Forward and Reload, and follow links with the mouse | [docs/shell.md](docs/shell.md#using-it) |
-| Search the web with Qwant or another engine chosen in Settings: type words in the address field and press Enter. While you type, a panel under the field says what Enter will do and offers open tabs, bookmarks and history from your computer; nothing is sent while you type | [docs/shell.md](docs/shell.md#using-it), [docs/design/ux/address-field.md](docs/design/ux/address-field.md#46-as-built) |
+| Search the web with Brave Search or another engine chosen in Settings: type words in the address field and press Enter. While you type, a panel under the field says what Enter will do and offers open tabs, bookmarks and history from your computer; nothing is sent while you type | [docs/shell.md](docs/shell.md#using-it), [docs/design/ux/address-field.md](docs/design/ux/address-field.md#46-as-built) |
 | Reach new tabs, bookmarks, history, downloads, zoom, find and settings from one menu. On Windows and Linux the tabs are in the title bar | [docs/design/ux/menu.md](docs/design/ux/menu.md), [title-bar.md](docs/design/ux/title-bar.md) |
 | Open several pages in tabs, with the keys that Firefox and Chrome share, and have the tabs come back at the next start if you choose that | [docs/design/ux/tabs.md](docs/design/ux/tabs.md) |
 | Keep bookmarks, history, settings and the sign-ins that sites remember from one start to the next, in a folder of your own account that Settings shows and opens | [docs/shell.md, Where the window keeps things](docs/shell.md#where-the-window-keeps-things-issue-1126) |
@@ -180,7 +180,7 @@ None of this exists yet, unless the row says otherwise. The phases are the [road
 
 | Planned | When |
 | --- | --- |
-| Our own interface, written from scratch in Iced. The window on `dev` has tabs, bookmarks, history, downloads, settings, find and zoom, and part of a [new design](docs/design/ux/main-window.md), and searches from the address field with Qwant or another engine chosen in Settings; suggestions from Qwant, and a page's colour picker, are not there yet | Phases 1 and 2 ([roadmap, Architecture](ROADMAP.md#architecture)) |
+| Our own interface, written from scratch in Iced. The window on `dev` has tabs, bookmarks, history, downloads, settings, find and zoom, and part of a [new design](docs/design/ux/main-window.md), and searches from the address field with Brave Search or another engine chosen in Settings; suggestions from a search engine, and a page's colour picker, are not there yet | Phases 1 and 2 ([roadmap, Architecture](ROADMAP.md#architecture)) |
 | JavaScript on Boa and WebAssembly on Wasmtime, in place of SpiderMonkey. Under way ([how it is built](#how-it-is-built)) | Phase 1 ([roadmap, JavaScript](ROADMAP.md#javascript)) |
 | Built-in blocking of ads and trackers, with Brave's [adblock-rust](https://github.com/brave/adblock-rust). The blocker is in the window; the lists, the job that makes the lists file and a release check are not built ([docs/design/blocker-lists.md](docs/design/blocker-lists.md)) | Phase 2 ([roadmap, Built-in ad blocking](ROADMAP.md#built-in-ad-blocking)) |
 | A sandbox: content processes with almost no permissions, locked down on Windows first. A test lockdown on Linux and the token of the Windows design are on `dev`, behind `--sandbox`. The media process that audio and video need under a lockdown, and the security audit are not ([docs/design/process-lockdown-windows.md](docs/design/process-lockdown-windows.md), [docs/design/process-broker/454-media-process.md](docs/design/process-broker/454-media-process.md)) | Phase 2 ([roadmap, Sandboxing](ROADMAP.md#sandboxing)) |
@@ -197,7 +197,7 @@ None of this exists yet, unless the row says otherwise. The phases are the [road
 
 - **Honest identification.** The browser names itself to websites and never poses as Chrome or Firefox.
 - **No telemetry by default.** Crash reports are sent only if the person opts in.
-- **No commercial pressure.** No advertising and no paid features. The default search engine is Qwant, and a search arrangement with it is not ruled out.
+- **No commercial pressure.** No advertising and no paid features. The default search engine is Brave Search, and a search arrangement with it is not ruled out.
 - **Two protection modes,** User-friendly or Privacy first, chosen at installation.
 - **Protected video is off until the person agrees,** and calls hide the person's IP addresses by default, once those features exist.
 - **The first release** is in English only, and shows its terms and a privacy notice before first use. Screen-reader support does not gate it.

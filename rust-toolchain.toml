@@ -4,6 +4,7 @@
 #   commit which supports the required rustc version
 # - the version in support/crown/rust-toolchain.toml
 # - the version in .devcontainer/Dockerfile
+# - the checksum of the standard library's notices in etc/ci/rust_notices.py
 channel = "1.99.1"
 
 components = [

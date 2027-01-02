@@ -32,7 +32,7 @@ use encoding_rs::{Encoding, UTF_8};
 use html5ever::{LocalName, QualName, local_name, ns};
 use hyper_serde::Serde;
 use indexmap::IndexSet;
-use jiff::ZonedDateTime;
+use jiff::Timestamp;
 use js::context::{JSContext, NoGC};
 use js::jsapi::JSObject;
 use js::realm::CurrentRealm;
@@ -250,6 +250,7 @@ use crate::event_loop::script_thread::{ScriptThread, SharedRwLocks};
 use crate::event_loop::timers::{OneshotTimerCallback, OneshotTimerHandle, OneshotTimers};
 use crate::fetch::fetch::DeferredFetchRecordInvokeState;
 use crate::fetch::network_listener::FetchResponseListener;
+use crate::local_time;
 use crate::mime::{APPLICATION, CHARSET};
 use crate::navigation::navigate;
 use crate::runtime::script_runtime::compute_size;
@@ -1307,8 +1308,8 @@ impl Document {
         // again.
         self.waiting_on_canvas_image_updates.set(false);
         // The same for a stop of a smooth scroll: until its answer comes, the page takes in
-        // no offset of that node.
-        self.window().forget_scroll_stops();
+        // no offset of that node. And for the end of a glide.
+        self.window().forget_scroll_glides();
         // And for the display list: the next one is sent, also if it shows what the last one
         // did. A page without a root element has no node that `dirty_all_nodes` could mark:
         // only the second call makes it due for a rendering update.
@@ -1671,7 +1672,10 @@ impl Document {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#scroll-to-the-fragment-identifier>
-    pub(crate) fn scroll_to_the_fragment(&self, cx: &mut JSContext, fragment: &str) {
+    ///
+    /// With `scroll` false the indicated part becomes the target, and the page stays where it
+    /// is: history has another place for it.
+    pub(crate) fn scroll_to_the_fragment(&self, cx: &mut JSContext, fragment: &str, scroll: bool) {
         // Step 1. If document's indicated part is null, then set document's target element to null.
         //
         // > For an HTML document document, its indicated part is the result of
@@ -1688,7 +1692,9 @@ impl Document {
             //
             // FIXME(stshine): this should be the origin of the stacking context space,
             // which may differ under the influence of writing mode.
-            self.window.scroll(cx, 0.0, 0.0, ScrollBehavior::Instant);
+            if scroll {
+                self.window.scroll(cx, 0.0, 0.0, ScrollBehavior::Instant);
+            }
             // Step 2.3. Return.
             return;
         }
@@ -1703,14 +1709,16 @@ impl Document {
         // Step 3.4. Run the ancestor revealing algorithm on target.
         // TODO
         // Step 3.5. Scroll target into view, with behavior set to "auto", block set to "start", and inline set to "nearest". [CSSOMVIEW]
-        target.scroll_into_view_with_options(
-            cx,
-            ScrollBehavior::Auto,
-            ScrollAxisState::new_always_scroll_position(ScrollLogicalPosition::Start),
-            ScrollAxisState::new_always_scroll_position(ScrollLogicalPosition::Nearest),
-            None,
-            None,
-        );
+        if scroll {
+            target.scroll_into_view_with_options(
+                cx,
+                ScrollBehavior::Auto,
+                ScrollAxisState::new_always_scroll_position(ScrollLogicalPosition::Start),
+                ScrollAxisState::new_always_scroll_position(ScrollLogicalPosition::Nearest),
+                None,
+                None,
+            );
+        }
 
         // Step 3.6. Run the focusing steps for target, with the Document's viewport as the fallback
         // target.
@@ -2656,8 +2664,8 @@ impl Document {
         self.decr_ignore_opens_during_unload_counter();
     }
 
-    /// Calls `tell`, which tells a frame of `left`, so that what the frame does to that page
-    /// through `parent` or `top` reaches it, and not the page that comes after it. The
+    /// Calls `tell`, which tells `left` or a frame of it, so that what is done to that page
+    /// through `window`, `parent` or `top` reaches it, and not the page that comes after it. The
     /// `WindowProxy` of the two is one, and may show the new page by now: it is turned back for
     /// the call, or made that of another origin where this script thread does not have the left
     /// page. Opening and navigating the left page are ignored meanwhile.
@@ -2748,26 +2756,30 @@ impl Document {
             pipeline_id: self.window.pipeline_id(),
         };
         self.hide_frames(cx, left);
-        self.fire_pagehide(cx);
-        // Step 7
-        if !self.fired_unload.get() {
-            let event = Event::new(
-                cx,
-                self.window.upcast(),
-                atom!("unload"),
-                EventBubbles::Bubbles,
-                EventCancelable::Cancelable,
-            );
-            event.set_trusted(true);
-            let event_target = self.window.upcast::<EventTarget>();
-            let has_listeners = event_target.has_listeners_for(&atom!("unload"));
-            self.window.dispatch_event_with_target_override(cx, &event);
-            self.fired_unload.set(true);
-            // Step 9
-            if has_listeners {
-                self.salvageable.set(false);
+        // The page's own handlers reach it through `window` too, and the next page may be shown
+        // by the `WindowProxy` already.
+        Self::while_left(cx, left, |cx| {
+            self.fire_pagehide(cx);
+            // Step 7
+            if !self.fired_unload.get() {
+                let event = Event::new(
+                    cx,
+                    self.window.upcast(),
+                    atom!("unload"),
+                    EventBubbles::Bubbles,
+                    EventCancelable::Cancelable,
+                );
+                event.set_trusted(true);
+                let event_target = self.window.upcast::<EventTarget>();
+                let has_listeners = event_target.has_listeners_for(&atom!("unload"));
+                self.window.dispatch_event_with_target_override(cx, &event);
+                self.fired_unload.set(true);
+                // Step 9
+                if has_listeners {
+                    self.salvageable.set(false);
+                }
             }
-        }
+        });
         // TODO: Step 8, decrease the event loop's termination nesting level by 1.
 
         // Step 18. Run any unloading document cleanup steps for oldDocument that are defined by this specification and other applicable specifications.
@@ -2924,7 +2936,7 @@ impl Document {
 
                 if let Some(fragment) = document.url().fragment() {
                     let before = window.scroll_offset(cx);
-                    document.scroll_to_the_fragment(cx, fragment);
+                    document.scroll_to_the_fragment(cx, fragment, true);
                     if before.x == 0. && before.y == 0. {
                         let after = window.scroll_offset(cx);
                         document.scrolled_by_fragment.set(Some((after.x, after.y)));
@@ -6298,6 +6310,12 @@ impl Document {
         }
     }
 
+    /// Whether `document.open()` opened this document and it is not closed yet.
+    pub(crate) fn is_open_for_writing(&self) -> bool {
+        self.get_current_parser()
+            .is_some_and(|parser| parser.is_script_created() && !parser.is_closed())
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#is-initial-about:blank>
     pub(crate) fn is_initial_about_blank(&self) -> bool {
         self.is_initial_about_blank.get()
@@ -7381,7 +7399,7 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
     /// <https://html.spec.whatwg.org/multipage/#dom-document-lastmodified>
     fn LastModified(&self) -> DOMString {
         DOMString::from(self.last_modified.clone().unwrap_or_else(|| {
-            ZonedDateTime::now()
+            local_time::local(Timestamp::now())
                 .strftime("%m/%d/%Y %H:%M:%S")
                 .to_string()
         }))
@@ -8119,6 +8137,11 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
             // which is a process that does more than just abort
             self.abort(cx, AbortReason::DocumentOpen);
         }
+        // The navigation is the constellation's to stop: it holds the page that is on its way.
+        if self.is_fully_active() {
+            self.window()
+                .send_to_constellation(ScriptToConstellationMessage::StopNavigationForDocumentOpen);
+        }
 
         // Step 9. For each shadow-including inclusive descendant node of document,
         // erase all event listeners and handlers given node.
@@ -8313,6 +8336,13 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
     fn QueryCommandValue(&self, cx: &mut JSContext, command_id: DOMString) -> DOMString {
         self.command_value_for_command(cx, command_id)
     }
+
+    // https://html.spec.whatwg.org/multipage/#handler-onvisibilitychange
+    event_handler!(
+        visibilitychange,
+        GetOnvisibilitychange,
+        SetOnvisibilitychange
+    );
 
     // https://fullscreen.spec.whatwg.org/#handler-document-onfullscreenerror
     event_handler!(fullscreenerror, GetOnfullscreenerror, SetOnfullscreenerror);

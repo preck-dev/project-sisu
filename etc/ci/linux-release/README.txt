@@ -45,7 +45,6 @@ preck-shell        looks for the libraries and starts the program
 preck-shell.bin    the browser window, with tabs, bookmarks, history, downloads and settings
 LICENCES.html      the licences of the parts it is built from, and the tag its source is at;
                    the program shows the same page: ./preck-shell --licences
-resources          files that the program uses
 licences           the libraries that it expects from the system, and their licences
 SOURCE.txt         which commit it was built from and where its source is
 

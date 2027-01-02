@@ -52,6 +52,7 @@ use storage_traits::client_storage::connection::ToClient;
 use storage_traits::webstorage_thread::WebStorageType;
 use strum::IntoStaticStr;
 use style_traits::CSSPixel;
+use uuid::Uuid;
 #[cfg(feature = "webgpu")]
 use webgpu_traits::{WebGPU, WebGPUAdapterResponse};
 
@@ -63,6 +64,20 @@ use crate::{
 
 pub type ScriptToConstellationSender =
     GenericSender<(WebViewId, PipelineId, ScriptToConstellationMessage)>;
+
+/// Names one of the entries that a document has in the history, for that document alone, which
+/// keeps under it where the person had scrolled to. Where a key is optional, `None` names the
+/// entry that the document was made for.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, MallocSizeOf, PartialEq, Serialize)]
+pub struct HistoryEntryKey(#[ignore_malloc_size_of = "no heap"] Uuid);
+
+impl HistoryEntryKey {
+    /// A key that no other entry has.
+    #[expect(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
 
 /// A Script to Constellation channel.
 #[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
@@ -985,6 +1000,9 @@ pub enum ScriptToConstellationMessage {
     LoadUrl(LoadData, NavigationHistoryBehavior, TargetSnapshotParams),
     /// Abort loading after sending a LoadUrl message.
     AbortLoadUrl,
+    /// `document.open()` was called on the sender's document: a navigation of its browsing
+    /// context that a page asked for and that is under way is stopped (issue #1946).
+    StopNavigationForDocumentOpen,
     /// The answer to `ScriptThreadMessage::Stop`: every navigation that the page asked for
     /// before it was stopped has been sent.
     Stopped,
@@ -1003,13 +1021,19 @@ pub enum ScriptToConstellationMessage {
         data: StructuredSerializedData,
     },
     /// Inform the constellation that a fragment was navigated to and whether or not it was a replacement navigation.
-    /// The last field is the address that the document had before.
-    NavigatedToFragment(ServoUrl, NavigationHistoryBehavior, ServoUrl),
+    /// The third field is the address that the document had before, and the last one names the
+    /// entry that it is on now.
+    NavigatedToFragment(
+        ServoUrl,
+        NavigationHistoryBehavior,
+        ServoUrl,
+        Option<HistoryEntryKey>,
+    ),
     /// HTMLIFrameElement Forward or Back traversal.
     TraverseHistory(SessionHistoryTraversalRequest),
-    /// Inform the constellation of a pushed history state. The last field is the address that
-    /// the document had before.
-    PushHistoryState(HistoryStateId, ServoUrl, ServoUrl),
+    /// Inform the constellation of a pushed history state. The third field is the address that
+    /// the document had before, and the last one names the new entry.
+    PushHistoryState(HistoryStateId, ServoUrl, ServoUrl, HistoryEntryKey),
     /// Inform the constellation of a replaced history state.
     ReplaceHistoryState(HistoryStateId, ServoUrl),
     /// Gets the length of the joint session history from the constellation.

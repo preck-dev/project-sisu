@@ -1,0 +1,38 @@
+# Copyright (c) Preck.Dev
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The trials behind docs/design/calls.md. A workspace of its own: nothing here
+# is built with the browser. This package is what the two sound programs share.
+
+[package]
+name = "trial-common"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[workspace]
+resolver = "3"
+members = ["encoders", "with-rtc", "with-str0m"]
+
+[workspace.dependencies]
+trial-common = { path = "." }
+
+[workspace.lints]
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+opus-pure = "=0.2.7"
+
+[[bin]]
+name = "judge"
+path = "src/judge.rs"
+
+[profile.release]
+debug = 1

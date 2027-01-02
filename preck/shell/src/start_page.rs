@@ -20,6 +20,8 @@
 
 use url::Url;
 
+use crate::sites::Tile;
+use crate::sites::edit::Control;
 use crate::strings;
 
 /// One of the two pages.
@@ -65,16 +67,8 @@ pub fn open(page: StartPage) -> Opened {
     }
 }
 
-/// A site the person pinned to the new tab page. Nothing here is ever made by the browser.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PinnedSite {
-    pub title: String,
-    pub address: String,
-}
-
-/// The sites on the new tab page when a window opens: none. Pinning needs a profile, which does
-/// not exist yet, and nothing is preset in its place (section 5.5).
-pub fn default_sites() -> Vec<PinnedSite> {
+/// The tiles of the new tab page when a window opens: none. Nothing is preset (section 5.5).
+pub fn default_sites() -> Vec<Tile> {
     Vec::new()
 }
 
@@ -132,19 +126,26 @@ pub fn blocking_sentence(blocks: bool) -> &'static str {
 /// Something on a page that the keyboard can stop at, in the order Tab visits them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stop {
-    /// The pinned site with this number.
-    Site(usize),
+    /// A control of the row of tiles, or of what is open under it (`sites/edit.rs`).
+    Tiles(Control),
+    /// The page with this number in "Recently closed".
+    Closed(usize),
     Choice(Choice),
     /// The button that leaves the welcome page.
     Continue,
 }
 
 /// The stops of `page`, in order. In `focus.rs` the keyboard goes through them where it goes
-/// through the page: after the address field, and then on to the first tab. The new tab page has a
-/// stop for each pinned site, and so none when there is none.
-pub fn stops(page: StartPage, sites: usize) -> Vec<Stop> {
+/// through the page: after the address field, and then on to the first tab. The new tab page has
+/// the controls of its tiles and then the closed pages.
+pub fn stops(page: StartPage, tiles: &[Control], closed: usize) -> Vec<Stop> {
     match page {
-        StartPage::NewTab => (0..sites).map(Stop::Site).collect(),
+        StartPage::NewTab => tiles
+            .iter()
+            .copied()
+            .map(Stop::Tiles)
+            .chain((0..closed).map(Stop::Closed))
+            .collect(),
         StartPage::Welcome => vec![
             Stop::Choice(Choice::Bookmarks),
             Stop::Choice(Choice::DefaultBrowser),
@@ -184,7 +185,7 @@ mod tests {
     #[test]
     fn nothing_is_preset_on_the_new_tab_page() {
         assert!(default_sites().is_empty());
-        assert!(stops(StartPage::NewTab, default_sites().len()).is_empty());
+        assert!(stops(StartPage::NewTab, &[], 0).is_empty());
     }
 
     #[test]
@@ -229,7 +230,7 @@ mod tests {
     #[test]
     fn the_welcome_page_has_the_two_choices_then_a_way_on() {
         assert_eq!(
-            stops(StartPage::Welcome, 0),
+            stops(StartPage::Welcome, &[], 0),
             vec![
                 Stop::Choice(Choice::Bookmarks),
                 Stop::Choice(Choice::DefaultBrowser),
@@ -241,8 +242,12 @@ mod tests {
     #[test]
     fn a_pinned_site_is_a_stop_each() {
         assert_eq!(
-            stops(StartPage::NewTab, 2),
-            vec![Stop::Site(0), Stop::Site(1)]
+            stops(StartPage::NewTab, &[Control::Tile(0), Control::Add], 1),
+            vec![
+                Stop::Tiles(Control::Tile(0)),
+                Stop::Tiles(Control::Add),
+                Stop::Closed(0)
+            ]
         );
     }
 

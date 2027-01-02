@@ -185,16 +185,16 @@ use servo_config::prefs::Preferences;
 use servo_config::{opts, pref};
 use servo_constellation_traits::{
     AuxiliaryWebViewCreationRequest, AuxiliaryWebViewCreationResponse, ConstellationInterest,
-    EmbedderToConstellationMessage, HistoryTraversalSource, IFrameLoadInfo, IFrameLoadInfoWithData,
-    IFrameSizeMsg, IFrameVisiblePart, LoadData, LoadOrigin, LogEntry, MessagePortMsg,
-    NavigationHistoryBehavior, NavigationRequestNumber, PaintMetricEvent, PortMessageTask,
-    PortTransferInfo, RemoteFocusOperation, SWManagerSenders, ScreenshotReadinessResponse,
-    ScriptToConstellationMessage, ScriptToConstellationSender, ScrollStateUpdate,
-    ServiceWorkerAlgorithm, ServiceWorkerManagerFactory, ServiceWorkerManagerMsg, ServiceWorkerMsg,
-    SessionHistoryTraversalRequest, SharedWorkerClientMessage, SharedWorkerConnect,
-    SharedWorkerManagerMessage, SharedWorkerManagerSenders, StructuredSerializedData,
-    TargetSnapshotParams, TraversalDirection, UserContentManagerAction, WindowSizeType,
-    WorkerAnimationFrameTick,
+    EmbedderToConstellationMessage, HistoryEntryKey, HistoryTraversalSource, IFrameLoadInfo,
+    IFrameLoadInfoWithData, IFrameSizeMsg, IFrameVisiblePart, LoadData, LoadOrigin, LogEntry,
+    MessagePortMsg, NavigationHistoryBehavior, NavigationRequestNumber, PaintMetricEvent,
+    PortMessageTask, PortTransferInfo, RemoteFocusOperation, SWManagerSenders,
+    ScreenshotReadinessResponse, ScriptToConstellationMessage, ScriptToConstellationSender,
+    ScrollStateUpdate, ServiceWorkerAlgorithm, ServiceWorkerManagerFactory,
+    ServiceWorkerManagerMsg, ServiceWorkerMsg, SessionHistoryTraversalRequest,
+    SharedWorkerClientMessage, SharedWorkerConnect, SharedWorkerManagerMessage,
+    SharedWorkerManagerSenders, StructuredSerializedData, TargetSnapshotParams, TraversalDirection,
+    UserContentManagerAction, WindowSizeType, WorkerAnimationFrameTick,
 };
 use servo_url::{Host, ImmutableOrigin, OriginSnapshot, ServoUrl};
 use storage_traits::StorageThreads;
@@ -225,6 +225,7 @@ use crate::frame_request::{FrameLoad, load_for_parent, route_frame_load};
 use crate::kept_history_states::origin_to_keep;
 use crate::left_page::left_page_to_discard;
 use crate::load_checks::{is_address_of_a_page, is_initial_about_blank, load_after_crash};
+use crate::manager_sender::ManagerSender;
 #[cfg(feature = "multiprocess")]
 use crate::media_processes::{MediaProcessSetup, MediaProcesses, web_view_of_page};
 #[cfg(feature = "multiprocess")]
@@ -403,7 +404,7 @@ struct SharedWorkerChannels {
 
 /// What the constellation keeps of a service worker manager that it sends to.
 struct ServiceWorkerManagerHandle {
-    sender: GenericSender<ServiceWorkerMsg>,
+    sender: ManagerSender<ServiceWorkerMsg>,
     compile_share: ManagerShare,
 }
 
@@ -2905,6 +2906,9 @@ where
             ScriptToConstellationMessage::AbortLoadUrl => {
                 self.handle_abort_load_url_msg(webview_id, source_pipeline_id);
             },
+            ScriptToConstellationMessage::StopNavigationForDocumentOpen => {
+                self.handle_stop_navigation_for_document_open(webview_id, source_pipeline_id);
+            },
             ScriptToConstellationMessage::LoadFinished {
                 aborted,
                 initial_about_blank,
@@ -2921,12 +2925,14 @@ where
                 new_url,
                 replacement_enabled,
                 url_before,
+                entry_key,
             ) => {
                 self.handle_navigated_to_fragment(
                     source_pipeline_id,
                     new_url,
                     replacement_enabled,
                     url_before,
+                    entry_key,
                 );
             },
             // Handle a forward or back request
@@ -2937,12 +2943,18 @@ where
                 }
             },
             // Handle a push history state request.
-            ScriptToConstellationMessage::PushHistoryState(history_state_id, url, url_before) => {
+            ScriptToConstellationMessage::PushHistoryState(
+                history_state_id,
+                url,
+                url_before,
+                entry_key,
+            ) => {
                 self.handle_push_history_state_msg(
                     source_pipeline_id,
                     history_state_id,
                     url,
                     url_before,
+                    entry_key,
                 );
             },
             ScriptToConstellationMessage::ReplaceHistoryState(history_state_id, url) => {
@@ -4774,6 +4786,12 @@ where
                 };
 
                 let compile_share = ManagerShare::new(starter_share);
+                // Before the record goes to what watches the process.
+                let manager_sender = ManagerSender::new(
+                    own_sender,
+                    manager_record.as_ref().filter(|_| opts::get().multiprocess),
+                    "service-worker-manager-port",
+                );
                 #[cfg(feature = "multiprocess")]
                 if opts::get().multiprocess {
                     let Some((sender, receiver)) = generic_channel::channel() else {
@@ -4820,7 +4838,7 @@ where
                 }
 
                 entry.insert(ServiceWorkerManagerHandle {
-                    sender: own_sender,
+                    sender: manager_sender,
                     compile_share,
                 })
             },
@@ -8323,19 +8341,7 @@ where
             return;
         }
 
-        let is_top_level_pipeline = self.is_top_level_pipeline_in_webview(webview_id, pipeline_id);
-        if is_top_level_pipeline {
-            self.finish_webview_navigation_if_idle(webview_id, true /* aborted */);
-        } else {
-            // If the navigation is refused, and this concerns an iframe,
-            // we need to take it out of it's "delaying-load-events-mode".
-            // https://html.spec.whatwg.org/multipage/#delaying-load-events-mode
-            self.send_message_to_pipeline(
-                pipeline_id,
-                ScriptThreadMessage::StopDelayingLoadEventsMode(pipeline_id),
-                "Attempted to navigate after closure",
-            );
-        }
+        self.end_navigation_not_made(webview_id, pipeline_id);
     }
 
     #[servo_tracing::instrument(skip_all)]
@@ -8831,6 +8837,118 @@ where
         }
     }
 
+    /// `document.open()` was called on the document of `pipeline_id`, which stops a navigation
+    /// of its browsing context (the HTML standard's "document open steps"): the page that was on
+    /// its way would take the written document's place (issue #1946). What the person or the
+    /// history asked for goes on, so that a page cannot hold on to its tab.
+    fn handle_stop_navigation_for_document_open(
+        &mut self,
+        webview_id: WebViewId,
+        pipeline_id: PipelineId,
+    ) {
+        let Some(frame) = self
+            .pipelines
+            .get(&pipeline_id)
+            .map(|pipeline| pipeline.browsing_context_id)
+        else {
+            return;
+        };
+        // A page that the frame has left stops nothing.
+        let Some(parent_pipeline_id) = self
+            .browsing_contexts
+            .get(&frame)
+            .filter(|context| context.pipeline_id == pipeline_id)
+            .map(|context| context.parent_pipeline_id)
+        else {
+            return;
+        };
+
+        // What the frame asked for and its parent has not answered yet.
+        let asked = self
+            .asked_frame_loads
+            .get(&frame)
+            .is_some_and(|asked| !asked.overtaken);
+        // The question about a redirect of a load that no page asked for stays: its answer is
+        // what goes on with that load (issue #941).
+        #[cfg(feature = "multiprocess")]
+        let asked = asked && {
+            let redirected = self.asked_frame_loads[&frame]
+                .redirected
+                .as_ref()
+                .map(|(pending, _)| *pending);
+            !self.webviews.get(&webview_id).is_some_and(|webview| {
+                webview.pending_changes.iter().any(|change| {
+                    Some(change.new_pipeline_id) == redirected &&
+                        !matches!(change.asked_by, LoadAskedBy::Page(_))
+                })
+            })
+        };
+        if asked {
+            self.asked_frame_loads.remove(&frame);
+        }
+
+        let stopped: Vec<PipelineId> = self
+            .webviews
+            .get(&webview_id)
+            .into_iter()
+            .flat_map(|webview| &webview.pending_changes)
+            .filter(|change| {
+                change.browsing_context_id == frame &&
+                    change.new_pipeline_id != pipeline_id &&
+                    matches!(change.asked_by, LoadAskedBy::Page(_))
+            })
+            .map(|change| change.new_pipeline_id)
+            .collect();
+        for &new_pipeline_id in &stopped {
+            // Before the `<iframe>` hears that the load has ended: it keeps holding back the
+            // `load` of its page until the written document is there.
+            if let Some(parent_pipeline_id) = parent_pipeline_id {
+                let msg = ScriptThreadMessage::UpdatePipelineId(
+                    parent_pipeline_id,
+                    frame,
+                    webview_id,
+                    pipeline_id,
+                    UpdatePipelineIdReason::StoppedByDocumentOpen(new_pipeline_id),
+                );
+                self.send_message_to_pipeline(
+                    parent_pipeline_id,
+                    msg,
+                    "Load stopped by document.open()",
+                );
+            }
+            self.handle_abort_load_url_msg(webview_id, new_pipeline_id);
+        }
+        if asked {
+            self.settle_frame_if_no_load_is_coming(webview_id, frame);
+        }
+
+        // What waits for the embedder's answer is not made either: the answer finds nothing.
+        if self
+            .pending_approval_navigations
+            .get(&pipeline_id)
+            .is_some_and(|navigation| matches!(navigation.asked_by, LoadAskedBy::Page(_)))
+        {
+            self.pending_approval_navigations.remove(&pipeline_id);
+            self.end_navigation_not_made(webview_id, pipeline_id);
+        }
+    }
+
+    /// Ends the wait for a navigation of `pipeline_id` that needed approval and is not made.
+    fn end_navigation_not_made(&mut self, webview_id: WebViewId, pipeline_id: PipelineId) {
+        if self.is_top_level_pipeline_in_webview(webview_id, pipeline_id) {
+            self.finish_webview_navigation_if_idle(webview_id, true /* aborted */);
+        } else {
+            // If the navigation is refused, and this concerns an iframe,
+            // we need to take it out of it's "delaying-load-events-mode".
+            // https://html.spec.whatwg.org/multipage/#delaying-load-events-mode
+            self.send_message_to_pipeline(
+                pipeline_id,
+                ScriptThreadMessage::StopDelayingLoadEventsMode(pipeline_id),
+                "Attempted to navigate after closure",
+            );
+        }
+    }
+
     #[servo_tracing::instrument(skip_all)]
     fn handle_abort_load_url_msg(&mut self, webview_id: WebViewId, new_pipeline_id: PipelineId) {
         let Some(mut change) = self
@@ -8986,24 +9104,27 @@ where
         new_url: ServoUrl,
         history_handling: NavigationHistoryBehavior,
         url_before: ServoUrl,
+        entry_key: Option<HistoryEntryKey>,
     ) {
         if history_handling == NavigationHistoryBehavior::Replace {
             // The new entry has no state, as the document knows.
             return self.replace_current_entry(pipeline_id, None, new_url);
         }
         let ended = self.end_traversal_of_frames(pipeline_id);
-        let (webview_id, old_state_id, old_url) = match self.pipelines.get_mut(&pipeline_id) {
-            Some(pipeline) => {
-                let old_url =
-                    address_before(pipeline.set_url(new_url.clone()), url_before, &new_url);
-                // The new entry has no state, as the document knows.
-                let old_state_id = pipeline.history_state_id.take();
-                (pipeline.webview_id, old_state_id, old_url)
-            },
-            None => {
-                return warn!("{}: Navigated to fragment after closure", pipeline_id);
-            },
-        };
+        let (webview_id, old_state_id, old_key, old_url) =
+            match self.pipelines.get_mut(&pipeline_id) {
+                Some(pipeline) => {
+                    let old_url =
+                        address_before(pipeline.set_url(new_url.clone()), url_before, &new_url);
+                    // The new entry has no state, as the document knows.
+                    let old_state_id = pipeline.history_state_id.take();
+                    let old_key = std::mem::replace(&mut pipeline.history_entry_key, entry_key);
+                    (pipeline.webview_id, old_state_id, old_key, old_url)
+                },
+                None => {
+                    return warn!("{}: Navigated to fragment after closure", pipeline_id);
+                },
+            };
 
         let Some(webview) = self.webviews.get_mut(&webview_id) else {
             return warn!("Ignoring navigation in non-existent WebView ({webview_id:?}).");
@@ -9013,13 +9134,15 @@ where
             pipeline_reloader: NeedsToReload::No(pipeline_id),
             old_history_state_id: old_state_id,
             old_url: old_url.clone(),
+            old_entry_key: old_key,
             new_history_state_id: None,
             new_url,
+            new_entry_key: entry_key,
         };
 
         let (_, ahead) = webview.add_history_entry(diff);
         if ahead {
-            self.put_back_when_shown_again(pipeline_id, old_state_id, old_url);
+            self.put_back_when_shown_again(pipeline_id, old_state_id, old_key, old_url);
         }
         // A new entry may have cut the ones ahead.
         self.prune_kept_history_states(webview_id);
@@ -9182,8 +9305,10 @@ where
         moved_on: Option<PipelineId>,
     ) -> FxHashSet<PipelineId> {
         let mut browsing_context_changes = FxHashMap::<BrowsingContextId, NeedsToReload>::default();
-        let mut pipeline_changes =
-            FxHashMap::<PipelineId, (Option<HistoryStateId>, ServoUrl)>::default();
+        let mut pipeline_changes = FxHashMap::<
+            PipelineId,
+            (Option<HistoryStateId>, Option<HistoryEntryKey>, ServoUrl),
+        >::default();
         let direction = if delta > 0 {
             TraversalDirection::Forward(delta.unsigned_abs())
         } else {
@@ -9217,18 +9342,20 @@ where
                                 ref pipeline_reloader,
                                 new_history_state_id,
                                 ref new_url,
+                                new_entry_key,
                                 ..
                             } |
                             SessionHistoryDiff::Hash {
                                 ref pipeline_reloader,
                                 new_history_state_id,
                                 ref new_url,
+                                new_entry_key,
                                 ..
                             } => {
                                 if let NeedsToReload::No(pipeline_id) = *pipeline_reloader {
                                     pipeline_changes.insert(
                                         pipeline_id,
-                                        (new_history_state_id, new_url.clone()),
+                                        (new_history_state_id, new_entry_key, new_url.clone()),
                                     );
                                 }
                             },
@@ -9257,18 +9384,20 @@ where
                                 ref pipeline_reloader,
                                 old_history_state_id,
                                 ref old_url,
+                                old_entry_key,
                                 ..
                             } |
                             SessionHistoryDiff::Hash {
                                 ref pipeline_reloader,
                                 old_history_state_id,
                                 ref old_url,
+                                old_entry_key,
                                 ..
                             } => {
                                 if let NeedsToReload::No(pipeline_id) = *pipeline_reloader {
                                     pipeline_changes.insert(
                                         pipeline_id,
-                                        (old_history_state_id, old_url.clone()),
+                                        (old_history_state_id, old_entry_key, old_url.clone()),
                                     );
                                 }
                             },
@@ -9360,11 +9489,11 @@ where
             })
             .collect();
 
-        for (pipeline_id, (history_state_id, url)) in pipeline_changes.drain() {
+        for (pipeline_id, (history_state_id, entry_key, url)) in pipeline_changes.drain() {
             if moved_on != Some(pipeline_id) {
-                self.update_pipeline_history_state(pipeline_id, history_state_id, url);
+                self.update_pipeline_history_state(pipeline_id, history_state_id, entry_key, url);
             } else if let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) {
-                pipeline.move_to_entry(history_state_id, url);
+                pipeline.move_to_entry(history_state_id, entry_key, url);
             }
         }
         if shows_the_tab_again {
@@ -9908,10 +10037,11 @@ where
         &mut self,
         pipeline_id: PipelineId,
         history_state_id: Option<HistoryStateId>,
+        entry_key: Option<HistoryEntryKey>,
         url: ServoUrl,
     ) {
         if let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) &&
-            !pipeline.move_to_entry(history_state_id, url.clone())
+            !pipeline.move_to_entry(history_state_id, entry_key, url.clone())
         {
             return;
         }
@@ -9927,8 +10057,13 @@ where
                 id,
             )
         });
-        let msg =
-            ScriptThreadMessage::UpdateHistoryState(pipeline_id, history_state_id, url, state);
+        let msg = ScriptThreadMessage::UpdateHistoryState(
+            pipeline_id,
+            history_state_id,
+            entry_key,
+            url,
+            state,
+        );
         self.send_message_to_pipeline(pipeline_id, msg, "History state updated after closure");
     }
 
@@ -10057,6 +10192,7 @@ where
         history_state_id: HistoryStateId,
         url: ServoUrl,
         url_before: ServoUrl,
+        entry_key: HistoryEntryKey,
     ) {
         if self.page_is_gone(pipeline_id) {
             self.delete_state_of_a_gone_page(history_state_id);
@@ -10069,20 +10205,22 @@ where
         // After it: ending a traversal can close pages, and so prune what is kept of states
         // that no entry names.
         self.note_history_state(pipeline_id, history_state_id);
-        let (webview_id, old_state_id, old_url) = match self.pipelines.get_mut(&pipeline_id) {
-            Some(pipeline) => {
-                let old_history_state_id = pipeline.history_state_id;
-                let old_url = address_before(pipeline.set_url(url.clone()), url_before, &url);
-                pipeline.history_state_id = Some(history_state_id);
-                (pipeline.webview_id, old_history_state_id, old_url)
-            },
-            None => {
-                return warn!(
-                    "{}: Push history state {} for closed pipeline",
-                    pipeline_id, history_state_id,
-                );
-            },
-        };
+        let (webview_id, old_state_id, old_key, old_url) =
+            match self.pipelines.get_mut(&pipeline_id) {
+                Some(pipeline) => {
+                    let old_history_state_id = pipeline.history_state_id;
+                    let old_url = address_before(pipeline.set_url(url.clone()), url_before, &url);
+                    pipeline.history_state_id = Some(history_state_id);
+                    let old_key = pipeline.history_entry_key.replace(entry_key);
+                    (pipeline.webview_id, old_history_state_id, old_key, old_url)
+                },
+                None => {
+                    return warn!(
+                        "{}: Push history state {} for closed pipeline",
+                        pipeline_id, history_state_id,
+                    );
+                },
+            };
 
         let Some(webview) = self.webviews.get_mut(&webview_id) else {
             return warn!("Ignoring history change in non-existent WebView ({webview_id:?}).");
@@ -10092,12 +10230,14 @@ where
             pipeline_reloader: NeedsToReload::No(pipeline_id),
             new_history_state_id: Some(history_state_id),
             new_url: url,
+            new_entry_key: Some(entry_key),
             old_history_state_id: old_state_id,
             old_url: old_url.clone(),
+            old_entry_key: old_key,
         };
         let (_, ahead) = webview.add_history_entry(diff);
         if ahead {
-            self.put_back_when_shown_again(pipeline_id, old_state_id, old_url);
+            self.put_back_when_shown_again(pipeline_id, old_state_id, old_key, old_url);
         }
         // A new entry may have cut the ones ahead.
         self.prune_kept_history_states(webview_id);
@@ -10115,12 +10255,14 @@ where
         &mut self,
         pipeline_id: PipelineId,
         history_state_id: Option<HistoryStateId>,
+        entry_key: Option<HistoryEntryKey>,
         url: ServoUrl,
     ) {
         let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) else {
             return;
         };
         pipeline.history_state_id = history_state_id;
+        pipeline.history_entry_key = entry_key;
         pipeline.set_url(url);
         if let Some(webview) = self.webviews.get_mut(&pipeline.webview_id) {
             webview.not_put_back.insert(pipeline_id);
@@ -10139,8 +10281,12 @@ where
                 .get_mut(&webview_id)
                 .is_some_and(|webview| webview.not_put_back.remove(&pipeline_id));
             if waits && let Some(pipeline) = self.pipelines.get(&pipeline_id) {
-                let (history_state_id, url) = (pipeline.history_state_id, pipeline.url().clone());
-                self.update_pipeline_history_state(pipeline_id, history_state_id, url);
+                let (history_state_id, entry_key, url) = (
+                    pipeline.history_state_id,
+                    pipeline.history_entry_key,
+                    pipeline.url().clone(),
+                );
+                self.update_pipeline_history_state(pipeline_id, history_state_id, entry_key, url);
             }
         }
     }
@@ -11431,6 +11577,9 @@ where
                         replace_reloader.clone(),
                         NeedsToReload::No(change.new_pipeline_id),
                     );
+                    webview
+                        .session_history
+                        .name_entries_of_new_document(change.new_pipeline_id);
 
                     // A reload: the entries name the states of the documents before this
                     // one, which has stored none of them.

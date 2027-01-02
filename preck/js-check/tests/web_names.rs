@@ -779,6 +779,11 @@ fn patterns(cx: &mut JSContext, global: HandleObject) {
     assert!(!pattern_matches(cx, "[a-c]+", "abd"));
     evaluate(cx, global, "RegExp.prototype.exec = kept; 0", |_, _| {});
 
+    // The page does not see this match in `RegExp.$1`.
+    evaluate(cx, global, "/(x)/.exec('x'); 0", |_, _| {});
+    assert!(pattern_matches(cx, "(y)", "y"));
+    assert_eq!(stringify(cx, global, "RegExp.$1").as_deref(), Some("\"x\""));
+
     // The array of a match, when it is asked for, and an object that is no regular expression.
     rooted!(&in(cx) let mut regex = ptr::null_mut::<JSObject>());
     assert!(compile_pattern(cx, "(a)(b)?", regex.handle_mut()));
