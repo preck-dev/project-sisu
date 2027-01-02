@@ -23,10 +23,11 @@ const MIB: u64 = 1 << 20;
 const CHUNKS: u64 = 200;
 /// More than the sockets, hyper and one waiting piece hold together, and far less than the body.
 const MOST_TAKEN: u64 = 48;
-/// The time limit of a stalled body, which a server that reads nothing must not run into.
-const STALL_LIMIT: Duration = Duration::from_secs(4);
+/// The time limit of a stalled body, which a server that reads nothing must not run into. Not
+/// much shorter: on a loaded Windows runner a page that goes on ran into 4 seconds.
+const STALL_LIMIT: Duration = Duration::from_secs(10);
 /// The page is asked for nothing for this long before the server reads.
-const QUIET: Duration = Duration::from_secs(6);
+const QUIET: Duration = Duration::from_secs(12);
 const WAIT: Duration = Duration::from_secs(120);
 
 fn number(servo_test: &ServoTest, webview: &WebView, expression: &str) -> u64 {
