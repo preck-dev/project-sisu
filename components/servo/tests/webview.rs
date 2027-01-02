@@ -3536,19 +3536,22 @@ fn spin_with_the_pointer_moving(
 }
 
 /// A page with much in its heap, shown by a tab that keeps no page it has left.
-fn large_page_in_a_tab_that_keeps_none(url: &Url) -> (ServoTest, WebView, usize, usize) {
+fn large_page_in_a_tab_that_keeps_none() -> (ServoTest, Server, Url, WebView, usize, usize) {
     let servo_test = ServoTest::new_with_builder(|builder| {
         let mut preferences = Preferences::default();
         preferences.network_proxy_mode = "none".into();
         preferences.session_history_max_kept_pages = 0;
         builder.preferences(preferences)
     });
+    // The server comes second: it would start the network's runtime before the engine does.
+    let (server, url, _) = page_server();
+    let page = url.join("/a").unwrap();
     let delegate = Rc::new(WebViewDelegateImpl::default());
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .delegate(delegate.clone())
-        .url(url.clone())
+        .url(page.clone())
         .build();
-    wait_for_page(&servo_test, &webview, url);
+    wait_for_page(&servo_test, &webview, &page);
     show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
     let empty = script_heap_bytes(&servo_test);
     run_script(
@@ -3557,15 +3560,13 @@ fn large_page_in_a_tab_that_keeps_none(url: &Url) -> (ServoTest, WebView, usize,
         "window.kept = Array.from({length: 200000}, (_, i) => ({i}))",
     );
     let full = script_heap_bytes(&servo_test);
-    (servo_test, webview, empty, full)
+    (servo_test, server, url, webview, empty, full)
 }
 
 /// The collection stops the pages, so it waits while one of them is in use (issue #2638).
 #[test]
 fn test_a_discarded_page_is_not_collected_while_a_page_is_in_use() {
-    let (server, url, _) = page_server();
-    let (servo_test, webview, empty, full) =
-        large_page_in_a_tab_that_keeps_none(&url.join("/a").unwrap());
+    let (servo_test, server, url, webview, empty, full) = large_page_in_a_tab_that_keeps_none();
 
     let next = url.join("/b").unwrap();
     webview.load(next.clone());
@@ -3587,9 +3588,7 @@ fn test_a_discarded_page_is_not_collected_while_a_page_is_in_use() {
 /// Input without an end does not keep the discarded pages for ever (issue #2638).
 #[test]
 fn test_many_discarded_pages_are_collected_while_a_page_is_in_use() {
-    let (server, url, _) = page_server();
-    let (servo_test, webview, empty, full) =
-        large_page_in_a_tab_that_keeps_none(&url.join("/a").unwrap());
+    let (servo_test, server, url, webview, empty, full) = large_page_in_a_tab_that_keeps_none();
 
     for n in 0..10 {
         let next = url.join(&format!("/{n}")).unwrap();
