@@ -12,6 +12,7 @@ nothing else, that the stubs and notes are what `stub_count.py` counts, and that
 generate, with the engine-independent half equal to SpiderMonkey's.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -1221,8 +1222,9 @@ class GlobalTests(unittest.TestCase):
         text = self.small["Bindings/WindowBinding.rs"]
         order = [
             "create_global_object(cx, object, Globals::WINDOW, obj.handle_mut())",
-            "define_all_exposed_interfaces::<D>(cx, obj.handle())",
-            "set_global_prototype(cx, obj.handle(), canonical_proto.handle())",
+            "FillGlobal::<D>(cx, obj.handle())",
+            "defer_all_exposed_interfaces::<D>(cx, global)",
+            "set_global_prototype(cx, global, canonical_proto.handle())",
             "define_global_properties(",
             "BindingTables::<D>::MEMBERS,",
             "BindingTables::<D>::CONSTANTS,",
@@ -1233,6 +1235,23 @@ class GlobalTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertNotIn("boa_stub!", text)
         self.assertNotIn("issue 22", text)
+
+    def test_only_a_window_can_have_an_isolated_world(self) -> None:
+        name = "pub fn WrapInIsolatedWorld<D: DomTypes>"
+        self.assertEqual([path for path, text in self.real.items() if name in text], ["Bindings/WindowBinding.rs"])
+
+    def test_every_interface_that_an_object_can_be_of_has_a_prototype_maker(self) -> None:
+        text = self.real["RegisterBindings.rs"]
+        made = re.findall(r"ID::(\w+) => GenericBindings::(\w+)::(\w+)::GetProtoObject::<D>", text)
+        ids = re.search(r"pub enum ID \{(.*?)\}", self.real["PrototypeList.rs"], re.S)
+        assert ids is not None
+        names = set(re.findall(r"^\s*(\w+)(?: = \d+)?,", ids[1], re.M)) - {"Last"}
+        # A window proxy has no interface objects: `js::dom` makes it (row 3 of `docs/design/extensions.md`, 2.3).
+        self.assertEqual(names - {name for name, _, _ in made}, {"GlobalScope", "WindowProxy"})
+        for name, module, namespace in made:
+            binding = self.real[f"Bindings/{module}.rs"]
+            self.assertIn(f"pub mod {namespace} {{", binding)
+            self.assertIn(f"ProtoOrIfaceIndex::ID(PrototypeList::ID::{name}),", binding)
 
     def test_a_global_has_its_members_in_tables_and_not_on_its_prototype_object(self) -> None:
         text = self.small["Bindings/WindowBinding.rs"]
@@ -1433,7 +1452,13 @@ class RealSetTests(unittest.TestCase):
         for name in ("Module", "Instance", "Memory", "Table", "Global", "Tag", "Exception"):
             moved = rf'js::wasm::define_in_namespace\([^;]*"WebAssembly",\s*&objects,\s*"{name}",'
             self.assertRegex(glue, moved)
+            # Made with the namespace, and never a name of the global: a page can have a `Module` of its own.
+            self.assertIn(f"{name}_Binding::DefineDOMInterface::<D>(cx, global);", glue)
         self.assertEqual(glue.count("js::wasm::define_in_namespace("), 7)
+        self.assertEqual(glue.count("create_interface_in_namespace("), 7)
+        names = json.loads(generate_real_set("boa")["InterfaceObjectMapData.json"])
+        self.assertIn("WebAssembly", names)
+        self.assertNotIn("Module", names)
         self.assertIn("js::wasm::define_namespace_errors(cx, PrototypeList::Constructor::WebAssembly as u16);", glue)
         # The namespace and every interface are behind the preference, which is off by default.
         self.assertEqual(glue.count("pref!(dom_webassembly_boa_enabled)"), 8)

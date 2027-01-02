@@ -29,7 +29,7 @@ spidermonkey = [
     "script/spidermonkey",
     "preck-process?/engine-reads-the-time-zone",
 ]
-boa = ["layout/boa", "script/boa"]
+boa = ["layout/boa", "script/boa", "storage/boa"]
 
 # Conformance checks of the storage SQL implementation, for development.
 storage-sql-conformance = ["dep:vedro-sql", "dep:vedro-sqlite", "storage/storage-sql-conformance"]

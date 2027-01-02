@@ -67,7 +67,7 @@ The `unsafe` is two dereferences, of the `Context` and of the `Caller`, both in 
 
 **A function that is exported again is the same object.** Wasmtime gives an imported function another address in each instance that imports it, so an export whose index is that of an import is given the object that the import was linked to. A function read out of a table has the same trap, and there is no index to go by: a function is known by the two words of its `VMFuncRef` that every copy of it has, the call from the host and the context. That reads Wasmtime's own layout, which is why the version is pinned, and `a_function_read_from_a_table_is_the_exported_one` fails if it changes. A function that was never exported is named `"0"` when it is read out of a table (**a known difference:** the standard names it by its index).
 
-**The prelude** that makes the error types runs script when a realm is made. It runs with an interrupt flag of its own and without Boa's limits, and the host's are put back: a request that is pending neither stops it nor is lost.
+**The error types** are made with the namespace, which can be after any script of the realm ([`late-interfaces.md`](late-interfaces.md)). They are native functions made of the realm's intrinsics: no script runs for it, so they do not depend on the page's built-ins, and a request to stop that is pending neither stops it nor is lost.
 
 Tests, `preck/js/tests/wasm_bridge.rs`, on a plain Boa context:
 

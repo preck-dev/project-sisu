@@ -314,7 +314,7 @@ These take the place of the 32 MiB of one player's file. A segment that has not 
 ### Under the process split
 
 - The page's script fetches the segments as it fetches anything. MSE adds no way to the network and no broker message.
-- An object URL of a `MediaSource` is looked up in the content process that made it. It is not a blob, the first process never hears of it, and no other process can open it.
+- An object URL of a `MediaSource` is looked up in the window that made it. It is not a blob, the first process never hears of it, and no other window or process can open it. (The standard lets other windows of the same origin open it too; nothing known needs that.)
 - The containers are read, and sound is decoded, in the content process, for the reason given [above](#where-each-part-runs). Sound reaches the device through the same pipe.
 - Where pictures are decoded is #2698's decision. A decoder that needs another process takes coded frames, not the file, so the reader stays where it is.
 

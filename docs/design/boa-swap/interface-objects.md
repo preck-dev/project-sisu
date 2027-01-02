@@ -40,6 +40,8 @@ The world (`js::dom::world`) holds both tables and what the realm is exposed as:
 
 ## Eager definition (D7)
 
+**Not so any more** since [#2679](https://github.com/preck-dev/project-sisu/issues/2679): a realm of the browser makes an interface when a script first names it or one of its objects is first wrapped (`defer_all_exposed_interfaces::<D>`, `js::dom::defer_interfaces`). [`late-interfaces.md`](late-interfaces.md) says how and what it gained. This section is what was decided and measured before. `define_exposed_interfaces` is still there, for the tests of the generated glue.
+
 SpiderMonkey defines no interface object until script asks for its name (a resolve hook on the global, `InterfaceObjectMap`). Boa has no such hook on a global. Every interface that a realm's global exposes is defined when the realm is made: `define_exposed_interfaces` (the map's rows in order; each row's `DefineDOMInterface` makes the parent first and does nothing a second time) and `define_all_exposed_interfaces::<D>` for the generated map. `script`'s realm creation will call the second (milestone 4; the global object itself is issue 22).
 
 **The cost, measured with the real 589 files** (`measure/define_interfaces.rs`, built as `dom_nodes` is). The generated glue is generic over `DomTypes` and cannot run before milestone 4, so the program does what the generated `CreateInterfaceObjects` of each interface does, with the library that the glue calls (`create_interface`), for the **shapes** of the real interfaces: `measure/interface_shapes.py` loads the files as `run.py --engine boa` does (every Cargo feature on, Stylo's `css-properties.json`) and writes `measure/interface_shapes.tsv`, one row for each of the 615 objects: its parent, the globals it is exposed in, whether it has an interface object, its `length`, and its numbers of operations, attributes (and how many have a setter), static members, constants and conditional members. Together they are 2,019 operations, 3,888 attributes (2,474 with setters), 87 static members, 1,051 constants and 969 conditional members. A member is a native function (the same for all: the collector's cost of a function does not depend on its body), a conditional member has a condition that says yes. The tables are made before the clock starts, as the generated ones are constants.
@@ -67,7 +69,7 @@ The resident memory grew by 4.9 MB, 4.6 MB and 1.6 MB. That is **10 µs and 8.6 
 2. *The map of names without the objects:* `InterfaceObjectMapData.json` is already the table that such a hook would read (a perfect hash on the name, 595 rows); `ConstructorEnabled` is already a function that is separate from `DefineDOMInterface`, so the hook can ask it before making the object.
 3. *The parent first:* `CreateInterfaceObjects` already makes the parent's objects (`GetProtoObject` of the parent), so defining one interface lazily defines its chain. `wrap` needs the prototype by id, so a wrapper of an interface that script has never named still has to make its prototype object (`world_prototype` returning nothing would be a panic today).
 
-None of this is written: the figure does not need it.
+All three are written since #2679.
 
 ## The tests
 

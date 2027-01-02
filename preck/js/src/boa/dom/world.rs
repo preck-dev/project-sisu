@@ -38,14 +38,15 @@ use std::any::Any;
 use std::ops::DerefMut;
 use std::rc::Rc;
 
-use boa_engine::Context;
 use boa_engine::object::JsObject;
 use boa_engine::object::builtins::JsWeakMap;
+use boa_engine::{Context, JsString, JsValue};
 use boa_gc::{Finalize, Gc, GcRefCell, Trace};
 
 use super::handle::{Dom, DomRoot};
+use super::late_interfaces::Waiting;
 use super::proxy::{LengthAttribute, Reflect};
-use super::reflector::{DomObject, ReflectorBase};
+use super::reflector::{DomObject, PAGE_WORLD, ReflectorBase};
 use crate::boa::context::JSContext;
 use crate::boa::realm::{AutoRealm, CurrentRealm};
 
@@ -99,6 +100,17 @@ struct Length {
     attribute: Gc<LengthAttribute>,
 }
 
+/// A function of `%Array.prototype%` that the prototype objects of interfaces share.
+#[derive(Trace, Finalize)]
+struct ArrayMethod {
+    #[unsafe_ignore_trace]
+    name: &'static str,
+    function: JsValue,
+}
+
+/// The functions that a [`Function::ArrayMethod`](super::interface::Function::ArrayMethod) can name.
+const ARRAY_METHODS: [&str; 4] = ["entries", "forEach", "keys", "values"];
+
 /// What a realm knows about the world it is. It sits in the realm's host data.
 #[derive(Trace, Finalize, boa_engine::JsData)]
 pub(super) struct WorldData {
@@ -126,11 +138,21 @@ pub(super) struct WorldData {
     #[unsafe_ignore_trace]
     exposure: std::cell::Cell<u32>,
     document: GcRefCell<Option<Dom<ReflectorBase>>>,
+    /// The functions of `%Array.prototype%` that interfaces share, taken when the world is made: an interface can be
+    /// made after a script has changed them.
+    array_methods: Box<[ArrayMethod]>,
+    /// The interfaces that are made when a script first names them, if the global object has any (issue 2679).
+    #[unsafe_ignore_trace]
+    pub(super) waiting: std::cell::OnceCell<Waiting>,
     /// The principals of the realm (`script_bindings::principals::ServoJSPrincipals` on Boa): what SpiderMonkey keeps
     /// in the realm itself (`SetRealmPrincipals`). The stand-in does not know the type, and the collector has nothing
     /// to find in it: it is an origin.
     #[unsafe_ignore_trace]
     principals: std::cell::RefCell<Option<Rc<dyn Any>>>,
+    /// The content security policy of an isolated world, which holds in place of the page's. As with the principals, the
+    /// stand-in does not know the type, and there is nothing in it for the collector.
+    #[unsafe_ignore_trace]
+    policy: std::cell::RefCell<Option<Rc<dyn Any>>>,
 }
 
 /// What the world keeps for its observable arrays (`observable_array.rs`), made when the first array is.
@@ -192,6 +214,16 @@ impl WorldData {
 pub fn install_world(cx: &mut impl ContextAccess, number: u32) {
     let ctx = cx.boa_context();
     let reflect = Reflect::new(ctx);
+    let array_prototype = ctx.intrinsics().constructors().array().prototype();
+    let array_methods = ARRAY_METHODS
+        .iter()
+        .map(|&name| ArrayMethod {
+            name,
+            function: array_prototype
+                .get(JsString::from(name), ctx)
+                .expect("`%Array.prototype%` has its methods"),
+        })
+        .collect();
     let replaced = ctx.realm().host_defined_mut().insert(WorldData {
         number,
         prototypes: GcRefCell::new(Vec::new()),
@@ -203,7 +235,10 @@ pub fn install_world(cx: &mut impl ContextAccess, number: u32) {
         observables: GcRefCell::new(Observables::default()),
         exposure: std::cell::Cell::new(0),
         document: GcRefCell::new(None),
+        array_methods,
+        waiting: std::cell::OnceCell::new(),
         principals: std::cell::RefCell::new(None),
+        policy: std::cell::RefCell::new(None),
     });
     assert!(replaced.is_none(), "the current realm is a world already");
 }
@@ -215,6 +250,18 @@ pub fn world_number(cx: &mut impl ContextAccess) -> Option<u32> {
         .host_defined()
         .get::<WorldData>()
         .map(|world| world.number)
+}
+
+/// The function `name` that `%Array.prototype%` of the current world had when the world was made, or `None` if it is
+/// not one of those that interfaces share.
+pub(super) fn world_array_method(cx: &mut impl ContextAccess, name: &str) -> Option<JsValue> {
+    let ctx = cx.boa_context();
+    let host = ctx.realm().host_defined();
+    host.get::<WorldData>()?
+        .array_methods
+        .iter()
+        .find(|method| method.name == name)
+        .map(|method| method.function.clone())
 }
 
 /// Sets the prototype that wrappers of the interface `proto_id` have in the current world, in
@@ -243,6 +290,15 @@ pub fn world_prototype(cx: &mut impl ContextAccess, proto_id: u16) -> Option<JsO
     let ctx = cx.boa_context();
     let host = ctx.realm().host_defined();
     host.get::<WorldData>()?.prototype(proto_id)
+}
+
+/// The ids of the prototypes that the current world has, in the order in which they were set.
+pub(super) fn made_prototypes(cx: &mut impl ContextAccess) -> Vec<u16> {
+    let ctx = cx.boa_context();
+    let host = ctx.realm().host_defined();
+    host.get::<WorldData>().map_or_else(Vec::new, |world| {
+        world.prototypes.borrow().iter().map(|row| row.id).collect()
+    })
 }
 
 /// Sets the holder of the `[LegacyUnforgeable]` members of the interface `proto_id` in the current world, in place
@@ -466,6 +522,29 @@ pub fn world_principals<T: Any>(cx: &mut impl ContextAccess) -> Option<Rc<T>> {
     let host = ctx.realm().host_defined();
     let principals = host.get::<WorldData>()?.principals.borrow().clone()?;
     principals.downcast::<T>().ok()
+}
+
+/// Sets the content security policy of the current realm, an isolated world, in place of an earlier one. The value must
+/// hold nothing of the collector's.
+///
+/// # Panics
+/// If the current realm is not an isolated world: the policy of a page is its document's.
+pub fn set_world_policy(cx: &mut impl ContextAccess, policy: Rc<dyn Any>) {
+    let ctx = cx.boa_context();
+    let host = ctx.realm().host_defined();
+    let world = host
+        .get::<WorldData>()
+        .expect("the current realm is not a world");
+    assert_ne!(world.number, PAGE_WORLD, "a page has its document's policy");
+    *world.policy.borrow_mut() = Some(policy);
+}
+
+/// The policy that [`set_world_policy`] gave the current realm, as a `T`, if it has one and it is a `T`.
+pub fn world_policy<T: Any>(cx: &mut impl ContextAccess) -> Option<Rc<T>> {
+    let ctx = cx.boa_context();
+    let host = ctx.realm().host_defined();
+    let policy = host.get::<WorldData>()?.policy.borrow().clone()?;
+    policy.downcast::<T>().ok()
 }
 
 /// Reads a handle to a base as a handle to a `T`, if the object is one.

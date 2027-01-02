@@ -371,14 +371,17 @@ impl IDBDatabaseMethods<crate::DomTypeHolder> for IDBDatabase {
             auto_increment,
         };
 
-        self.get_idb_thread()
-            .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
-                database_name: self.name.to_string(),
-                store_name: name.to_string(),
-                operation,
-                transaction_serial_number: transaction.get_serial_number(),
-            })
+        transaction
+            .send_in_order(
+                IndexedDBThreadMsg::AsyncSchemaOperation {
+                    origin: self.global().origin().immutable().clone(),
+                    database_name: self.name.to_string(),
+                    store_name: name.to_string(),
+                    operation,
+                    transaction_serial_number: transaction.get_serial_number(),
+                },
+                false,
+            )
             .map_err(|_| Error::Operation(Some("The storage thread has left.".to_owned())))?;
 
         self.object_store_names
@@ -421,14 +424,17 @@ impl IDBDatabaseMethods<crate::DomTypeHolder> for IDBDatabase {
         let operation = AsyncSchemaOperation::DeleteObjectStore {
             callback: transaction.create_abort_callback(),
         };
-        self.get_idb_thread()
-            .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
-                database_name: self.name.to_string(),
-                store_name: name.to_string(),
-                operation,
-                transaction_serial_number: transaction.get_serial_number(),
-            })
+        transaction
+            .send_in_order(
+                IndexedDBThreadMsg::AsyncSchemaOperation {
+                    origin: self.global().origin().immutable().clone(),
+                    database_name: self.name.to_string(),
+                    store_name: name.to_string(),
+                    operation,
+                    transaction_serial_number: transaction.get_serial_number(),
+                },
+                false,
+            )
             .map_err(|_| Error::Operation(Some("The storage thread has left.".to_owned())))?;
 
         Ok(())

@@ -221,8 +221,9 @@ pub(crate) mod module {
     pub(crate) use crate::interface::{
         CallbackInit, InterfaceInit, NamespaceInit, ProtoOrIfaceIndex,
         create_callback_interface_objects, create_global_object, create_interface,
+        create_interface_in_namespace, create_isolated_global_object,
         create_namespace_interface_objects, create_proxy_handler, create_unforgeable_holder,
-        create_window_checked_handler, define_all_exposed_interfaces, define_dom_interface,
+        create_window_checked_handler, defer_all_exposed_interfaces, define_dom_interface,
         define_global_properties, define_legacy_window_aliases, define_unscopables,
         get_per_interface_object_handle, is_exposed_in, set_global_prototype,
     };
