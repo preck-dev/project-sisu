@@ -230,8 +230,6 @@ A `blob:` address made by a web page has the kind of that page.
 | unknown-maker | This page was made by another page. | Where that page came from is not known. |
 | failed | This page could not be loaded. | Nothing from a site is on screen. |
 
-"example.org" in the last row stands for the host that was asked for, shown by the address field's rules D5 and D6.
-
 Other browsers' words for the same two main cases, for comparison. Firefox, for its tick: "The connection between Firefox and the website is encrypted to prevent eavesdropping."[2] Chrome, for a connection without encryption: "The site doesn't use a private connection. Someone may be able to view and change the information you send and get through this site."[4]
 
 ## 5. The panel

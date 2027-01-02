@@ -295,6 +295,22 @@ fn one_run(folder: &Path) {
     let _ = app.pump();
     assert!(!app.site.is_open());
     assert!(app.panel_closed_by_page);
+    // So does a page of a site in place of a page that is no site's, and in place of a page of
+    // the window's own: only the tab's first page leaves the panel open (issue #2914).
+    for (content, url) in [
+        (Content::Web, Some("data:text/html,no%20site")),
+        (Content::Start(StartPage::NewTab), None),
+    ] {
+        let tab = app.tabs.active_mut();
+        tab.content = content;
+        tab.page.url = url.map(str::to_owned);
+        app.panel_closed_by_page = false;
+        let _ = app.toggle_site_panel();
+        assert!(app.site.is_open());
+        let _ = app.pump();
+        assert!(!app.site.is_open(), "{url:?}");
+        assert!(app.panel_closed_by_page, "{url:?}");
+    }
     // The panel.
     show(&mut app, "https://example.org/");
     let _ = app.panel_press(Control::Embedded);
