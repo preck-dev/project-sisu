@@ -325,6 +325,22 @@ impl Default for BorderStyleColor {
     }
 }
 
+/// Size containment has no effect on tables and their internal boxes:
+/// <https://drafts.csswg.org/css-contain-2/#containment-size>
+fn takes_size_containment(display: stylo::Display) -> bool {
+    !matches!(
+        display.inside(),
+        stylo::DisplayInside::Table |
+            stylo::DisplayInside::TableRowGroup |
+            stylo::DisplayInside::TableColumn |
+            stylo::DisplayInside::TableColumnGroup |
+            stylo::DisplayInside::TableHeaderGroup |
+            stylo::DisplayInside::TableFooterGroup |
+            stylo::DisplayInside::TableRow |
+            stylo::DisplayInside::TableCell
+    )
+}
+
 /// <https://drafts.csswg.org/cssom-view/#overflow-directions>
 /// > A scrolling box of a viewport or element has two overflow directions,
 /// > which are the block-end and inline-end directions for that viewport or element.
@@ -379,6 +395,7 @@ pub(crate) trait ComputedValuesExt {
         parent_box_style: &Self,
     ) -> bool;
     fn has_inline_size_containment(&self) -> bool;
+    fn has_size_containment(&self) -> bool;
     fn establishes_stacking_context(&self, fragment_flags: FragmentFlags) -> bool;
     fn establishes_scroll_container(&self, fragment_flags: FragmentFlags) -> bool;
     fn establishes_or_extends_3d_rendering_context(&self, fragment_flags: FragmentFlags) -> bool;
@@ -828,6 +845,14 @@ impl ComputedValuesExt for ComputedValues {
         false
     }
 
+    /// Whether this box is a query container for both sizes, whose content does not count
+    /// for either of them.
+    fn has_size_containment(&self) -> bool {
+        let box_style = self.get_box();
+        box_style.container_type.intersects(ContainerType::SIZE) &&
+            takes_size_containment(box_style.display)
+    }
+
     /// Whether this box is as wide as if it were empty, as a query container for the inline
     /// size. Size containment has no effect on tables and their internal boxes:
     /// <https://drafts.csswg.org/css-contain-2/#containment-size>
@@ -836,17 +861,7 @@ impl ComputedValuesExt for ComputedValues {
         box_style
             .container_type
             .intersects(ContainerType::INLINE_SIZE) &&
-            !matches!(
-                box_style.display.inside(),
-                stylo::DisplayInside::Table |
-                    stylo::DisplayInside::TableRowGroup |
-                    stylo::DisplayInside::TableColumn |
-                    stylo::DisplayInside::TableColumnGroup |
-                    stylo::DisplayInside::TableHeaderGroup |
-                    stylo::DisplayInside::TableFooterGroup |
-                    stylo::DisplayInside::TableRow |
-                    stylo::DisplayInside::TableCell
-            )
+            takes_size_containment(box_style.display)
     }
 
     /// Whether or not the `overflow` value of this style establishes a scroll container.
