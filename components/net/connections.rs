@@ -1300,7 +1300,7 @@ mod tests {
             limits.enqueue(
                 &mut state,
                 id,
-                &site(index).into(),
+                &site(index).as_str().into(),
                 &Asker::default(),
                 admitted,
             );

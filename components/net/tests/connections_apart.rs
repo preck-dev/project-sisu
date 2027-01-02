@@ -109,7 +109,7 @@ impl Site {
                                     hyper::Response::new(Full::new(Bytes::from_static(b"here")));
                                 for (name, value) in [
                                     (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
-                                    (header::ACCESS_CONTROL_ALLOW_METHODS, "PUT"),
+                                    (header::ACCESS_CONTROL_ALLOW_METHODS, "GET"),
                                 ] {
                                     response
                                         .headers_mut()
@@ -156,7 +156,8 @@ impl Site {
     }
 
     /// Ask for `path` from a new page below `above`, as `document`, or as a navigation for `None`.
-    /// Gives the handshakes that the server saw for it.
+    /// Gives the handshakes that the server saw for it. The server refuses a `PUT` in its answer to
+    /// the preflight, so nothing but the preflight is sent for one.
     fn ask(
         &self,
         method: Method,
@@ -200,7 +201,7 @@ impl Site {
         Arc::get_mut(&mut context.state).unwrap().road = RwLock::new(self.road.clone());
         let before = self.handshakes.lock().len();
         let response = fetch_with_context(request.build(), &mut context);
-        assert!(!response.is_network_error(), "{response:?}");
+        assert_eq!(response.is_network_error(), needs_preflight, "{response:?}");
         // Time for the connection to be given back to the pool.
         thread::sleep(Duration::from_millis(100));
         self.handshakes.lock()[before..].to_vec()
@@ -244,6 +245,7 @@ fn connections_are_found_only_by_the_same_site_at_the_top(protocol: &'static str
     // A preflight goes where its request goes.
     assert_eq!(site.ask(Method::PUT, &[], Some(&a), "/").len(), 0);
     assert_eq!(site.ask(Method::PUT, &[], Some(&e), "/").len(), 1);
+    assert!(!site.connects(&[], Some(&e)));
 }
 
 #[test]
