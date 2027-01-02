@@ -12,7 +12,7 @@
 set -u
 export RUSTUP_TOOLCHAIN=1.99.1
 rustup toolchain install 1.99.1 --profile minimal -c clippy -c rustfmt >/dev/null 2>&1
-head=f49d26cfed06e25cddca1a1e7ab9dcc2e2de64b8
+head=d0ef98685e8c49ee3dee628153d02c505e28a6fc
 base=00ff4609
 git clone -q https://github.com/Preckster/boa "$HOME/boa" && cd "$HOME/boa" || exit 1
 git checkout -q "$head" || exit 1
