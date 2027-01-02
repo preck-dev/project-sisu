@@ -986,8 +986,14 @@ async fn obtain_response(
     let gate = road.gate.clone();
     let tunnel_refused = proxy_wants_password.clone();
     let captured = capture_connection(&mut request);
-    let asker = Asker::of(&fetch_params.request, context.cancellation_listener.clone());
-    let response = connections::track(road.client.request(request), captured, asker.clone());
+    let partition = fetch_params.network_partition();
+    let asker = Asker::of(
+        &fetch_params.request,
+        &partition,
+        context.cancellation_listener.clone(),
+    );
+    let client = road.client_for(&partition);
+    let response = connections::track(client.request(request), captured, asker.clone());
     let client_future = ASKER
         .scope(asker, response)
         .and_then(move |res| {

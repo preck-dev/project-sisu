@@ -12,6 +12,7 @@ mod cache_apart;
 mod cache_wait;
 mod certificates;
 mod connections;
+mod connections_apart;
 mod cookie;
 mod cookie_http_state;
 mod data_loader;

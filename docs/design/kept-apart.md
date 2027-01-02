@@ -6,7 +6,7 @@
 
 # Storage, the HTTP cache and connections kept apart by site (#2391, with #2126)
 
-**State, 2 January 2027:** a design, built in part. Of [the steps](#the-steps), step 1 (#2737: each request has its partition), step 4 (HSTS) and step 2 (the HTTP cache, preflights, texts of `<style>` elements; both #2738) are built. Connections, cookies, storage and workers are not kept apart by it yet. The code was read on `dev` at `0d0436f9f0`, not run. What is built, the refusal, is in [third-party.md](third-party.md).
+**State, 2 January 2027:** a design, built in part. Of [the steps](#the-steps), 1 (#2737: each request has its partition) and 2 to 4 (#2738: the HTTP cache, preflights, texts of `<style>` elements; connections and TLS sessions; HSTS) are built. Cookies, storage and workers are not kept apart by it yet. The code was read on `dev` at `0d0436f9f0`, not run. What is built, the refusal, is in [third-party.md](third-party.md).
 
 **In short.**
 
@@ -46,10 +46,10 @@ Ordinary and private pages have separate stores throughout (`HttpState`, `Storag
 | HTTP cache in memory | `http_cache.rs`, `CacheKey::new`, `CacheKey::from_url` | **Built (#2738):** the partition and the address | no |
 | HTTP cache on disk | `disk_cache.rs`, `DiskCache::get`, `store`; `CacheKey::on_disk` | **Built (#2738):** both sites and the address as text | off (`network_http_disk_cache_enabled`) |
 | Preflights | `fetch/cors_cache.rs`, `match_headers` | **Built (#2738):** origin, address, credentials and the partition, also for workers | no |
-| Connections, also HTTP/2 | `connector.rs`, `create_http_client`: one client of `hyper-util` for each proxy configuration (`Road`), whose pool goes by scheme, host and port | scheme, host, port | no |
-| TLS sessions | the same client's `rustls::ClientConfig`, whose store goes by server name | server name | no |
+| Connections, also HTTP/2 | `connector.rs`, `Road::client_for`: a client of `hyper-util` for each partition, whose pool goes by scheme, host and port | **Built (#2738):** top-level site, whether embedded, scheme, host, port | no |
+| TLS sessions | the same client's `rustls::ClientConfig`, with a store of its own (`Resumption`) | **Built (#2738):** top-level site, whether embedded, server name | no |
 | TLS of WebSockets | `http_loader.rs`, `http_network_fetch`: a new configuration for each | shared with nothing | no |
-| Places for connections | `connections.rs`, `State::sites`, `State::shares` | destination site; tab | no |
+| Places for connections | `connections.rs`, `Target`, `State::shares` | **Built (#2738):** destination site and top-level site; tab | no |
 | DNS answers | `door.rs`, `DirectConnector`: asks the system each time. We keep none | the system's | no |
 | HSTS | `hsts.rs`, `HstsList::is_secure_for`, `apply_hsts_rules`, `update_hsts_list_from_response`. **Built (#2738):** taken and followed only where the host's site is not embedded ([below](#each-store-and-what-it-becomes)) | host | `hsts_list.json` |
 | Cookies | `cookie_storage.rs`, `CookieStorage::cookies_map` | registered domain, then the cookie's own rules. Embedded sites are refused (`http_loader.rs`, `may_use_cookies`) | `cookie_jar.json` |
@@ -148,7 +148,7 @@ pub enum Kept {
 **Connections and TLS sessions.** The pool of `hyper-util` cannot take a key of ours: its `PoolKey` is a private pair of scheme and authority. So `Road` holds **one client for each partition**, made when it is first asked for:
 
 - Each client gets a clone of the TLS configuration **with a new `Resumption`**. A clone alone would go on sharing the store of sessions. The verifier, the gate and the limits are shared as they are now.
-- At most 64 clients; the one that was used longest ago goes first. That closes its idle connections; requests that are under way keep theirs. A change of the proxy drops all of them, as it drops the one client now (XP10).
+- At most 64 clients; the one that was used longest ago goes first. That closes its idle connections; requests that are under way keep theirs. A request that shares with nobody gets a client that is not kept, as it would push out another. A change of the proxy drops all of them, as it drops the one client now (XP10).
 - Also behind a proxy. Firefox leaves that out; we see no reason to.
 - `ConnectionLimits`: the quarter of the places that one destination site may have is counted for each destination **and `top`**. One tab can then no longer fill, or watch, the share that another tab's site has at the same destination. The bound on all connections, and the half for one tab, stay. This closes most of what [connections.md](connections.md#what-a-page-can-learn) has under "Left".
 

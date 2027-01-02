@@ -409,7 +409,7 @@ pub(crate) async fn start_websocket(
     let mut door = Door::with_limits(road.proxy.clone(), road.gate.clone(), road.limits.clone());
 
     let admitted = Arc::new(Notify::new());
-    let mut asker = Asker::of(client, cancellation_listener.clone());
+    let mut asker = Asker::of(client, partition, cancellation_listener.clone());
     asker.admitted = Some(admitted.clone());
 
     // Race the entire connection attempt (including DNS, TCP and TLS) against

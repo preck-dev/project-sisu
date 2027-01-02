@@ -24,9 +24,11 @@ use hyper_util::client::legacy::connect::{Connected, Connection};
 use hyper_util::rt::TokioTimer;
 use log::warn;
 use net_traits::ConnectionTimingInfo;
+use net_traits::pub_domains::Site;
+use net_traits::third_party::NetworkPartition;
 use parking_lot::Mutex;
 use rustls::client::danger::ServerCertVerifier;
-use rustls::client::{ClientConnection, EchStatus};
+use rustls::client::{ClientConnection, EchStatus, Resumption};
 use rustls::crypto::CryptoProvider;
 use rustls::{CipherSuite, ClientConfig, NamedGroup, ProtocolVersion};
 use rustls_pki_types::{CertificateDer, ServerName, TrustAnchor, UnixTime};
@@ -1162,15 +1164,25 @@ impl std::error::Error for ConnectionError {
 
 pub type ServoClient = Client<InstrumentedConnector<Door>, RequestBoxedBody>;
 
-/// What connects under one proxy configuration: the configuration, the HTTP client that was made
-/// for it and the connections that were opened with it. A change of the configuration closes all
+/// The most clients that a [`Road`] keeps.
+const MOST_CLIENTS: usize = 64;
+
+/// Who shares a client: the site in the address field, and whether the one that asks is embedded
+/// in it (`docs/design/kept-apart.md`).
+type ClientKey = (Site, bool);
+
+/// What connects under one proxy configuration: the configuration, the HTTP clients that were made
+/// for it and the connections that were opened with them. A change of the configuration closes all
 /// of it and makes a new one (XP10), so that nothing of the old one is used again: not an idle
 /// connection, and not the certificate verifier, which depends on the configuration (XP14).
 pub struct Road {
     pub proxy: Arc<ProxyConfig>,
-    /// What the certificates of `client`, and of WebSockets, are checked with.
+    /// What the certificates of the clients, and of WebSockets, are checked with.
     pub verifier: VerifierChoice,
-    pub(crate) client: ServoClient,
+    tls_config: TlsConfig,
+    /// A client for each partition, since the pool of `hyper-util` takes no key of ours. The one
+    /// that was used last is at the end.
+    clients: Mutex<Vec<(ClientKey, ServoClient)>>,
     pub(crate) gate: Gate,
     pub(crate) limits: Arc<ConnectionLimits>,
 }
@@ -1234,14 +1246,55 @@ impl Road {
         tls_config: TlsConfig,
         limits: Arc<ConnectionLimits>,
     ) -> Self {
-        let gate = Gate::default();
         Self {
-            client: create_http_client(tls_config, proxy.clone(), gate.clone(), limits.clone()),
+            tls_config,
+            clients: Default::default(),
             limits,
             proxy,
             verifier,
-            gate,
+            gate: Gate::default(),
         }
+    }
+
+    /// The client for requests of `partition`, with connections and TLS sessions of its own. Past
+    /// [`MOST_CLIENTS`] the one that was used longest ago goes, and its idle connections with it.
+    /// A request that is under way holds its own client.
+    pub(crate) fn client_for(&self, partition: &NetworkPartition) -> ServoClient {
+        // Nothing comes back to such a client, and keeping it would push out another.
+        if partition.is_of_nobody() {
+            return self.new_client();
+        }
+        let key = (partition.top().clone(), partition.inner().is_some());
+        // Dropped after the lock.
+        let _gone;
+        let mut clients = self.clients.lock();
+        let client = match clients.iter().position(|(other, _)| *other == key) {
+            Some(at) => clients.remove(at).1,
+            None => {
+                _gone = (clients.len() >= MOST_CLIENTS).then(|| clients.remove(0));
+                self.new_client()
+            },
+        };
+        clients.push((key, client.clone()));
+        client
+    }
+
+    fn new_client(&self) -> ServoClient {
+        let mut tls_config = self.tls_config.clone();
+        // A clone alone shares the store of sessions.
+        tls_config.resumption = Resumption::default();
+        create_http_client(
+            tls_config,
+            self.proxy.clone(),
+            self.gate.clone(),
+            self.limits.clone(),
+        )
+    }
+
+    /// How many clients are kept.
+    #[cfg(feature = "test-util")]
+    pub fn clients(&self) -> usize {
+        self.clients.lock().len()
     }
 }
 

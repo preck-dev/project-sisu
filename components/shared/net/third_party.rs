@@ -443,6 +443,7 @@ pub struct NetworkPartition {
     top: Site,
     /// The asking document's own site, if it is embedded in another one.
     inner: Option<Site>,
+    of_nobody: bool,
 }
 
 impl NetworkPartition {
@@ -451,6 +452,7 @@ impl NetworkPartition {
         NetworkPartition {
             top: SITE_OF_THE_BROWSER.clone(),
             inner: None,
+            of_nobody: false,
         }
     }
 
@@ -459,6 +461,7 @@ impl NetworkPartition {
         NetworkPartition {
             top: site_of_nobody(),
             inner: None,
+            of_nobody: true,
         }
     }
 
@@ -475,12 +478,19 @@ impl NetworkPartition {
             None => NetworkPartition {
                 top: own,
                 inner: None,
+                of_nobody: false,
             },
             Some(top) => NetworkPartition {
                 top: top.clone(),
                 inner: (!above.allows_origin(&origin)).then_some(own),
+                of_nobody: false,
             },
         }
+    }
+
+    /// Whether this is [`NetworkPartition::of_nobody`]: no later request has it.
+    pub fn is_of_nobody(&self) -> bool {
+        self.of_nobody
     }
 
     /// The site in the address field.
@@ -911,6 +921,7 @@ mod tests {
         NetworkPartition {
             top: site(top),
             inner: inner.map(site),
+            of_nobody: false,
         }
     }
 
@@ -988,7 +999,14 @@ mod tests {
         note_page(numbered(46), chain(&[A]), false);
         for (page, top, inner) in [(45, own.clone(), None), (46, site(A), Some(own.clone()))] {
             // The same for all that the one document asks.
-            assert_eq!(of(page, &sandboxed), NetworkPartition { top, inner });
+            assert_eq!(
+                of(page, &sandboxed),
+                NetworkPartition {
+                    top,
+                    inner,
+                    of_nobody: false
+                }
+            );
             assert_ne!(of(page, &sandboxed), of(page, &other));
         }
         // What it embeds is below no site that another page has.
@@ -998,6 +1016,7 @@ mod tests {
             NetworkPartition {
                 top: own,
                 inner: Some(site(A)),
+                of_nobody: false,
             }
         );
     }
@@ -1008,6 +1027,7 @@ mod tests {
         for asks in [None, Some(&document)] {
             let of = || NetworkPartition::of_page(numbered(48), asks, &url(A));
             assert_ne!(of(), of());
+            assert!(of().is_of_nobody());
             assert_ne!(of(), partition(A, None));
             assert_ne!(of(), NetworkPartition::of_the_browser());
         }
