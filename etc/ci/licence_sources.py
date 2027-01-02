@@ -198,7 +198,6 @@ GPL_REVIEWED: dict = {
                 "server-decoration-palette",
                 "shadow",
                 "slide",
-                "text-input",
                 "zkde-screencast-unstable-v1",
             ]
         },
@@ -303,7 +302,7 @@ def program_mistakes(program: bytes, packages: Sequence) -> list:
             # A package's own tests are not built into the program (wayland-scanner's has wl_display).
             if path.startswith("tests/") or (package["name"], path) in WAYLAND_FILES:
                 continue
-            names = [interface.get("name") for interface in ET.parse(xml).getroot().findall("interface")]
+            names = [interface.attrib["name"] for interface in ET.parse(xml).getroot().findall("interface")]
             held = [interface for interface in names if interface.encode() in program]
             if held:
                 problems.append(
