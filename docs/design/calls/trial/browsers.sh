@@ -97,8 +97,8 @@ END
 
 for library in "${libraries[@]}"; do
     for case in "${cases[@]}"; do
-        # `rtc-prompt` is `rtc` without its waits before it takes a way (with_rtc.rs).
-        [[ "${library}" != rtc-prompt || "${case}" =~ ^(whole|change|relay-udp)$ ]] || continue
+        # rtc-prompt is rtc without its waits before it takes a way (with_rtc.rs).
+        [[ "${library}" != rtc-prompt || " whole change relay-udp " == *" ${case} "* ]] || continue
         for round in $(seq "${rounds}"); do
             for offers in library browser; do
                 case "${case}" in

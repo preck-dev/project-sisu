@@ -86,6 +86,8 @@ The times at 20 % loss count only the calls whose calling side was connected: 34
 
 [`browsers.sh`](calls/trial/browsers.sh) makes calls between a library and a real browser on one computer ([#2821](https://github.com/preck-dev/project-sisu/issues/2821)): Google Chrome 158, which stands for Chromium here, and Firefox 161, both without a window. A call has Opus sound, VP8 video and 40 messages on a data channel, all of them both ways. Every picture and every sound says which one it is, so a mix-up shows. Each case ran 3 times with the library offering and 3 times with the browser offering. A second run added 6 times each for four of the cases: no loss, 10 %, tracks, and the new port that nobody is told of. The two cases with several sizes have one direction each, because a browser sends several sizes only in its own offer. The limits were set before the first run.
 
+On a bad line every datagram also takes 25 ms longer each way. Which ones are lost or late is drawn by dice that start from the number of the round alone. So the 18 calls at 10 % have 6 different starts, not 18, and the 6 calls at 1 % and at 5 % have 3: they say less than as many independent calls would.
+
 Calls passed, of those made:
 
 | Case | `rtc`, Chrome | `rtc`, Firefox | `str0m`, Chrome | `str0m`, Firefox |
@@ -96,7 +98,7 @@ Calls passed, of those made:
 | The same, 10 % and 10 % | 17 of 18 (b) | 18 of 18 | 13 of 18 (c) | 16 of 18 (c) |
 | Tracks added, removed, stopped, swapped (second run only) | 12 of 12 | 12 of 12 | 12 of 12 | 6 of 12 (d) |
 | Three sizes of one picture, from the browser | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| Three sizes, from the library | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| Three sizes, from the library (f) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | A new address, told by a new offer | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 |
 | A new port that nobody is told of | 18 of 18 | 0 of 18 (e) | 18 of 18 | 0 of 18 (e) |
 | Through a relay, UDP | 6 of 6 | 6 of 6 | 6 of 6 | 6 of 6 |
@@ -105,10 +107,11 @@ Calls passed, of those made:
 In calls that the browser offers, `str0m` names no streams in its answer, and no public way to set them was found. A page then finds its tracks in streams with random names. Calls that failed only by this count as passed here.
 
 - (a) In the first run the number in one picture of about 600 was read wrongly at the browser. It did not come again in the 12 calls of the second run. The cause is not known.
-- (b) **Open.** In one call of the first run, offered by Chrome, the browser showed no picture in 20 seconds, while sound, messages and the pictures to the library went on. The browser asked for 456 lost packets again, and no request for a key picture reached our program. It did not come again in the 12 calls of the second run, which counted these requests on both sides, so its cause was not found.
+- (b) **Open.** In one call of the first run, offered by Chrome, the browser showed no picture in 20 seconds, while sound, messages and the pictures to the library went on. The browser asked for 456 lost packets again, and no request for a key picture reached our program. Chrome's log has a lead: 14 times within 56 ms it received a packet that was not DTLS before its DTLS was complete. So `rtc` was already sending while Chrome's side of the handshake was unfinished, which probably cost the first key picture. The same start came again in the same call of the second run (the same round, so the same dice), and in no other call of `rtc` with Chrome. There Chrome asked for a key picture twice, both requests reached our program, and the call passed. Open is why no request reached it in the first call: that run did not count what Chrome asked for. A key picture of our own shortly after connecting would probably help; that is not tried. Six calls of `str0m` with Chrome on a bad line have the same lines in the log.
 - (c) Too few pictures reached the browser in three calls with Chrome (43, 44 and 49 %, where the limit is 50 %) and in one with Firefox (41 %). In one more with Chrome the first picture was read wrongly. The last failure in each column was the trial's own fault, mended for the second run: it used the data channel before it was ready.
 - (d) When the library had made the first offer and Firefox added tracks, Firefox refused the answer of `str0m` ("no codecs in common").
 - (e) Firefox did not follow to the new port with either library, so this does not rank them. A new offer with an ICE restart brought sound and pictures back in all 24 calls of the second run, within 1 to 4 s of it.
+- (f) A browser takes only one size in an ordinary offer. The page therefore rewrites the offer into one section for each size, and the answer back into one section (`divide` and `unite` in `page.html`).
 
 **On a bad line `rtc` brought more pictures to the browser.** At 10 % lost and 10 % late it was 89 % of those filmed in the middle, and 77 to 102 % apart from the call (b) and one in which the page counted 126 %. Why a page counts more than 100 % was not looked into. With `str0m` it was 63 % in the middle, and 41 to 95 %.
 
@@ -139,7 +142,7 @@ Seen while writing the trial, with version 0.22.0-alpha.2:
 | A new offer when the line goes silent | Firefox does not follow to a new port by itself | `moved` in `page.html` |
 | A test against a live Firefox | The makers' own suite drives Chrome; for Firefox it holds a recorded offer only | `browsers.sh` |
 
-**Read in its source, not shown by a run:** `handle_rtcp_message` passes a bundle of reports on, or drops it, by the first stream that its first report names. A request for a key picture behind a report on an unknown stream would be lost. In the second run every request that reached the library also reached our program. We take the requests in our own interceptor, which sees them before that place.
+**Read in its source, not shown by a run:** `handle_rtcp_message` passes a bundle of reports on, or drops it, by the first stream that its first report names. A request for a key picture behind a report on an unknown stream would be lost. In the second run every request that reached the library also reached our program. We will take the requests in our own interceptor, which sees them before that place. The trial only marks them there and still gets them through that function.
 
 ### Why `rtc`
 
@@ -149,7 +152,7 @@ Against it: `rtc` moves very fast, depends on one person, and 0.22 breaks its in
 
 - Our trait stands between the engine and the library, so that the library can be replaced.
 - The version is pinned, and raised only when our tests against Chromium and Firefox pass.
-- **The call without a picture (b) is looked into before step 6:** many calls at 10 % loss, offered by Chrome, with the counters that the second run had.
+- **The call without a picture (b) is looked into before step 6:** round 1 at 10 % loss, offered by Chrome, many times, then many calls with new dice, all with the counters that the second run had. Then the same with a key picture of our own after connecting.
 - **Change to `str0m`** if that fault turns out to be the library's and is not mended, if `rtc` fails against the two browsers once it is built in, or if its upkeep stops.
 
 ## 2. Encoders
