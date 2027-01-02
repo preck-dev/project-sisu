@@ -424,12 +424,29 @@ mod leaks {
         });
     }
 
+    /// Row 7, found with this step: a listener is given the page's wrapper of the event. `#[dom_struct]` writes
+    /// `to_jsval` with the page's slot, and the generated callbacks are given a `&Event`. Step B3.
+    #[test]
+    #[should_panic(expected = "row 7: the event of a listener is of its world")]
+    fn row_7_the_event_of_a_listener_is_of_its_world() {
+        in_two_worlds(STRICT, |page, world| {
+            listen_in_the_world(page, world, "e instanceof Event");
+            page.in_isolated_world(world, |content| {
+                rule(
+                    content,
+                    "row 7: the event of a listener is of its world",
+                    "return right;",
+                );
+            });
+        });
+    }
+
     /// Row 7. `window.event` is the page's wrapper of the event. Step B3.
     #[test]
     #[should_panic(expected = "row 7: `event` is of the world that asks")]
     fn row_7_the_current_event_is_of_the_world_that_asks() {
         in_two_worlds(STRICT, |page, world| {
-            listen_in_the_world(page, world, "globalThis.event === e");
+            listen_in_the_world(page, world, "globalThis.event instanceof Event");
             page.in_isolated_world(world, |content| {
                 rule(
                     content,
