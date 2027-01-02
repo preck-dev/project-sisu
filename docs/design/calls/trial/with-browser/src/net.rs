@@ -9,6 +9,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::fmt::Write as _;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::time::{Duration, Instant};
@@ -25,6 +26,45 @@ pub struct Line {
     pub bad: u64,
     /// Every datagram takes this long, if the line is bad.
     pub delay: Duration,
+    /// From our first RTP or RTCP on, all of it is lost for this long. So it goes when the other
+    /// side ends its handshake later than we do.
+    pub blind: Duration,
+}
+
+/// What a datagram is, as far as it shows without the keys: the head of RTP and RTCP is not encrypted
+/// (RFC 3711, sections 3.1 and 3.4). Of several reports in one datagram only the first one shows.
+fn kind(data: &[u8]) -> String {
+    let word = |at: usize| {
+        data.get(at..at + 4)
+            .map_or(0, |four| u32::from_be_bytes(four.try_into().unwrap()))
+    };
+    match data {
+        [0..=3, ..] => "stun".to_owned(),
+        [20..=63, ..] => format!("dtls {}", data[0]),
+        [128..=191, 192..=223, ..] => {
+            let name = match (data[1], data[0] & 31) {
+                (200, _) => "sender-report",
+                (201, _) => "receiver-report",
+                (205, 1) => "packets-wanted",
+                (205, 15) => "arrivals",
+                (206, 1 | 4) => "key-wanted",
+                _ => "other",
+            };
+            format!("rtcp {name} {}/{} by {}", data[1], data[0] & 31, word(4))
+        },
+        [128..=191, second, ..] => format!(
+            "rtp {} number {} of {}",
+            second & 127,
+            word(0) & 0xFFFF,
+            word(8)
+        ),
+        _ => "unknown".to_owned(),
+    }
+}
+
+/// RTP or RTCP.
+pub fn is_media(data: &[u8]) -> bool {
+    matches!(data.first(), Some(128..=191))
 }
 
 /// (when it is due, a number to keep the order, outwards, the other address, the bytes)
@@ -48,6 +88,12 @@ pub struct Net {
     /// The address that the library knows. After `rebind` datagrams leave from another port.
     pub here: SocketAddr,
     line: Line,
+    begin: Instant,
+    first_media: Option<Instant>,
+    /// For each datagram the time in ms, the direction, what became of it and what it is.
+    pub log: String,
+    /// Requests for a key picture that came to the socket, and those of them that the dice lost.
+    pub keys_at_socket: (u32, u32),
     random: Random,
     waiting: BinaryHeap<Waiting>,
     count: u64,
@@ -172,6 +218,10 @@ impl Net {
             way,
             here,
             line,
+            begin: Instant::now(),
+            first_media: None,
+            log: String::new(),
+            keys_at_socket: (0, 0),
             random: Random(seed * 7_919 + 1),
             waiting: BinaryHeap::new(),
             count: 0,
@@ -226,20 +276,44 @@ impl Net {
         self.waiting.clear();
     }
 
+    fn note(&mut self, now: Instant, outwards: bool, fate: &str, data: &[u8]) {
+        let kind = kind(data);
+        if !outwards && kind.starts_with("rtcp key-wanted") {
+            self.keys_at_socket.0 += 1;
+            self.keys_at_socket.1 += u32::from(fate == "lost");
+        }
+        let time = (now - self.begin).as_millis();
+        let way = if outwards { "out" } else { "in" };
+        writeln!(self.log, "{time} {way} {fate} {kind}, {} bytes", data.len()).unwrap();
+    }
+
     fn put(&mut self, outwards: bool, other: SocketAddr, data: Vec<u8>) {
-        let mut due = Instant::now();
+        let now = Instant::now();
+        let mut due = now;
+        let mut fate = "ok".to_owned();
+        if outwards && is_media(&data) {
+            let first = *self.first_media.get_or_insert(now);
+            if now - first < self.line.blind {
+                self.note(now, outwards, "blind", &data);
+                return;
+            }
+        }
         if self.line.bad > 0 {
             due += self.line.delay;
             let dice = self.random.next() % 1_000;
             if dice < self.line.bad {
                 self.lost += 1;
+                self.note(now, outwards, "lost", &data);
                 return;
             }
             if dice < 2 * self.line.bad {
                 self.late += 1;
-                due += Duration::from_millis(20 + self.random.next() % 80);
+                let more = 20 + self.random.next() % 80;
+                due += Duration::from_millis(more);
+                fate = format!("late-{more}");
             }
         }
+        self.note(now, outwards, &fate, &data);
         self.count += 1;
         self.waiting
             .push(Reverse((due, self.count, outwards, other, data)));

@@ -26,6 +26,7 @@ use servo_config::prefs;
 // The list of public suffixes is read through the resource reader, as in the engine.
 use servo_default_resources as _;
 use servo_url::ServoUrl;
+use storage_traits::client_storage::StorageKey;
 use storage_traits::indexeddb::{IndexedDBThreadMsg, SyncOperation};
 use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use webrender_api::IdNamespace;
@@ -339,7 +340,8 @@ fn get_item(of: &ServoUrl, tab: WebViewId) -> WebStorageThreadMsg {
 fn databases(of: &ServoUrl) -> IndexedDBThreadMsg {
     let callback =
         profile_traits::generic_callback::GenericCallback::new(|_| {}).expect("a callback");
-    IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(callback, of.origin()))
+    let storage_key = StorageKey::new(of.origin()).expect("a storage key");
+    IndexedDBThreadMsg::Sync(SyncOperation::GetDatabases(callback, storage_key))
 }
 
 #[test]

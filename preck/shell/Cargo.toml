@@ -186,6 +186,8 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Dxgi_Common",
     "Foundation",
     "System",
+    # "Always show scrollbars" (`src/appearance.rs`, issue #2857): `UISettings`.
+    "UI_ViewManagement",
     "Win32_Foundation",
     # The title bar that the window draws itself (`src/frame.rs`): its shadow, the subclass that
     # answers where its parts are, and the pointer on its buttons.

@@ -66,7 +66,7 @@ Ordinary and private pages have separate stores throughout (`HttpState`, `Storag
 | `sessionStorage` | the same, `session_data` | tab, origin | no |
 | IndexedDB | `components/storage/indexeddb/mod.rs`, `IndexedDBDescription` | origin, name | the window does not turn it on |
 | What says where a database lies, and the quota | `components/storage/client_storage/mod.rs`; `StorageKey` in `components/shared/storage/client_storage/mod.rs`, "currently just a tuple origin"; the column `shelves.origin` in `components/vedro/vedro/registry.rs` | origin | the registry's file is there; no site has a database in it |
-| Cache API | `components/storage/cache_storage.rs`, `caches_by_origin` | origin | in memory only, and not turned on |
+| Cache API | `components/storage/cache_storage.rs`, `caches_by_storage_key` | `StorageKey`, which is the origin today | in memory only, and not turned on |
 | BroadcastChannel | `components/constellation/broadcastchannel.rs`, `ChannelsKey` | origin; for embedded documents also the tab's page | no |
 | `storage` events | `constellation.rs`, `handle_broadcast_storage_event` | origin; none to or from embedded documents | no |
 | Shared workers | `constellation.rs`, `shared_worker_managers`, `shared_worker_channels` | **origin**. Inside the manager `WorkerKey` has the top-level site, as the page's process gives it (`components/script/sharedworker_manager.rs`) | no |
@@ -227,7 +227,7 @@ The window keeps three things of sites between runs ([data-folder.md](ux/data-fo
 | Passwords of HTTP sign-ins (`AuthCache`) | those for every server of the site, at any port | those for the servers of other sites |
 | HSTS | what the site's own hosts asked for | the list that comes with the browser, which says nothing about the person, and what other sites asked for |
 
-- **Why HSTS goes for the site:** its pages can ask their own subdomains by `http:` and see which of them are remembered, and so read a mark that outlives the cookies. And nothing else would end it: the list is written to `hsts_list.json` at close. After everything is cleared, the window deletes that file, which is why the list may stay in memory until then.
+- **Why HSTS goes for the site:** its pages can ask their own subdomains by `http:` and see which of them are remembered, and so read a mark that outlives the cookies. And nothing else would end it: the list is written to `hsts_list.json` while the browser runs and at close. After everything is cleared, the window deletes that file, and the engine does not write it again before close, which is why the list may stay in memory until then.
 - **Why not all of it:** it protects the person. Without its entry, the next visit by an `http:` address can be read and changed on the way until the site has asked again. That price is paid for the site that the person cleared, and for no other.
 - **An open page goes on,** with new connections, and can keep things again. So can an answer that was asked for before and comes after. To reload such pages is for the window ([SD5](ux/site-button.md#57-the-sites-data)).
 - The window has no button for one site yet (#2876). It is to call `clear_site_data`.

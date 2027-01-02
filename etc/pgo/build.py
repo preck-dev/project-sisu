@@ -16,6 +16,10 @@ the training pages (`pages/`, our own, and the public libraries that `libraries.
 own. The second build is told the counts. PROGRAM is the result; the counts are DIR/merged.profdata.
 
     --profile FILE   do not record: build once, with this file (to make the same program again, give the same --work)
+    --check-only     build nothing: only check PROGRAM, as below (for a build without a profile); no --work, no COMMAND
+
+At the end the finished PROGRAM runs a loop of 100 million rounds in WebAssembly (`pages/wasm.html#full`, issue #2677).
+Pulley's tail loop ends it in a stack overflow if the compiler did not make its tail calls, and the build fails here.
 
 What the training does not run, the compiler takes for rare. So two of the pages are opened over HTTP as well,
 from a server on 127.0.0.1, and the window is drawn both by the processor and by `wgpu`. Three pages work in
@@ -40,6 +44,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 import urllib.request
@@ -50,6 +55,7 @@ PAGES = HERE / "pages"
 PAGE_LIMIT = 170  # seconds for one page with the counting program, which is several times slower
 OVER_HTTP = ("script", "text")  # the pages that are opened over HTTP too
 IN_FRAMES = ("changes", "paint", "scroll")  # the pages that work in animation frames, and say when they are done
+MUST_SAY = ("script", "http-script", "wasm", "check-wasm")  # the runs that fail without a page's `training script:`
 MOST_IN_ONE_PLACE = 0.5  # of all counts; see `check`
 SAID = re.compile(r"training script: (\d+) parts ran, (\d+) failed.*")
 
@@ -159,11 +165,17 @@ def runs(kind: str, program: str, folder: pathlib.Path, site: str) -> list[tuple
     # Where there is a graphics card the window is drawn by `wgpu`, so these two run with it as well.
     # `--screenshot` ends ten pictures after the load, long before the pages of IN_FRAMES are done. `--check-smooth`
     # stays for more than ten seconds.
+    # The page with WebAssembly runs in the window's own process, whose counts are surely written.
     common = [program, "--no-profile"]
     smooth = [program, "--check-smooth", (folder / "boxes.html").as_uri()]  # keeps nothing; refuses --no-profile
     return [
         *(
-            (name, [*common, "--screenshot", str((folder / name).with_suffix(".png")), address], {})
+            (
+                name,
+                [*common, *(["--one-process"] if name == "wasm" else []), "--screenshot"]
+                + [str((folder / name).with_suffix(".png")), address],
+                {},
+            )
             for name, address in pages
         ),
         *((f"whole-{name}", [program, "--check-smooth", f"{site}/{name}.html"], {}) for name in IN_FRAMES),
@@ -210,8 +222,23 @@ def train_once(name: str, command: list[str], env: dict[str, str], folder: pathl
         print(f"  {said[0]}", flush=True)
     if done.returncode != 0 or (said and said[2] != "0"):
         sys.exit(f"build.py: training {name} failed\n{text[-3000:]}")
-    if name in ("script", "http-script") and not said:
+    if name in MUST_SAY and not said:
         sys.exit(f"build.py: the training script did not say how it went\n{text[-3000:]}")
+
+
+def check_wasm(kind: str, program: str, folder: pathlib.Path) -> None:
+    """The loop of 100 million rounds in the finished program; see the top of this file."""
+    if kind == "preck-js-measure":
+        return
+    page = (folder / "wasm.html").as_uri() + "#full"
+    picture = str(folder / "check-wasm.png")
+    if kind == "servoshell":
+        command = [program, "--headless", "--exit", "--output", picture, page]
+    else:
+        # A release on Boa has WebAssembly only with content processes and the lockdown (issue #2131). A content
+        # process that dies says nothing, and the run fails.
+        command = [program, "--no-profile", "--multiprocess", "--sandbox", "--screenshot", picture, page]
+    train_once("check-wasm", command, dict(os.environ), folder)
 
 
 def merge(work: pathlib.Path) -> pathlib.Path:
@@ -253,6 +280,10 @@ def build(command: list[str], flag: str, work: pathlib.Path, name: str) -> None:
     env["RUSTFLAGS"] = f"{env.get('RUSTFLAGS', '')} {flag}".strip()
     # Build scripts and macros count too while they run in the build. Their counts are not wanted.
     env["LLVM_PROFILE_FILE"] = str(work / "ignored" / "%m.profraw")
+    if flag.startswith("-Cprofile-generate"):
+        # A release has WebAssembly only with locked content processes (issue #2131), which write no counts. So the
+        # counting program, which nobody gets, is not built as a release.
+        env.pop("PRECK_RELEASE_TAG", None)
     if os.name == "nt" and command[0].startswith((".\\mach", "./mach")):
         # What `mach.bat` does; a list of arguments does not start a file of commands safely.
         command = ["uv", "run", "--frozen", "python", "mach", *command[1:]]
@@ -266,13 +297,21 @@ def build(command: list[str], flag: str, work: pathlib.Path, name: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--work", required=True, type=pathlib.Path)
+    parser.add_argument("--work", type=pathlib.Path)
     parser.add_argument("--program", required=True)
     parser.add_argument("--as", dest="kind", required=True, choices=["preck-shell", "servoshell", "preck-js-measure"])
     parser.add_argument("--profile", type=pathlib.Path)
     parser.add_argument("--keep-counting", help="also keep a copy of the counting program here (for measuring)")
-    parser.add_argument("command", nargs="+")
+    parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("command", nargs="*")
     options = parser.parse_args()
+    if options.check_only:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            shutil.copy2(PAGES / "wasm.html", folder)
+            check_wasm(options.kind, str(pathlib.Path(options.program).resolve()), pathlib.Path(folder))
+        return
+    if not options.work or not options.command:
+        parser.error("give --work and the build's command")
     work = options.work.resolve()
     if " " in str(work):
         sys.exit("build.py: the path of --work must hold no space (it goes into RUSTFLAGS)")
@@ -295,6 +334,10 @@ def main() -> None:
     build(options.command, f"-Cprofile-use={profile}", work, "the build with the profile")
     if not os.path.exists(options.program):
         sys.exit(f"build.py: the build made no {options.program}")
+    if not (work / "training").exists():  # built with --profile
+        (work / "training").mkdir()
+        shutil.copy2(PAGES / "wasm.html", work / "training")
+    check_wasm(options.kind, str(pathlib.Path(options.program).resolve()), work / "training")
 
 
 if __name__ == "__main__":

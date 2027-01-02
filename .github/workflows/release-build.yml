@@ -294,6 +294,7 @@ jobs:
       # which is the one that is published. The counts are attached to the release, because no
       # second recording is the same. A tag from before the script is built once, as before.
       - name: Build the browser window, release mode (.\mach build --release --media-stack dummy -p preck-shell)
+        timeout-minutes: 300
         env:
           PRECK_RELEASE_TAG: ${{ env.TAG }}
           PLAIN: ${{ inputs.plain }}
@@ -308,6 +309,11 @@ jobs:
             'One build, without a recorded profile'
             .\mach build --release --media-stack dummy --locked -p preck-shell @engine
             if ($LASTEXITCODE -ne 0) { throw 'mach build --release -p preck-shell failed' }
+            # The loop in WebAssembly that `build.py` runs after a build with a profile (issue #2677).
+            if (Test-Path etc\pgo\pages\wasm.html) {
+              python etc\pgo\build.py --check-only --program target\release\preck-shell.exe --as preck-shell
+              if ($LASTEXITCODE -ne 0) { throw 'the check of the finished program failed' }
+            }
           } else {
             $work = Join-Path $env:RUNNER_TEMP 'profile-build'
             $out = Join-Path $env:RUNNER_TEMP 'release-files'

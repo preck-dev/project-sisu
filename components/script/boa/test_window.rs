@@ -84,7 +84,7 @@ use servo_constellation_traits::{
 use servo_url::{MutableOrigin, ServoUrl};
 use storage_traits::StorageThreads;
 use storage_traits::cache_storage::CacheStorageThreadMessage;
-use storage_traits::client_storage::ClientStorageThreadMessage;
+use storage_traits::client_storage::{ClientStorageThreadMessage, StorageKey};
 use storage_traits::indexeddb::IndexedDBThreadMsg;
 use storage_traits::webstorage_thread::WebStorageThreadMsg;
 use style::thread_state::{self, ThreadState};
@@ -462,7 +462,8 @@ impl RealWindow<'_> {
         let container = window.Navigator(cx).ServiceWorker(cx);
         let url = ServoUrl::parse("https://example.org/worker.js").expect("a URL");
         let promise = Promise::new_in_realm(cx);
-        container.create_and_schedule_unregister_job(cx, url.origin(), url.clone(), url, &promise);
+        let storage_key = StorageKey::new(url.origin()).expect("a storage key");
+        container.create_and_schedule_unregister_job(cx, storage_key, url.clone(), url, &promise);
         assert_eq!(container.waiting_for_a_test(), 1);
         let registered = container
             .Register(

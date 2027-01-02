@@ -7,7 +7,10 @@
 //! The files that the `media-source` web platform tests append, made by common muxers. The
 //! figures are what `ffprobe -show_packets` says of the same files.
 
-use servo_media_segments::{Codec, Container, Frame, Segment, SegmentReader, Track};
+use servo_media_segments::{
+    Appended, Codec, Container, Error, Frame, Segment, SegmentBuffer, SegmentReader, Track,
+    parse_type,
+};
 
 /// (frames, bytes, key frames, milliseconds from the first presentation time to the last) for
 /// each track, by track number.
@@ -221,4 +224,29 @@ fn damaged_files_do_not_panic() {
             assert!(framed <= damaged.len(), "{name}");
         }
     }
+}
+
+#[test]
+fn a_buffer_of_sound_takes_no_pictures_and_keeps_its_number_of_tracks() {
+    let append =
+        |buffer: &mut SegmentBuffer, name| buffer.append(&load(name).1, &mut Appended::default());
+    let new = |media_type| SegmentBuffer::new(parse_type(media_type).unwrap());
+
+    let mut sound = new("audio/webm; codecs=vorbis");
+    assert_eq!(
+        append(&mut sound, "webm/test-v-1s-blue.webm"),
+        Err(Error::Unsupported("a track that the type does not allow"))
+    );
+
+    let mut both = new("video/mp4; codecs=mp4a.40.2");
+    append(&mut both, "mp4/test-a-1s.mp4").unwrap();
+    assert_eq!(
+        append(
+            &mut both,
+            "mp4/test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.mp4"
+        ),
+        Err(Error::Broken(
+            "the tracks differ from the first initialization segment"
+        ))
+    );
 }

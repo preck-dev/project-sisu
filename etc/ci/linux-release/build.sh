@@ -86,6 +86,11 @@ rm -f target/release/preck-shell
 if [[ "${PLAIN}" == "true" || ! -f etc/pgo/build.py ]]; then
     echo "One build, without a recorded profile"
     "${build[@]}" || [[ -x target/release/preck-shell ]]
+    # The loop in WebAssembly that build.py runs after a build with a profile (issue #2677).
+    if [[ -f etc/pgo/pages/wasm.html ]]; then
+        xvfb-run -a -s "-screen 0 1920x1080x24" python3 etc/pgo/build.py --check-only \
+            --program target/release/preck-shell --as preck-shell
+    fi
 else
     xvfb-run -a -s "-screen 0 1920x1080x24" python3 etc/pgo/build.py --work /tmp/profile-build \
         --program target/release/preck-shell --as preck-shell -- "${build[@]}"

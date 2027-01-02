@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
@@ -14,8 +13,9 @@ use bitflags::bitflags;
 use euclid::default::Rect;
 use euclid::num::Zero;
 use font_types::{BigEndian, F48Dot16, NameId};
-use fonts_traits::tag::{CBDT, COLR, ITAL, SBIX, SLNT, WDTH, WGHT};
+use fonts_traits::tag::{CBDT, COLR, ITAL, SBIX, SLNT, SMCP, WDTH, WGHT};
 use fonts_traits::{FontDescriptor, FontFaceRuleInfo, FontTemplateDescriptor, SkrifaFont};
+use harfrust::{Advances, NominalGlyphs};
 use hashlink::LruCache;
 use icu_locale_core::subtags::Language;
 use icu_properties::props::{EnumeratedProperty, GeneralCategory};
@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use servo_arc::Arc as ServoArc;
 use servo_base::id::PainterId;
 use servo_base::text::{UnicodeBlock, UnicodeBlockMethod};
+use skrifa::GlyphId;
 use skrifa::font::Variation;
 use smallvec::SmallVec;
 use style::Atom;
@@ -59,7 +60,8 @@ use crate::platform::font_list::fallback_font_families;
 use crate::{
     EmojiPresentationPreference, FallbackFontSelectionOptions, FontContext, FontData,
     FontDataAndIndex, FontDataError, FontIdentifier, FontTemplateRef, FontTemplateRefMethods,
-    GlyphId, LocalFontIdentifier, ShapedText, Shaper, compute_used_font_features,
+    LocalFontIdentifier, ShapedText, Shaper, compute_used_font_features, float_to_fixed,
+    unicode_script_to_iso15924_tag,
 };
 
 pub const LAST_RESORT_GLYPH_ADVANCE: FractionalPixel = 10.0;
@@ -305,11 +307,6 @@ pub struct Font {
     /// writing modes.
     font_instance_key: RwLock<FxHashMap<(PainterId, FontInstanceFlags), FontInstanceKey>>,
 
-    /// If this is a synthesized small caps font, then this font reference is for
-    /// the version of the font used to replace lowercase ASCII letters. It's up
-    /// to the consumer of this font to properly use this reference.
-    pub(crate) synthesized_small_caps: Option<FontRef>,
-
     /// Whether or not this font supports color bitmaps or a COLR table. This is
     /// essentially equivalent to whether or not we use it for emoji presentation.
     /// This is cached, because getting table data is expensive.
@@ -323,6 +320,12 @@ pub struct Font {
 
     /// Whether or not synthetic oblique is applied to this font.
     synthetic_oblique: bool,
+
+    /// Whether the platform font was made bolder than the face is.
+    synthetic_bold: bool,
+    /// If this font does not support OpenType small caps, then this field holds a cached
+    /// font which is used to render synthesized small caps.
+    synthetic_small_caps_font: OnceLock<Option<FontRef>>,
 }
 
 /// An error indicating that the `name` table contained no usable family names.
@@ -363,7 +366,6 @@ impl Font {
         template: FontTemplateRef,
         descriptor: FontDescriptor,
         data: Option<FontData>,
-        synthesized_small_caps: Option<FontRef>,
         skrifa_font_cache: &SkrifaFontCache,
     ) -> Result<Font, &'static str> {
         let mut handle =
@@ -408,12 +410,13 @@ impl Font {
 
         let template_descriptor = template.descriptor();
         let font_face_rule = template.font_face_rule();
-        if Font::should_apply_synthetic_bold(
+        let synthetic_bold = Font::should_apply_synthetic_bold(
             &descriptor,
             &template_descriptor,
             font_face_rule.as_deref(),
             &variation_axes,
-        ) {
+        );
+        if synthetic_bold {
             handle = handle.copy_with_synthetic_bold()?;
         }
         let synthetic_oblique = Font::should_apply_synthetic_oblique(
@@ -440,10 +443,11 @@ impl Font {
             shaper: OnceLock::new(),
             cached_shape_data: Default::default(),
             font_instance_key: Default::default(),
-            synthesized_small_caps,
             has_color_bitmap_or_colr_table: OnceLock::new(),
             family_name: Default::default(),
             synthetic_oblique,
+            synthetic_bold,
+            synthetic_small_caps_font: OnceLock::new(),
         })
     }
 
@@ -890,6 +894,46 @@ impl Font {
     pub fn synthetic_oblique(&self) -> bool {
         self.synthetic_oblique
     }
+
+    pub fn synthetic_bold(&self) -> bool {
+        self.synthetic_bold
+    }
+
+    /// The tag and the value of each variation that is set on this font.
+    pub fn variations(&self) -> impl Iterator<Item = ([u8; 4], f32)> + '_ {
+        self.variations
+            .iter()
+            .map(|variation| (variation.tag.to_be_bytes(), variation.value))
+    }
+
+    pub(crate) fn needs_synthetic_small_caps(&self, script: Script) -> bool {
+        self.descriptor.variant == font_variant_caps::T::SmallCaps &&
+            self.descriptor.synthesis_small_caps != FontSynthesis::None &&
+            !self
+                .skrifa_font()
+                .supports_open_type_feature(unicode_script_to_iso15924_tag(script), SMCP)
+    }
+
+    pub(crate) fn synthetic_small_caps_font(
+        self: &Arc<Self>,
+        font_context: &FontContext,
+    ) -> Option<FontRef> {
+        const SMALL_CAPS_SCALE_FACTOR: f32 = 0.8; // Matches Firefox (see gfxFont.h)
+
+        // This prevents reference cycles when the two fonts end up being the same due to rounding.
+        let small_caps_pt_size = self.descriptor.pt_size.scale_by(SMALL_CAPS_SCALE_FACTOR);
+        if small_caps_pt_size == self.descriptor.pt_size {
+            return Some(FontRef(self.clone()));
+        }
+
+        self.synthetic_small_caps_font
+            .get_or_init(|| {
+                let mut small_caps_descriptor = self.descriptor.clone();
+                small_caps_descriptor.pt_size = small_caps_pt_size;
+                font_context.font(self.template.clone(), &small_caps_descriptor)
+            })
+            .clone()
+    }
 }
 
 /// This is a port of `SynthesizeVerticalMetricFromHorizontalMetric` from Gecko.
@@ -987,9 +1031,7 @@ struct ShapeCacheEntry {
 impl Font {
     #[servo_tracing::instrument(name = "Font::shape_text", skip_all)]
     pub fn shape_text(&self, text: &str, options: &ShapingOptions) -> Arc<ShapedText> {
-        let font_features: Box<[(Tag, u32)]> =
-            compute_used_font_features(options, self.template.borrow().font_face_rule.as_deref())
-                .collect();
+        let font_features: Box<[(Tag, u32)]> = compute_used_font_features(self, options).collect();
 
         let mut lookup_key = None;
         if text.len() <= MAXIMUM_SHAPE_CACHE_STRING_BYTE_LENGTH {
@@ -1050,19 +1092,8 @@ impl Font {
                 return *glyph;
             }
         }
-        let codepoint = match self.descriptor.variant {
-            font_variant_caps::T::SmallCaps => codepoint.to_ascii_uppercase(),
-            font_variant_caps::T::Normal => codepoint,
-            // The other values are behind `layout.css.font-variant-caps.all-values.enabled`
-            // which Servo does not enable, so they are never parsed.
-            font_variant_caps::T::AllSmallCaps |
-            font_variant_caps::T::PetiteCaps |
-            font_variant_caps::T::AllPetiteCaps |
-            font_variant_caps::T::Unicase |
-            font_variant_caps::T::TitlingCaps => unreachable!(),
-        };
-        let glyph_index = self.handle.glyph_index(codepoint);
 
+        let glyph_index = self.handle.glyph_index(codepoint);
         let mut cache = self.cached_shape_data.write();
         cache.glyph_indices.insert(codepoint, glyph_index);
         glyph_index
@@ -1072,7 +1103,7 @@ impl Font {
         self.glyph_index(codepoint).is_some()
     }
 
-    pub fn glyph_h_advance(&self, glyph_id: GlyphId) -> FractionalPixel {
+    pub(crate) fn glyph_h_advance(&self, glyph_id: GlyphId) -> FractionalPixel {
         {
             let cache = self.cached_shape_data.read();
             if let Some(width) = cache.glyph_advances.get(&glyph_id) {
@@ -1087,6 +1118,85 @@ impl Font {
         let mut cache = self.cached_shape_data.write();
         cache.glyph_advances.insert(glyph_id, new_width);
         new_width
+    }
+
+    /// Batch nominal character-to-glyph mapping callback.
+    ///
+    /// Maps a run of codepoints to glyphs, stopping at the first codepoint the font has no glyph
+    /// for. Returns the number of consecutive codepoints mapped.
+    pub(crate) fn nominal_glyphs(&self, glyphs: NominalGlyphs<'_>) -> usize {
+        // This code takes the read lock on the cache first and then handles the uncached glyphs
+        // later in order to reduce contention on the cache lock.
+        let mut uncached_glyphs: SmallVec<[(usize, char, &mut GlyphId); 8]> = SmallVec::new();
+        let mut current_index = 0;
+        {
+            let cache = self.cached_shape_data.read();
+            for (codepoint, glyph_out) in glyphs {
+                let Some(character) = char::from_u32(codepoint) else {
+                    break;
+                };
+
+                match cache.glyph_indices.get(&character) {
+                    Some(Some(glyph)) => *glyph_out = *glyph,
+                    Some(None) => break,
+                    None => uncached_glyphs.push((current_index, character, glyph_out)),
+                }
+
+                current_index += 1;
+            }
+        }
+
+        if uncached_glyphs.is_empty() {
+            return current_index;
+        }
+
+        let mut cache = self.cached_shape_data.write();
+        for (index, character, glyph_out) in uncached_glyphs {
+            // Check the cache first. The same character might appear multiple times.
+            let glyph_index = cache
+                .glyph_indices
+                .entry(character)
+                .or_insert_with(|| self.handle.glyph_index(character));
+            match glyph_index {
+                Some(glyph_index) => *glyph_out = *glyph_index,
+                None => return index,
+            }
+        }
+
+        current_index
+    }
+
+    /// Batch horizontal-advance callback.
+    pub(crate) fn glyph_h_advances(&self, advances: Advances<'_>) {
+        // This code takes the read lock on the cache first and then handles the uncached advances
+        // later in order to reduce contention on the cache lock.
+        let mut uncached_advances: SmallVec<[(GlyphId, &mut i32); 8]> = SmallVec::new();
+        {
+            let cache = self.cached_shape_data.read();
+            for (glyph_id, advance_out) in advances {
+                if let Some(advance) = cache.glyph_advances.get(&glyph_id) {
+                    *advance_out = float_to_fixed(16, *advance);
+                } else {
+                    uncached_advances.push((glyph_id, advance_out));
+                }
+            }
+        }
+
+        if uncached_advances.is_empty() {
+            return;
+        }
+
+        let mut cache = self.cached_shape_data.write();
+
+        for (glyph_id, advance_out) in uncached_advances {
+            // Check the cache first. The same glyph might appear multiple times.
+            let advance = cache.glyph_advances.entry(glyph_id).or_insert_with(|| {
+                self.handle
+                    .glyph_h_advance(glyph_id)
+                    .unwrap_or(LAST_RESORT_GLYPH_ADVANCE as FractionalPixel)
+            });
+            *advance_out = float_to_fixed(16, *advance);
+        }
     }
 
     pub fn typographic_bounds(&self, glyph_id: GlyphId) -> Rect<f32> {
@@ -1161,6 +1271,7 @@ pub struct FallbackKey {
     script: Script,
     unicode_block: Option<UnicodeBlock>,
     language: Language,
+    presentation_preference: EmojiPresentationPreference,
 }
 
 impl FallbackKey {
@@ -1169,6 +1280,7 @@ impl FallbackKey {
             script: Script::from(options.character),
             unicode_block: options.character.block(),
             language: options.language,
+            presentation_preference: options.presentation_preference,
         }
     }
 }
@@ -1188,7 +1300,7 @@ pub struct FontGroup {
     /// can grow indefinitely, but maybe in the future it should be an LRU cache.
     /// It's unclear if this is the right thing to do. Perhaps fallbacks should
     /// always be stored here as it's quite likely that they will be used again.
-    fallbacks: RwLock<HashMap<FallbackKey, FontRef>>,
+    fallbacks: RwLock<FxHashMap<FallbackKey, FontRef>>,
 }
 
 impl FontGroup {
@@ -1228,11 +1340,16 @@ impl FontGroup {
 
         let options = FallbackFontSelectionOptions::new(codepoint, next_codepoint, language);
 
-        let should_look_for_small_caps = self.descriptor.variant == font_variant_caps::T::SmallCaps &&
-            options.character.is_ascii_lowercase();
+        let script_for_small_caps = (self.descriptor.variant == font_variant_caps::T::SmallCaps &&
+            options.character.is_lowercase())
+        .then(|| Script::from(options.character));
+        let should_synthesize_small_caps = |font: &FontRef| {
+            script_for_small_caps.is_some_and(|script| font.needs_synthetic_small_caps(script))
+        };
+
         let font_or_synthesized_small_caps = |font: FontRef| {
-            if should_look_for_small_caps && font.synthesized_small_caps.is_some() {
-                return font.synthesized_small_caps.clone();
+            if should_synthesize_small_caps(&font) {
+                return font.synthetic_small_caps_font(font_context);
             }
             Some(font)
         };
@@ -1248,7 +1365,13 @@ impl FontGroup {
                 },
                 _ => {},
             }
-            font.has_glyph_for(options.character)
+            if !should_synthesize_small_caps(font) {
+                return font.has_glyph_for(options.character);
+            }
+            options
+                .character
+                .to_uppercase()
+                .all(|character| font.has_glyph_for(character))
         };
 
         let char_in_template =
@@ -1276,11 +1399,8 @@ impl FontGroup {
             &char_in_template,
             &font_has_glyph_and_presentation,
         ) {
-            let fallback = font_or_synthesized_small_caps(font);
-            if let Some(fallback) = fallback.clone() {
-                self.fallbacks.write().insert(fallback_key, fallback);
-            }
-            return fallback;
+            self.fallbacks.write().insert(fallback_key, font.clone());
+            return font_or_synthesized_small_caps(font);
         }
 
         let first_font = self.first(font_context);
@@ -1290,11 +1410,10 @@ impl FontGroup {
             let Some(fallback_font) = font_context.font(fallback_template, &self.descriptor) &&
             font_has_glyph_and_presentation(&fallback_font)
         {
-            let fallback_font = font_or_synthesized_small_caps(fallback_font);
-            if let Some(fallback_font) = fallback_font.clone() {
-                self.fallbacks.write().insert(fallback_key, fallback_font);
-            }
-            return fallback_font;
+            self.fallbacks
+                .write()
+                .insert(fallback_key, fallback_font.clone());
+            return font_or_synthesized_small_caps(fallback_font);
         }
 
         first_font
