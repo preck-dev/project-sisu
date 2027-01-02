@@ -98,8 +98,14 @@ pub fn set(preferences: Preferences) {
         "layout.css.has-selector.enabled",
         preferences.layout_css_has_selector_enabled
     );
+    // The two are switched on together: a page that fills its words with a background sets
+    // their fill colour to `transparent`, and without the clip they would vanish.
     stylo_static_prefs::set_pref!(
         "layout.css.webkit-text-fill-color.enabled",
+        preferences.layout_css_webkit_text_fill_color_enabled
+    );
+    stylo_static_prefs::set_pref!(
+        "layout.css.background-clip.text.enabled",
         preferences.layout_css_webkit_text_fill_color_enabled
     );
     stylo_static_prefs::set_pref!(
@@ -816,7 +822,7 @@ impl Preferences {
             layout_css_scroll_behavior_enabled: true,
             layout_css_text_overflow_enabled: true,
             layout_css_word_break_break_word_enabled: true,
-            layout_css_webkit_text_fill_color_enabled: false,
+            layout_css_webkit_text_fill_color_enabled: true,
             layout_css_writing_mode_enabled: false,
             layout_display_list_interest_area: String::new(),
             layout_prefers_reduced_motion: false,
