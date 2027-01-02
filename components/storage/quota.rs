@@ -15,7 +15,7 @@
 //! theirs are much smaller.
 //!
 //! What counts is the pages of a database that are in use, so that what a page deletes is free
-//! at once. The file shrinks when the transaction has ended. A database that was made before
+//! at once. The file shrinks when the transaction has ended, and a long write-ahead log is cut. A database that was made before
 //! there were limits cannot shrink, so all of its file counts.
 //!
 //! One ledger is shared by the client storage thread, which knows the databases and answers

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use log::{info, warn};
 use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
@@ -128,19 +129,41 @@ fn within_quota<T>(
     Ok(value)
 }
 
-/// Gives the free pages back to the disk, so that a file is not larger than what is counted.
-fn shrink(connection: &Connection) {
+/// A write-ahead log that is longer than this is cut. A shorter one stays, so that a small write
+/// does not pay for a checkpoint of its own.
+const LONGEST_LOG: u64 = 4 * 1024 * 1024;
+
+/// How long cutting the log waits for those who read it.
+const WAIT_TO_CUT_THE_LOG: Duration = Duration::from_millis(100);
+
+/// Gives the free pages of the database at `path` back to the disk, and cuts a long log, so that
+/// the files are not much larger than what is counted. The log grows also by a write that is
+/// taken back. What cannot be done now, a later batch does.
+fn shrink(connection: &Connection, path: &Path) {
     let shrink = || -> Result<(), Error> {
         let read = |pragma: &str| connection.query_row(pragma, [], |row| row.get::<_, i64>(0));
-        if read("PRAGMA auto_vacuum;")? == 0 || read("PRAGMA freelist_count;")? == 0 {
+        let has_free_pages =
+            read("PRAGMA auto_vacuum;")? != 0 && read("PRAGMA freelist_count;")? != 0;
+        let mut log = path.as_os_str().to_owned();
+        log.push("-wal");
+        // No file: a database in memory, or one without a log.
+        let has_long_log = std::fs::metadata(log).is_ok_and(|log| log.len() > LONGEST_LOG);
+        if !has_free_pages && !has_long_log {
             return Ok(());
         }
-        // It frees one page for each step.
-        let mut statement = connection.prepare("PRAGMA incremental_vacuum;")?;
-        let mut rows = statement.query([])?;
-        while rows.next()?.is_some() {}
-        // With a write-ahead log the file gets shorter at a checkpoint.
-        connection.query_row("PRAGMA wal_checkpoint(PASSIVE);", [], |_| Ok(()))
+        if has_free_pages {
+            // It frees one page for each step.
+            let mut statement = connection.prepare("PRAGMA incremental_vacuum;")?;
+            let mut rows = statement.query([])?;
+            while rows.next()?.is_some() {}
+        }
+        // With a write-ahead log the file gets shorter at a checkpoint, and only one that
+        // truncates makes the log shorter. If others still read, it says so in its row.
+        let usual = read("PRAGMA busy_timeout;")?;
+        connection.busy_timeout(WAIT_TO_CUT_THE_LOG)?;
+        let result = connection.query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |_| Ok(()));
+        connection.busy_timeout(Duration::from_millis(usual.try_into().unwrap_or(0)))?;
+        result
     };
     if let Err(error) = shrink() {
         warn!("A database was not made smaller: {error}");
@@ -653,7 +676,7 @@ impl KvsEngine for SqliteEngine {
 
     fn delete_store(&self, store_name: &str) -> Result<(), Self::Error> {
         let result = Self::delete_store(&self.connection, store_name);
-        shrink(&self.connection);
+        shrink(&self.connection, &self.db_path);
         result
     }
 
@@ -942,9 +965,10 @@ impl KvsEngine for SqliteEngine {
                     },
                 }
             }
+            // After what deletes, overwrites or was taken back, and after reads too: they may
+            // have kept the log from being cut before.
+            shrink(&connection, &path);
             if writes {
-                // After what deletes, overwrites or was taken back.
-                shrink(&connection);
                 record(&connection, &counted);
             }
             // Closed before the batch counts as done: the files may be deleted next.
@@ -1797,8 +1821,10 @@ mod tests {
         let (_data_directory, path, created, _proxy_map, _handle) =
             create_db("test_db".to_string());
         let file = path.join(vedro::DATABASE_FILE);
-        let db = SqliteEngine::new(
-            path,
+        let log = path.join(format!("{}-wal", vedro::DATABASE_FILE));
+        let log_size = || std::fs::metadata(&log).map_or(0, |log| log.len());
+        let mut db = SqliteEngine::new(
+            path.clone(),
             created,
             &IndexedDBDescription {
                 name: "test_db".to_string(),
@@ -1808,6 +1834,19 @@ mod tests {
         )
         .unwrap();
         db.create_store("store", None, false).unwrap();
+        let quota = Arc::new(Quota::new(Limits {
+            site: 12 * 1024 * 1024,
+            total: 12 * 1024 * 1024,
+        }));
+        quota.sync(&[vedro::StoredDatabase {
+            bottle_id: 1,
+            name: "test_db".to_owned(),
+            origin: "https://example.com".to_owned(),
+            path: path.clone(),
+        }]);
+        db.set_quota(quota, path);
+        // The connection of `db` stays open, as it does in the browser, so the log is not deleted
+        // when a batch ends.
         let run = |operation| {
             let (done, is_done) = std::sync::mpsc::channel();
             db.process_transaction(
@@ -1841,6 +1880,26 @@ mod tests {
             },
         ));
         assert!(std::fs::metadata(&file).unwrap().len() < 1024 * 1024);
+        assert!(log_size() < 1024 * 1024, "{}", log_size());
+
+        // A write that is refused leaves no free page, but it filled the log.
+        let refused = get_channel();
+        run(AsyncOperation::ReadWrite(
+            AsyncReadWriteOperation::PutItem {
+                callback: get_callback(refused.0),
+                key: Some(IndexedDBKeyType::Number(2.0)),
+                value: vec![7; 16 * 1024 * 1024],
+                should_overwrite: false,
+                key_generator_current_number: None,
+            },
+        ));
+        let result = refused.1.recv().unwrap();
+        assert!(
+            matches!(result, Err(BackendError::QuotaExceeded)),
+            "{result:?}"
+        );
+        assert!(std::fs::metadata(&file).unwrap().len() < 1024 * 1024);
+        assert!(log_size() < 1024 * 1024, "{}", log_size());
     }
 
     #[test]
