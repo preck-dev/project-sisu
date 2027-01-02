@@ -73,6 +73,33 @@ impl StorageThreads {
         receiver.recv().ok()?.ok()
     }
 
+    /// The origin of every IndexedDB database, once for each database.
+    pub fn indexeddb_origins(&self) -> Vec<String> {
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("IndexedDB is not listed: no channel could be made");
+            return Vec::new();
+        };
+        let _ = self
+            .client_storage_thread
+            .send(ClientStorageThreadMessage::DatabaseOrigins { sender });
+        receiver.recv().unwrap_or_default()
+    }
+
+    /// Closes and deletes the IndexedDB databases of the `sites`, and waits until it is done.
+    pub fn clear_indexeddb_for_sites(&self, sites: &[&str]) {
+        let sites = sites.iter().map(|site| site.to_string()).collect();
+        let Some((sender, receiver)) = generic_channel::channel() else {
+            log::warn!("IndexedDB of sites is not cleared: no channel could be made");
+            return;
+        };
+        let _ = self.idb_thread.send(IndexedDBThreadMsg::ClearDataForSites {
+            sites,
+            client_storage: self.client_storage_handle(),
+            sender,
+        });
+        let _ = receiver.recv();
+    }
+
     // TODO: Consider changing to `webstorage_sites`
     pub fn webstorage_origins(&self, storage_type: WebStorageType) -> Vec<OriginDescriptor> {
         let Some((sender, receiver)) = generic_channel::channel() else {

@@ -622,6 +622,19 @@ impl StackingContext {
         })
     }
 
+    /// Whether something in this [`StackingContext`], at any depth, has a `backdrop-filter`.
+    /// Each such box has a stacking context or container of its own.
+    pub(crate) fn has_descendant_with_backdrop_filter(&self) -> bool {
+        self.children
+            .iter()
+            .chain(&self.foreign_objects)
+            .any(|child| {
+                child.fragment().is_some_and(|fragment| {
+                    !fragment.style().get_effects().backdrop_filter.0.is_empty()
+                }) || child.has_descendant_with_backdrop_filter()
+            })
+    }
+
     fn sort(&mut self) {
         self.children.sort_by_key(|child| child.z_index)
     }

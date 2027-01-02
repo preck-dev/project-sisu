@@ -297,6 +297,8 @@ impl IDBOpenDBRequest {
         let global = self.global();
         self.idbrequest.set_ready_state_done();
 
+        result.set_opened();
+
         let mut realm = enter_auto_realm(cx, result);
         let cx = &mut realm.current_realm();
         rooted!(&in(cx) let mut result_val = UndefinedValue());

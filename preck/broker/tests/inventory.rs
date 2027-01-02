@@ -186,7 +186,7 @@ inventory! {
     indexed_db: storage_traits::indexeddb::IndexedDBThreadMsg;
     Checked("the sync operations, below") => [Sync],
     Checked("2") => [Async, AsyncSchemaOperation, EngineTxnBatchComplete],
-    Refused("6") => [EndPrivateSession, CollectMemoryReport],
+    Refused("6") => [EndPrivateSession, CollectMemoryReport, ClearDataForSites],
 }
 
 inventory! {
@@ -200,7 +200,7 @@ inventory! {
     client_storage: storage_traits::client_storage::ClientStorageThreadMessage;
     Checked("2, 30") => [ObtainBottleMap],
     Checked("3") => [CreateDatabase, DeleteDatabase],
-    Refused("6") => [EndPrivateSession, NewConnection, Exit],
+    Refused("6") => [EndPrivateSession, NewConnection, Exit, DatabaseOrigins, DeleteDatabasesOfSites],
 }
 
 // On a connection to client storage.

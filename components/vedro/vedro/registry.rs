@@ -7,7 +7,6 @@
 
 use std::collections::HashMap;
 use std::fmt::Debug;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -17,11 +16,16 @@ use vedro_types::{BucketMode, StorageIdentifier, StorageType};
 
 use crate::ClientStorageError;
 
-/// <https://storage.spec.whatwg.org/#storage-quota>
-/// The storage quota of a storage shelf is an implementation-defined conservative estimate of the
-/// total amount of bytes it can hold. We use 10 GiB per shelf, matching Firefox's documented
-/// limit (<https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria>).
-const STORAGE_SHELF_QUOTA_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+/// A database that the registry knows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoredDatabase {
+    pub bottle_id: i64,
+    pub name: String,
+    /// The origin whose storage it is in.
+    pub origin: String,
+    /// Its directory.
+    pub path: PathBuf,
+}
 
 pub trait RegistryEngine {
     type Error: Debug;
@@ -45,7 +49,18 @@ pub trait RegistryEngine {
     ) -> Result<i64, ClientStorageError<Self::Error>>;
     fn persisted(&mut self, origin: &str) -> Result<bool, String>;
     fn persist(&mut self, origin: &str, permission_granted: bool) -> Result<bool, String>;
-    fn estimate(&mut self, origin: &str) -> Result<(u64, u64), String>;
+    /// Every IndexedDB database there is, for every origin.
+    fn databases(&mut self) -> Result<Vec<StoredDatabase>, String>;
+    /// Drop every shelf that has no database and is not persistent, with the origin that it
+    /// names. Only while nobody holds the id of a bottle.
+    fn drop_unused_shelves(&mut self) -> Result<(), String>;
+    /// Delete the directories of deleted databases that could not be deleted then: Windows
+    /// does not delete a file that is still open.
+    fn remove_deleted_directories(&mut self) -> Result<(), String>;
+    /// Every origin that has a persistent bucket.
+    fn persistent_origins(&mut self) -> Result<Vec<String>, String>;
+    /// Make the buckets of every origin that `matches` best-effort again.
+    fn forget_persistence(&mut self, matches: &dyn Fn(&str) -> bool) -> Result<(), String>;
     /// Drop all that an engine without files holds. An engine with files keeps everything.
     fn forget(&mut self);
 }
@@ -131,6 +146,8 @@ impl SqliteEngine {
 
     fn init(connection: &Connection) -> rusqlite::Result<()> {
         connection.execute(r#"PRAGMA foreign_keys = ON;"#, [])?;
+        // The address of a site must not stay in the file after its rows are deleted.
+        connection.execute_batch("PRAGMA secure_delete = ON;")?;
         connection.execute(
             r#"CREATE TABLE IF NOT EXISTS sheds (
             id INTEGER PRIMARY KEY,
@@ -208,6 +225,12 @@ impl SqliteEngine {
                 path TEXT NOT NULL,
                 FOREIGN KEY (database_id) REFERENCES databases(id) ON DELETE CASCADE
             );"#,
+            [],
+        )?;
+
+        // The directories of deleted databases that are still on the disk.
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS deleted_directories (path TEXT PRIMARY KEY);",
             [],
         )?;
 
@@ -415,86 +438,6 @@ fn set_bucket_mode(bucket_id: i64, mode: BucketMode, tx: &Transaction) -> rusqli
     Ok(())
 }
 
-/// <https://storage.spec.whatwg.org/#storage-usage>
-///
-/// The storage usage of a storage shelf is an implementation-defined rough estimate of the amount
-/// of bytes used by it.
-///
-/// This cannot be an exact amount as user agents might, and are encouraged to, use deduplication,
-/// compression, and other techniques that obscure exactly how much bytes a storage shelf uses.
-fn storage_usage_for_bucket(
-    bucket_id: i64,
-    in_memory: Option<&HashMap<PathBuf, Connection>>,
-    tx: &Transaction,
-) -> Result<u64, String> {
-    let mut stmt = tx
-        .prepare(
-            "SELECT directories.path
-             FROM directories
-             JOIN databases ON directories.database_id = databases.id
-             JOIN bottles ON databases.bottle_id = bottles.id
-             WHERE bottles.bucket_id = ?1;",
-        )
-        .map_err(|error| error.to_string())?;
-
-    let rows = stmt
-        .query_map([bucket_id], |row| row.get::<_, String>(0))
-        .map_err(|error| error.to_string())?;
-
-    let mut usage = 0_u64;
-    for path in rows {
-        let path = PathBuf::from(path.map_err(|error| error.to_string())?);
-        usage += match in_memory.and_then(|databases| databases.get(&path)) {
-            Some(database) => database_size(database).map_err(|error| error.to_string())?,
-            None => directory_size(&path)?,
-        };
-    }
-    Ok(usage)
-}
-
-fn database_size(database: &Connection) -> rusqlite::Result<u64> {
-    let pages: i64 = database.query_row("PRAGMA page_count;", [], |row| row.get(0))?;
-    let page_size: i64 = database.query_row("PRAGMA page_size;", [], |row| row.get(0))?;
-    Ok(pages.saturating_mul(page_size).try_into().unwrap_or(0))
-}
-
-/// <https://storage.spec.whatwg.org/#storage-quota>
-///
-/// The storage quota of a storage shelf is an implementation-defined conservative estimate of the
-/// total amount of bytes it can hold. This amount should be less than the total storage space on
-/// the device. It must not be a function of the available storage space on the device.
-///
-/// User agents are strongly encouraged to consider navigation frequency, recency of visits,
-/// bookmarking, and permission for "persistent-storage" when determining quotas.
-///
-/// Directly or indirectly revealing available storage space can lead to fingerprinting and leaking
-/// information outside the scope of the origin involved.
-fn storage_quota_for_bucket(_bucket_id: i64, _tx: &Transaction) -> Result<u64, String> {
-    Ok(STORAGE_SHELF_QUOTA_BYTES)
-}
-
-/// <https://storage.spec.whatwg.org/#storage-usage>
-///
-/// The storage usage of a storage shelf is an implementation-defined rough estimate of the amount
-/// of bytes used by it.
-fn directory_size(path: &PathBuf) -> Result<u64, String> {
-    let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
-    if metadata.is_file() {
-        return Ok(metadata.len());
-    }
-
-    if !metadata.is_dir() {
-        return Ok(0);
-    }
-
-    let mut size = 0_u64;
-    for entry in fs::read_dir(path).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        size += directory_size(&entry.path())?;
-    }
-    Ok(size)
-}
-
 impl RegistryEngine for SqliteEngine {
     type Error = rusqlite::Error;
 
@@ -607,6 +550,14 @@ impl RegistryEngine for SqliteEngine {
         }
         // Note: directory deleted through SQL cascade.
 
+        // Noted until the directory is gone from the disk.
+        if self.in_memory.is_none() {
+            tx.execute(
+                "INSERT OR IGNORE INTO deleted_directories (path) VALUES (?1);",
+                [&path],
+            )?;
+        }
+
         tx.commit()?;
 
         // Delete the directory on disk.
@@ -616,8 +567,12 @@ impl RegistryEngine for SqliteEngine {
             Some(databases) => {
                 databases.remove(Path::new(&path));
             },
-            None => std::fs::remove_dir_all(&path)
-                .map_err(|_| ClientStorageError::DirectoryDeletionFailed)?,
+            None => {
+                std::fs::remove_dir_all(&path)
+                    .map_err(|_| ClientStorageError::DirectoryDeletionFailed)?;
+                self.connection
+                    .execute("DELETE FROM deleted_directories WHERE path = ?1;", [&path])?;
+            },
         }
 
         Ok(())
@@ -712,25 +667,115 @@ impl RegistryEngine for SqliteEngine {
         Ok(persisted)
     }
 
-    fn estimate(&mut self, origin: &str) -> Result<(u64, u64), String> {
+    fn databases(&mut self) -> Result<Vec<StoredDatabase>, String> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT databases.bottle_id, databases.name, shelves.origin, directories.path
+                 FROM directories
+                 JOIN databases ON directories.database_id = databases.id
+                 JOIN bottles ON databases.bottle_id = bottles.id
+                 JOIN buckets ON bottles.bucket_id = buckets.id
+                 JOIN shelves ON buckets.shelf_id = shelves.id
+                 WHERE bottles.identifier = ?1;",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([StorageIdentifier::IndexedDB.as_str()], |row| {
+                Ok(StoredDatabase {
+                    bottle_id: row.get(0)?,
+                    name: row.get(1)?,
+                    origin: row.get(2)?,
+                    path: PathBuf::from(row.get::<_, String>(3)?),
+                })
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<_, _>>()
+            .map_err(|error| error.to_string())
+    }
+
+    fn drop_unused_shelves(&mut self) -> Result<(), String> {
+        self.connection
+            .execute(
+                "DELETE FROM shelves WHERE id NOT IN (
+                     SELECT shelf_id FROM buckets WHERE mode = ?1
+                     UNION
+                     SELECT buckets.shelf_id FROM buckets
+                     JOIN bottles ON bottles.bucket_id = buckets.id
+                     JOIN databases ON databases.bottle_id = bottles.id
+                 );",
+                [BucketMode::Persistent.as_str()],
+            )
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    fn remove_deleted_directories(&mut self) -> Result<(), String> {
+        let paths = self
+            .connection
+            .prepare("SELECT path FROM deleted_directories;")
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|error| error.to_string())?;
+        let mut stayed = Ok(());
+        for path in paths {
+            match std::fs::remove_dir_all(&path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    stayed = Err(format!("A deleted database stays on the disk: {error}"));
+                },
+                _ => {
+                    self.connection
+                        .execute("DELETE FROM deleted_directories WHERE path = ?1;", [&path])
+                        .map_err(|error| error.to_string())?;
+                },
+            }
+        }
+        stayed
+    }
+
+    fn persistent_origins(&mut self) -> Result<Vec<String>, String> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT DISTINCT shelves.origin FROM buckets
+                 JOIN shelves ON buckets.shelf_id = shelves.id
+                 WHERE buckets.mode = ?1;",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([BucketMode::Persistent.as_str()], |row| row.get(0))
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<_, _>>()
+            .map_err(|error| error.to_string())
+    }
+
+    fn forget_persistence(&mut self, matches: &dyn Fn(&str) -> bool) -> Result<(), String> {
         let tx = self
             .connection
             .transaction()
             .map_err(|error| error.to_string())?;
-
-        // <https://storage.spec.whatwg.org/#dom-storagemanager-estimate>
-        // Let shelf be the result of running obtain a local storage shelf with this’s relevant
-        // settings object.
-        let shelf = obtain_a_local_storage_shelf(origin, &tx)?;
-
-        // Let usage be storage usage for shelf.
-        let usage =
-            storage_usage_for_bucket(shelf.default_bucket_id, self.in_memory.as_ref(), &tx)?;
-        // Let quota be storage quota for shelf.
-        let quota = storage_quota_for_bucket(shelf.default_bucket_id, &tx)?;
-
-        tx.commit().map_err(|error| error.to_string())?;
-
-        Ok((usage, quota))
+        let buckets = tx
+            .prepare(
+                "SELECT buckets.id, shelves.origin FROM buckets
+                 JOIN shelves ON buckets.shelf_id = shelves.id;",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| {
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|error| error.to_string())?;
+        for (bucket, origin) in buckets {
+            if matches(&origin) {
+                set_bucket_mode(bucket, BucketMode::default(), &tx)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        tx.commit().map_err(|error| error.to_string())
     }
 }

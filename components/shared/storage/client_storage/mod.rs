@@ -207,6 +207,16 @@ pub enum ClientStorageThreadMessage {
         name: String,
         sender: GenericSender<Result<(), String>>,
     },
+    /// The origin of every database there is, once for each database.
+    DatabaseOrigins {
+        sender: GenericSender<Vec<String>>,
+    },
+    /// Delete the databases of every origin of these sites. Sent by the IndexedDB thread once
+    /// it has closed them.
+    DeleteDatabasesOfSites {
+        sites: Vec<String>,
+        sender: GenericSender<()>,
+    },
     /// Sent after an authority, such as the constellation, approves
     /// `storage_key` for a new connection. Tests may send this directly.
     /// `client` is the client's end of the connection.

@@ -284,6 +284,9 @@ impl FireMouseEventType {
     }
 }
 
+/// The longest that a declarative refresh waits, in seconds. Chromium's limit.
+const MAX_REFRESH_SECONDS: u64 = i32::MAX as u64 / 1000;
+
 #[derive(JSTraceable, MallocSizeOf)]
 pub(crate) struct RefreshRedirectDue {
     #[no_trace]
@@ -6197,7 +6200,10 @@ impl Document {
             return;
         };
         let time = if let Some(time_string) = captures.name("time") {
-            u64::from_str(&String::from_utf8_lossy(time_string.as_bytes())).unwrap_or(0)
+            // Only digits are matched, so the one thing that can fail is a number too large.
+            u64::from_str(&String::from_utf8_lossy(time_string.as_bytes()))
+                .unwrap_or(u64::MAX)
+                .min(MAX_REFRESH_SECONDS)
         } else {
             0
         };
