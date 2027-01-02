@@ -395,6 +395,138 @@ fn a_seek_goes_on_from_there_and_a_loop_plays_again() {
     assert_eq!(element.seconds_heard(), 0.);
 }
 
+/// One file of each format.
+fn formats() -> [(&'static str, Vec<u8>); 5] {
+    [
+        ("wav", wav(&[1000, 2000, 3000])),
+        ("mp3", MP3.to_vec()),
+        ("vorbis", VORBIS.to_vec()),
+        ("flac", FLAC.to_vec()),
+        ("opus", opus()),
+    ]
+}
+
+fn seek_done(element: &mut Element, to: f64) {
+    element.player.seek(to).unwrap();
+    element.until(|event| matches!(event, PlayerEvent::SeekDone(at) if *at == to));
+}
+
+#[test]
+fn each_format_seeks_to_the_middle() {
+    for (name, file) in formats() {
+        let mut element = Element::new(file);
+        let length = element.metadata().expect(name);
+        seek_done(&mut element, length / 2.);
+        element.player.play().unwrap();
+        element.play_to_the_end();
+        let heard = element.seconds_heard();
+        assert!(
+            (heard - length / 2.).abs() < 0.06,
+            "{name}: {heard} of {length}"
+        );
+    }
+}
+
+#[test]
+fn each_format_seeks_to_its_end_and_back() {
+    for (name, file) in formats() {
+        for before in [0., 0.001, 0.01] {
+            let mut element = Element::new(file.clone());
+            let length = element.metadata().expect(name);
+            seek_done(&mut element, length - before);
+            element.player.play().unwrap();
+            element.play_to_the_end();
+            element.heard.lock().unwrap().clear();
+            seek_done(&mut element, 0.);
+            element.play_to_the_end();
+            let heard = element.seconds_heard();
+            assert!((heard - length).abs() < 0.06, "{name}: {heard} of {length}");
+        }
+    }
+}
+
+/// A server without ranges, and a file that is opened before all of it is there.
+#[test]
+fn each_format_loops_without_ranges() {
+    for (name, file) in formats() {
+        let mut element = Element::new(file);
+        element.player.set_seekable(false).unwrap();
+        element.served = element.file.len() * 3 / 4;
+        element.finished = false;
+        element.metadata();
+        element.player.play().unwrap();
+        element.served = element.file.len();
+        element.finished = true;
+        element.feed();
+        element.play_to_the_end();
+        let first = element.seconds_heard();
+        element.heard.lock().unwrap().clear();
+        element.player.seek(0.).unwrap();
+        element.play_to_the_end();
+        let second = element.seconds_heard();
+        assert!(
+            (first - second).abs() < 0.05,
+            "{name}: {first}, then {second}"
+        );
+    }
+}
+
+/// Without ranges, and with a start that has left the window, the source cannot seek: the
+/// element is asked for the file from its start. The Opus file is smaller than the window.
+#[test]
+fn each_format_goes_back_to_a_start_that_is_no_longer_held() {
+    for (name, file) in formats() {
+        // Without ranges an Ogg file that is not all held does not say how long it is.
+        let length = Element::new(file.clone()).metadata().expect(name);
+        let mut element = Element::with(
+            file,
+            Options {
+                held_limit: 8 * 1024,
+                ..Default::default()
+            },
+        );
+        element.player.set_seekable(false).unwrap();
+        element.metadata();
+        element.player.play().unwrap();
+        element.play_to_the_end();
+        element.heard.lock().unwrap().clear();
+        element.player.seek(0.).unwrap();
+        element.play_to_the_end();
+        let heard = element.seconds_heard();
+        assert!((heard - length).abs() < 0.06, "{name}: {heard} of {length}");
+    }
+}
+
+#[test]
+fn a_seek_past_where_a_file_breaks_off_ends_it() {
+    for (name, file) in formats() {
+        // A cut Ogg file does not say how long it was.
+        let length = Element::new(file.clone()).metadata().expect(name);
+        let mut element = Element::new(file);
+        // Three quarters: the first half of the FLAC file ends before its first sound.
+        element.served = element.file.len() * 3 / 4;
+        element.metadata();
+        seek_done(&mut element, length * 0.9);
+        element.player.play().unwrap();
+        element.play_to_the_end();
+    }
+}
+
+#[test]
+fn two_seconds_of_sound_are_held_ahead() {
+    let mut element = Element::new(wav(&[1; 6]));
+    element.metadata();
+    let queued = || element.player.shared.lock().queued;
+    let started = std::time::Instant::now();
+    while queued() < 2 * RATE as usize {
+        assert!(started.elapsed() < Duration::from_secs(20), "{}", queued());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    // One packet more at the most.
+    assert!(queued() < 5 * RATE as usize / 2, "{}", queued());
+}
+
 #[test]
 fn a_file_that_is_still_loading_plays_as_far_as_it_is() {
     let mut element = Element::new(wav(&[1, 1]));

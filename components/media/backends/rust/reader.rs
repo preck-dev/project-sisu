@@ -50,6 +50,12 @@ impl Reader {
         Ok(Self { format })
     }
 
+    /// Whether a seek has to start from a reader that was opened anew. The FLAC reader keeps
+    /// what it had read before, and loses sound by it.
+    pub fn seeks_only_when_new(&self) -> bool {
+        self.format.format_info().short_name == "flac"
+    }
+
     pub fn tracks(&self) -> &[Track] {
         self.format.tracks()
     }

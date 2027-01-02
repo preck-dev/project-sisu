@@ -27,13 +27,13 @@ The `unsafe` column counts lines that hold the word in `src`, in the version nam
 | Crate | Licence | `unsafe` | C it brings | Upkeep |
 | --- | --- | --- | --- | --- |
 | `symphonia` 0.6.1 with the crates above | MPL 2.0 | 0 | None | Released August 2026, 56 contributors, one main author. Used widely. |
-| `symphonia-opus` 0.1.3 | MPL 2.0 | 0 (`forbid`) | None | **Young:** first released November 2026, one author. It is the code of a pull request that is open at Symphonia. Its README says that the 12 test vectors of RFC 8251 pass; we have not run them. |
+| `symphonia-opus` 0.1.3 | MPL 2.0 | 0 (`forbid`) | None | **Young:** first released November 2026, one author. It is the code of a pull request that is open at Symphonia. Its README says that the 12 test vectors of RFC 8251 pass; its own test of them passed when we ran it. |
 | `opus-pure` 0.2.7 (not taken) | BSD 3-clause | 134 (vector instructions) | None | First released August 2026, 4 contributors, last release December 2026. Also has an encoder, which we do not need. |
 | `rubato` 5.2.0 | MIT or Apache 2.0 | 102 | None | Released December 2026, one main author. |
 | `cpal` 0.18.2 | Apache 2.0 | 203 | None compiled. Windows: WASAPI through the `windows` crate, which the tree has. Linux: links the system's `libasound.so.2`. | Released August 2026, about 100 contributors. |
 | `alsa` 0.11 and `alsa-sys` 0.4 (through `cpal`, Linux) | Apache 2.0 or MIT; MIT | Bindings, all calls are `unsafe` | Bindings only | Maintained (a newer `alsa` is out). |
 
-**Opus: `symphonia-opus`, on two conditions**, both checked in the step that adds it: the RFC 8251 vectors pass in our tests, and it stands the fuzz target. It reads hostile bytes without `unsafe`, which weighs more than age here. If it fails either, `opus-pure` takes its place; the decoder is behind Symphonia's trait, so nothing else changes.
+**Opus: `symphonia-opus`, on two conditions**: the RFC 8251 vectors pass, checked in the step that adds it, and it stands the fuzz target, checked in step 6. It reads hostile bytes without `unsafe`, which weighs more than age here. If it fails either, `opus-pure` takes its place; the decoder is behind Symphonia's trait, so nothing else changes.
 
 **Linux.** `libasound.so.2` (LGPL 2.1 or later) is taken from the system and not shipped: a row in [licences-native.md, section 2.1](../licences-native.md#21-libraries-that-the-programs-load-from-the-system), in the release's list of system libraries, and `alsa-sys` on that page's list of crates with native code. `cpal` can also speak to PulseAudio in Rust, but it needs `libasound` either way, so one path is taken.
 
@@ -63,6 +63,7 @@ The `unsafe` column counts lines that hold the word in `src`, in the version nam
 - Two threads for each player: one reads and decodes, up to 2 s ahead, and one hands the sound on at the pace of the device, so that what is decoded plays on while the reader waits for bytes. Symphonia reads from a source that blocks until `push_data` has brought the bytes. A place that is not held is asked of the element (`PlayerEvent::SeekData`), and so is the rest of a file when the player was full and the element has stopped fetching.
 - `buffered` is an estimate from the bytes held, the length of the file and the duration.
 - A file that breaks off plays as far as it goes, and then ends or fails as the element's rules say for a fetch that broke.
+- A known limit: a seek in an MP3 file reads every frame from the start, or from the current place when it goes forward, so a far seek in a long file downloads all that is before it.
 - A change of speed changes the pitch too. Nothing plays backwards. Of a chain of Ogg streams only the first plays.
 - `canPlayType` answers from a fixed table of the types above: `probably` with a codec that is decoded, `maybe` for a container without one, nothing else.
 - `decodeAudioData` runs the same readers over the whole buffer.
