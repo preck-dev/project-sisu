@@ -25,6 +25,7 @@ use web_atoms::{local_name, ns};
 use crate::BoxTree;
 use crate::cell::{ArcRefCell, WeakRefCell};
 use crate::context::LayoutContext;
+use crate::counters::{CounterInstances, ShownCounters};
 use crate::dom_traversal::{Contents, NodeAndStyleInfo};
 use crate::flexbox::FlexLevelBox;
 use crate::flow::inline::text_run::TextRun;
@@ -54,6 +55,10 @@ pub struct PseudoLayoutData {
 pub struct InnerDOMLayoutData {
     pub(super) self_box: ArcRefCell<Option<LayoutBox>>,
     pub(super) pseudo_boxes: SmallVec<[PseudoLayoutData; 2]>,
+    /// The counter values that this element and its pseudo-elements show. They outlive the
+    /// boxes: a change in them is what asks for new ones.
+    #[ignore_malloc_size_of = "Small, and only on elements that show a counter"]
+    shown_counters: Option<Box<SmallVec<[ShownCounters; 1]>>>,
 }
 
 impl InnerDOMLayoutData {
@@ -536,6 +541,11 @@ pub(crate) trait NodeExt<'dom> {
     fn inner_layout_data_mut(&self) -> Option<AtomicRefMut<'dom, InnerDOMLayoutData>>;
     fn box_slot(&self) -> BoxSlot<'dom>;
 
+    /// Keep the counter values of this element. Returns whether they changed.
+    fn set_shown_counters(&self, shown: SmallVec<[ShownCounters; 1]>) -> bool;
+    /// The counter values that this element or pseudo-element shows.
+    fn shown_counters(&self) -> Option<Vec<CounterInstances>>;
+
     /// Remove boxes for the element itself, and all of its pseudo-element boxes.
     fn unset_all_boxes(&self);
 
@@ -756,6 +766,29 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
             .borrow_mut()
             .create_pseudo_layout_data(secondary);
         secondary_layout_data.borrow().self_box.clone().into()
+    }
+
+    fn set_shown_counters(&self, shown: SmallVec<[ShownCounters; 1]>) -> bool {
+        let mut layout_data = self.ensure_inner_layout_data();
+        let old = layout_data
+            .shown_counters
+            .as_deref()
+            .map(SmallVec::as_slice);
+        if old.unwrap_or_default() == shown.as_slice() {
+            return false;
+        }
+        layout_data.shown_counters = (!shown.is_empty()).then(|| Box::new(shown));
+        true
+    }
+
+    fn shown_counters(&self) -> Option<Vec<CounterInstances>> {
+        let chain = self.pseudo_element_chain();
+        self.inner_layout_data()?
+            .shown_counters
+            .as_ref()?
+            .iter()
+            .find(|(shown_chain, _)| *shown_chain == chain)
+            .map(|(_, values)| values.clone())
     }
 
     fn unset_all_boxes(&self) {

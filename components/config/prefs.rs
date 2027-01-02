@@ -119,6 +119,8 @@ pub fn set(preferences: Preferences) {
         preferences.layout_css_writing_mode_enabled
     );
     stylo_static_prefs::set_pref!("layout.css.baseline-metric.modern.enabled", true);
+    // `counter-reset`, `counter-increment` and `counter-set`, which numbered lists need.
+    stylo_static_prefs::set_pref!("layout.css.counters.enabled", true);
 
     *PREFERENCES.write().unwrap() = preferences;
 

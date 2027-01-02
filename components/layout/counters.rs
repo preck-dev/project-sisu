@@ -1,0 +1,367 @@
+/* Copyright (c) Preck.Dev
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! CSS counters: <https://drafts.csswg.org/css-lists/#auto-numbering>.
+//!
+//! The value of a counter depends on everything before it in the document, and boxes are
+//! made in parallel and only for what changed. So the values are found in a walk of their own,
+//! after styling and before the box tree is made. Each element keeps the values that its own
+//! markers and generated content show. An element whose values change gets new boxes.
+
+use layout_api::{LayoutNode, PseudoElementChain};
+use rustc_hash::FxHashMap;
+use script::layout_dom::ServoLayoutNode;
+use smallvec::{SmallVec, smallvec};
+use style::Atom;
+use style::data::ElementStyles;
+use style::dom::NodeInfo;
+use style::properties::ComputedValues;
+use style::selector_parser::PseudoElement;
+use style::values::generics::counters::{Content, ContentItem};
+
+use crate::context::LayoutContext;
+use crate::dom::NodeExt;
+use crate::dom_traversal::NodeAndStyleInfo;
+use crate::style_ext::{Display, DisplayGeneratingBox, DisplayInside};
+
+/// The values of one counter, the outermost first.
+pub(crate) type CounterInstances = SmallVec<[i32; 1]>;
+
+/// What one element or pseudo-element shows: for a `::marker` with `content: normal` the value
+/// of `list-item`, otherwise one entry for each `counter()` and `counters()` of its `content`.
+pub(crate) type ShownCounters = (PseudoElementChain, Vec<CounterInstances>);
+
+fn is_list_item(display: Display) -> bool {
+    matches!(
+        display,
+        Display::GeneratingBox(DisplayGeneratingBox::OutsideInside {
+            inside: DisplayInside::Flow { is_list_item: true } |
+                DisplayInside::FlowRoot { is_list_item: true },
+            ..
+        })
+    )
+}
+
+fn shows_counters(style: &ComputedValues) -> bool {
+    match &style.get_counters().content {
+        Content::Items(items) => items
+            .items
+            .iter()
+            .any(|item| matches!(item, ContentItem::Counter(..) | ContentItem::Counters(..))),
+        _ => false,
+    }
+}
+
+/// Whether this element may show a counter, so that the walk is needed at all.
+pub(crate) fn may_show_counters(styles: &ElementStyles) -> bool {
+    let shows = |style: &ComputedValues| {
+        shows_counters(style) || is_list_item(Display::from(style.get_box().display))
+    };
+    styles.get_primary().is_some_and(|style| shows(style)) ||
+        [PseudoElement::Before, PseudoElement::After]
+            .iter()
+            .filter_map(|pseudo| styles.pseudos.get(pseudo))
+            .any(|style| shows(style))
+}
+
+struct Instance {
+    /// How deep in the tree the element is that made this counter.
+    depth: usize,
+    value: i32,
+    reversed: bool,
+}
+
+struct CounterWalk<'a, 'b, 'dom> {
+    context: &'a LayoutContext<'b>,
+    list_item: Atom,
+    counters: FxHashMap<Atom, SmallVec<[Instance; 2]>>,
+    /// The names of the counters in `counters`, in the order in which they were made.
+    made: Vec<(usize, Atom)>,
+    changed: Vec<ServoLayoutNode<'dom>>,
+}
+
+/// Find the values of all counters below `root`. Returns the elements whose values changed.
+pub(crate) fn resolve_counters<'dom>(
+    context: &LayoutContext,
+    root: ServoLayoutNode<'dom>,
+) -> Vec<ServoLayoutNode<'dom>> {
+    let mut walk = CounterWalk {
+        context,
+        list_item: Atom::from("list-item"),
+        counters: Default::default(),
+        made: Vec::new(),
+        changed: Vec::new(),
+    };
+    walk.element(root, 0);
+    walk.changed
+}
+
+impl<'dom> CounterWalk<'_, '_, 'dom> {
+    fn element(&mut self, node: ServoLayoutNode<'dom>, depth: usize) {
+        let style = node.style(&self.context.style_context);
+        let display = Display::from(style.get_box().display);
+        let info = NodeAndStyleInfo::new(node, style);
+        let mut shown = SmallVec::<[ShownCounters; 1]>::new();
+
+        // An element without a box of its own does not end the reach of the counters made
+        // below it: its children count as its siblings do.
+        let child_depth = match display {
+            Display::None => return,
+            // <https://drafts.csswg.org/css-lists/#counters-without-boxes>
+            Display::Contents => depth,
+            Display::GeneratingBox(_) => {
+                self.apply(&info, is_list_item(display), depth);
+                if is_list_item(display) {
+                    self.marker(&info, depth + 1, &mut shown);
+                }
+                depth + 1
+            },
+        };
+
+        self.pseudo_element(&info, PseudoElement::Before, child_depth, &mut shown);
+        for child in node.flat_tree_children() {
+            if child.is_element() {
+                self.element(child, child_depth);
+            }
+        }
+        self.pseudo_element(&info, PseudoElement::After, child_depth, &mut shown);
+        if child_depth > depth {
+            self.leave(child_depth);
+        }
+
+        if node.set_shown_counters(shown) {
+            self.changed.push(node);
+        }
+    }
+
+    fn pseudo_element(
+        &mut self,
+        info: &NodeAndStyleInfo<'dom>,
+        pseudo_element: PseudoElement,
+        depth: usize,
+        shown: &mut SmallVec<[ShownCounters; 1]>,
+    ) {
+        let Some(pseudo_info) = info.with_pseudo_element(self.context, pseudo_element) else {
+            return;
+        };
+        if pseudo_info.style.ineffective_content_property() {
+            return;
+        }
+        let display = Display::from(pseudo_info.style.get_box().display);
+        match display {
+            Display::None => return,
+            Display::Contents => {},
+            Display::GeneratingBox(_) => {
+                self.apply(&pseudo_info, is_list_item(display), depth);
+                if is_list_item(display) {
+                    self.marker(&pseudo_info, depth + 1, shown);
+                }
+            },
+        }
+        self.content(&pseudo_info, depth, shown);
+        self.leave(depth + 1);
+    }
+
+    fn marker(
+        &mut self,
+        info: &NodeAndStyleInfo<'dom>,
+        depth: usize,
+        shown: &mut SmallVec<[ShownCounters; 1]>,
+    ) {
+        let Some(marker_info) = info.with_pseudo_element(self.context, PseudoElement::Marker)
+        else {
+            return;
+        };
+        match marker_info.style.get_counters().content {
+            Content::Items(_) => self.content(&marker_info, depth, shown),
+            Content::Normal => {
+                let value = self.values(&self.list_item.clone(), depth);
+                shown.push((marker_info.pseudo_element_chain(), vec![value]));
+            },
+            Content::None => {},
+        }
+    }
+
+    fn content(
+        &mut self,
+        info: &NodeAndStyleInfo<'dom>,
+        depth: usize,
+        shown: &mut SmallVec<[ShownCounters; 1]>,
+    ) {
+        let Content::Items(items) = &info.style.get_counters().content else {
+            return;
+        };
+        let values: Vec<_> = items
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ContentItem::Counter(name, _) | ContentItem::Counters(name, ..) => {
+                    Some(self.values(&name.0, depth))
+                },
+                _ => None,
+            })
+            .collect();
+        if !values.is_empty() {
+            shown.push((info.pseudo_element_chain(), values));
+        }
+    }
+
+    /// `counter-reset`, `counter-increment` and `counter-set`, in this order.
+    /// <https://drafts.csswg.org/css-lists/#creating-counters>
+    fn apply(&mut self, info: &NodeAndStyleInfo<'dom>, list_item: bool, depth: usize) {
+        let counters = info.style.get_counters();
+
+        for pair in counters.counter_reset.iter() {
+            let mut value = pair.value;
+            if pair.is_reversed && value == i32::MIN {
+                value = self.initial_value_of_reversed(info.node, &pair.name.0);
+            }
+            self.make(&pair.name.0, depth, value, pair.is_reversed);
+        }
+
+        // <https://drafts.csswg.org/css-lists/#list-item-counter>
+        if list_item &&
+            !counters
+                .counter_increment
+                .iter()
+                .any(|pair| pair.name.0 == self.list_item)
+        {
+            let name = self.list_item.clone();
+            let instance = self.instance(&name, depth);
+            instance.value = instance
+                .value
+                .saturating_add(if instance.reversed { -1 } else { 1 });
+        }
+        for pair in counters.counter_increment.iter() {
+            let instance = self.instance(&pair.name.0, depth);
+            instance.value = instance.value.saturating_add(pair.value);
+        }
+
+        for pair in counters.counter_set.iter() {
+            self.instance(&pair.name.0, depth).value = pair.value;
+        }
+    }
+
+    fn make(&mut self, name: &Atom, depth: usize, value: i32, reversed: bool) {
+        let instances = self.counters.entry(name.clone()).or_default();
+        let instance = Instance {
+            depth,
+            value,
+            reversed,
+        };
+        match instances.last_mut() {
+            // A sibling made this counter: this one takes its place.
+            Some(last) if last.depth == depth => *last = instance,
+            _ => {
+                instances.push(instance);
+                self.made.push((depth, name.clone()));
+            },
+        }
+    }
+
+    /// The innermost counter of this name, which is made if there is none.
+    fn instance(&mut self, name: &Atom, depth: usize) -> &mut Instance {
+        if self.counters.get(name).is_none_or(|list| list.is_empty()) {
+            self.make(name, depth, 0, false);
+        }
+        self.counters
+            .get_mut(name)
+            .and_then(|list| list.last_mut())
+            .expect("The counter was just made")
+    }
+
+    fn values(&mut self, name: &Atom, depth: usize) -> CounterInstances {
+        self.instance(name, depth);
+        self.counters[name]
+            .iter()
+            .map(|instance| instance.value)
+            .collect()
+    }
+
+    /// Drop the counters that were made at `depth`: nothing after this can see them.
+    fn leave(&mut self, depth: usize) {
+        while self.made.last().is_some_and(|(made, _)| *made >= depth) {
+            let Some((_, name)) = self.made.pop() else {
+                break;
+            };
+            if let Some(instances) = self.counters.get_mut(&name) {
+                instances.pop();
+            }
+        }
+    }
+
+    /// `reversed()` without a number, as `<ol reversed>` has it: counting down by the increments
+    /// below `node` must end at the last of them, or meet the first value that is set.
+    /// <https://drafts.csswg.org/css-lists/#instantiating-counters>
+    fn initial_value_of_reversed(&self, node: ServoLayoutNode<'dom>, name: &Atom) -> i32 {
+        /// `sum` holds the increments so far and the last one that was not zero. Returns the
+        /// value of the first `counter-set`, which ends the walk.
+        fn add(
+            walk: &CounterWalk,
+            node: ServoLayoutNode,
+            name: &Atom,
+            sum: &mut (i32, i32),
+        ) -> Option<i32> {
+            for child in node.flat_tree_children() {
+                if !child.is_element() {
+                    continue;
+                }
+                let style = child.style(&walk.context.style_context);
+                let display = Display::from(style.get_box().display);
+                if display == Display::None {
+                    continue;
+                }
+                if display != Display::Contents {
+                    let counters = style.get_counters();
+                    // A list inside counts by itself.
+                    if counters
+                        .counter_reset
+                        .iter()
+                        .any(|pair| pair.name.0 == *name)
+                    {
+                        continue;
+                    }
+                    let mut increments = counters
+                        .counter_increment
+                        .iter()
+                        .filter(|pair| pair.name.0 == *name)
+                        .map(|pair| pair.value)
+                        .peekable();
+                    let increment = if increments.peek().is_some() {
+                        Some(increments.fold(0, i32::saturating_add))
+                    } else {
+                        (*name == walk.list_item && is_list_item(display)).then_some(-1)
+                    };
+                    let increment = increment.unwrap_or(0);
+                    if increment != 0 {
+                        sum.1 = increment;
+                    }
+                    if let Some(pair) = counters
+                        .counter_set
+                        .iter()
+                        .find(|pair| pair.name.0 == *name)
+                    {
+                        return Some(pair.value);
+                    }
+                    sum.0 = sum.0.saturating_add(increment);
+                }
+                if let Some(value) = add(walk, child, name, sum) {
+                    return Some(value);
+                }
+            }
+            None
+        }
+
+        let mut sum = (0, 0);
+        let set = add(self, node, name, &mut sum).unwrap_or(0);
+        set.saturating_sub(sum.0.saturating_add(sum.1))
+    }
+}
+
+/// The values for an element that was not walked.
+pub(crate) fn no_counter_values() -> CounterInstances {
+    smallvec![0]
+}

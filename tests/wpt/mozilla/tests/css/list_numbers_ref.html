@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>The numbers of lists and CSS counters: reference</title>
+<style>
+body { font: 16px/20px sans-serif; display: flow-root; columns: auto; }
+ol, ul { margin: 0; }
+.tree, .tree ul { list-style: none; }
+.tree li::before { content: attr(data-n) " "; }
+.named p { margin: 0; }
+.named p::after { content: " [" attr(data-n) "]"; }
+li::marker { content: attr(data-n) " "; }
+.tree li::marker { content: none; }
+</style>
+<body>
+<ol><li data-n="1.">one<li data-n="2.">two<li data-n="3.">three</ol>
+<ol><li data-n="8.">eight<li data-n="20.">twenty<li data-n="21.">twenty-one</ol>
+<ol><li data-n="3.">three<li data-n="2.">two<li data-n="1.">one</ol>
+<ol><li data-n="10.">ten<li data-n="9.">nine</ol>
+<ol><li data-n="1.">one<ol><li data-n="1.">inner one<li data-n="2.">inner two</ol><li data-n="2.">two</ol>
+<ul class="tree"><li data-n="1">a<ul><li data-n="1.1">b<li data-n="1.2">c</ul><li data-n="2">d</ul>
+<div class="named"><p data-n="i">first</p><p data-n="ii">second</p></div>
+<ol><li data-n="(A)">x<li data-n="(B)">y</ol>
+</body>

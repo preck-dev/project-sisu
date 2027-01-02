@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>The numbers of lists and CSS counters</title>
+<link rel="help" href="https://drafts.csswg.org/css-lists/#auto-numbering">
+<link rel="match" href="list_numbers_ref.html">
+<style>
+body { font: 16px/20px sans-serif; display: flow-root; columns: auto; }
+ol, ul { margin: 0; }
+.tree { counter-reset: part; list-style: none; }
+.tree li::before { counter-increment: part; content: counters(part, ".") " "; }
+.tree ul { counter-reset: part; list-style: none; }
+.named { counter-reset: note; }
+.named p { counter-increment: note; margin: 0; }
+.named p::after { content: " [" counter(note, lower-roman) "]"; }
+.own li::marker { content: "(" counter(list-item, upper-alpha) ") "; }
+</style>
+<body>
+<ol><li>one<li>two<li>three</ol>
+<ol start="8"><li>eight<li value="20">twenty<li>twenty-one</ol>
+<ol reversed><li>three<li>two<li>one</ol>
+<ol reversed start="10"><li>ten<li>nine</ol>
+<ol><li>one<ol><li>inner one<li>inner two</ol><li>two</ol>
+<ul class="tree"><li>a<ul><li>b<li>c</ul><li>d</ul>
+<div class="named"><p>first</p><p style="display: none">not there</p><p>second</p></div>
+<ol class="own"><li>x<li>y</ol>
+</body>

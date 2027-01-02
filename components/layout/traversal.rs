@@ -18,6 +18,7 @@ use style::values::computed::ContainerType;
 
 use crate::BoxTree;
 use crate::context::LayoutContext;
+use crate::counters::may_show_counters;
 use crate::dom::{DOMLayoutData, NodeExt};
 use crate::layout_root::LayoutRoot;
 
@@ -84,6 +85,14 @@ where
             &mut element_data,
             note_child,
         );
+        if LayoutDamage::from(element_data.damage).intersects(LayoutDamage::DescendantHasBoxDamage)
+        {
+            self.context.met_box_damage.store(true, Ordering::Relaxed);
+        }
+        if may_show_counters(&element_data.styles) {
+            self.context.met_counter_use.store(true, Ordering::Relaxed);
+        }
+
         if style_address(&element_data) != style_before {
             self.context
                 .styled_element_count

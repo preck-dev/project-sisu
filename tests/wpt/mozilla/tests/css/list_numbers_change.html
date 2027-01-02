@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>The numbers of lists and CSS counters follow changes of the document</title>
+<link rel="help" href="https://drafts.csswg.org/css-lists/#auto-numbering">
+<link rel="match" href="list_numbers_change_ref.html">
+<style>
+body { font: 16px/20px sans-serif; counter-reset: head; }
+ol { margin: 0; }
+h2 { font: inherit; margin: 0; counter-increment: head; }
+h2::before { content: counter(head) " "; }
+p { margin: 0; }
+.part { counter-increment: part; }
+.part::before { content: counter(part) " "; }
+/* No counter of this name around them: the first one makes it for those after it. */
+.own { counter-increment: own; }
+.own::before { content: counter(own) " "; }
+.box { overflow: hidden; }
+</style>
+<body>
+<div class="box"><ol id="added"><li>one<li>three</ol></div>
+<div class="box"><ol id="removed"><li>gone<li>one</ol></div>
+<ol id="attributes"><li>five<li>nine</ol>
+<div class="box"><ol id="turned"><li>two<li>one</ol></div>
+<div class="box"><ol reversed><li>seven<li value="6">six<li>five</ol></div>
+<div class="box"><ol><li style="display: inline flow-root list-item">first</ol></div>
+<div class="box" style="counter-reset: part">
+<div style="display: contents"><p class="part">a</p></div>
+<div style="display: contents"><p class="own">b</p></div>
+<div style="display: contents"><p class="own">c</p></div>
+</div>
+<div class="box" id="heads"><div></div></div>
+<h2>after a heading that comes later</h2>
+<script>
+const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+(async () => {
+  await frame();
+  const two = document.createElement("li");
+  two.textContent = "two";
+  added.insertBefore(two, added.lastElementChild);
+  removed.firstElementChild.remove();
+  attributes.start = 5;
+  attributes.setAttribute("start", "5");
+  attributes.lastElementChild.value = 9;
+  turned.setAttribute("reversed", "");
+  const heading = document.createElement("h2");
+  heading.textContent = "a new heading";
+  heads.firstElementChild.append(heading);
+  await frame();
+  document.documentElement.classList.remove("reftest-wait");
+})();
+</script>
+</body>
+</html>
