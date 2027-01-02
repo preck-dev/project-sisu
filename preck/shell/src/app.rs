@@ -685,7 +685,7 @@ enum Message {
     /// cues or less motion did. Only Windows has one to
     /// read (`appearance.rs`), so elsewhere nothing sends this.
     #[cfg_attr(not(windows), allow(dead_code))]
-    SystemContrast(Option<look::SystemColours>, bool, bool),
+    SystemContrast(Option<look::SystemColours>, bool, bool, bool),
     /// Something on the settings page was pressed or chosen with the pointer.
     SettingsAct(SettingsAct),
     /// A press on an entry of the sidebar of the four pages.
@@ -1948,12 +1948,13 @@ impl App {
                 self.restyle();
                 Task::none()
             },
-            Message::SystemContrast(contrast, cues, less_motion) => {
+            Message::SystemContrast(contrast, cues, less_motion, scroll_bars) => {
                 self.system.contrast = contrast;
                 self.keyboard_cues = cues;
                 self.less_motion = less_motion;
                 if let Some(engine) = &self.engine {
                     engine.set_system_less_motion(less_motion);
+                    engine.set_system_scroll_bars(contrast, scroll_bars);
                 }
                 self.restyle();
                 let facts = self.settings_facts();

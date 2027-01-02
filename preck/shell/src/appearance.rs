@@ -107,6 +107,23 @@ pub fn keyboard_cues() -> bool {
     false
 }
 
+/// Whether the system is set to show scroll bars at all times: Windows, "Always show scrollbars"
+/// (`UISettings.AutoHideScrollBars` is off), with which the page's scroll bar is wide (rule SB10
+/// of `docs/design/ux/scroll-bars.md`). No other system that the window runs on says such a thing.
+#[cfg(windows)]
+pub fn always_show_scroll_bars() -> bool {
+    use windows::UI::ViewManagement::UISettings;
+
+    UISettings::new()
+        .and_then(|settings| settings.AutoHideScrollBars())
+        .is_ok_and(|hidden| !hidden)
+}
+
+#[cfg(not(windows))]
+pub fn always_show_scroll_bars() -> bool {
+    false
+}
+
 /// Whether the system is set to show less motion, which the window's movements and the line that
 /// moves while a page loads follow (`docs/design/ux/motion.md`). Only Windows says: `SystemParametersInfo`
 /// tells whether animations in the client area are on. Elsewhere there is nothing to read, and
@@ -141,11 +158,11 @@ pub fn reduced_motion() -> bool {
 }
 
 /// What the system says now, each time it says something else: a contrast theme was switched on
-/// or off, or changed to another, or [`keyboard_cues`] or [`reduced_motion`] changed. It does not
-/// say the first thing
-/// it finds; the window asks for that itself when it starts.
+/// or off, or changed to another, or [`keyboard_cues`], [`reduced_motion`] or
+/// [`always_show_scroll_bars`] changed. It does not say the first thing it finds; the window asks
+/// for that itself when it starts.
 #[cfg(all(windows, feature = "window"))]
-pub fn changes() -> impl iced::futures::Stream<Item = (Option<SystemColours>, bool, bool)> {
+pub fn changes() -> impl iced::futures::Stream<Item = (Option<SystemColours>, bool, bool, bool)> {
     use std::time::Duration;
 
     use iced::futures::channel::mpsc;
@@ -154,10 +171,18 @@ pub fn changes() -> impl iced::futures::Stream<Item = (Option<SystemColours>, bo
     iced::stream::channel(4, async |mut output| {
         let (sender, mut receiver) = mpsc::unbounded();
         std::thread::spawn(move || {
-            let mut last = (contrast(), keyboard_cues(), reduced_motion());
+            let read = || {
+                (
+                    contrast(),
+                    keyboard_cues(),
+                    reduced_motion(),
+                    always_show_scroll_bars(),
+                )
+            };
+            let mut last = read();
             loop {
                 std::thread::sleep(Duration::from_secs(1));
-                let now = (contrast(), keyboard_cues(), reduced_motion());
+                let now = read();
                 if now != last {
                     last = now;
                     if sender.unbounded_send(now).is_err() {
