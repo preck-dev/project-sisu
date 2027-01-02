@@ -20,7 +20,7 @@ use std::io::{self, PipeReader, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::process::Command;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(target_os = "linux")]
 use std::thread;
 #[cfg(target_os = "linux")]
@@ -30,6 +30,9 @@ use crate::kind::ChildKind;
 
 /// The variable that tells a child the number of its end of the pipe.
 pub(crate) const VARIABLE: &str = "PRECK_CRASH_TRACE";
+
+/// In a child: the number of the pipe that [`take_trace_pipe`] took, and zero before.
+static TAKEN: AtomicUsize = AtomicUsize::new(0);
 
 /// The longest line that is handed to a watch. A longer one is left out whole: no part of it
 /// is taken for a line.
@@ -231,15 +234,64 @@ pub(crate) fn pipe_if_watched(command: &mut Command) -> io::Result<Option<TraceP
     }
 }
 
-/// In a child: the pipe for its crash trace, if it was given one. To be called before the child
-/// locks itself down. Only the first call gets it.
-pub fn take_trace_pipe() -> Option<File> {
-    static TAKEN: AtomicBool = AtomicBool::new(false);
-    let number: usize = std::env::var(VARIABLE).ok()?.parse().ok()?;
-    if TAKEN.swap(true, Ordering::SeqCst) {
+/// In a child: the pipe for its crash trace, if it was given one. Only the first call gets it:
+/// the variable that names it is taken out of the environment, and no program that the child
+/// starts is given the pipe (issue #2946).
+///
+/// # Safety
+///
+/// This changes the environment: to be called while no other thread reads or writes it, at the
+/// start of the child and before it locks itself down.
+#[allow(unsafe_code)]
+pub unsafe fn take_trace_pipe() -> Option<File> {
+    let said = std::env::var_os(VARIABLE)?;
+    // SAFETY: the caller's promise.
+    unsafe { std::env::remove_var(VARIABLE) };
+    let number: usize = said.to_str()?.parse().ok()?;
+    let pipe = pipe_of(number)?;
+    // A pipe that cannot be kept to this process is closed: no trace rather than a pipe that
+    // others can write to.
+    if !keep_to_this_process(&pipe) {
         return None;
     }
-    pipe_of(number)
+    TAKEN.store(number, Ordering::SeqCst);
+    Some(pipe)
+}
+
+/// The number of the pipe for the crash trace, taken or still to be taken: for a lockdown that
+/// drops every descriptor that it does not know.
+#[cfg(target_os = "linux")]
+pub(crate) fn number() -> Option<RawFd> {
+    match TAKEN.load(Ordering::SeqCst) {
+        0 => std::env::var(VARIABLE).ok()?.parse().ok(),
+        taken => RawFd::try_from(taken).ok(),
+    }
+}
+
+/// Have no program that this process starts be given `pipe`.
+#[cfg(target_os = "linux")]
+fn keep_to_this_process(pipe: &File) -> bool {
+    // SAFETY: the call takes numbers.
+    #[allow(unsafe_code)]
+    let set = unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+    set == 0
+}
+
+#[cfg(windows)]
+fn keep_to_this_process(pipe: &File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+
+    // SAFETY: a handle that `pipe` holds.
+    #[allow(unsafe_code)]
+    let set = unsafe { SetHandleInformation(pipe.as_raw_handle(), HANDLE_FLAG_INHERIT, 0) };
+    set != 0
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn keep_to_this_process(_pipe: &File) -> bool {
+    false
 }
 
 /// The descriptor `number`, if it is a pipe and none of the standard streams.

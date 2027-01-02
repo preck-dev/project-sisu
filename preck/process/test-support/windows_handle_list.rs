@@ -107,11 +107,22 @@ const SHARED_WITH_THE_FIRST_PROCESS: &[(&str, &str)] = &[
 
 /// Standard output and standard error, which are pipes of the child's own: the question for
 /// their names is not answered. Such an answer says nothing about the file, so these are
-/// counted, and a child holds no more than the two.
+/// counted, and a child holds no more than the two, and the pipe for its crash trace where
+/// [`THE_PIPE_FOR_THE_CRASH_TRACE`] is listed.
 const FILES_THAT_CANNOT_BE_NAMED: usize = 2;
 
 /// The highest access of such a file.
 const THE_ACCESS_OF_A_FILE_THAT_CANNOT_BE_NAMED: u32 = 0x12_0196;
+
+/// The pipe for a child's crash trace (issue #2797), which the window's process gives each child
+/// (`preck-shell`) and no other program here does. Windows does not answer for its name either.
+/// A list that holds this entry lets one more such file through (issue #2946).
+#[allow(dead_code)]
+pub const THE_PIPE_FOR_THE_CRASH_TRACE: (&str, &str, u32) = (
+    "File",
+    "(the pipe for the crash trace)",
+    THE_ACCESS_OF_A_FILE_THAT_CANNOT_BE_NAMED,
+);
 
 /// The two directories of Windows that are on the list. A child holds no more than one handle
 /// of each: a second one would be of the same object, and pass as the first does.
@@ -299,9 +310,11 @@ fn not_as_listed(under: &str, held: &[Held], more: &[(&str, &str, u32)]) -> Vec<
             handle.kind, handle.access
         ));
     }
-    if not_named > FILES_THAT_CANNOT_BE_NAMED {
+    let may_be_unnamed =
+        FILES_THAT_CANNOT_BE_NAMED + usize::from(more.contains(&THE_PIPE_FOR_THE_CRASH_TRACE));
+    if not_named > may_be_unnamed {
         not_listed.push(format!(
-            "{under}: {not_named} files that cannot be named, and not {FILES_THAT_CANNOT_BE_NAMED}"
+            "{under}: {not_named} files that cannot be named, and not {may_be_unnamed}"
         ));
     }
     not_listed

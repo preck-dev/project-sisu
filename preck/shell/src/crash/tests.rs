@@ -247,6 +247,42 @@ fn a_crash_of_a_child_is_said_and_the_first_process_writes_it() {
     assert!(trace_file(profile.path(), 2).is_none());
 }
 
+/// Issue #2946: a thread that holds the error output does not cut the trace short.
+#[test]
+fn a_held_error_output_does_not_cut_a_childs_trace_short() {
+    const NAME: &str = "a_held_error_output_does_not_cut_a_childs_trace_short";
+    if let Some(profile) = second_run_profile() {
+        if profile.join("crash-here").exists() {
+            install(Process::Child);
+            let (held, is_held) = std::sync::mpsc::channel();
+            thread::spawn(move || {
+                let _lock = std::io::stderr().lock();
+                held.send(()).expect("the test waits");
+                loop {
+                    thread::park();
+                }
+            });
+            is_held.recv().expect("the lock is taken");
+            the_function_that_crashes();
+            return;
+        }
+        fs::write(profile.join("crash-here"), "").expect("a mark");
+        let (output, said) = second_run_watched(NAME, &profile);
+        assert!(!output.status.success());
+        let said = String::from_utf8_lossy(&said);
+        assert!(said.contains(&format!("{MARK}at ")), "{said}");
+        assert!(said.ends_with(&format!("{MARK}end\n")), "{said}");
+        return;
+    }
+    let profile = tempfile::tempdir().expect("a profile");
+    let output = second_run(NAME, profile.path());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// With no profile the window's process still ends a crashed child whose handler is stuck
 /// (`preck-process` tests the ending itself).
 #[test]

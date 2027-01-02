@@ -15,7 +15,49 @@ static TRACE_PIPE: OnceLock<Option<File>> = OnceLock::new();
 
 /// Take the pipe for a crash trace, if this child was given one.
 pub fn keep_trace_pipe() {
-    let _ = TRACE_PIPE.set(preck_process::take_trace_pipe());
+    // SAFETY: the child has one thread yet.
+    #[allow(unsafe_code)]
+    let pipe = unsafe { preck_process::take_trace_pipe() };
+    let _ = TRACE_PIPE.set(pipe);
+}
+
+/// Whether the variable that named the pipe for the trace is still there, and whether a program
+/// that this one started would be given the pipe.
+fn trace_pipe_kept() -> String {
+    let pipe = TRACE_PIPE
+        .get()
+        .and_then(Option::as_ref)
+        .expect("a pipe for the trace");
+    #[cfg(target_os = "linux")]
+    let passed_on = {
+        use std::os::fd::AsRawFd;
+
+        // SAFETY: the call takes numbers.
+        #[allow(unsafe_code)]
+        let flags = unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_GETFD) };
+        assert!(flags >= 0, "the pipe is open");
+        flags & libc::FD_CLOEXEC == 0
+    };
+    #[cfg(windows)]
+    let passed_on = {
+        use std::os::windows::io::AsRawHandle;
+
+        use windows_sys::Win32::Foundation::{GetHandleInformation, HANDLE_FLAG_INHERIT};
+
+        let mut flags = 0;
+        // SAFETY: a handle that `pipe` holds, and a valid place for the answer.
+        #[allow(unsafe_code)]
+        let answered = unsafe { GetHandleInformation(pipe.as_raw_handle(), &mut flags) };
+        assert!(answered != 0, "the pipe is open");
+        flags & HANDLE_FLAG_INHERIT != 0
+    };
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let passed_on = {
+        let _ = pipe;
+        false
+    };
+    let named = std::env::var_os("PRECK_CRASH_TRACE").is_some();
+    format!("named={named} passed_on={passed_on}")
 }
 
 /// Do what `what` says, and return what to answer and whether to stay until ended.
@@ -73,6 +115,7 @@ pub fn say(what: &str) -> (String, bool) {
                 .expect("the pipe is read");
             (String::new(), true)
         },
+        "trace pipe" => (trace_pipe_kept(), false),
         "hold" => (standard_streams(), true),
         other => panic!("nothing is known as {other:?}"),
     }

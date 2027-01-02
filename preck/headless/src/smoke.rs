@@ -25,6 +25,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -39,12 +41,12 @@ use crate::load::{LoadOptions, Run, collect_page, collect_page_when, load_page, 
 #[cfg(target_os = "linux")]
 use crate::server::Hit;
 use crate::server::{Server, THIRD_SITE};
-#[cfg(windows)]
-use crate::shell::handles_held;
 use crate::shell::{
     PAGE_LOG, Shell, end_content_processes, find_servoshell, give_back_broker_refusals,
     running_content_processes, take_broker_passes, take_broker_refusals, take_trouble,
 };
+#[cfg(windows)]
+use crate::shell::{content_processes_of, handles_held};
 #[cfg(target_os = "linux")]
 use crate::shell::{end_engine, processes_of_engine, take_refusals};
 #[cfg(target_os = "linux")]
@@ -52,7 +54,8 @@ use crate::watch::{Bounds, threads_of, watched};
 use crate::webdriver::Client;
 #[cfg(windows)]
 use crate::windows_handle_list::{
-    looked_at_again_if_wrongly_shared, not_on_the_list_of_each, wrongly_shared,
+    THE_PIPE_FOR_THE_CRASH_TRACE, looked_at_again_if_wrongly_shared, not_on_the_list_of_each,
+    wrongly_shared,
 };
 #[cfg(windows)]
 use crate::windows_handles::{Held, PipeEnd};
@@ -3057,11 +3060,7 @@ struct Look {
 }
 
 #[cfg(windows)]
-fn look_at_the_handles(run: &Run) -> Result<Look> {
-    let engine = run
-        .engine_process()
-        .ok_or_else(|| Error::new("servoshell is not running"))?;
-    let pids = run.content_processes()?;
+fn look_at_the_handles(engine: u32, pids: &[u32]) -> Result<Look> {
     let mut content = Vec::new();
     let mut between = Vec::new();
     // The other process's handles are listed before the content process's. A channel end that is
@@ -3106,7 +3105,7 @@ fn check_windows_handles(server: &Server, page: &str, options: &LoadOptions) -> 
         },
     };
     let looks = collect_page(&mut run, &server.url(&format!("/{page}.html"))).and_then(|_| {
-        let first = look_at_the_handles(&run)?;
+        let first = look_at_servoshells_handles(&run)?;
         let url = server.url("/cross-site-frame.html");
         let shown = collect_page_when(&mut run, &url, PAGE_PATIENCE, |page| {
             !page.text.contains("waiting")
@@ -3114,7 +3113,7 @@ fn check_windows_handles(server: &Server, page: &str, options: &LoadOptions) -> 
         if !shown.text.contains("the frame of another site loaded") {
             return Err(Error::new("the frame of another site did not load"));
         }
-        Ok([first, look_at_the_handles(&run)?])
+        Ok([first, look_at_servoshells_handles(&run)?])
     });
     run.finish();
     let looks = match looks {
@@ -3146,68 +3145,169 @@ fn check_windows_handles(server: &Server, page: &str, options: &LoadOptions) -> 
             .push("with a frame of another site no two content processes were compared".to_owned());
     }
     for (number, look) in (1..).zip(looks) {
-        if look.content.is_empty() {
-            result.problems.push(format!(
-                "look {number}: servoshell has no content process to look at"
-            ));
-        }
-        for (pid, listings) in look.content {
-            for (listing, held) in (1..).zip(&listings) {
-                for handle in held {
-                    println!(
-                        "        handle|look {number}.{listing}|{pid}|{}|{}|{:#x}|{}|{:?}|{:?}",
-                        handle.kind,
-                        handle.name,
-                        handle.access,
-                        if handle.shared_with.is_empty() {
-                            "own"
-                        } else {
-                            "shared"
-                        },
-                        handle.pipe_end,
-                        handle.memory_only,
-                    );
-                }
-            }
-            let under = format!("look {number}, content process {pid}");
-            // The questions work: the process has its pipes, a directory of Windows that
-            // servoshell has open too, and a sending end of a channel to it.
-            if !listings.last().is_some_and(|held| {
-                held.iter().any(|held| held.kind == "File") &&
-                    held.iter().any(|held| {
-                        !held.shared_with.is_empty() && held.pipe_end == Some(PipeEnd::Client)
-                    })
-            }) {
-                result.problems.push(format!(
-                    "{under}: the list of its handles shows no file, or no sending end of a \
-                     channel to servoshell"
-                ));
-            }
-            result.problems.extend(not_on_the_list_of_each(
-                &under,
-                &listings,
-                MORE_OF_SERVOSHELLS_CONTENT_PROCESS,
-                MORE_SHARED_WITH_SERVOSHELL,
-            ));
-        }
-        for (first, pid, held) in look.between {
-            let under = format!("look {number}, content process {pid}");
-            let other = format!("content process {first}");
-            // The comparison works: the two hold a directory of Windows that is one object.
-            if !held.iter().any(|held| !held.shared_with.is_empty()) {
-                result.problems.push(format!(
-                    "{under}: nothing is seen to be held by {other} too"
-                ));
-            }
-            result.problems.extend(wrongly_shared(
-                &under,
-                &held,
-                &other,
-                MORE_SHARED_WITH_SERVOSHELL,
-            ));
-        }
+        judge_the_look(
+            number,
+            look,
+            MORE_OF_SERVOSHELLS_CONTENT_PROCESS,
+            &mut result,
+        );
     }
     result
+}
+
+#[cfg(windows)]
+fn look_at_servoshells_handles(run: &Run) -> Result<Look> {
+    let engine = run
+        .engine_process()
+        .ok_or_else(|| Error::new("servoshell is not running"))?;
+    look_at_the_handles(engine, &run.content_processes()?)
+}
+
+/// What one [`Look`] shows that is not as the written list has it, added to `result`. `more` is
+/// what such a content process may hold besides the list.
+#[cfg(windows)]
+fn judge_the_look(number: u32, look: Look, more: &[(&str, &str, u32)], result: &mut CheckResult) {
+    if look.content.is_empty() {
+        result.problems.push(format!(
+            "look {number}: there is no content process to look at"
+        ));
+    }
+    for (pid, listings) in look.content {
+        for (listing, held) in (1..).zip(&listings) {
+            for handle in held {
+                println!(
+                    "        handle|look {number}.{listing}|{pid}|{}|{}|{:#x}|{}|{:?}|{:?}",
+                    handle.kind,
+                    handle.name,
+                    handle.access,
+                    if handle.shared_with.is_empty() {
+                        "own"
+                    } else {
+                        "shared"
+                    },
+                    handle.pipe_end,
+                    handle.memory_only,
+                );
+            }
+        }
+        let under = format!("look {number}, content process {pid}");
+        // The questions work: the process has its pipes, a directory of Windows that
+        // the first process has open too, and a sending end of a channel to it.
+        if !listings.last().is_some_and(|held| {
+            held.iter().any(|held| held.kind == "File") &&
+                held.iter().any(|held| {
+                    !held.shared_with.is_empty() && held.pipe_end == Some(PipeEnd::Client)
+                })
+        }) {
+            result.problems.push(format!(
+                "{under}: the list of its handles shows no file, or no sending end of a \
+                 channel to the first process"
+            ));
+        }
+        result.problems.extend(not_on_the_list_of_each(
+            &under,
+            &listings,
+            more,
+            MORE_SHARED_WITH_SERVOSHELL,
+        ));
+    }
+    for (first, pid, held) in look.between {
+        let under = format!("look {number}, content process {pid}");
+        let other = format!("content process {first}");
+        // The comparison works: the two hold a directory of Windows that is one object.
+        if !held.iter().any(|held| !held.shared_with.is_empty()) {
+            result.problems.push(format!(
+                "{under}: nothing is seen to be held by {other} too"
+            ));
+        }
+        result.problems.extend(wrongly_shared(
+            &under,
+            &held,
+            &other,
+            MORE_SHARED_WITH_SERVOSHELL,
+        ));
+    }
+}
+
+/// How long the window has to show its page and the frame of another site in it.
+#[cfg(windows)]
+const WINDOW_PATIENCE: Duration = Duration::from_secs(120);
+
+/// The same check with the browser's own window, `program` (`preck-shell --sandbox`), whose
+/// content processes also hold the pipe for their crash trace (issue #2946). The window is
+/// started on a page with a frame of another site, looked at once, and ended.
+#[cfg(windows)]
+pub fn check_window_handles(program: &Path) -> Result<CheckResult> {
+    let mut result = CheckResult {
+        name:
+            "lockdown: every handle of each content process of preck-shell is on the written list"
+                .to_owned(),
+        problems: Vec::new(),
+    };
+    let folder = tempfile::tempdir().context("cannot make a folder for the check")?;
+    let server = Server::start(folder.path())?;
+    let mut window = Command::new(program)
+        .arg("--sandbox")
+        .arg("--profile")
+        .arg(folder.path().join("profile"))
+        .arg(server.url("/cross-site-frame.html"))
+        .spawn()
+        .context(format!("cannot start {}", program.display()))?;
+    let engine = window.id();
+    let started = Instant::now();
+    let look = loop {
+        if server
+            .hits()
+            .iter()
+            .any(|hit| hit.path.starts_with("/cross-site-frame-child.html"))
+        {
+            // The frame's process has its page by now, or has it soon.
+            sleep(Duration::from_secs(5));
+            break content_processes_of(engine).and_then(|pids| look_at_the_handles(engine, &pids));
+        }
+        if started.elapsed() > WINDOW_PATIENCE {
+            break Err(Error::new(
+                "the window did not ask for the frame of another site",
+            ));
+        }
+        sleep(Duration::from_millis(100));
+    };
+    let left = content_processes_of(engine).unwrap_or_default();
+    let _ = window.kill();
+    let _ = window.wait();
+    end_content_processes(&left);
+    let more = [
+        MORE_OF_SERVOSHELLS_CONTENT_PROCESS,
+        &[THE_PIPE_FOR_THE_CRASH_TRACE],
+    ]
+    .concat();
+    match look {
+        Ok(look) => {
+            // The standard output, the standard error and the pipe for the trace: with fewer
+            // the check would say nothing of that pipe.
+            for (pid, listings) in &look.content {
+                let unnamed = listings.last().map_or(0, |held| {
+                    held.iter()
+                        .filter(|held| {
+                            held.kind == "File" &&
+                                ["(cannot be asked)", "(no answer)"].contains(&&*held.name)
+                        })
+                        .count()
+                });
+                if unnamed != 3 {
+                    result.problems.push(format!(
+                        "content process {pid} holds {unnamed} files that cannot be named, and \
+                         not its standard output, its standard error and the pipe for its trace"
+                    ));
+                }
+            }
+            judge_the_look(1, look, &more, &mut result);
+        },
+        Err(error) => result
+            .problems
+            .push(format!("could not read the handles: {error}")),
+    }
+    Ok(result)
 }
 
 /// A page of text is drawn the same, to the byte, without `--sandbox` and under the pieces

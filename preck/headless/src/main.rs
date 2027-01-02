@@ -27,6 +27,7 @@ Usage:
   preck-headless webdriver [--port PORT] [--address IP]
   preck-headless smoke [--pages DIR] [--out DIR] [--skip-isolation] [--page NAME]...
   preck-headless licences [--output FILE]
+  preck-headless window-handles PRECK-SHELL
 
 Commands:
   load       Load a page in a new, isolated engine process. Write a screenshot (default
@@ -44,6 +45,9 @@ Commands:
   smoke      Load the test pages and check them, then check that a second run shares nothing
              with the first. Exit code 0: all passed; 1: a check failed; 2: could not run.
              With --page NAME (may be repeated) only those pages run.
+  window-handles
+             Windows only. Start the browser window (preck-shell --sandbox) and check every handle
+             of its content processes against the written list.
   licences   Write the page of third-party licences (HTML) to a file: the licences of the packages
              this program is built from. It needs no network and no other file. The file is
              LICENCES.html in the current directory unless --output names another; --output -
@@ -129,6 +133,19 @@ fn run(command: &str, mut args: Args) -> Result<ExitCode> {
             eprintln!("source:     {}", licences::SOURCE_ADDRESS);
         }
         return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(windows)]
+    if command == "window-handles" {
+        let program = args.one_positional("window-handles needs the path of preck-shell")?;
+        args.finish()?;
+        let result = smoke::check_window_handles(Path::new(&program))?;
+        for problem in &result.problems {
+            println!("        {problem}");
+        }
+        let passed = result.passed();
+        let verdict = if passed { "ok" } else { "FAILED" };
+        println!("{}: {verdict}", result.name);
+        return Ok(ExitCode::from(u8::from(!passed)));
     }
     let options = load_options(&mut args)?;
     match command {

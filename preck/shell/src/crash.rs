@@ -302,11 +302,16 @@ mod file {
         }
     }
 
+    /// Says a line to the first process, which takes no lock of the standard library.
     pub(super) fn say(line: &Line) {
-        // The pipe first, which no lock of the standard library is held for.
         if let Some(mut pipe) = super::TRACE_PIPE.get() {
             let _ = pipe.write_all(line.as_bytes());
         }
+    }
+
+    /// Writes a line to the error output. Another thread can hold that for as long as it
+    /// likes, so this comes after everything that the trace needs (issue #2946).
+    pub(super) fn log(line: &Line) {
         let _ = std::io::stderr().write_all(line.as_bytes());
     }
 }
@@ -350,37 +355,56 @@ fn frames(fault: usize, into: &mut [usize; MOST_FRAMES]) -> &[usize] {
     &into[..count]
 }
 
-/// Set by a test, to have the handler wait for ever after the first line of its trace.
+/// Set by a test, to have the handler wait for ever once it has said its trace.
 #[cfg(test)]
 static HANG: AtomicBool = AtomicBool::new(false);
 
-/// Writes what is said of a crash in this process: its lines on the error output, and in the
-/// window's process the file. Called from a handler.
+/// `file+0x1234` for the frame at `address`, or `?+0x0`.
+fn frame_name(address: usize, buffer: &mut [u8; PLACE_CAPACITY]) -> &str {
+    place(std::ptr::without_provenance_mut(address), buffer)
+        .and_then(|place| std::str::from_utf8(place).ok())
+        .unwrap_or("?+0x0")
+}
+
+/// Writes what is said of a crash in this process: its lines on the error output, in a child
+/// also on the pipe for its trace, and in the window's process the file. Called from a handler.
 fn trace(kind: Kind, fault: usize) {
     let child = IS_CHILD.load(Ordering::SeqCst);
+    let first = line(format_args!("{MARK}{kind}"));
     // First, so that the first process counts the time from here.
-    file::say(&line(format_args!("{MARK}{kind}")));
-    #[cfg(test)]
-    while HANG.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_secs(1));
-    }
+    file::say(&first);
     let mut out = if child {
         None
     } else {
         new_file("window", kind)
     };
     let mut stack = [0; MOST_FRAMES];
-    for (number, &address) in frames(fault, &mut stack).iter().enumerate() {
+    let stack = frames(fault, &mut stack);
+    for (number, &address) in stack.iter().enumerate() {
         let mut buffer = [0; PLACE_CAPACITY];
-        let place = place(std::ptr::without_provenance_mut(address), &mut buffer)
-            .and_then(|place| std::str::from_utf8(place).ok())
-            .unwrap_or("?+0x0");
+        let place = frame_name(address, &mut buffer);
         file::say(&line(format_args!("{MARK}at {place}")));
         if let Some(out) = &mut out {
             out.write(line(format_args!("{number:4}: {place}")).as_bytes());
         }
     }
-    file::say(&line(format_args!("{MARK}end")));
+    let end = line(format_args!("{MARK}end"));
+    file::say(&end);
+    // On Linux `say` has written the error output too.
+    #[cfg(not(target_os = "linux"))]
+    {
+        file::log(&first);
+        for &address in stack {
+            let mut buffer = [0; PLACE_CAPACITY];
+            let place = frame_name(address, &mut buffer);
+            file::log(&line(format_args!("{MARK}at {place}")));
+        }
+        file::log(&end);
+    }
+    #[cfg(test)]
+    while HANG.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_secs(1));
+    }
 }
 
 // A panic of the window's own thread ends the program without a signal.
@@ -684,10 +708,13 @@ fn write_place(buffer: &mut [u8; PLACE_CAPACITY], file: &[u8], offset: usize) ->
 fn set_up(process: Process) {
     IS_CHILD.store(process == Process::Child, Ordering::SeqCst);
     // Before the lockdown and before any crash.
-    if process == Process::Child &&
-        let Some(pipe) = preck_process::take_trace_pipe()
-    {
-        let _ = TRACE_PIPE.set(pipe);
+    if process == Process::Child {
+        // SAFETY: this is the start of the process, which has started no thread that could
+        // read the environment.
+        #[allow(unsafe_code)]
+        if let Some(pipe) = unsafe { preck_process::take_trace_pipe() } {
+            let _ = TRACE_PIPE.set(pipe);
+        }
     }
     // Also in a run that keeps no profile, where nothing is written: on Linux the first
     // process is what ends a crashed child whose handler does not come to its end.

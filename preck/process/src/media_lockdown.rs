@@ -505,9 +505,7 @@ pub(crate) fn drop_descriptors() -> io::Result<()> {
     let sound: Option<c_int> = std::env::var(SOUND_VARIABLE)
         .ok()
         .and_then(|number| number.parse().ok());
-    let trace: Option<c_int> = std::env::var(crate::crash_trace::VARIABLE)
-        .ok()
-        .and_then(|number| number.parse().ok());
+    let trace: Option<c_int> = crate::crash_trace::number();
     let null = fs::File::open("/dev/null")?;
     let open: Vec<c_int> = fs::read_dir("/proc/self/fd")?
         .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
