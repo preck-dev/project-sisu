@@ -164,6 +164,6 @@ Each is a pull request, with the results of the `media-source` web platform test
 
 1. The interfaces, behind the preference.
 2. Object URLs, attaching to a media element, `sourceopen`, `duration`, `endOfStream`.
-3. The segment readers for WebM and MP4, as a part of their own with its fuzz target. To be shown first: that Symphonia's readers, which ask for bytes themselves, work piece by piece on a thread over a source that waits. If they do not, we write the two segment readers ourselves.
+3. The segment readers for WebM and MP4, as a part of their own with its fuzz target. They are our own, in `components/media/segments`: every frame must say whether it is a key frame, and the packets of Symphonia 0.6 do not. They take the bytes as they come, so they need no thread.
 4. Buffers: `appendBuffer`, `remove`, the quota, and the frame source in the player. Sound plays.
 5. Pictures, after #2698, and the change of quality.
