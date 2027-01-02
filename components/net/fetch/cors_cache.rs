@@ -13,10 +13,11 @@ use std::time::{Duration, Instant};
 
 use http::Method;
 use http::header::HeaderName;
-use net_traits::pub_domains::is_address_of_sites;
 use net_traits::request::{CredentialsMode, Origin, Request};
 use net_traits::third_party::NetworkPartition;
 use servo_url::ServoUrl;
+
+use crate::clearings::is_of_sites;
 
 /// Union type for CORS cache entries
 ///
@@ -238,10 +239,8 @@ impl CorsCache {
     /// Forget what is kept for the sites that are named `names`
     /// ([`NetworkPartition::is_of_sites`]), and what their servers answered to any other.
     pub(crate) fn clear_sites(&mut self, names: &[String]) {
-        self.0.retain(|entry| {
-            !entry.network_partition_key.is_of_sites(names) &&
-                !is_address_of_sites(&entry.url, names)
-        });
+        self.0
+            .retain(|entry| !is_of_sites(&entry.network_partition_key, &entry.url, names));
     }
 
     /// <https://fetch.spec.whatwg.org/#concept-cache-clear>

@@ -23,6 +23,7 @@ use embedder_traits::{
 };
 use euclid::{Scale, Size2D};
 use image::RgbaImage;
+use keyboard_types::{Key, KeyState, Modifiers, NamedKey};
 use log::{debug, warn};
 use paint_api::WebViewTrait;
 use paint_api::rendering_context::RenderingContext;
@@ -814,6 +815,15 @@ impl WebView {
                 servo.event_loop_waker().wake();
             }
         } else {
+            // `Paint` takes the press on a scroll bar itself, and with Shift it is another.
+            if let InputEvent::Keyboard(keyboard) = &event.event {
+                let held = if keyboard.event.key == Key::Named(NamedKey::Shift) {
+                    keyboard.event.state == KeyState::Down
+                } else {
+                    keyboard.event.modifiers.contains(Modifiers::SHIFT)
+                };
+                self.set_shift_held(held);
+            }
             servo
                 .constellation_proxy()
                 .send(EmbedderToConstellationMessage::ForwardInputEvent(
@@ -915,7 +925,14 @@ impl WebView {
         self.servo().paint().device_pixels_per_page_pixel(self.id())
     }
 
-    /// Tell the currently active page in this [`WebView`] to exit fullscreen mode.
+    /// Say whether Shift is held, where the [`WebView`] may not have been given the key, as
+    /// when the keyboard is on the embedder's own controls. A press on the track of the
+    /// page's scroll bar with Shift brings the thumb to the pointer. The keys given to
+    /// [`Self::notify_input_event`] say it too.
+    pub fn set_shift_held(&self, held: bool) {
+        self.servo().paint().set_shift_held(self.id(), held);
+    }
+
     /// How many scenes have been built in this process, for tests.
     pub fn scenes_built_for_testing(&self) -> usize {
         self.servo().paint().scenes_built_for_testing()
@@ -925,6 +942,7 @@ impl WebView {
         self.servo().paint().set_fullscreen(self.id(), fullscreen);
     }
 
+    /// Tell the currently active page in this [`WebView`] to exit fullscreen mode.
     pub fn exit_fullscreen(&self) {
         self.servo()
             .constellation_proxy()

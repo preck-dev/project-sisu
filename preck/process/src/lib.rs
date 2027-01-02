@@ -78,6 +78,7 @@ mod command_line;
     )
 ))]
 mod compiler_lockdown;
+mod crash_trace;
 #[cfg(target_os = "linux")]
 mod descriptors;
 mod environment;
@@ -109,6 +110,8 @@ mod process;
 mod program;
 mod protocol;
 #[cfg(windows)]
+mod system_decoder_lockdown;
+#[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 mod windows_create;
@@ -129,6 +132,9 @@ pub use crate::child_signal::take_back as take_back_child_signal;
     )
 ))]
 pub use crate::compiler_lockdown::CompilerLockdown;
+#[doc(hidden)]
+pub use crate::crash_trace::{TracePipe, child_traces_watched};
+pub use crate::crash_trace::{TraceWatch, take_trace_pipe, watch_child_traces};
 #[cfg(target_os = "linux")]
 pub use crate::descriptors::{
     CHILD_DESCRIPTORS_VARIABLE, FIRST_PROCESS_DESCRIPTORS, MOST_CHILD_DESCRIPTORS, child_limit,
@@ -170,6 +176,8 @@ pub use crate::process::{ChildProcess, EndWatch};
 #[cfg(windows)]
 pub use crate::program::start_program_with_line;
 pub use crate::program::{StartedProgram, start_program};
+#[cfg(windows)]
+pub use crate::system_decoder_lockdown::SystemDecoderLockdown;
 #[cfg(windows)]
 pub use crate::windows::WindowsTestToken;
 #[cfg(windows)]

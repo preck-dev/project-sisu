@@ -36,7 +36,7 @@ mod from_constellation {
                 Self::NewWebRenderFrameReady(..) => target!("NewWebRenderFrameReady"),
                 Self::PipelineExited(..) => target!("PipelineExited"),
                 Self::SendInitialTransaction(..) => target!("SendInitialTransaction"),
-                Self::ScrollNodeByDelta(..) => target!("ScrollNodeByDelta"),
+                Self::ScrollNodeToOffset(..) => target!("ScrollNodeToOffset"),
                 Self::ScrollNodeByKey(..) => target!("ScrollNodeByKey"),
                 Self::SmoothScrollNode(..) => target!("SmoothScrollNode"),
                 Self::StopScrollGlide(..) => target!("StopScrollGlide"),

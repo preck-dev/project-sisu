@@ -6,8 +6,6 @@ use std::borrow::Cow;
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
-use js::jsapi::Heap;
-use js::jsval::JSVal;
 use js::rust::{HandleObject, HandleValue, MutableHandleValue};
 use script_bindings::cell::DomRefCell;
 use script_bindings::domstring::TracedDOMString;
@@ -22,6 +20,7 @@ use crate::dom::bindings::codegen::UnionTypes::WindowProxyOrMessagePortOrService
 use crate::dom::bindings::error::Fallible;
 use crate::dom::bindings::frozenarray::CachedFrozenArray;
 use crate::dom::bindings::inheritance::Castable;
+use crate::dom::bindings::keptvalue::KeptValue;
 use crate::dom::bindings::root::{AsHandleValue, Dom, DomRoot};
 use crate::dom::bindings::str::DOMString;
 use crate::dom::event::Event;
@@ -59,8 +58,7 @@ impl From<&WindowProxyOrMessagePortOrServiceWorker> for SrcObject {
 #[expect(non_snake_case)]
 pub(crate) struct MessageEvent {
     event: Event,
-    #[ignore_malloc_size_of = "mozjs"]
-    data: Heap<JSVal>,
+    data: KeptValue,
     origin: DomRefCell<TracedDOMString>,
     source: DomRefCell<Option<SrcObject>>,
     lastEventId: DomRefCell<TracedDOMString>,
@@ -78,7 +76,7 @@ impl MessageEvent {
     ) -> MessageEvent {
         MessageEvent {
             event: Event::new_inherited(),
-            data: Heap::default(),
+            data: KeptValue::new(),
             source: DomRefCell::new(source.map(|source| source.into())),
             origin: DomRefCell::new(origin.traced()),
             lastEventId: DomRefCell::new(lastEventId.traced()),
@@ -134,7 +132,7 @@ impl MessageEvent {
             ports,
         ));
         let ev = reflect_dom_object_with_proto(cx, ev, global, proto);
-        ev.data.set(data.get());
+        ev.data.set(cx, data);
 
         ev
     }
@@ -271,8 +269,8 @@ impl MessageEventMethods<crate::DomTypeHolder> for MessageEvent {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-messageevent-data>
-    fn Data(&self, _cx: &mut JSContext, mut retval: MutableHandleValue) {
-        retval.set(self.data.get())
+    fn Data(&self, cx: &mut JSContext, retval: MutableHandleValue) {
+        self.data.get_or_clone(cx, self, retval)
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-messageevent-origin>
@@ -335,7 +333,7 @@ impl MessageEventMethods<crate::DomTypeHolder> for MessageEvent {
         source: Option<WindowProxyOrMessagePortOrServiceWorker>,
         ports: Vec<DomRoot<MessagePort>>,
     ) {
-        self.data.set(data.get());
+        self.data.set(cx, data);
         *self.origin.safe_borrow_mut(cx.no_gc()) = origin.traced();
         *self.source.safe_borrow_mut(cx.no_gc()) = source.as_ref().map(|source| source.into());
         *self.lastEventId.safe_borrow_mut(cx.no_gc()) = lastEventId.traced();

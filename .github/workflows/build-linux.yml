@@ -1431,6 +1431,17 @@ jobs:
           echo "The build of the tests and the tests of the glue took $((SECONDS - started)) s"
           echo "Peak memory in use, MiB: $(sort -n "$RUNNER_TEMP/memory-used-mib.txt" | tail -n 1)"
 
+      # The AV1 decoder is built only with its feature (docs/design/media-rust.md, "The gate"),
+      # and building `rav1d` takes NASM.
+      - name: Unit tests of the AV1 decoder (cargo test)
+        if: ${{ !cancelled() && github.job == 'unit' }}
+        env:
+          RUSTFLAGS: -D warnings
+        timeout-minutes: 15
+        run: |
+          command -v nasm || { sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm; }
+          cargo test --locked -p servo-media-av1 --features media-video-in-page-process
+
       # The tests of generated glue (issue #301, docs/checks.md): a build of `servo-script-bindings`
       # with the small set of WebIDL files (the feature `generator-tests`), and a harness that
       # starts a runtime with a global and runs script in it. The same test runs with each engine,

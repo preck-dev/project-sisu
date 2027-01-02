@@ -202,8 +202,11 @@ pub fn uploads_to_a_server_that_reads_nothing() {
 /// Two tabs of one process. The first has more streamed uploads whose pieces do not come than its
 /// share of the room: the second one's upload goes on all the same.
 pub fn a_silent_tab_holds_up_no_other() {
-    /// More than the 128 pieces that one tab may have asked for.
-    const SILENT: u64 = 140;
+    /// More than all the places of a process, so that without the share of a tab this one takes
+    /// them all.
+    const SILENT: u64 = 300;
+    /// The tab's own place and its 128 of the shared ones.
+    const ASKED: u64 = 129;
 
     // Longer than the test waits: the silent bodies do not end.
     let servo_test = browser(false, WAIT * 3);
@@ -221,7 +224,7 @@ pub fn a_silent_tab_holds_up_no_other() {
     );
     run(&servo_test, &first, script);
     let start = Instant::now();
-    while number(&servo_test, &first, "pulled") < 128 {
+    while number(&servo_test, &first, "pulled") < ASKED {
         assert!(start.elapsed() < WAIT, "the first tab is not asked");
         thread::sleep(Duration::from_millis(50));
     }
@@ -229,8 +232,21 @@ pub fn a_silent_tab_holds_up_no_other() {
     let second_server = SlowUploadServer::new(false);
     second_server.release();
     let second = open(&servo_test, &second_server);
-    let script = "window.outcome = 'waiting'; \
-         const body = new ReadableStream({ \
+    // One upload that says nothing takes the second tab's own place: the next one needs a
+    // shared one.
+    let script = "window.outcome = 'waiting'; window.asked = false; \
+         const silent = new ReadableStream({ \
+             pull() { asked = true; return new Promise(() => {}); } \
+         }, { highWaterMark: 0 }); \
+         fetch('/upload', { method: 'POST', body: silent, duplex: 'half' }).catch(() => {}); \
+         true";
+    run(&servo_test, &second, script.to_owned());
+    let start = Instant::now();
+    while evaluate_javascript(&servo_test, second.clone(), "asked") != Ok(JSValue::Boolean(true)) {
+        assert!(start.elapsed() < WAIT, "the second tab is not asked");
+        thread::sleep(Duration::from_millis(50));
+    }
+    let script = "const body = new ReadableStream({ \
              start(stream) { stream.enqueue(new Uint8Array(1)); stream.close(); } \
          }); \
          fetch('/upload', { method: 'POST', body, duplex: 'half' }) \

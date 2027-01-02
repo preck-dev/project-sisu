@@ -90,6 +90,10 @@ impl App {
             Ok(engine) => {
                 limit::step("opening the window");
                 engine.set_system_less_motion(app.less_motion);
+                engine.set_system_scroll_bars(
+                    app.system.contrast,
+                    appearance::always_show_scroll_bars(),
+                );
                 app.engine = Some(engine);
                 app.apply_zoom();
                 app.apply_source();

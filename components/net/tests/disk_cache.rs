@@ -16,10 +16,11 @@ use http_body_util::combinators::BoxBody;
 use hyper::body::Incoming;
 use hyper::{Request as HyperRequest, Response as HyperResponse};
 use net::async_runtime::{self, spawn_blocking_task, spawn_task};
-use net::http_cache::CacheKey;
+use net::http_cache::{CacheKey, CachedResourcesOrGuard, HttpCache};
+use net::http_loader::HttpState;
 use net::test_util::{make_body, make_server};
 use net_traits::blob_url_store::UrlWithBlobClaim;
-use net_traits::request::{CacheMode, Referrer, RequestBuilder};
+use net_traits::request::{CacheMode, Referrer, Request, RequestBuilder};
 use net_traits::response::{Response, ResponseBody};
 use net_traits::third_party::{self, Above, NetworkPartition};
 use net_traits::{ResourceFetchTiming, ResourceTimingType};
@@ -364,30 +365,20 @@ fn disk_cache_evict_oldest_entry_first() {
         .recv_deadline(Instant::now() + Duration::from_secs(2))
         .expect("Deadline reached");
 
+    // There is only enough space for one entry.
     servo_config::prefs::set(Preferences {
-        network_http_cache_size: 1,
         network_http_disk_cache_enabled: true,
         network_http_disk_cache_size: ((serialized_size as f64) * 1.5).round() as u64,
         ..Default::default()
     });
 
     let mut fetch_context = new_fetch_context_with_cache(None, None, None, Some(disk_cache_path));
-    {
-        let cache = &fetch_context.state.http_cache;
-        let disk_cache = cache.disk_cache();
-        assert!(disk_cache.is_some());
-        let disk_cache = disk_cache.unwrap();
-        assert!(disk_cache.keys_in_database().is_empty());
-    }
+    let disk_cache = fetch_context.state.http_cache.disk_cache().unwrap();
+    assert!(disk_cache.keys_in_database().is_empty());
 
-    let mut key_to_bytes: HashMap<CacheKey, Vec<u8>> = HashMap::new();
-    let mut keys_in_order = vec![];
-
-    // Put 4 elements in the cache. As the memory size is 1, 3 should be evicted.
     for _i in 0..4 {
         let mut bytes = vec![0u8; BODY_SIZE];
         rand::fill(&mut bytes);
-        let bytes_clone = bytes.clone();
         let handler =
             move |_request: HyperRequest<Incoming>,
                   response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
@@ -407,37 +398,20 @@ fn disk_cache_evict_oldest_entry_first() {
             .policy_container(Default::default())
             .build();
 
-        key_to_bytes.insert(key_of(&url.url()), bytes_clone);
-        keys_in_order.push(key_of(&url.url()).on_disk().unwrap());
-
         let _response = fetch_with_context(request, &mut fetch_context);
         server.close();
-        // Disk Cache has a granularity of seconds.
-        std::thread::sleep(Duration::from_secs(1) + Duration::from_millis(1));
+
+        // Don't wait for the memory cache to evict the entry. Which one it
+        // evicts depends on whether the response is already complete when it
+        // is inserted.
+        spawn_blocking_task(fetch_context.state.http_cache.drain_to_disk());
+
+        // The previous entry had to go.
+        assert_eq!(
+            disk_cache.keys_in_database(),
+            vec![key_of(&url.url()).on_disk().unwrap()]
+        );
     }
-
-    let disk_cache = fetch_context.state.http_cache.disk_cache();
-    assert!(disk_cache.is_some());
-    let disk_cache = disk_cache.unwrap();
-    let disk_cache_clone = disk_cache.clone();
-
-    // Preventing race as sending to disk cache is lazy
-    let now = Instant::now();
-    while Instant::now() < now + Duration::from_secs(3) {
-        if disk_cache_clone.keys_in_database() == vec![keys_in_order.get(3).unwrap().clone()] {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-
-    let values_in_database = disk_cache.keys_in_database();
-
-    // We put 1,2,3,4 in the cache. We cannot guarantee which element stays in the memory cache.
-    // If 1 stays in memory, 4 is in disk and, hence, 2 should not be in it.
-    // If 4 is in memory, then 3 is in disk, hence, 2 is not in it.
-    let value1 = values_in_database[0].clone();
-
-    assert!((Some(&value1) == keys_in_order.get(2)) || (Some(&value1) == keys_in_order.get(3)));
 }
 
 /// An answer whose connection was cut off is not written to disk.
@@ -568,4 +542,175 @@ fn a_body_from_the_disk_cache_is_counted() {
         assert!(!later.http_cache.holds(&request("b")).await);
         assert!(later.http_cache.holds(&request("c")).await);
     });
+}
+
+/// What is cleared, and what is on disk afterwards of an answer of a.test and one of b.test.
+const CLEARINGS: [(&str, fn(&HttpCache), &[&str]); 3] = [
+    ("everything", HttpCache::clear, &[]),
+    (
+        "a",
+        |cache| cache.clear_sites(&["a.test".to_owned()]),
+        &[B_ON_DISK],
+    ),
+    (
+        "another site",
+        |cache| cache.clear_sites(&["e.test".to_owned()]),
+        &[A_ON_DISK, B_ON_DISK],
+    ),
+];
+const A: &str = "https://a.test/file";
+const B: &str = "https://b.test/file";
+const A_ON_DISK: &str = "https://a.test  https://a.test/file";
+const B_ON_DISK: &str = "https://b.test  https://b.test/file";
+
+/// What the test page asks of `address`, its own site.
+fn request_of(address: &str) -> Request {
+    let url = ServoUrl::parse(address).unwrap();
+    RequestBuilder::new(
+        None,
+        UrlWithBlobClaim::new(url.clone(), None),
+        Referrer::NoReferrer,
+    )
+    .pipeline_id(noted_page())
+    .origin(url.origin())
+    .build()
+}
+
+/// Put an answer to [`request_of`] `address` into the memory cache.
+fn store_answer(state: &Arc<HttpState>, address: &str) {
+    let (state, request) = (state.clone(), request_of(address));
+    spawn_blocking_task(async move {
+        let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
+        let mut response = Response::new(request.current_url(), timing);
+        response
+            .headers
+            .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
+        *response.body.lock() = ResponseBody::Done(vec![0; 100]);
+        state.http_cache.store(&request, &response).await;
+    })
+}
+
+/// An answer that is being read back from the disk when the person clears it does not stay in
+/// memory, from where it would be written again.
+#[test]
+fn what_comes_back_from_disk_during_a_clearing_is_not_kept() {
+    let _runtime = async_runtime::init_async_runtime();
+    servo_config::prefs::set(Preferences {
+        network_http_disk_cache_enabled: true,
+        ..Default::default()
+    });
+    for (name, clear, expected) in CLEARINGS {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().to_owned();
+        let state = new_fetch_context_with_cache(None, None, None, Some(path)).state;
+        let drain = || {
+            let state = state.clone();
+            spawn_blocking_task(async move { state.http_cache.drain_to_disk().await });
+        };
+        store_answer(&state, A);
+        store_answer(&state, B);
+        drain();
+
+        // While another connection is writing, the cache finds the answer and then waits to
+        // delete it, for 5 seconds at most.
+        let other = rusqlite::Connection::open(folder.path().join("cache.sqlite3")).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let (read, is_read) = std::sync::mpsc::channel();
+        let (reader, key) = (state.clone(), CacheKey::of_request(&request_of(A)));
+        spawn_task(async move {
+            drop(reader.http_cache.get_or_guard(key).await);
+            let _ = read.send(());
+        });
+        // Nothing tells that the one or the other waits. If this is too short, the test passes
+        // without having tried it.
+        std::thread::sleep(Duration::from_millis(300));
+        std::thread::scope(|scope| {
+            scope.spawn(|| clear(&state.http_cache));
+            std::thread::sleep(Duration::from_millis(300));
+            other.execute_batch("ROLLBACK").unwrap();
+        });
+        is_read
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the cache did not answer");
+
+        let reader = state.clone();
+        let is_held =
+            spawn_blocking_task(async move { reader.http_cache.holds(&request_of(A)).await });
+        assert_eq!(is_held, expected.contains(&A_ON_DISK), "in memory, {name}");
+        drain();
+        let mut keys = state.http_cache.disk_cache().unwrap().keys_in_database();
+        keys.sort();
+        assert_eq!(keys, expected, "on disk, {name}");
+    }
+}
+
+/// Answers that have left the memory when the person clears them, and are not on disk yet, do not
+/// get there, and neither does the address alone of one that broke off.
+#[test]
+fn what_is_on_its_way_to_disk_during_a_clearing_is_not_written() {
+    let _runtime = async_runtime::init_async_runtime();
+    servo_config::prefs::set(Preferences {
+        network_http_disk_cache_enabled: true,
+        ..Default::default()
+    });
+    for (name, clear, expected) in CLEARINGS {
+        for broken_off in [false, true] {
+            let what = format!("{name}, broken off: {broken_off}");
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().to_owned();
+            let state = new_fetch_context_with_cache(None, None, None, Some(path)).state;
+            let disk_cache = state.http_cache.disk_cache().expect("a disk cache");
+            let keys = || {
+                let mut keys = disk_cache.keys_in_database();
+                keys.sort();
+                keys
+            };
+            // Somebody is at work on the entry, so whoever writes it waits.
+            let hold = |address| {
+                let (state, key) = (state.clone(), CacheKey::of_request(&request_of(address)));
+                spawn_blocking_task(async move {
+                    match state.http_cache.get_or_guard(key).await {
+                        CachedResourcesOrGuard::Value(entry) => entry,
+                        CachedResourcesOrGuard::Guard(_) => panic!("nothing is stored"),
+                    }
+                })
+            };
+            store_answer(&state, A);
+            store_answer(&state, B);
+            let mut held = [hold(A), hold(B)];
+            if broken_off {
+                held.iter_mut().for_each(|entry| entry.clear());
+            }
+            let (written, all_written) = std::sync::mpsc::channel();
+            let writer = state.clone();
+            spawn_task(async move {
+                writer.http_cache.drain_to_disk().await;
+                let _ = written.send(());
+            });
+            let start = Instant::now();
+            while state.http_cache.len() > 0 {
+                assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            clear(&state.http_cache);
+            drop(held);
+            all_written
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the cache was not written");
+            assert_eq!(keys(), expected, "{what}");
+
+            // What is asked for after the clearing is written, also when it has been on disk before.
+            store_answer(&state, A);
+            for _ in 0..2 {
+                let writer = state.clone();
+                spawn_blocking_task(async move { writer.http_cache.drain_to_disk().await });
+                assert!(keys().contains(&A_ON_DISK.to_owned()), "later, {what}");
+                drop(hold(A));
+                assert!(
+                    !keys().contains(&A_ON_DISK.to_owned()),
+                    "taken back, {what}"
+                );
+            }
+        }
+    }
 }

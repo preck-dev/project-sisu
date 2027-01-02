@@ -471,6 +471,7 @@ impl App {
                         if let Some(down) = down {
                             engine.key(down);
                         }
+                        engine.shift_held(self.shift_held);
                         let id = engine.mouse_button(
                             pressed,
                             page_button,

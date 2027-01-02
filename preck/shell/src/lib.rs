@@ -95,6 +95,10 @@
 //! * [`bridge`] joins the window to the system's accessibility interface (on Windows, UI
 //!   Automation, through AccessKit's adapter).
 
+// A view is told what it draws by flags (`hovered`, `active`, `dark`), each by its name in the function that
+// draws it. An enum for each pair would say no more.
+#![allow(clippy::fn_params_excessive_bools)]
+
 // First, for `note!`, which the modules below write their lines with.
 #[macro_use]
 pub mod error_output;
@@ -234,6 +238,8 @@ pub mod check_system_location;
 mod colour_dialog;
 #[cfg(feature = "window")]
 pub mod content_process;
+#[cfg(feature = "window")]
+pub mod crash;
 #[cfg(feature = "window")]
 pub mod download_manager;
 #[cfg(feature = "window")]

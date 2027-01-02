@@ -31,7 +31,7 @@ import servo.platform.macos
 import servo.util
 import servo.visual_studio
 from python.servo.platform.build_target import SanitizerKind
-from servo.command_base import BuildType, CommandBase, call, check_call, feature_names
+from servo.command_base import BuildType, CommandBase, call, check_call, feature_names, pulley_flags
 from servo.gstreamer import package_gstreamer_dylibs, windows_dlls, windows_plugins
 from servo.platform.build_target import BuildTarget
 
@@ -138,6 +138,8 @@ class MachCommands(CommandBase):
 
         if sanitizer.is_some():
             self.build_sanitizer_env(env, opts, kwargs, target_triple, sanitizer)
+        elif not self.enable_code_coverage:
+            env["RUSTFLAGS"] = " ".join([env["RUSTFLAGS"], *pulley_flags(build_type, target_triple)]).strip()
         build_start = time()
 
         if host != target_triple and "windows" in target_triple:

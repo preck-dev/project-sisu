@@ -28,10 +28,10 @@
 use std::rc::Rc;
 
 use js::context::JSContext;
-use js::dom::interface::{Arguments, Context, JsResult, JsValue, native_call, value_of};
+use js::dom::interface::{Arguments, Context, JsResult, JsValue, native_call};
 use js::dom::{
     ContextAccess, DomObject, DomRoot, HasPrototype, MaybeUnreflectedDom, PrototypeInitializer,
-    check_window_access, reflect_dom_object_with_proto, unwrap_dom_value, wrap,
+    check_window_access, reflect_dom_object_with_proto, unwrap_dom_value, value_for_script, wrap,
 };
 use js::interop::object_to_pointer;
 use js::jsapi::{ExceptionStackBehavior, JSObject};
@@ -98,7 +98,7 @@ pub fn generic_getter<T: DomObject + HasPrototype>(
         };
         rooted!(&in(cx) let mut rval = UndefinedValue());
         if body(cx, &this, rval.handle_mut()) {
-            value_of(rval.handle())
+            value_for_script(cx, rval.handle())
         } else {
             JsValue::undefined()
         }
@@ -158,7 +158,7 @@ pub fn generic_lenient_getter<T: DomObject + HasPrototype>(
         };
         rooted!(&in(cx) let mut rval = UndefinedValue());
         if body(cx, &this, rval.handle_mut()) {
-            value_of(rval.handle())
+            value_for_script(cx, rval.handle())
         } else {
             JsValue::undefined()
         }
@@ -201,7 +201,7 @@ pub fn generic_static_method(
         };
         rooted!(&in(cx) let mut rval = UndefinedValue());
         if body(cx, &args, rval.handle_mut()) {
-            value_of(rval.handle())
+            value_for_script(cx, rval.handle())
         } else {
             JsValue::undefined()
         }
@@ -224,7 +224,7 @@ pub fn generic_static_promise_method(
         };
         rooted!(&in(cx) let mut rval = UndefinedValue());
         if body(cx, &args, rval.handle_mut()) {
-            value_of(rval.handle())
+            value_for_script(cx, rval.handle())
         } else {
             rejection(cx)
         }
@@ -241,7 +241,7 @@ pub fn generic_static_getter(
     native_call(context, |cx| {
         rooted!(&in(cx) let mut rval = UndefinedValue());
         if body(cx, rval.handle_mut()) {
-            value_of(rval.handle())
+            value_for_script(cx, rval.handle())
         } else {
             JsValue::undefined()
         }
@@ -312,7 +312,7 @@ pub fn generic_method<T: DomObject + HasPrototype>(
         };
         rooted!(&in(cx) let mut rval = UndefinedValue());
         if body(cx, &this, &args, rval.handle_mut()) {
-            value_of(rval.handle())
+            value_for_script(cx, rval.handle())
         } else {
             JsValue::undefined()
         }
@@ -339,7 +339,7 @@ pub fn generic_cross_origin_method<T: DomObject + HasPrototype>(
         };
         rooted!(&in(cx) let mut rval = UndefinedValue());
         if body(cx, &this, &args, rval.handle_mut()) {
-            value_of(rval.handle())
+            value_for_script(cx, rval.handle())
         } else {
             JsValue::undefined()
         }
@@ -362,7 +362,7 @@ pub fn generic_cross_origin_getter<T: DomObject + HasPrototype>(
         };
         rooted!(&in(cx) let mut rval = UndefinedValue());
         if body(cx, &this, rval.handle_mut()) {
-            value_of(rval.handle())
+            value_for_script(cx, rval.handle())
         } else {
             JsValue::undefined()
         }
@@ -419,7 +419,7 @@ pub fn generic_constructor(
         };
         rooted!(&in(cx) let mut rval = UndefinedValue());
         if body(cx, this, &args, rval.handle_mut()) {
-            value_of(rval.handle())
+            value_for_script(cx, rval.handle())
         } else {
             JsValue::undefined()
         }
@@ -453,7 +453,7 @@ pub fn exception_to_promise(cx: &mut JSContext, mut rval: MutableHandleValue) ->
 fn rejection(cx: &mut JSContext) -> JsValue {
     rooted!(&in(cx) let mut rval = UndefinedValue());
     if exception_to_promise(cx, rval.handle_mut()) {
-        value_of(rval.handle())
+        value_for_script(cx, rval.handle())
     } else {
         JsValue::undefined()
     }
@@ -479,7 +479,7 @@ pub fn generic_promise_method<T: DomObject + HasPrototype>(
         };
         rooted!(&in(cx) let mut rval = UndefinedValue());
         if body(cx, &this, &args, rval.handle_mut()) {
-            value_of(rval.handle())
+            value_for_script(cx, rval.handle())
         } else {
             rejection(cx)
         }
@@ -500,7 +500,7 @@ pub fn generic_promise_getter<T: DomObject + HasPrototype>(
         };
         rooted!(&in(cx) let mut rval = UndefinedValue());
         if body(cx, &this, rval.handle_mut()) {
-            value_of(rval.handle())
+            value_for_script(cx, rval.handle())
         } else {
             rejection(cx)
         }

@@ -525,6 +525,16 @@ impl SVGSVGElement {
             let _ = cloned_node.InsertBefore(cx, definitions.upcast(), first_child.as_deref());
         }
         remove_doubled_attributes(cx, cloned_node);
+        // Nothing reads this. It gives the picture a new address, so that it is drawn anew.
+        if styles.web_fonts > 0 &&
+            let Some(element) = cloned_node.downcast::<Element>()
+        {
+            element.set_attribute(
+                cx,
+                &LocalName::from("data-web-fonts"),
+                AttrValue::String(styles.web_fonts.to_string()),
+            );
+        }
         // Without a `viewBox` the picture's own size is what percentages refer to.
         if self.follows_size.get() &&
             let Some((width, height)) = self.viewport_size.get() &&

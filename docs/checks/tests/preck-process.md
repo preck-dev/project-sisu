@@ -68,11 +68,22 @@ The `cargo test` steps of this crate in the two build workflows, one row for eac
   each line it writes is passed on with the mark of its process;
   a child that stops halfway or floods holds up nobody;
   and it is collected only when its output has been passed on.
+- `tests/crash_trace.rs`: On Linux and Windows (issue #2797), with real children, with and without the system's lockdown:
+  what a child writes to its error output is never read as its crash trace, also where it holds the lines of one;
+  and the lines that it writes to the pipe for the trace reach the watch.
 - `tests/windows_handle_rules.rs`: On Windows (issue #1566), the rules of the written list of a content process's handles, each on handles that are made up in the test: a shared channel is a sending end, a section, shared or not, is memory only, and no handle has a right that its entry does not give; where something looks wrongly shared the handles are listed once more, what is shared counts in the second listing, and everything else wrong in either counts. On a real pipe and two real sections, that the two ends and a file behind a section are told apart.
 - `tests/windows_inherit.rs`: On Windows (issue #1066), a socket of the first process that may be inherited is in no content process, started with no lockdown, with a lockdown that leaves the start as it is, with the test token or with the lockdown of `--sandbox`;
   and a program that `start_program` starts while the ends of a content process's channels may be inherited holds none of them, where one that Rust starts at that moment holds all three.
   These tests run in the workflow `Windows lockdown` too.
-- `tests/windows_lockdown.rs`: Since issue #96 also, on Windows: the probe of the pieces of the Windows lockdown ([`design/process-lockdown-windows.md`](../../design/process-lockdown-windows.md)), which are a test tool;
+- `tests/windows_lockdown.rs`: Since issue #2828, the lockdown of a media process with Windows' decoder (an AppContainer
+  with `no-win32k`): a real child under it opens no file of the user's, connects neither to this computer nor to another,
+  starts no program, cannot commit 1.5 GiB and cannot load the window system, while it starts threads, passes shared
+  memory both ways and writes in its container's own folder and registry key; its job reports the 1 GiB. The container's
+  profile is gone once the launcher lets go of the child, and one that an ended first process left behind is removed at
+  the next start. Deleting a profile follows no junction in its folder: the file in the folder outside survives it.
+  The child sets a junction inside its own folder and is refused one to the user's folder.
+  No other kind of child is started under it.
+  Since issue #96 also, on Windows: the probe of the pieces of the Windows lockdown ([`design/process-lockdown-windows.md`](../../design/process-lockdown-windows.md)), which are a test tool;
   since issue #270 the ones that are turned on are what `--sandbox` uses, since issue #945 those of the shape.
   For each of 23 descriptions of pieces it starts a real child under them, once through the hook alone and once by the launcher;
   the last of the 23 names no pieces, and is the lockdown that the crate chooses when nobody names one, which is what `--sandbox` gets.

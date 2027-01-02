@@ -69,7 +69,7 @@ use js::jsval::UndefinedValue;
 use js::rust::wrappers2::JS_GC;
 #[cfg(feature = "spidermonkey")]
 use js::rust::wrappers2::{JS_AddInterruptCallback, SetWindowProxyClass};
-use layout_api::{LayoutConfig, LayoutFactory, RestyleReason, ScriptThreadFactory};
+use layout_api::{LayoutConfig, LayoutFactory, QueryMsg, RestyleReason, ScriptThreadFactory};
 use media::WindowGLContext;
 use metrics::MAX_TASK_NS;
 use net_traits::blob_url_store::UrlWithBlobClaim;
@@ -505,6 +505,10 @@ pub struct ScriptThread {
 
     /// The last sign of somebody scrolling.
     last_scroll: Cell<Option<Instant>>,
+
+    /// Pages whose cursor has been asked for and not answered yet (issue #2831).
+    #[no_trace]
+    cursors_asked_for: RefCell<Vec<PipelineId>>,
 
     /// Whether an animation tick or ScriptThread-triggered rendering update is pending. This might
     /// either be because the Servo renderer is managing animations and the [`ScriptThread`] has
@@ -1244,6 +1248,7 @@ impl ScriptThread {
                     scheduled_update_the_rendering: Default::default(),
                     idle_period_end: Default::default(),
                     last_scroll: Default::default(),
+                    cursors_asked_for: Default::default(),
                     needs_rendering_update: Arc::new(AtomicBool::new(false)),
                     pages_to_collect: Default::default(),
                     pages_to_collect_due: Default::default(),
@@ -1278,9 +1283,12 @@ impl ScriptThread {
     }
 
     /// Runs the tasks that are queued, and the tasks that they queue, as a turn of the event loop does but
-    /// without waiting for one, for `boa/test_window.rs`.
+    /// without waiting for one, for `boa/test_window.rs`. Those of the timers that are due are among them.
     #[cfg(all(feature = "boa", not(feature = "spidermonkey")))]
     pub(crate) fn run_tasks_for_a_test(&self, cx: &mut JSContext) {
+        self.timer_scheduler
+            .borrow_mut()
+            .dispatch_completed_timers();
         loop {
             let fully_active = self.get_fully_active_document_ids();
             let Ok(message) = self.task_queue.take_tasks_and_recv(&fully_active) else {
@@ -2001,6 +2009,8 @@ impl ScriptThread {
 
         let built_any_display_lists =
             self.needs_rendering_update.load(Ordering::Relaxed) && self.update_the_rendering(cx);
+        // After the display list, which must not wait for these hit tests.
+        self.answer_cursor_requests(cx);
 
         self.maybe_fulfill_font_ready_promises(cx);
         self.maybe_resolve_pending_screenshot_readiness_requests(cx);
@@ -2787,7 +2797,7 @@ impl ScriptThread {
                 self.handle_set_scroll_states(pipeline_id, scroll_states)
             },
             ScriptThreadMessage::SaveAsPdf(webview_id, pipeline_id, request, paper) => {
-                self.handle_save_as_pdf(webview_id, pipeline_id, request, paper);
+                self.handle_save_as_pdf(cx, webview_id, pipeline_id, request, paper);
             },
             ScriptThreadMessage::EvaluateJavaScript(
                 webview_id,
@@ -2810,7 +2820,7 @@ impl ScriptThread {
                 }
             },
             ScriptThreadMessage::RefreshCursor(pipeline_id) => {
-                self.handle_refresh_cursor(cx, pipeline_id);
+                gathering::ask_once(&mut self.cursors_asked_for.borrow_mut(), pipeline_id);
             },
             ScriptThreadMessage::SetConnectionIsDirect(direct) => {
                 self.set_connection_is_direct(cx, direct)
@@ -4219,7 +4229,7 @@ impl ScriptThread {
         cx: &mut JSContext,
         webview_id: WebViewId,
         pipeline_id: PipelineId,
-        metadata: Option<&Metadata>,
+        metadata: &Metadata,
         origin: MutableOrigin,
         inherited_cookie_url: Option<ServoUrl>,
     ) -> Option<DomRoot<Document>> {
@@ -4241,10 +4251,7 @@ impl ScriptThread {
         // 2. If response's status is 204 or 205, then abort these steps.
         //
         // TODO: The specification has been updated and we no longer should abort.
-        let is_204_205 = match metadata {
-            Some(metadata) => metadata.status.in_range(204..=205),
-            _ => false,
-        };
+        let is_204_205 = metadata.status.in_range(204..=205);
 
         if is_204_205 {
             // A download is answered to its page like this (`net/download.rs`). The pipeline
@@ -4277,7 +4284,7 @@ impl ScriptThread {
         };
 
         let load = self.incomplete_loads.borrow_mut().remove(idx);
-        metadata.map(|meta| self.load(cx, meta, load, origin, inherited_cookie_url))
+        Some(self.load(cx, metadata, load, origin, inherited_cookie_url))
     }
 
     /// The load of `pipeline_id` was cancelled before any answer came, by the embedder (a content
@@ -5177,7 +5184,7 @@ impl ScriptThread {
         document
             .window()
             .layout()
-            .handle_accessibility_action(action_request);
+            .add_pending_accessibility_action(action_request);
     }
 
     /// Handle a "navigate an iframe" message from the constellation.
@@ -5352,13 +5359,12 @@ impl ScriptThread {
             return;
         }
 
-        let url_str = incomplete.load_data.url.as_str();
+        let url = &incomplete.load_data.url;
         // The page shown for a crash is fetched, whatever the page that crashed was made of:
         // what is parsed here and now is that page's own content.
         let is_crash_page = incomplete.load_data.crash.is_some();
         if !is_crash_page &&
-            (incomplete.load_data.url.matches_about_blank() ||
-                incomplete.load_data.js_eval_result.is_some())
+            (url.matches_about_blank() || incomplete.load_data.js_eval_result.is_some())
         {
             let (source_origin, cookie_url) = preserved_origin_and_cookie_url().unzip();
             let source_origin = source_origin.or_else(origin_from_snapshot);
@@ -5367,7 +5373,7 @@ impl ScriptThread {
         }
         // Only the `srcdoc` attribute makes an `about:srcdoc` page, which may then be loaded
         // again. A navigation by `location`, a link or a form is fetched: a network error.
-        let is_srcdoc = url_str == "about:srcdoc";
+        let is_srcdoc = url.is_about_srcdoc();
         if !is_crash_page &&
             is_srcdoc &&
             incomplete.parent_info.is_some() &&
@@ -5519,6 +5525,10 @@ impl ScriptThread {
         }
     }
 
+    #[expect(
+        clippy::redundant_clone,
+        reason = "False positive: the copy gets another type"
+    )]
     fn handle_fetch_eof(
         &self,
         cx: &mut JSContext,
@@ -5560,11 +5570,7 @@ impl ScriptThread {
                 let mut resource_timing = timing.clone();
                 resource_timing.timing_type = ResourceTimingType::Resource;
                 // The frame's own document has all the times of its answer; the page around
-                // it has not, when the timing allow check failed.
-                if !resource_timing.timing_check_passed {
-                    resource_timing.mark_timing_check_failed();
-                    resource_timing.clear_secure_connection_start();
-                }
+                // it has not, when the timing allow check failed: `submit_timing` hides them.
                 submit_timing(
                     cx,
                     &frame_element.owner_global(),
@@ -6018,6 +6024,7 @@ impl ScriptThread {
 
     fn handle_save_as_pdf(
         &self,
+        cx: &mut JSContext,
         webview_id: WebViewId,
         pipeline_id: PipelineId,
         request: PdfRequestId,
@@ -6031,6 +6038,8 @@ impl ScriptThread {
                     .GetDocumentElement()
                     .map(|root| root.get_string_attribute(&local_name!("lang")))
                     .unwrap_or_default();
+                // The PDF is painted from the fragments as they are after every change.
+                document.window().layout_reflow(cx, QueryMsg::WritePdf);
                 document
                     .window()
                     .layout()
@@ -6052,11 +6061,21 @@ impl ScriptThread {
         ));
     }
 
-    fn handle_refresh_cursor(&self, cx: &mut JSContext, pipeline_id: PipelineId) {
-        let Some(document) = self.documents.borrow().find_document(pipeline_id) else {
-            return;
-        };
-        document.event_handler().handle_refresh_cursor(cx);
+    /// Finds the cursor under the pointer for each page that was asked for it, once however often
+    /// it was asked.
+    fn answer_cursor_requests(&self, cx: &mut JSContext) {
+        for pipeline_id in self.cursors_asked_for.take() {
+            let Some(document) = self.documents.borrow().find_document(pipeline_id) else {
+                continue;
+            };
+            let mut realm = enter_auto_realm(cx, &*document);
+            let cx = &mut realm.current_realm();
+            self.profile_event(
+                ScriptThreadEventCategory::ConstellationMsg,
+                Some(pipeline_id),
+                || document.event_handler().handle_refresh_cursor(cx),
+            );
+        }
     }
 
     /// Whether no proxy is set (XP12). Without a script thread to ask, the answer is no.

@@ -34,6 +34,9 @@ pub struct CookieStorage {
     max_per_host: usize,
     #[serde(skip)]
     listeners: HashMap<CookieStoreId, (ServoUrl, GenericCallback<CookieAsyncResponse>)>,
+    /// Counts the changes of what is stored. The times of last access do not count.
+    #[serde(skip)]
+    changes: u64,
 }
 
 struct ServoCookieChange {
@@ -54,6 +57,36 @@ impl CookieStorage {
             cookies_map: HashMap::new(),
             max_per_host: max_cookies,
             listeners: HashMap::new(),
+            changes: 0,
+        }
+    }
+
+    pub(crate) fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// What of the store belongs into a file that is written while the browser runs: no
+    /// session cookie, so that none comes back after an end that was not in order, and no
+    /// cookie that has expired.
+    pub(crate) fn for_disk(&self) -> CookieStorage {
+        let cookies_map = self
+            .cookies_map
+            .iter()
+            .filter_map(|(site, cookies)| {
+                let kept: Vec<_> = cookies
+                    .iter()
+                    .filter(|cookie| cookie.persistent && !is_cookie_expired(cookie))
+                    .cloned()
+                    .collect();
+                (!kept.is_empty()).then(|| (site.clone(), kept))
+            })
+            .collect();
+        CookieStorage {
+            version: self.version,
+            cookies_map,
+            max_per_host: self.max_per_host,
+            listeners: HashMap::new(),
+            changes: self.changes,
         }
     }
 
@@ -172,7 +205,7 @@ impl CookieStorage {
         }
     }
 
-    pub fn delete_cookies_for_sites(&mut self, sites: &Vec<String>) {
+    pub fn delete_cookies_for_sites(&mut self, sites: &[String]) {
         // Note: We assume the number of sites is smaller than the number of
         // entries in the cookies map. If this assumption stops holding in
         // practice, this implementation can be revised to use `retain`
@@ -184,6 +217,7 @@ impl CookieStorage {
             // `remove_expired_cookies_for_url` / `remove_all_expired_cookies`.
             // Consider whether we should instead delete the entries directly.
             if let Some(cookies) = self.cookies_map.get_mut(site) {
+                self.changes += 1;
                 for cookie in cookies.iter_mut() {
                     cookie.set_expiry_time_in_past();
                 }
@@ -204,11 +238,13 @@ impl CookieStorage {
         if let Some(url) = url {
             let domain = reg_host(url.host_str().unwrap_or(""));
             if let Some(cookies) = self.cookies_map.get_mut(&domain) {
+                self.changes += 1;
                 for cookie in cookies.iter_mut() {
                     cookie.set_expiry_time_in_past();
                 }
             }
         } else {
+            self.changes += 1;
             self.cookies_map.clear();
         }
     }
@@ -218,6 +254,7 @@ impl CookieStorage {
         if let Some(cookies) = self.cookies_map.get_mut(&domain) {
             for cookie in cookies.iter_mut() {
                 if cookie.cookie.name() == name {
+                    self.changes += 1;
                     cookie.set_expiry_time_in_past();
                 }
             }
@@ -251,6 +288,7 @@ impl CookieStorage {
             // an existing cookie, as that cookie would not be observable by the browser. This
             // mirrors the behaviour of other browsers and WPT expectations.
             if old_cookie.is_some() {
+                self.changes += 1;
                 self.process_cookie_changes(&[ServoCookieChange {
                     cookie,
                     type_: CookieChangeType::Deleted,
@@ -296,6 +334,7 @@ impl CookieStorage {
                 old_cookie.expiry_time == cookie.expiry_time
         });
         if !is_identical {
+            self.changes += 1;
             changes.push(ServoCookieChange {
                 cookie: cookie.clone(),
                 type_: CookieChangeType::Changed,

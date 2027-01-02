@@ -39,7 +39,6 @@ use servo_config::pref;
 use servo_url::ServoUrl;
 use skrifa::font::Blob;
 use style::Atom;
-use style::computed_values::font_variant_caps::T as FontVariantCaps;
 use style::font_face::{
     FontFaceSourceFormat, FontFaceSourceFormatKeyword, Source, SourceList, UrlSource,
 };
@@ -69,8 +68,6 @@ use crate::font_store::{CrossThreadFontStore, FontStore};
 use crate::platform::font::PlatformFont;
 use crate::system_font_service_proxy::SystemFontServiceProxy;
 use crate::{FontData, LowercaseFontFamilyName, SkrifaFont};
-
-static SMALL_CAPS_SCALE_FACTOR: f32 = 0.8; // Matches FireFox (see gfxFont.h)
 
 #[derive(Eq, Hash, MallocSizeOf, PartialEq)]
 pub(crate) struct FontParameters {
@@ -165,6 +162,9 @@ pub struct FontContext {
     skrifa_font_cache: SkrifaFontCache,
 
     have_removed_web_fonts: AtomicBool,
+
+    /// How often the web fonts that can be used have changed.
+    web_font_generation: AtomicUsize,
 
     /// Maps from a URL to all the `@font-face` rules that are currently waiting for the load to
     /// finish.
@@ -268,6 +268,7 @@ impl FontContext {
             webrender_font_keys: RwLock::default(),
             webrender_font_instance_keys: RwLock::default(),
             have_removed_web_fonts: AtomicBool::new(false),
+            web_font_generation: Default::default(),
             font_data: RwLock::default(),
             skrifa_font_cache: SkrifaFontCache {
                 web_fonts: Default::default(),
@@ -363,36 +364,6 @@ impl FontContext {
         font_template: FontTemplateRef,
         font_descriptor: &FontDescriptor,
     ) -> Option<FontRef> {
-        self.get_font_maybe_synthesizing_small_caps(
-            font_template,
-            font_descriptor,
-            true, /* synthesize_small_caps */
-        )
-    }
-
-    fn get_font_maybe_synthesizing_small_caps(
-        &self,
-        font_template: FontTemplateRef,
-        font_descriptor: &FontDescriptor,
-        synthesize_small_caps: bool,
-    ) -> Option<FontRef> {
-        // TODO: (Bug #3463): Currently we only support fake small-caps
-        // painting. We should also support true small-caps (where the
-        // font supports it) in the future.
-        let synthesized_small_caps_font =
-            if font_descriptor.variant == FontVariantCaps::SmallCaps && synthesize_small_caps {
-                let mut small_caps_descriptor = font_descriptor.clone();
-                small_caps_descriptor.pt_size =
-                    font_descriptor.pt_size.scale_by(SMALL_CAPS_SCALE_FACTOR);
-                self.get_font_maybe_synthesizing_small_caps(
-                    font_template.clone(),
-                    &small_caps_descriptor,
-                    false, /* synthesize_small_caps */
-                )
-            } else {
-                None
-            };
-
         let cache_key = FontCacheKey {
             font_identifier: font_template.identifier().to_owned(),
             font_descriptor: font_descriptor.clone(),
@@ -430,11 +401,7 @@ impl FontContext {
         // TODO: Inserting `None` into the cache here is a bit bogus. Instead we should somehow
         // mark this template as invalid so it isn't tried again.
         let font = self
-            .create_font(
-                font_template,
-                font_descriptor.to_owned(),
-                synthesized_small_caps_font,
-            )
+            .create_font(font_template, font_descriptor.to_owned())
             .ok();
 
         let font = if is_shareable_system_font {
@@ -505,13 +472,11 @@ impl FontContext {
         &self,
         font_template: FontTemplateRef,
         font_descriptor: FontDescriptor,
-        synthesized_small_caps: Option<FontRef>,
     ) -> Result<FontRef, &'static str> {
         Ok(FontRef(Arc::new(Font::new(
             font_template.clone(),
             font_descriptor,
             self.get_font_data(&font_template.identifier()),
-            synthesized_small_caps,
             &self.skrifa_font_cache,
         )?)))
     }
@@ -608,6 +573,13 @@ impl FontContext {
 
     fn invalidate_font_groups_after_web_font_load(&self) {
         self.resolved_font_groups.write().clear();
+        self.web_font_generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A number that grows when a web font becomes usable or stops being so. Whoever keeps what
+    /// was found by a family name has to look again then.
+    pub fn web_font_generation(&self) -> usize {
+        self.web_font_generation.load(Ordering::SeqCst)
     }
 
     pub fn is_supported_web_font_source(source: &&Source) -> bool {
@@ -932,7 +904,7 @@ impl FontContextWebFontMethods for Arc<FontContext> {
         if !difference.removed_font_faces.is_empty() || difference.cascade_index_of_any_rule_changed
         {
             // Font matching may now yield different results, so invalidate resolved font groups.
-            self.resolved_font_groups.write().clear();
+            self.invalidate_font_groups_after_web_font_load();
         }
 
         if !difference.removed_font_faces.is_empty() {

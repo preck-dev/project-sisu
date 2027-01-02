@@ -63,11 +63,11 @@ pub(super) fn subscription(windows: &Windows) -> Subscription<Routed> {
         Routed::One(window, Message::Chrome(ChromeMessage::Hover(button)))
     }));
     #[cfg(windows)]
-    subscriptions.push(
-        Subscription::run(appearance::changes).map(|(contrast, cues, motion)| {
-            Routed::Every(Message::SystemContrast(contrast, cues, motion))
-        }),
-    );
+    subscriptions.push(Subscription::run(appearance::changes).map(
+        |(contrast, cues, motion, scroll_bars)| {
+            Routed::Every(Message::SystemContrast(contrast, cues, motion, scroll_bars))
+        },
+    ));
     // The runs that end by themselves are the first window's.
     if let Some((window, app)) = windows.first() {
         if let Some(run) = &app.smooth {

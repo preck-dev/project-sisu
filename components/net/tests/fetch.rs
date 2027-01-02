@@ -919,6 +919,7 @@ fn test_fetch_with_hsts() {
 
     let mut context = FetchContext {
         state: Arc::new(create_http_state(None, None)),
+        began: Default::default(),
         user_agent: DEFAULT_USER_AGENT.into(),
         devtools_chan: None,
         filemanager: FileManager::new(
@@ -983,6 +984,7 @@ fn test_load_adds_host_to_hsts_list_when_url_is_https() {
 
     let mut context = FetchContext {
         state: Arc::new(create_http_state(None, None)),
+        began: Default::default(),
         user_agent: DEFAULT_USER_AGENT.into(),
         devtools_chan: None,
         filemanager: FileManager::new(
@@ -1054,6 +1056,7 @@ fn test_fetch_self_signed() {
 
     let mut context = FetchContext {
         state: Arc::new(create_http_state(None, None)),
+        began: Default::default(),
         user_agent: DEFAULT_USER_AGENT.into(),
         devtools_chan: None,
         filemanager: FileManager::new(
@@ -1880,6 +1883,7 @@ fn test_fetch_request_intercepted() {
 
     let mut context = FetchContext {
         state: Arc::new(create_http_state(None, None)),
+        began: Default::default(),
         user_agent: DEFAULT_USER_AGENT.into(),
         devtools_chan: None,
         filemanager: FileManager::new(
@@ -2431,7 +2435,18 @@ fn a_failed_timing_allow_check_hides_the_secure_connection_start() {
             "{:?}",
             response.get_network_error()
         );
-        let timing = response.resource_timing.inner().clone();
+        // What the process that asked is told.
+        let timing = response.resource_timing.inner().for_the_asker(navigation);
+        if !shown {
+            // Neither the lookup, the connection, the request, the answer nor a redirect.
+            assert!(timing.final_connection_timing_info.is_none(), "{timing:?}");
+            assert!(timing.request_start.is_none(), "{timing:?}");
+            assert!(timing.response_start.is_none(), "{timing:?}");
+            assert!(timing.redirect_start.is_none(), "{timing:?}");
+            assert!(timing.redirect_end.is_none(), "{timing:?}");
+            assert_eq!(timing.redirect_count, 0);
+            assert_eq!(timing.fetch_start, timing.start_time);
+        }
         let secure_connection_start = timing
             .final_connection_timing_info
             .as_ref()
@@ -2507,8 +2522,13 @@ fn a_navigation_redirected_across_origins_fails_the_timing_allow_check() {
             "{:?}",
             response.get_network_error()
         );
-        let passed = response.resource_timing.inner().timing_check_passed;
-        assert_eq!(passed, passes, "{addresses:?}");
+        let timing = response.resource_timing.inner().for_the_asker(true);
+        assert_eq!(timing.timing_check_passed, passes, "{addresses:?}");
+        if !passes {
+            assert!(timing.redirect_start.is_none(), "{addresses:?}: {timing:?}");
+            assert!(timing.redirect_end.is_none(), "{addresses:?}: {timing:?}");
+            assert_eq!(timing.redirect_count, 0, "{addresses:?}");
+        }
     }
     server.close();
     other_server.close();

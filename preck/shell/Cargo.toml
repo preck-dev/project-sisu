@@ -40,7 +40,10 @@ boa = ["servo?/boa", "preck-blocker/boa"]
 window = [
     "dep:accesskit_windows",
     "dep:arboard",
+    "dep:backtrace",
     "dep:clipboard-win",
+    "dep:psm",
+    "dep:windows-sys",
     "dep:windows_d3d",
     "dep:dpi",
     "dep:euclid",
@@ -82,6 +85,9 @@ accesskit_consumer = { workspace = true }
 # For what is copied in a private window (`src/private_clipboard.rs`). The engine already holds
 # it, so the lock file gains no new package.
 arboard = { workspace = true, optional = true }
+# Walks the stack for the trace of a crash (`src/crash.rs`, issue #2797). The engine already
+# holds it, so the lock file gains no new package.
+backtrace = { workspace = true, optional = true }
 dpi = { workspace = true, optional = true }
 euclid = { workspace = true, optional = true }
 # Both renderers: the GPU one (`wgpu`), and the software one (`tiny-skia`) for where that cannot
@@ -171,6 +177,8 @@ clipboard-win = { version = "5.5", optional = true }
 # Other systems have no adapter yet.
 accesskit_windows = { workspace = true, optional = true }
 servo = { workspace = true, optional = true, features = ["no-wgl"] }
+# The filter of a crash and what names a place in the program (`src/crash.rs`, issue #2797).
+windows-sys = { workspace = true, optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Threading"] }
 # What Windows says about contrast themes (`src/appearance.rs`): whether one is on, and its
 # colours. The same version and the same calls as the title-bar trial (issue #80) used.
 windows = { workspace = true, features = [
@@ -184,6 +192,8 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Dxgi_Common",
     "Foundation",
     "System",
+    # "Always show scrollbars" (`src/appearance.rs`, issue #2857): `UISettings`.
+    "UI_ViewManagement",
     "Win32_Foundation",
     # The title bar that the window draws itself (`src/frame.rs`): its shadow, the subclass that
     # answers where its parts are, and the pointer on its buttons.
@@ -233,6 +243,8 @@ windows_d3d = { package = "windows", version = "0.58", optional = true, features
 # Whose program is at the other end of the first-run screen's socket (`src/one_screen.rs`, issue
 # #1799). The engine already holds it, so the lock file gains no new package.
 libc = { workspace = true }
+# The stack that the trace of a crash is written on (`src/crash.rs`), as servoshell's.
+psm = { workspace = true, optional = true }
 x11rb = { version = "0.13", optional = true, features = ["randr"] }
 
 # The desktop's screen saver is asked over D-Bus to stay away while a page holds a screen wake

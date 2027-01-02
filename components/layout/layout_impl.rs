@@ -97,7 +97,9 @@ use url::Url;
 use webrender_api::units::{DevicePixel, LayoutPoint, LayoutRect, LayoutVector2D};
 use webrender_api::{BuiltDisplayList, ExternalScrollId};
 
-use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap, AccessibilityTree};
+use crate::accessibility::{
+    AccessibilityContext, AccessibilityDamageMap, AccessibilityTree, AccessibilityUpdateResult,
+};
 use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
 use crate::display_list::moving::{AnimatedBoxes, SentList};
 use crate::display_list::{
@@ -305,7 +307,7 @@ pub struct LayoutThread {
     /// This is `None` if accessibility is not active.
     accessibility_tree: RefCell<Option<AccessibilityTree>>,
 
-    /// See [Layout::force_accessibility_update()].
+    /// See [Layout::set_force_accessibility_update_if_active].
     force_accessibility_update_if_active: Cell<bool>,
 
     /// Accessibility action requests which have arrived from assistive technology since the last
@@ -360,7 +362,10 @@ impl Layout for LayoutThread {
         title: &str,
         language: &str,
     ) -> Result<Vec<u8>, PdfError> {
-        crate::pdf::write(paper, title, language)
+        let fragment_tree = self.fragment_tree.borrow();
+        let stacking_context_tree = self.stacking_context_tree.borrow();
+        let page = fragment_tree.as_deref().zip(stacking_context_tree.as_ref());
+        crate::pdf::write(paper, title, language, page)
     }
 
     fn set_theme(&mut self, theme: Theme) -> bool {
@@ -1071,7 +1076,7 @@ impl Layout for LayoutThread {
         self.force_accessibility_update_if_active.set(true);
     }
 
-    fn handle_accessibility_action(&self, action_request: ActionRequest) {
+    fn add_pending_accessibility_action(&self, action_request: ActionRequest) {
         // There is no tree while accessibility is off, as it is in a page that has been left.
         if !self.accessibility_active() {
             warn!(
@@ -1367,7 +1372,11 @@ impl LayoutThread {
 
         let action_requests = self.pending_accessibility_actions.take();
 
-        let (tree_update, counters) = accessibility_tree.update_tree(
+        let AccessibilityUpdateResult {
+            tree_update,
+            pending_actions,
+            counters,
+        } = accessibility_tree.update_tree(
             document,
             damage,
             action_requests,
@@ -1395,7 +1404,7 @@ impl LayoutThread {
 
         self.force_accessibility_update_if_active.set(false);
 
-        *pending_accessibility_actions = accessibility_tree.take_pending_actions();
+        *pending_accessibility_actions = pending_actions;
 
         true
     }
@@ -2292,7 +2301,7 @@ impl LayoutThread {
     }
 
     fn tell_paint_of_scroll(&self, external_scroll_id: ExternalScrollId, offset: LayoutVector2D) {
-        self.paint_api.scroll_node_by_delta(
+        self.paint_api.scroll_node_to_offset(
             self.webview_id,
             self.id.into(),
             offset,
@@ -2730,7 +2739,8 @@ impl ReflowPhases {
                 QueryMsg::FlushForUpdateTheRenderingQuery |
                 QueryMsg::OffsetParentQuery |
                 QueryMsg::ScrollingAreaOrOffsetQuery |
-                QueryMsg::TextIndexOrSegmentQuery => Self::StackingContextTreeConstruction,
+                QueryMsg::TextIndexOrSegmentQuery |
+                QueryMsg::WritePdf => Self::StackingContextTreeConstruction,
                 QueryMsg::ClientRectQuery |
                 QueryMsg::CurrentCSSZoomQuery |
                 QueryMsg::EffectiveOverflow |
