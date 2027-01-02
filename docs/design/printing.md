@@ -116,7 +116,7 @@ The test for all of it is one page that records every event, size, scroll positi
 | Backgrounds | Drawn. Other browsers leave them out unless asked; then white text on a dark box must be darkened to be read, which is a second feature. A switch comes with the dialog |
 | Scrolled boxes | What they show at that moment |
 | Emoji and other glyphs that are bitmaps only | Left blank: krilla is built without its feature `raster-images` |
-| Arabic lam-alef | `pdftotext` (poppler) gives the two letters in the wrong order |
+| Arabic lam-alef | `pdftotext` (poppler) and MuPDF give the two letters in the wrong order |
 
 **What the file says about the person:** the page's title and language, and nothing else: no address, no time, no user name. Step 1 looks at what krilla writes by itself.
 
