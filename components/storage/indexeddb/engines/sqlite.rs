@@ -676,7 +676,7 @@ impl KvsEngine for SqliteEngine {
                     auto_increment
                 }) = &request.operation {
                     if let Err(error) =
-                        Self::create_store(&connection, &request.store_name, key_path.clone(), *auto_increment)
+                        Self::create_store(connection, &request.store_name, key_path.clone(), *auto_increment)
                     {
                         let _ = callback.send(BackendError::DbErr(format!("{error:?}")));
                     }
@@ -724,7 +724,7 @@ impl KvsEngine for SqliteEngine {
                     }) => {
                         // A script gets no key path for a store with a damaged index, and so
                         // does not refuse what the key path would.
-                        if let Err(error) = Self::check_index_key_paths(&connection, object_store.id)
+                        if let Err(error) = Self::check_index_key_paths(connection, object_store.id)
                         {
                             let _ = callback.send(Err(BackendError::DbErr(format!("{error:?}"))));
                             continue;
@@ -760,7 +760,7 @@ impl KvsEngine for SqliteEngine {
                         };
                         let _ = callback.send(
                             Self::put_item(
-                                &connection,
+                                connection,
                                 object_store,
                                 key,
                                 value,
@@ -775,7 +775,7 @@ impl KvsEngine for SqliteEngine {
                         key_range,
                     }) => {
                         let _ = callback.send(
-                            Self::get_item(&connection, object_store, key_range)
+                            Self::get_item(connection, object_store, key_range)
                                 .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
                     },
@@ -785,7 +785,7 @@ impl KvsEngine for SqliteEngine {
                         count,
                     }) => {
                         let _ = callback.send(
-                            Self::get_all_keys(&connection, object_store, key_range, count)
+                            Self::get_all_keys(connection, object_store, key_range, count)
                                 .and_then(|keys| keys.iter().map(|k| read_key(k)).collect())
                                 .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
@@ -796,7 +796,7 @@ impl KvsEngine for SqliteEngine {
                         count,
                     }) => {
                         let _ = callback.send(
-                            Self::get_all_items(&connection, object_store, key_range, count)
+                            Self::get_all_items(connection, object_store, key_range, count)
                                 .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
                     },
@@ -805,7 +805,7 @@ impl KvsEngine for SqliteEngine {
                         key_range,
                     }) => {
                         let _ = callback.send(
-                            Self::delete_item(&connection, object_store, key_range)
+                            Self::delete_item(connection, object_store, key_range)
                                 .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
                     },
@@ -814,7 +814,7 @@ impl KvsEngine for SqliteEngine {
                         key_range,
                     }) => {
                         let _ = callback.send(
-                            Self::count(&connection, object_store, key_range)
+                            Self::count(connection, object_store, key_range)
                                 .map(|r| r as u64)
                                 .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
@@ -825,7 +825,7 @@ impl KvsEngine for SqliteEngine {
                         limit,
                     }) => {
                         let _ = callback.send(
-                            Self::get_all_records(&connection, object_store, key_range, limit)
+                            Self::get_all_records(connection, object_store, key_range, limit)
                                 .and_then(|records| {
                                     records
                                         .into_iter()
@@ -844,7 +844,7 @@ impl KvsEngine for SqliteEngine {
                     },
                     AsyncOperation::ReadWrite(AsyncReadWriteOperation::Clear(sender)) => {
                         let _ = sender.send(
-                            Self::clear(&connection, object_store)
+                            Self::clear(connection, object_store)
                                 .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
                     },
@@ -853,7 +853,7 @@ impl KvsEngine for SqliteEngine {
                         key_range,
                     }) => {
                         let _ = callback.send(
-                            Self::get_key(&connection, object_store, key_range)
+                            Self::get_key(connection, object_store, key_range)
                                 .and_then(|key| key.map(|k| read_key(&k)).transpose())
                                 .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
@@ -866,7 +866,7 @@ impl KvsEngine for SqliteEngine {
                         multi_entry
                     }) => {
                         if let Err(error) = Self::create_index(
-                            &connection,
+                            connection,
                             &request.store_name,
                             index_name,
                             key_path,
@@ -880,23 +880,23 @@ impl KvsEngine for SqliteEngine {
                         unreachable!("Should be handled above");
                     },
                     AsyncOperation::Schema(AsyncSchemaOperation::DeleteIndex { index_name, callback }) => {
-                        if let Err(error) = Self::delete_index(&connection, &request.store_name, index_name) {
+                        if let Err(error) = Self::delete_index(connection, &request.store_name, index_name) {
                             let _ = callback.send(BackendError::DbErr(format!("{error:?}")));
                         }
                     },
                     AsyncOperation::Schema(AsyncSchemaOperation::RenameObjectStore { callback, new_name }) => {
-                        if let Err(error) = Self::rename_store(&connection, &request.store_name, &new_name) {
+                        if let Err(error) = Self::rename_store(connection, &request.store_name, &new_name) {
                             let _ = callback.send(BackendError::DbErr(format!("{error:?}")));
                         }
                     },
                     AsyncOperation::Schema(AsyncSchemaOperation::DeleteObjectStore { callback }) => {
-                        if let Err(error) = Self::delete_store(&connection, &request.store_name) {
+                        if let Err(error) = Self::delete_store(connection, &request.store_name) {
                             let _ = callback.send(BackendError::DbErr(format!("{error:?}")));
                         }
                     },
                     AsyncOperation::Schema(AsyncSchemaOperation::RenameIndex { index_name, new_name, callback }) =>  {
                         if let Err(error) = Self::rename_index(
-                            &connection,
+                            connection,
                             &request.store_name,
                             &index_name,
                             &new_name

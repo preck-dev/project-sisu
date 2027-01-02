@@ -170,6 +170,7 @@ async function meanwhile() {
         resolve();
     });
 
+    at('reading beside');
     // Another store can be read at once, and written when this transaction has ended.
     expect('reading beside a writer',
         await done(db.transaction('other').objectStore('other').count()), 0);
@@ -182,11 +183,14 @@ async function meanwhile() {
     ended.then(() => first = first || 'writer');
     other.objectStore('other').put('beside', 1);
     await new Promise(resolve => setTimeout(resolve, 200));
+    at('releasing the writer');
     held.released = true;
     expect('the writer', await ended, 'complete');
+    at('the one that waited');
     expect('the one that waited', await otherEnded, 'complete');
     expect('which ended first', first, 'writer');
 
+    at('two key numbers');
     // A transaction made before the one before it has committed is given a number after
     // its numbers.
     const keys = await new Promise((resolve, reject) => {
@@ -209,13 +213,16 @@ window.leaveHalfWritten = async () => {
 };
 
 async function pageGoesAway() {
+    at('the frame');
     const frame = document.createElement('iframe');
     frame.src = location.href;
     await new Promise(resolve => {
         frame.onload = resolve;
         document.body.appendChild(frame);
     });
+    at('the write of the frame');
     await frame.contentWindow.leaveHalfWritten();
+    at('the next writer');
     frame.remove();
 
     const db = await open();
@@ -227,8 +234,12 @@ async function pageGoesAway() {
     expect('the next writer', await ended, 'complete');
 }
 
+// Where a step is, for the message of one that stands still.
+const at = where => window.at = where;
+
 function run(step) {
     window.said = '';
+    at('the start');
     step().then(() => window.said = 'done', error => window.said = String(error));
 }
 </script>"#;
@@ -255,14 +266,19 @@ fn run_step(url: Url, storage: PathBuf, step: &str, marker: Option<PathBuf>) {
     evaluate_javascript(&servo_test, webview.clone(), format!("run({step}); null"))
         .expect("the script runs");
     let mut said = Ok(JSValue::String(String::new()));
-    for _ in 0..3000 {
+    for _ in 0..800 {
         said = evaluate_javascript(&servo_test, webview.clone(), "window.said");
         if said != Ok(JSValue::String(String::new())) {
             break;
         }
         spin_for_at_most(&servo_test, Duration::from_millis(10), || true);
     }
-    assert_eq!(said, Ok(JSValue::String("done".to_owned())), "{step}");
+    let at = evaluate_javascript(&servo_test, webview.clone(), "window.at");
+    assert_eq!(
+        said,
+        Ok(JSValue::String("done".to_owned())),
+        "{step}, at {at:?}"
+    );
 
     if let Some(marker) = marker {
         std::fs::write(marker, b"").expect("the marker");
