@@ -570,7 +570,7 @@ impl GlobalScope {
     }
 
     /// Is this global managing a given port?
-    pub(super) fn is_managing_port(&self, port_id: &MessagePortId) -> bool {
+    pub(crate) fn is_managing_port(&self, port_id: &MessagePortId) -> bool {
         if let MessagePortState::Managed(_router_id, message_ports) =
             &*self.message_port_state.borrow()
         {
