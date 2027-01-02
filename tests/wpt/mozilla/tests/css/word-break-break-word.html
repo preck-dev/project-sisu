@@ -1,0 +1,92 @@
+<!doctype html>
+<!-- Copyright (c) Preck.Dev -->
+<meta charset="utf-8">
+<title>Words that do not fit on a line are broken where `word-break` or `overflow-wrap` allow it</title>
+<link rel="stylesheet" href="/fonts/ahem.css">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<style>
+  .box { font: 10px/10px Ahem; width: 50px; }
+  .min { width: min-content; }
+  .word { word-break: break-word; }
+</style>
+<div id="log"></div>
+<div id="host"></div>
+<script>
+function make(html, style, classes = "box word") {
+  host.innerHTML = `<div class="${classes}" style="${style || ""}">${html}</div>`;
+  return host.firstChild;
+}
+
+// The line and column of each character of the first text node.
+function places(node) {
+  const text = node.firstChild;
+  const origin = node.getBoundingClientRect();
+  return Array.from(text.data, (_, i) => {
+    const range = document.createRange();
+    range.setStart(text, i);
+    range.setEnd(text, i + 1);
+    const rect = range.getBoundingClientRect();
+    return [(rect.top - origin.top) / 10, (rect.left - origin.left) / 10].join(":");
+  });
+}
+
+promise_test(async () => {
+  await document.fonts.load("10px Ahem");
+
+  test(() => {
+    assert_equals(make("XXXXXXXXXXXX").offsetHeight, 30);
+    assert_array_equals(places(host.firstChild),
+      ["0:0", "0:1", "0:2", "0:3", "0:4", "1:0", "1:1", "1:2", "1:3", "1:4", "2:0", "2:1"]);
+    assert_equals(make("XXXXXXXXXXXX", "word-break: normal").offsetHeight, 10);
+    assert_equals(make("XXXXXXXXXXXX", "white-space: nowrap").offsetHeight, 10);
+  }, "A long word is broken into lines that fit");
+
+  test(() => {
+    assert_array_equals(places(make("XX XXXXXXX")).slice(3),
+      ["1:0", "1:1", "1:2", "1:3", "1:4", "2:0", "2:1"]);
+  }, "A break at a space comes before a break in a word");
+
+  test(() => {
+    const box = make("XXX<span>XXXX</span>XXX");
+    assert_equals(box.offsetHeight, 20);
+    assert_equals(box.firstElementChild.getClientRects().length, 2);
+  }, "A word of several boxes is broken");
+
+  test(() => {
+    const box = make("XXXXX<span>XXX</span>");
+    assert_equals(box.offsetHeight, 20);
+    assert_equals(box.firstElementChild.offsetLeft - box.offsetLeft, 0);
+  }, "A word can be broken between two boxes");
+
+  test(() => {
+    const box = make('<span style="padding-right: 10px">XXXXX</span>');
+    assert_equals(box.offsetHeight, 20);
+  }, "The end of a box stays beside the last character");
+
+  test(() => {
+    assert_equals(make("XXXXXXXX<br>X").offsetHeight, 30);
+    assert_equals(make("XXXXXXXX\nX", "white-space: pre-wrap").offsetHeight, 30);
+  }, "A word before a forced line break is broken");
+
+  test(() => {
+    assert_equals(make("XXX", "width: 5px").offsetHeight, 30);
+  }, "A line holds at least one character");
+
+  test(() => {
+    for (const value of ["anywhere", "break-word"]) {
+      const box = make("XXXXXXXX", `word-break: normal; overflow-wrap: ${value}`);
+      assert_equals(box.offsetHeight, 20, value);
+    }
+  }, "overflow-wrap breaks a long word");
+
+  test(() => {
+    const min = (html, style) => make(html, style, "box min word").offsetWidth;
+    assert_equals(min("XXXX XX"), 10);
+    assert_equals(min("X<span>XX</span>", "word-break: normal; overflow-wrap: anywhere"), 10);
+    assert_equals(min("XXXX XX", "word-break: normal; overflow-wrap: break-word"), 40);
+    assert_equals(min('<span style="padding-left: 5px">XX</span>'), 15);
+    assert_equals(make("XXXX XX", "width: max-content").offsetWidth, 70);
+  }, "The min-content size counts the breaks of break-word and anywhere");
+});
+</script>
