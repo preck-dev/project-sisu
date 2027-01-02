@@ -37,7 +37,7 @@ use servo_url::ServoUrl;
 use tempfile::TempDir;
 use tokio::sync::oneshot;
 
-use crate::create_generic_embedder_proxy;
+use crate::{create_generic_embedder_proxy, noted_page};
 
 fn page(number: u32) -> Option<PipelineId> {
     Some(PipelineId {
@@ -281,7 +281,7 @@ fn preloads_that_nobody_uses_are_bounded_and_a_used_one_is_fetched_once() {
     let request = || {
         RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
             .origin(url.origin())
-            .pipeline_id(Some(TEST_PIPELINE_ID))
+            .pipeline_id(noted_page())
             .policy_container(Default::default())
     };
     let preload = || {

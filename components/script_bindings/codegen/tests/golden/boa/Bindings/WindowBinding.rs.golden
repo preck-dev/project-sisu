@@ -158,7 +158,7 @@ pub fn Wrap<D: DomTypes>(
     let mut cx = AutoRealm::new_from_handle(cx, obj.handle());
     let cx = &mut cx;
 
-    define_all_exposed_interfaces::<D>(cx, obj.handle());
+    defer_all_exposed_interfaces::<D>(cx, obj.handle());
 
     rooted!(&in(cx) let mut canonical_proto = ptr::null_mut::<JSObject>());
     GetProtoObject::<D>(cx, obj.handle(), canonical_proto.handle_mut());

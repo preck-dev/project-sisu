@@ -31,7 +31,7 @@ const INBOX: &str = "inbox";
 pub const WEBSITES: &str = "websites";
 
 /// The most that is read of an address that was handed over.
-const MOST_OF_A_REQUEST: u64 = 64 * 1024;
+pub(crate) const MOST_OF_A_REQUEST: u64 = 64 * 1024;
 
 /// How long a second start waits for the first window to take its address (rule DF6).
 pub const HAND_OVER_WAIT: Duration = Duration::from_secs(10);

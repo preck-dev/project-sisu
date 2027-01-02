@@ -14,7 +14,8 @@ use devtools_traits::{DevtoolScriptControlMsg, ScriptToDevtoolsControlMsg};
 use embedder_traits::user_contents::UserContentManagerId;
 use embedder_traits::{
     AnimationState, FocusSequenceNumber, JSValue, JavaScriptEvaluationError,
-    JavaScriptEvaluationId, MediaSessionEvent, ScriptToEmbedderChan, ViewportDetails, WakeLockType,
+    JavaScriptEvaluationId, MediaSessionEvent, PdfError, PdfRequestId, ScriptToEmbedderChan,
+    ViewportDetails, WakeLockType,
 };
 use encoding_rs::Encoding;
 use euclid::Rect;
@@ -1127,6 +1128,8 @@ pub enum ScriptToConstellationMessage {
         JavaScriptEvaluationId,
         Result<JSValue, JavaScriptEvaluationError>,
     ),
+    /// The page as a PDF, which the first process asked for with this [`PdfRequestId`].
+    FinishSaveAsPdf(PdfRequestId, Result<GenericSharedMemory, PdfError>),
     /// Forward a keyboard scroll operation from an `<iframe>` to a parent pipeline.
     ForwardKeyboardScroll(PipelineId, KeyboardScroll, bool),
     /// Notify the Constellation of the screenshot readiness of a given pipeline.

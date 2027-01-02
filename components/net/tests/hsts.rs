@@ -10,6 +10,7 @@ use base64::Engine;
 use embedder_traits::resources::ResourceBytes;
 use net::hsts::{HstsEntry, HstsList, HstsPreloadList};
 use net_traits::IncludeSubdomains;
+use net_traits::third_party::NetworkPartition;
 use servo_url::ServoUrl;
 
 #[test]
@@ -494,7 +495,8 @@ fn test_apply_hsts_rules_for_a_host_under_a_preloaded_ending() {
     let list = HstsList::default();
     let apply = |address: &str| {
         let mut url = ServoUrl::parse(address).unwrap();
-        list.apply_hsts_rules(&mut url);
+        // The list that comes with the browser holds for whoever asks.
+        list.apply_hsts_rules(&mut url, &NetworkPartition::of_nobody());
         url.into_string()
     };
 

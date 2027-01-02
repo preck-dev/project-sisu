@@ -115,6 +115,7 @@ use style::values::computed::ScrollBehavior as ComputedScrollBehavior;
 use style_traits::CSSPixel;
 use stylo_atoms::Atom;
 use time::Duration as TimeDuration;
+use uuid::Uuid;
 use webrender_api::ExternalScrollId;
 use webrender_api::units::{
     DeviceIntSize, DevicePixel, LayoutPixel, LayoutPoint, LayoutRect, LayoutSize,
@@ -181,6 +182,7 @@ use crate::dom::html::htmlcollection::{CollectionFilter, HTMLCollection};
 use crate::dom::idbfactory::IDBFactory;
 use crate::dom::inputevent::HitTestResult;
 use crate::dom::location::Location;
+use crate::dom::media::mediasource::MediaSource;
 use crate::dom::medialist::MediaList;
 use crate::dom::mediaquerylist::{MediaQueryList, MediaQueryListMatchState};
 use crate::dom::mediaquerylistevent::MediaQueryListEvent;
@@ -205,6 +207,7 @@ use crate::dom::svg::used_copies::UsedCopies;
 use crate::dom::testrunner::TestRunner;
 use crate::dom::trustedtypes::trustedtypepolicyfactory::TrustedTypePolicyFactory;
 use crate::dom::types::{FontFace, ImageBitmap, SVGSVGElement, UIEvent};
+use crate::dom::url::URL;
 use crate::dom::visualviewport::{VisualViewport, VisualViewportChanges};
 #[cfg(feature = "webgpu")]
 use crate::dom::webgpu::identityhub::IdentityHub;
@@ -444,6 +447,10 @@ pub(crate) struct Window {
     /// All the MediaQueryLists we need to update
     media_query_lists: DOMTracker<MediaQueryList>,
 
+    /// The object URLs of `MediaSource`s. The first process never hears of them, so only
+    /// this window can open one (issue #2699).
+    media_source_urls: DomRefCell<FxHashMap<String, Dom<MediaSource>>>,
+
     #[cfg(feature = "bluetooth")]
     test_runner: MutNullableDom<TestRunner>,
 
@@ -630,6 +637,30 @@ impl Window {
 
     pub(crate) fn layout_mut(&self) -> RefMut<'_, Box<dyn Layout>> {
         self.layout.borrow_mut()
+    }
+
+    /// <https://w3c.github.io/media-source/#dom-url-createobjecturl>
+    pub(crate) fn add_media_source_url(&self, source: &MediaSource) -> String {
+        let origin = self.upcast::<GlobalScope>().origin();
+        let url = URL::unicode_serialization_blob_url(origin.immutable(), &Uuid::new_v4());
+        self.media_source_urls
+            .borrow_mut()
+            .insert(url.clone(), Dom::from_ref(source));
+        url
+    }
+
+    /// `false` if the URL is not one of a `MediaSource` of this window.
+    pub(crate) fn remove_media_source_url(&self, url: &str) -> bool {
+        self.media_source_urls.borrow_mut().remove(url).is_some()
+    }
+
+    pub(crate) fn media_source_for_url(&self, url: &ServoUrl) -> Option<DomRoot<MediaSource>> {
+        let url = url.as_str();
+        let url = url.split_once('#').map_or(url, |(url, _)| url);
+        self.media_source_urls
+            .borrow()
+            .get(url)
+            .map(|source| DomRoot::from_ref(&**source))
     }
 
     pub(crate) fn get_exists_mut_observer(&self) -> bool {
@@ -3105,10 +3136,10 @@ impl Window {
         let glide = self.last_glide.get().wrapping_add(1);
         self.last_glide.set(glide);
         self.gliding.borrow_mut().insert(scroll_id, glide);
-        // A list that was cut does not hold all that a gliding page passes: with the page
-        // marked as gliding, this builds a whole one before the glide starts.
-        if scroll_id.is_root() && self.layout().whole_list_due_in().is_some() {
-            let here = self.scroll_offset(cx);
+        // A list that was cut does not hold all that a gliding page or box passes: with the
+        // node marked as gliding, this builds a whole one before the glide starts.
+        if self.layout().whole_list_due_in().is_some() {
+            let here = self.scroll_offset_query_with_external_scroll_id(cx, scroll_id);
             self.reflow_for_scroll(cx, scroll_id, here);
         }
         glide
@@ -3370,10 +3401,9 @@ impl Window {
             origin: self.origin().immutable().clone(),
             reflow_goal,
             box_images_outstanding: self.is_waiting_for_box_images(),
-            viewport_gliding: self
-                .gliding
-                .borrow()
-                .contains_key(&self.pipeline_id().root_scroll_id()),
+            // A box can go while it glides, and then no end is heard of: layout looks only
+            // at those that are still there.
+            gliding: self.gliding.borrow().keys().copied().collect(),
             animation_timeline_value: document.current_animation_timeline_value(),
             animations: document.animation_manager().sets(),
             animating_images: document.animation_manager().animating_images(),
@@ -5014,6 +5044,7 @@ impl Window {
             devtools_markers: Default::default(),
             error_reporter,
             media_query_lists: DOMTracker::new(),
+            media_source_urls: Default::default(),
             #[cfg(feature = "bluetooth")]
             test_runner: Default::default(),
             #[cfg(feature = "webgl")]

@@ -223,6 +223,7 @@ use crate::dom::performance::performancecontainertiming::PerformanceContainerTim
 use crate::dom::performance::performanceentry::PerformanceEntry;
 use crate::dom::performance::performancepainttiming::PerformancePaintTiming;
 use crate::dom::processinginstruction::ProcessingInstruction;
+use crate::dom::promise::Promise;
 use crate::dom::range::Range;
 use crate::dom::resizeobserver::{ResizeObservationDepth, ResizeObserver};
 use crate::dom::sanitizer::Sanitizer;
@@ -3705,6 +3706,14 @@ impl Document {
         )
     }
 
+    /// Whether this document has what its site keeps for itself, the cookies with it: a secure
+    /// one with an origin of its own that is not embedded in another site, or is let by the
+    /// settings (`GlobalScope::is_embedded`). For a fully active document.
+    fn has_storage_access(&self) -> bool {
+        let global = self.window.as_global_scope();
+        self.origin().is_tuple() && global.is_secure_context() && !global.is_embedded()
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#cookie-averse-document-object>
     pub(crate) fn is_cookie_averse(&self) -> bool {
         !self.has_browsing_context || !url_has_network_scheme(&self.url())
@@ -6416,6 +6425,30 @@ impl Document {
         }
     }
 
+    /// The top-level site and the own site of this document, or `None` if one of them is opaque or
+    /// not known. What a script thread keeps of one document for another goes by this pair: a
+    /// document without one shares with nobody (`docs/design/kept-apart.md`).
+    ///
+    /// Both are those that the document was made with. The tab may show another page by now, so it
+    /// is not asked, and an address is not either: that of `about:srcdoc` or of a sandboxed
+    /// document does not say whose it is.
+    pub(crate) fn sites_to_share_by(&self) -> Option<(Site, Site)> {
+        // An opaque origin is like no other, so it has no site.
+        let site = |origin: &ImmutableOrigin| match Site::from_origin(origin) {
+            Site::Opaque(_) => None,
+            site => Some(site),
+        };
+        let own = site(self.origin().immutable())?;
+        let ancestors = self.internal_ancestor_origin_objects_list();
+        let top_level = match ancestors.as_ref()?.last() {
+            Some(origin) => site(origin)?,
+            None if self.window().is_top_level() => own.clone(),
+            // A frame whose container could not be asked.
+            None => return None,
+        };
+        Some((top_level, own))
+    }
+
     /// <https://fetch.spec.whatwg.org/#determine-the-network-partition-key>
     pub(crate) fn determine_the_network_partition_key(&self) -> Option<Site> {
         // Step 1. Let topLevelOrigin be environment’s top-level origin.
@@ -8428,6 +8461,42 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
         // > The exitFullscreen() method steps are to return the result of running exit fullscreen
         // > on this.
         self.overlay_handler().exit_fullscreen(cx)
+    }
+
+    /// <https://privacycg.github.io/storage-access/#dom-document-hasstorageaccess>
+    fn HasStorageAccess(&self, cx: &mut CurrentRealm) -> RootedPromise {
+        let promise = Promise::new_in_realm(cx);
+        if !self.is_fully_active() {
+            promise.reject_error(
+                cx,
+                Error::InvalidState(Some("Document is not fully active".into())),
+            );
+            return promise;
+        }
+        promise.resolve_native(cx, &self.has_storage_access());
+        promise
+    }
+
+    /// <https://privacycg.github.io/storage-access/#dom-document-requeststorageaccess>
+    ///
+    /// Nothing is granted here: a document that has no access is refused, as by a person who
+    /// says no (`docs/design/third-party.md`).
+    fn RequestStorageAccess(&self, cx: &mut CurrentRealm) -> RootedPromise {
+        let promise = Promise::new_in_realm(cx);
+        if !self.is_fully_active() {
+            promise.reject_error(
+                cx,
+                Error::InvalidState(Some("Document is not fully active".into())),
+            );
+        } else if self.has_storage_access() {
+            promise.resolve_native(cx, &());
+        } else {
+            promise.reject_error(
+                cx,
+                Error::NotAllowed(Some("Access to storage is not granted".into())),
+            );
+        }
+        promise
     }
 
     // check-tidy: no specs after this line

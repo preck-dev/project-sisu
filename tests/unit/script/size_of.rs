@@ -60,8 +60,8 @@ const CHANNEL_END: usize = if cfg!(windows) { 24 } else { 0 };
 sizeof_checker!(
     size_htmlvideo,
     HTMLVideoElement,
-    1208 + CHANNEL_END,
-    1272 + CHANNEL_END
+    1216 + CHANNEL_END,
+    1280 + CHANNEL_END
 );
 sizeof_checker!(size_text, Text, 168, 232);
 sizeof_checker!(size_characterdata, CharacterData, 168, 232);

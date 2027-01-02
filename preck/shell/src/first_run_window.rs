@@ -7,12 +7,15 @@
 //! The program of the first-run screen: a window of its own (rule FL1), with no engine. It ends
 //! with the exit code of the mode (`first_run::exit_code`) once the screen is finished and
 //! written, and with 0 when the person quits. A screen that asks for the search engine alone
-//! ends with `first_run::SEARCH_ONLY_CODE`, also when it is closed.
+//! ends with `first_run::SEARCH_ONLY_CODE`, also when it is closed. The addresses that later
+//! starts bring are printed on standard output when the screen is done, for the program that
+//! started this one (rule FR12).
 
 use std::collections::VecDeque;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use accesskit::Action as AccessAction;
 use iced::futures::channel::mpsc;
@@ -38,6 +41,12 @@ static CODE: AtomicU8 = AtomicU8::new(0);
 
 /// The screen of the folder, held until the program ends (rule FR12).
 static CLAIM: OnceLock<one_screen::Claim> = OnceLock::new();
+
+/// The addresses that later starts brought, in the order in which they came (rule FR12).
+static KEPT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Where the window hears of those starts.
+static CALLS: Mutex<Option<mpsc::UnboundedReceiver<()>>> = Mutex::new(None);
 
 /// The frames that are drawn before each step of a check, so that what the step before changed
 /// is on the screen.
@@ -134,12 +143,15 @@ struct FirstRun {
 /// Opens the screen and runs until it is finished or closed. The exit code says which.
 pub fn run(options: Options, due: Due) -> Result<u8, iced::Error> {
     if let Some(folder) = options.profile.as_deref().filter(|_| !options.no_profile) {
-        let Some(claim) = one_screen::claim(folder) else {
+        let address = whole_address(options.address.as_deref());
+        let Some(claim) = one_screen::claim(folder, &address) else {
             note!("preck-shell: first-run: the screen is already open for this profile");
             return Ok(0);
         };
         // Nothing else sets it: the program runs one screen.
         let _ = CLAIM.set(claim);
+        // From now on, not from when there is a window: no start's address waits for that.
+        listen();
     }
     let size = opening_size(&options, due);
     let folder = options.profile.clone().filter(|_| !options.no_profile);
@@ -181,7 +193,12 @@ pub fn run(options: Options, due: Due) -> Result<u8, iced::Error> {
         }
         note!("preck-shell: first-run: finished");
         allow_the_next_window_to_the_front();
+        give_kept();
         return Ok(first_run::SEARCH_ONLY_CODE);
+    }
+    // 0: the person quit, and what waited is dropped (rule FN10).
+    if code != 0 {
+        give_kept();
     }
     Ok(code)
 }
@@ -215,6 +232,38 @@ fn recentred(corner: Point, old: Size, new: Size) -> Point {
         corner.x + (old.width - new.width) / 2.0,
         corner.y + (old.height - new.height) / 2.0,
     )
+}
+
+/// The address of a later start as it is sent. A path is read from that program's working
+/// directory, so it is made whole there; what is no address is sent as typed, to be refused.
+fn whole_address(typed: Option<&str>) -> String {
+    let typed = typed.unwrap_or_default();
+    crate::address::parse_address(typed).map_or_else(|_| typed.to_owned(), |url| url.to_string())
+}
+
+/// Waits for later starts in a thread of its own, which keeps their addresses.
+fn listen() {
+    let (sender, receiver) = mpsc::unbounded();
+    *CALLS.lock().unwrap_or_else(PoisonError::into_inner) = Some(receiver);
+    std::thread::spawn(move || {
+        while let Some(address) = CLAIM.get().and_then(one_screen::Claim::wait_for_call) {
+            first_run::keep(
+                &mut KEPT.lock().unwrap_or_else(PoisonError::into_inner),
+                address,
+            );
+            // No window hears it once the screen is done; the address is kept all the same.
+            let _ = sender.unbounded_send(());
+        }
+    });
+}
+
+/// Gives the kept addresses to the program that started this one.
+fn give_kept() {
+    let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if !kept.is_empty() {
+        // Nobody reads it where the screen was started by hand.
+        let _ = writeln!(std::io::stdout(), "{}", first_run::kept_line(&kept));
+    }
 }
 
 fn write(folder: &Path, mode: Option<Mode>, engine: Option<&str>) -> std::io::Result<()> {
@@ -642,15 +691,13 @@ fn reveal(id: iced::advanced::widget::Id) -> Task<Message> {
     iced::advanced::widget::operate(Reveal::new(id.clone(), id, first_run_view::scroll_id()))
 }
 
-/// The other starts that ask for the screen: a thread waits for them.
+/// The other starts that ask for the screen, as `listen` hears them.
 fn calls() -> impl Stream<Item = ()> {
     iced::stream::channel(1, async |mut output| {
-        let (sender, mut receiver) = mpsc::unbounded();
-        std::thread::spawn(move || {
-            while CLAIM.get().is_some_and(one_screen::Claim::wait_for_call) &&
-                sender.unbounded_send(()).is_ok()
-            {}
-        });
+        let receiver = CALLS.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let Some(mut receiver) = receiver else {
+            return;
+        };
         while receiver.next().await.is_some() {
             if output.send(()).await.is_err() {
                 break;
