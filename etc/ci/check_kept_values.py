@@ -89,7 +89,8 @@ def fields_in(text: str) -> list[str]:
         for number, part in enumerate(parts_of(body)):
             if not BARE.search(part):
                 continue
-            name = re.compile(r"\w+").match(part, BEFORE_NAME.match(part).end())
+            before = BEFORE_NAME.match(part)
+            name = re.compile(r"\w+").match(part, before.end() if before else 0)
             named = code[position] == "{" and name
             found.append(f"{item[1]}.{name[0] if named else number}")
     return found
