@@ -2367,6 +2367,15 @@ class CGBoaCreateInterfaceObjects(CGThing):
         CGThing.__init__(self)
         self.descriptor = descriptor
 
+    def interfaces_in_namespace(self) -> str:
+        """The interfaces with `[LegacyNamespace]` that belong to this namespace. They are no names of the global, so
+        nothing else makes them, and they are made with the namespace, before a script can ask it for them."""
+        config = self.descriptor.config
+        name = self.descriptor.interface.identifier.name
+        descriptors = config.getDescriptors(hasInterfaceObject=True, isInline=False)
+        inside = sorted((d for d in descriptors if d.legacyNamespace == name), key=lambda d: d.name)
+        return "".join(f"    {d.bindingPath}::DefineDOMInterface::<D>(cx, global);\n" for d in inside)
+
     def define(self) -> str:
         descriptor = self.descriptor
         interface = descriptor.interface
@@ -2394,6 +2403,7 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 "        global,\n"
                 "    );\n"
                 f"{on_create}"
+                f"{self.interfaces_in_namespace()}"
                 "}\n"
             )
         if interface.isCallback():
@@ -2516,7 +2526,9 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 "    }\n"
             )
         static_table = "BindingTables::<D>::STATIC_MEMBERS" if has_static_members(descriptor) else "&[]"
+        create = "create_interface"
         if descriptor.legacyNamespace:
+            create = "create_interface_in_namespace"
             namespace_name = descriptor.legacyNamespace
             namespace_path = descriptor.getDescriptor(namespace_name).bindingPath
             after += (
@@ -2524,7 +2536,6 @@ class CGBoaCreateInterfaceObjects(CGThing):
                 f"    {namespace_path}::GetConstructorObject::<D>(cx, global, namespace.handle_mut());\n"
                 "    js::wasm::define_in_namespace(\n"
                 "        cx,\n"
-                "        global.get(),\n"
                 "        namespace.get(),\n"
                 f'        "{namespace_name}",\n'
                 "        &objects,\n"
@@ -2534,7 +2545,7 @@ class CGBoaCreateInterfaceObjects(CGThing):
         return (
             f"{head}"
             f"{body}"
-            f"    {'let objects = ' if after else ''}create_interface(\n"
+            f"    {'let objects = ' if after else ''}{create}(\n"
             "        cx,\n"
             "        global,\n"
             "        InterfaceInit {\n"
@@ -2590,8 +2601,8 @@ class CGBoaWrap(CGThing):
         wrapped = f"{'Rc' if descriptor.weakReferenceable else 'Box'}<{descriptor.concreteType}>"
         global_object = "crate::reflector::DomObject::reflector(scope).get_jsobject()"
         # The prototype object is made here if the realm has none, as SpiderMonkey's `Wrap` asks `GetProtoObject`
-        # for it every time. `define_all_exposed_interfaces` makes the prototypes of the interfaces that are exposed
-        # in the realm when it is made (D7), and an interface's object can be wrapped in a realm that has none: an
+        # for it every time. A realm makes an interface when a script first names it (`defer_all_exposed_interfaces`),
+        # and its object can be wrapped before that. And some interfaces are never made by name: an
         # interface that has no interface object (an iterator interface, `[LegacyNoInterfaceObject]`: `ServoParser`,
         # the WebGL extensions), and one that the realm does not define because `ConstructorEnabled` says no (a
         # `[Pref]` that is off: `FontFaceSetLoadEvent`, which the engine itself makes and fires).
@@ -2617,8 +2628,8 @@ class CGBoaWrap(CGThing):
 class CGBoaWrapGlobal(CGThing):
     """`Wrap` of a global interface (`CGWrapGlobalMethod`): the same signature, and the same steps as SpiderMonkey's,
     over the library's (issue 22). `create_global_object` makes a realm whose global object is the wrapper of the DOM
-    object, a world with its exposure; then, in that realm, every interface that the global exposes is defined
-    (`define_all_exposed_interfaces`: the eager definition that replaces the resolve hook, D7), the global's
+    object, a world with its exposure; then, in that realm, the global gets the names of the interfaces, each of which
+    is made when a script first names it (`defer_all_exposed_interfaces`: the resolve hook, issue 2679), the global's
     prototype is its interface's prototype object, and the global's own properties are defined on it: the members
     of the interface, its constants and its `[LegacyUnforgeable]` members, which are not on the prototype object of
     a global and not in a holder. `origin` is not kept (Boa has no principals)."""
@@ -2668,7 +2679,7 @@ class CGBoaWrapGlobal(CGThing):
             "    let cx = &mut cx;\n"
             f"{cross_origin}"
             "\n"
-            "    define_all_exposed_interfaces::<D>(cx, obj.handle());\n"
+            "    defer_all_exposed_interfaces::<D>(cx, obj.handle());\n"
             "\n"
             "    rooted!(&in(cx) let mut canonical_proto = ptr::null_mut::<JSObject>());\n"
             "    GetProtoObject::<D>(cx, obj.handle(), canonical_proto.handle_mut());\n"

@@ -4,7 +4,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! A display list that holds only what is near the visible area of the page (issue #2357).
+//! A display list that holds only what is near the visible area of the page (issue #2357), and of
+//! each box with a scroll bar of its own what is near what that box shows (issue #2363).
 //!
 //! A list is cut only while lists follow each other quickly, so that the cost of a step does not
 //! grow with the page. The first list is whole, and so is the one that is built once the page is
@@ -13,20 +14,25 @@
 //! the list of the new place sent before the scroll. What only `Paint` moves far, in the middle of
 //! a burst, shows the background until that list.
 //!
-//! Only boxes that scroll with the page itself can be left out: nothing under a transform or a
-//! sticky or fixed box. Boxes inside a scroll frame or a filtered box are not judged one by one;
-//! the frame or the filtered box is left out only as a whole. (`overflow: hidden` with nothing
+//! While the person scrolls, twice as much is listed. Script that is busy builds no list, and
+//! what has piled up by then is worked off before the next one, so the page can be scrolled on
+//! for much longer than the script was busy.
+//!
+//! Only boxes that scroll with the page itself or with a scroll frame can be left out, each judged
+//! against the area of the one that moves it: nothing under a transform or a sticky or fixed box.
+//! Boxes inside a filtered box are not judged one by one; the filtered box is left out only as a
+//! whole. (`overflow: hidden` with nothing
 //! to scroll makes no scroll frame, so what is inside such a box scrolls with the page.) What a
 //! box and all that is painted with it can reach is measured while the list is built and never
 //! kept, so it can not go stale. Where that is not known, the box is listed.
 
-use std::cell::Cell;
+use std::cell::{Cell, Ref, RefCell};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use app_units::Au;
 use euclid::{Point2D, Size2D};
-use paint_api::display_list::{PaintDisplayListInfo, SpatialTreeNodeInfo};
+use paint_api::display_list::{PaintDisplayListInfo, ScrollableNodeInfo, SpatialTreeNodeInfo};
 use rustc_hash::{FxHashMap, FxHashSet};
 use servo_base::id::ScrollTreeNodeId;
 use servo_config::pref;
@@ -35,6 +41,8 @@ use style::computed_values::text_decoration_thickness::T as TextDecorationThickn
 use style::properties::ComputedValues;
 use style::values::computed::{Filter, Image};
 use style_traits::CSSPixel;
+use webrender_api::ExternalScrollId;
+use webrender_api::units::LayoutVector2D;
 
 use crate::context::ImageResolver;
 use crate::display_list::conversions::ToWebRender;
@@ -50,16 +58,27 @@ use crate::geom::{PhysicalPoint, PhysicalRect};
 /// How many viewports before and after the visible one are listed.
 const VIEWPORTS_AROUND: i32 = 4;
 
+/// The same while the person scrolls the page.
+const VIEWPORTS_AROUND_SCROLLED: i32 = 8;
+
+/// How many viewports to list around the visible one. `since_scrolled` is `None` if the
+/// drawing side has not scrolled the page.
+fn viewports_around(since_scrolled: Option<Duration>) -> i32 {
+    if since_scrolled.is_some_and(|since| since < QUICKLY) {
+        VIEWPORTS_AROUND_SCROLLED
+    } else {
+        VIEWPORTS_AROUND
+    }
+}
+
 /// The area that is listed when the page shows `viewport`, both in the coordinates of the
 /// document. `None` if it holds all that can be scrolled to, so that nothing is to be left out.
 pub(crate) fn area_around(
     viewport: PhysicalRect<Au>,
     content: PhysicalRect<Au>,
+    around: i32,
 ) -> Option<PhysicalRect<Au>> {
-    let area = viewport.inflate(
-        viewport.size.width * VIEWPORTS_AROUND,
-        viewport.size.height * VIEWPORTS_AROUND,
-    );
+    let area = viewport.inflate(viewport.size.width * around, viewport.size.height * around);
     (!area.contains_rect(&content)).then_some(area)
 }
 
@@ -80,35 +99,68 @@ fn cuts(preference: &str, since_last_list: Option<Duration>, gliding: bool) -> b
     }
 }
 
+/// What the scroll frame of `scroll` shows at `offset` and all that can be scrolled to in it,
+/// both in the coordinates of the boxes in it.
+pub(crate) fn view_of_frame(
+    scroll: &ScrollableNodeInfo,
+    offset: LayoutVector2D,
+) -> (PhysicalRect<Au>, PhysicalRect<Au>) {
+    let au = |x: f32, y: f32| Point2D::new(Au::from_f32_px(x), Au::from_f32_px(y));
+    let rect = |x: f32, y: f32, width: f32, height: f32| {
+        PhysicalRect::new(au(x, y), au(width, height).to_vector().to_size())
+    };
+    let shown = scroll.clip_rect.translate(offset);
+    let content = scroll.content_rect;
+    (
+        rect(shown.min.x, shown.min.y, shown.width(), shown.height()),
+        rect(
+            content.min.x,
+            content.min.y,
+            content.width(),
+            content.height(),
+        ),
+    )
+}
+
 /// The visible area of the page itself and all that can be scrolled to, both in the coordinates
 /// of the document.
-pub(crate) fn view_of_page(
-    paint_info: &PaintDisplayListInfo,
+fn view_of_page(
+    scroll: &ScrollableNodeInfo,
+    offset: LayoutVector2D,
     viewport_size: Size2D<f32, CSSPixel>,
-) -> Option<(PhysicalRect<Au>, PhysicalRect<Au>)> {
-    let root = paint_info
-        .scroll_tree
-        .get_node(paint_info.root_scroll_node_id);
-    let SpatialTreeNodeInfo::Scroll(ref scroll) = root.info else {
-        return None;
-    };
+) -> (PhysicalRect<Au>, PhysicalRect<Au>) {
     let au = |x: f32, y: f32| Point2D::new(Au::from_f32_px(x), Au::from_f32_px(y));
     let viewport = PhysicalRect::new(
-        au(scroll.offset.x, scroll.offset.y),
+        au(offset.x, offset.y),
         au(viewport_size.width, viewport_size.height)
             .to_vector()
             .to_size(),
     );
-    let content = scroll.content_rect;
-    let content = PhysicalRect::new(
-        au(content.min.x, content.min.y),
-        au(content.width(), content.height()).to_vector().to_size(),
-    );
-    Some((viewport, content))
+    (viewport, view_of_frame(scroll, offset).1)
+}
+
+/// What the node `id` shows and holds, if it is a node that scrolls: the page itself or a
+/// scroll frame. `to` is where it is about to be, if that is not where it is.
+pub(crate) fn view_of_node(
+    paint_info: &PaintDisplayListInfo,
+    viewport_size: Size2D<f32, CSSPixel>,
+    id: ScrollTreeNodeId,
+    to: Option<LayoutVector2D>,
+) -> Option<(ExternalScrollId, PhysicalRect<Au>, PhysicalRect<Au>)> {
+    let SpatialTreeNodeInfo::Scroll(ref scroll) = paint_info.scroll_tree.get_node(id).info else {
+        return None;
+    };
+    let offset = to.unwrap_or(scroll.offset);
+    let (viewport, content) = if id == paint_info.root_scroll_node_id {
+        view_of_page(scroll, offset, viewport_size)
+    } else {
+        view_of_frame(scroll, offset)
+    };
+    Some((scroll.external_id, viewport, content))
 }
 
 /// Whether a list cut to `area` still serves a page that shows `viewport`: nothing that is near
-/// it, by half of what is listed around a viewport, lies outside.
+/// it, by half of what is listed around a viewport at the least, lies outside.
 pub(crate) fn holds(
     area: PhysicalRect<Au>,
     viewport: PhysicalRect<Au>,
@@ -126,9 +178,14 @@ pub(crate) fn holds(
 #[derive(Default)]
 pub(crate) struct LastList {
     built: Cell<Option<Instant>>,
+    /// When the drawing side last said that it had scrolled the page.
+    page_scrolled: Cell<Option<Instant>>,
+    /// The same of a box in the page.
+    box_scrolled: Cell<Option<Instant>>,
     left_out: Cell<u32>,
-    /// The area that it was cut to, if anything was left out.
-    area: Cell<Option<PhysicalRect<Au>>>,
+    /// The page and the scroll frames of which something was left out, each with the area that
+    /// is listed of it.
+    areas: RefCell<Vec<(ExternalScrollId, PhysicalRect<Au>)>>,
 }
 
 impl LastList {
@@ -137,18 +194,46 @@ impl LastList {
         cuts(&pref!(layout_display_list_interest_area), since, gliding)
     }
 
+    /// The drawing side has scrolled the page itself, or with `page` false a box in it, as it
+    /// does when the person scrolls.
+    pub(crate) fn scrolled_by_renderer(&self, page: bool) {
+        let scrolled = if page {
+            &self.page_scrolled
+        } else {
+            &self.box_scrolled
+        };
+        scrolled.set(Some(Instant::now()));
+    }
+
+    /// How many viewports the next list holds around the visible one, if it is cut: of the
+    /// page, and of each scroll frame in it.
+    pub(crate) fn viewports_around_next(&self) -> (i32, i32) {
+        let around = |scrolled: &Cell<Option<Instant>>| {
+            viewports_around(scrolled.get().map(|scrolled| scrolled.elapsed()))
+        };
+        (around(&self.page_scrolled), around(&self.box_scrolled))
+    }
+
     pub(crate) fn record(&self, left_out: Option<&LeftOut>) {
         let count = left_out.map_or(0, |left_out| left_out.boxes.len() as u32);
         self.built.set(Some(Instant::now()));
         self.left_out.set(count);
-        self.area
-            .set(left_out.filter(|_| count > 0).map(|left_out| left_out.area));
+        let mut areas = self.areas.borrow_mut();
+        areas.clear();
+        if let Some(left_out) = left_out {
+            areas.extend(
+                left_out
+                    .cut
+                    .iter()
+                    .filter_map(|id| left_out.areas.get(id).copied()),
+            );
+        }
     }
 
     pub(crate) fn forget(&self) {
         self.built.set(None);
         self.left_out.set(0);
-        self.area.set(None);
+        self.areas.borrow_mut().clear();
     }
 
     /// How many boxes were left out.
@@ -156,16 +241,19 @@ impl LastList {
         self.left_out.get()
     }
 
-    /// The area that the list holds, if it does not hold the whole page.
-    pub(crate) fn area(&self) -> Option<PhysicalRect<Au>> {
-        self.area.get()
+    /// What of the page and of each scroll frame the list holds, for those that it does not hold
+    /// whole.
+    pub(crate) fn areas(&self) -> Ref<'_, Vec<(ExternalScrollId, PhysicalRect<Au>)>> {
+        self.areas.borrow()
     }
 
     /// How long until the page is at rest and its whole list is due, if the last one was cut.
     pub(crate) fn whole_list_due_in(&self) -> Option<Duration> {
         // With "always" the next list would be cut again.
-        // The area first: this is asked after each reflow, and mostly nothing was left out.
-        self.area.get()?;
+        // The areas first: this is asked after each reflow, and mostly nothing was left out.
+        if self.areas.borrow().is_empty() {
+            return None;
+        }
         if pref!(layout_display_list_interest_area) == "always" {
             return None;
         }
@@ -175,10 +263,12 @@ impl LastList {
 
 /// What is left out of one display list.
 pub(crate) struct LeftOut<'a> {
-    /// The area that is listed, in the coordinates of the document.
-    area: PhysicalRect<Au>,
-    /// The scroll node of the page itself.
-    root_scroll_node: ScrollTreeNodeId,
+    /// What is listed of the page and of each scroll frame that holds more than that, in the
+    /// coordinates of the boxes that it moves. The boxes of any other spatial node are listed.
+    /// The key is the index of the node in the scroll tree.
+    areas: FxHashMap<usize, (ExternalScrollId, PhysicalRect<Au>)>,
+    /// Those of which a box was left out.
+    cut: FxHashSet<usize>,
     image_resolver: Arc<ImageResolver>,
     moving: &'a MovingBoxes,
     /// What each box can paint in, relative to the content box of its parent. `None` for one
@@ -192,21 +282,37 @@ pub(crate) struct LeftOut<'a> {
 }
 
 impl<'a> LeftOut<'a> {
+    /// `None` if neither the page nor any scroll frame holds more than is listed of it, with
+    /// `around` viewports of the page and of each frame around the visible one.
     pub(crate) fn new(
-        area: PhysicalRect<Au>,
-        root_scroll_node: ScrollTreeNodeId,
+        paint_info: &PaintDisplayListInfo,
+        (around_page, around_box): (i32, i32),
         image_resolver: Arc<ImageResolver>,
         moving: &'a MovingBoxes,
-    ) -> Self {
-        Self {
-            area,
-            root_scroll_node,
+    ) -> Option<Self> {
+        let areas: FxHashMap<_, _> = (0..paint_info.scroll_tree.nodes.len())
+            .filter_map(|index| {
+                let id = ScrollTreeNodeId { index };
+                let (external_id, viewport, content) =
+                    view_of_node(paint_info, paint_info.viewport_details.size, id, None)?;
+                let around = if id == paint_info.root_scroll_node_id {
+                    around_page
+                } else {
+                    around_box
+                };
+                let area = area_around(viewport, content, around)?;
+                Some((index, (external_id, area)))
+            })
+            .collect();
+        (!areas.is_empty()).then(|| Self {
+            areas,
+            cut: Default::default(),
             image_resolver,
             moving,
             bounds: Default::default(),
             boxes: Default::default(),
             open_filters: 0,
-        }
+        })
     }
 
     /// Whether `fragment`, met with `state`, is left out with all that is painted with it.
@@ -253,15 +359,19 @@ impl<'a> LeftOut<'a> {
         origin: PhysicalPoint<Au>,
         box_fragment: &Arc<BoxFragment>,
     ) -> bool {
-        if spatial_id != self.root_scroll_node || self.open_filters != 0 {
+        if self.open_filters != 0 {
             return false;
         }
+        let Some(&(_, area)) = self.areas.get(&spatial_id.index) else {
+            return false;
+        };
         let Some(bounds) = self.bounds_of_box(box_fragment) else {
             return false;
         };
-        if bounds.translate(origin.to_vector()).intersects(&self.area) {
+        if bounds.translate(origin.to_vector()).intersects(&area) {
             return false;
         }
+        self.cut.insert(spatial_id.index);
         self.boxes.insert(Arc::as_ptr(box_fragment));
         true
     }
@@ -439,14 +549,26 @@ mod tests {
 
     #[test]
     fn a_short_page_is_listed_whole() {
-        assert_eq!(area_around(rect(0, 600), rect(0, 3000)), None);
+        assert_eq!(area_around(rect(0, 600), rect(0, 3000), 4), None);
     }
 
     #[test]
     fn a_long_page_is_listed_around_the_viewport() {
-        let area = area_around(rect(6000, 600), rect(0, 96000)).expect("Cut");
+        let area = area_around(rect(6000, 600), rect(0, 96000), 4).expect("Cut");
         assert_eq!(area.min_y(), Au::from_px(6000 - 4 * 600));
         assert_eq!(area.max_y(), Au::from_px(6600 + 4 * 600));
+    }
+
+    #[test]
+    fn more_is_listed_while_the_person_scrolls() {
+        let ms = |ms| Some(Duration::from_millis(ms));
+        assert_eq!(viewports_around(None), 4, "Never scrolled");
+        assert_eq!(viewports_around(ms(0)), 8);
+        assert_eq!(viewports_around(ms(249)), 8);
+        assert_eq!(viewports_around(ms(250)), 4, "Scrolled a while ago");
+        let area = area_around(rect(6000, 600), rect(0, 96000), 8).expect("Cut");
+        assert_eq!(area.min_y(), Au::from_px(6000 - 8 * 600));
+        assert_eq!(area.max_y(), Au::from_px(6600 + 8 * 600));
     }
 
     #[test]
@@ -464,14 +586,14 @@ mod tests {
     #[test]
     fn a_new_list_is_needed_near_the_edge_of_the_listed_area() {
         let content = rect(0, 96000);
-        let area = area_around(rect(6000, 600), content).expect("Cut");
+        let area = area_around(rect(6000, 600), content, 4).expect("Cut");
         // Listed from 3600 to 9000; half of the margin is 1200.
         assert!(holds(area, rect(4800, 600), content));
         assert!(!holds(area, rect(4799, 600), content));
         assert!(holds(area, rect(7200, 600), content));
         assert!(!holds(area, rect(7201, 600), content));
         // Where the page ends there is nothing to miss.
-        let area = area_around(rect(0, 600), content).expect("Cut");
+        let area = area_around(rect(0, 600), content, 4).expect("Cut");
         assert!(holds(area, rect(0, 600), content));
     }
 }

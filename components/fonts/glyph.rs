@@ -867,6 +867,50 @@ impl ShapedTextSlice {
         }))
     }
 
+    /// Cut this slice in two between two of its [`Self::unbreakable_parts`]. The first
+    /// piece is the longest beginning, in the order of the text, that advances no further
+    /// than `max_advance`; with `take_first_part` it holds at least the first part. The
+    /// second one keeps the trailing white space. `None` if either piece would be empty,
+    /// or if only trailing white space would be left for the second one.
+    ///
+    /// The first piece must not reach into the trailing white space, so this is only for
+    /// slices whose other content advances further than `max_advance`.
+    pub fn split_at_advance(
+        &self,
+        max_advance: Au,
+        take_first_part: bool,
+    ) -> Option<(Arc<Self>, Arc<Self>)> {
+        let first = match self.truncated_to_advance(max_advance) {
+            Some(first) => first,
+            None if take_first_part => {
+                let mut parts = self.unbreakable_parts();
+                if self.is_rtl() {
+                    parts.reverse();
+                }
+                self.truncated_to_advance(parts.first()?.1)?
+            },
+            None => return None,
+        };
+        if first.glyph_count() >= self.glyph_count() {
+            return None;
+        }
+
+        let mut rest = self.clone();
+        rest.glyph_range = if self.is_rtl() {
+            self.glyph_range.start..first.glyph_range.start
+        } else {
+            first.glyph_range.end..self.glyph_range.end
+        };
+        rest.total_advance -= first.total_advance;
+        rest.character_count -= first.character_count;
+        rest.total_word_separators -= first.total_word_separators;
+        // Trailing white space alone would make a line with nothing to see on it.
+        if !rest.has_non_hangable_non_removable_content() {
+            return None;
+        }
+        Some((first, Arc::new(rest)))
+    }
+
     /// Produce a new [`ShapedTextSlice`] that includes all of the glyphs that `self`
     /// does except for the removable portion of the slice.
     pub fn without_removable_white_space(&self) -> Arc<Self> {

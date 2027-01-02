@@ -73,6 +73,7 @@ mod from_embedder {
                 Self::SetScrollStates(..) => target!("SetScrollStates"),
                 Self::PaintMetric(..) => target!("PaintMetric"),
                 Self::WebGLContextsLost(..) => target!("WebGLContextsLost"),
+                Self::SaveAsPdf(..) => target!("SaveAsPdf"),
                 Self::EvaluateJavaScript(..) => target!("EvaluateJavaScript"),
                 Self::CreateMemoryReport(..) => target!("CreateMemoryReport"),
                 Self::SendImageKeysForPipeline(..) => target!("SendImageKeysForPipeline"),
@@ -194,6 +195,7 @@ mod from_script {
                 Self::NavigatedToFragment(..) => target!("NavigatedToFragment"),
                 Self::TraverseHistory(..) => target!("TraverseHistory"),
                 Self::PushHistoryState(..) => target!("PushHistoryState"),
+                Self::KeepEntryScroll(..) => target!("KeepEntryScroll"),
                 Self::ReplaceHistoryState(..) => target!("ReplaceHistoryState"),
                 Self::JointSessionHistoryLength(..) => target!("JointSessionHistoryLength"),
                 Self::RemoveIFrame(..) => target!("RemoveIFrame"),
@@ -223,6 +225,7 @@ mod from_script {
                 Self::IFrameSizes(..) => target!("IFrameSizes"),
                 Self::IFrameVisibleParts(..) => target!("IFrameVisibleParts"),
                 Self::ReportMemory(..) => target!("ReportMemory"),
+                Self::FinishSaveAsPdf(..) => target!("FinishSaveAsPdf"),
                 Self::FinishJavaScriptEvaluation(..) => target!("FinishJavaScriptEvaluation"),
                 Self::ForwardKeyboardScroll(..) => target!("ForwardKeyboardScroll"),
                 Self::RespondToScreenshotReadinessRequest(..) => {

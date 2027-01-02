@@ -22,7 +22,6 @@ use js::context::JSContext;
 use net_traits::pub_domains::Site;
 use rustc_hash::FxHashMap;
 use servo_config::pref;
-use servo_url::ImmutableOrigin;
 
 use crate::dom::document::Document;
 use crate::realms::enter_auto_realm;
@@ -52,34 +51,10 @@ fn new_number() -> NonZeroU64 {
     NonZeroU64::MIN.saturating_add(LAST.fetch_add(1, Ordering::Relaxed))
 }
 
-/// The site of an origin. An opaque origin is like no other, so it has none.
-fn site(origin: &ImmutableOrigin) -> Option<Site> {
-    match Site::from_origin(origin) {
-        Site::Opaque(_) => None,
-        site => Some(site),
-    }
-}
-
-/// The top-level site and the own site of `document`, or `None` if one of them is opaque or not known.
-///
-/// Both are those that the document was made with. The tab may show another page by now, so it is not asked, and an
-/// address is not either: that of `about:srcdoc` or of a sandboxed document does not say whose it is.
-fn pair(document: &Document) -> Option<(Site, Site)> {
-    let own = site(document.origin().immutable())?;
-    let ancestors = document.internal_ancestor_origin_objects_list();
-    let top_level = match ancestors.as_ref()?.last() {
-        Some(origin) => site(origin)?,
-        None if document.window().is_top_level() => own.clone(),
-        // A frame whose container could not be asked.
-        None => return None,
-    };
-    Some((top_level, own))
-}
-
 /// Says with which other documents `document` shares. Call it when the document knows its ancestors, and before it
 /// runs a script.
 pub(crate) fn share_with_documents_of_the_same_sites(cx: &mut JSContext, document: &Document) {
-    let number = match pair(document) {
+    let number = match document.sites_to_share_by() {
         Some(pair) => PAIRS.with_borrow_mut(|pairs| *pairs.entry(pair).or_insert_with(new_number)),
         None => new_number(),
     };

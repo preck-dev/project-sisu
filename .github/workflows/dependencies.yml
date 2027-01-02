@@ -132,4 +132,6 @@ jobs:
         run: |
           set -euo pipefail
           python3 etc/ci/licence_pages.py --self-test
+          python3 etc/ci/check_fonts.py --self-test
+          python3 etc/ci/rust_notices.py --self-test
           python3 etc/ci/licence_pages.py check

@@ -251,6 +251,15 @@ pub enum PaintMessage {
     /// Let `Paint` know that the given WebView is ready to have a screenshot taken
     /// after the given pipeline's epochs have been rendered.
     ScreenshotReadinessReponse(WebViewId, FxHashMap<PipelineId, Epoch>),
+    /// Not a message. The gate of a content process puts it behind every batch that it passes
+    /// on, and does not put the next one before painting has taken this one, or the queue is
+    /// gone: either drops the sender (#719). It is never serialized, so no process can send one.
+    ///
+    /// **Keep it last.** serde writes a variant with its place among all variants and reads the
+    /// number as a place among those that are not skipped: a variant behind a skipped one would
+    /// be read as the next one.
+    #[serde(skip)]
+    TakenByPainting(Sender<()>),
 }
 
 impl Debug for PaintMessage {
@@ -1215,6 +1224,8 @@ pub trait WebViewTrait {
     /// or pinch zoom, or HiDPI scale — so it can refresh geometry, such as the accessibility root
     /// node, that the embedder derives from the viewport rather than from a pipeline update.
     fn notify_viewport_updated(&self);
+    /// Make the pointer an arrow: it is on something that is `Paint`'s own, a scroll bar.
+    fn set_default_cursor(&self);
 }
 
 /// What entity is reporting that a `Pipeline` has exited. Only when all have

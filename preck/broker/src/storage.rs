@@ -266,6 +266,7 @@ pub fn check_indexed_db(
 ) -> Result<(), Refused> {
     match message {
         IndexedDBThreadMsg::EndPrivateSession => first_process_only("EndPrivateSession"),
+        IndexedDBThreadMsg::ClearDataForSites { .. } => first_process_only("ClearDataForSites"),
         IndexedDBThreadMsg::Sync(operation) => check_sync_operation(record, operation),
         IndexedDBThreadMsg::Async(origin, ..) => storage_of(record, "Async", origin),
         IndexedDBThreadMsg::AsyncSchemaOperation { origin, .. } => {
@@ -319,7 +320,8 @@ pub fn answer_indexed_db_turned_away(message: IndexedDBThreadMsg, _: &str) -> Op
     match message {
         IndexedDBThreadMsg::Sync(operation) => answer_sync_turned_away(operation, error),
         IndexedDBThreadMsg::Async(.., operation) => match operation {
-            AsyncOperation::ReadOnly(operation) => Some(match operation {
+            AsyncOperation::ReadOnly(operation) |
+            AsyncOperation::ReadOnlyIndex { operation, .. } => Some(match operation {
                 AsyncReadOnlyOperation::GetKey { callback, .. } => {
                     Owed::new(callback, [Err(error)])
                 },
@@ -344,6 +346,9 @@ pub fn answer_indexed_db_turned_away(message: IndexedDBThreadMsg, _: &str) -> Op
                 AsyncReadWriteOperation::RemoveItem { callback, .. } => {
                     Owed::new(callback, [Err(error)])
                 },
+                AsyncReadWriteOperation::FillIndex { callback, .. } => {
+                    Owed::new(callback, [Err(error)])
+                },
                 AsyncReadWriteOperation::Clear(callback) => Owed::new(callback, [Err(error)]),
             }),
             AsyncOperation::Schema(operation) => Some(owed_for_schema(operation, error)),
@@ -352,6 +357,7 @@ pub fn answer_indexed_db_turned_away(message: IndexedDBThreadMsg, _: &str) -> Op
             Some(owed_for_schema(operation, error))
         },
         IndexedDBThreadMsg::EndPrivateSession |
+        IndexedDBThreadMsg::ClearDataForSites { .. } |
         IndexedDBThreadMsg::EngineTxnBatchComplete { .. } |
         IndexedDBThreadMsg::CollectMemoryReport(_) => None,
     }
@@ -429,6 +435,11 @@ pub fn check_client_storage(
         // Sent after an authority such as the constellation approves a key for a new connection;
         // a content process does not approve its own.
         ClientStorageThreadMessage::NewConnection { .. } => first_process_only("NewConnection"),
+        // What the person clears and sees: every site's.
+        ClientStorageThreadMessage::DatabaseOrigins { .. } => first_process_only("DatabaseOrigins"),
+        ClientStorageThreadMessage::DeleteDatabasesOfSites { .. } => {
+            first_process_only("DeleteDatabasesOfSites")
+        },
         ClientStorageThreadMessage::Exit(_) => first_process_only("Exit"),
         ClientStorageThreadMessage::EndPrivateSession => first_process_only("EndPrivateSession"),
     }

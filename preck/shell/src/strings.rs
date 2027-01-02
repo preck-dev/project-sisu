@@ -186,7 +186,7 @@ pub fn go_to_tab(number: u8) -> &'static str {
 }
 
 pub const ADDRESS: &str = "Address";
-pub const ADDRESS_PLACEHOLDER: &str = "Type an address, then press Enter";
+pub const ADDRESS_PLACEHOLDER: &str = "Search or enter an address";
 pub const NOT_SECURE: &str = "Not secure";
 pub const NO_TITLE: &str = "New tab";
 pub const PAGE: &str = "Page";
@@ -276,11 +276,21 @@ pub const SITE_REMOVED: &str = "was removed.";
 pub const SITES_FULL: &str = "12 sites are pinned. Remove one first.";
 pub const SITE_BAD_ADDRESS: &str = "This address cannot be pinned.";
 pub const SITE_TWICE: &str = "This address is pinned already.";
-/// The line of the new tab page that counts what was blocked (`blocked_days.rs`).
-pub fn blocked_in_seven_days(count: u64) -> String {
-    let requests = requests(u32::try_from(count).unwrap_or(u32::MAX));
-    format!("Blocked in the last 7 days: {requests}.")
+/// The words in the empty search field of the new tab page, with the chosen engine's name.
+pub fn search_placeholder(engine: &str) -> String {
+    format!("Search with {engine} or enter an address")
 }
+
+// "Customise this page" (issue #2661).
+pub const CUSTOMISE: &str = "Customise this page";
+pub const SHOW_SITES: &str = "Your sites";
+pub const SHOW_OFTEN: &str = "Add sites I visit often";
+pub const SHOW_SEARCH: &str = "Search field";
+pub const SHOW_CARDS: &str = "Cards";
+pub const BACKGROUND: &str = "Background";
+pub const BACKGROUND_NIGHT: &str = "Night";
+pub const BACKGROUND_DUSK: &str = "Dusk";
+pub const BACKGROUND_FOREST: &str = "Forest";
 
 // The welcome page (section 5.13 of the UX direction). It has no donation line and no choice of
 // search engine, by the owner's decisions 4 and 2.
@@ -304,7 +314,16 @@ pub const WELCOME_KEYS: &str = "Tab moves between the choices and Continue. Spac
 pub const DEFAULT_NOT_YET: &str = "Making this the default browser is not possible yet.";
 
 /// Every sentence of the two pages, so that a test can look at all of them at once.
-pub const START_PAGE_TEXT: [&str; 33] = [
+pub const START_PAGE_TEXT: [&str; 42] = [
+    CUSTOMISE,
+    SHOW_SITES,
+    SHOW_OFTEN,
+    SHOW_SEARCH,
+    SHOW_CARDS,
+    BACKGROUND,
+    BACKGROUND_NIGHT,
+    BACKGROUND_DUSK,
+    BACKGROUND_FOREST,
     ADD_SITE,
     SITE_NAME,
     SITE_ADDRESS,
@@ -622,6 +641,7 @@ mod tests {
             assert!(!lower.contains("donat"), "{text:?}");
             assert!(!lower.contains("search engine"), "{text:?}");
             assert!(!lower.contains("qwant"), "{text:?}");
+            assert!(!lower.contains("brave"), "{text:?}");
         }
     }
 

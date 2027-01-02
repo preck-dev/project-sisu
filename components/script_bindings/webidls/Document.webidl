@@ -199,6 +199,12 @@ partial interface Document {
   // readonly attribute HTMLAllCollection all;
 };
 
+// https://privacycg.github.io/storage-access/#the-document-object
+partial interface Document {
+  Promise<boolean> hasStorageAccess();
+  Promise<undefined> requestStorageAccess();
+};
+
 // https://fullscreen.spec.whatwg.org/#api
 partial interface Document {
   [LegacyLenientSetter] readonly attribute boolean fullscreenEnabled;

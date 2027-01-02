@@ -14,7 +14,8 @@ use devtools_traits::{DevtoolScriptControlMsg, ScriptToDevtoolsControlMsg};
 use embedder_traits::user_contents::UserContentManagerId;
 use embedder_traits::{
     AnimationState, FocusSequenceNumber, JSValue, JavaScriptEvaluationError,
-    JavaScriptEvaluationId, MediaSessionEvent, ScriptToEmbedderChan, ViewportDetails, WakeLockType,
+    JavaScriptEvaluationId, MediaSessionEvent, PdfError, PdfRequestId, ScriptToEmbedderChan,
+    ViewportDetails, WakeLockType,
 };
 use encoding_rs::Encoding;
 use euclid::Rect;
@@ -77,6 +78,17 @@ impl HistoryEntryKey {
     pub fn new() -> Self {
         Self(Uuid::new_v4())
     }
+}
+
+/// What is kept of an entry of a document: by the constellation, so that it outlives the
+/// document, and told to the next document of the page (issue #2691).
+#[derive(Clone, Copy, Debug, Deserialize, MallocSizeOf, PartialEq, Serialize)]
+pub struct KeptEntryScroll {
+    pub entry_key: Option<HistoryEntryKey>,
+    /// Where the viewport was scrolled to, if that is known.
+    pub place: Option<(f32, f32)>,
+    /// Whether `history.scrollRestoration` of the entry is `manual`.
+    pub manual: bool,
 }
 
 /// A Script to Constellation channel.
@@ -1029,6 +1041,8 @@ pub enum ScriptToConstellationMessage {
         ServoUrl,
         Option<HistoryEntryKey>,
     ),
+    /// Keep the scroll place and the scroll restoration mode of one of the document's entries.
+    KeepEntryScroll(KeptEntryScroll),
     /// HTMLIFrameElement Forward or Back traversal.
     TraverseHistory(SessionHistoryTraversalRequest),
     /// Inform the constellation of a pushed history state. The third field is the address that
@@ -1114,6 +1128,8 @@ pub enum ScriptToConstellationMessage {
         JavaScriptEvaluationId,
         Result<JSValue, JavaScriptEvaluationError>,
     ),
+    /// The page as a PDF, which the first process asked for with this [`PdfRequestId`].
+    FinishSaveAsPdf(PdfRequestId, Result<GenericSharedMemory, PdfError>),
     /// Forward a keyboard scroll operation from an `<iframe>` to a parent pipeline.
     ForwardKeyboardScroll(PipelineId, KeyboardScroll, bool),
     /// Notify the Constellation of the screenshot readiness of a given pipeline.

@@ -45,14 +45,16 @@ use devtools_traits::{
 use embedder_traits::resources::{self, Resource};
 use embedder_traits::user_contents::{UserContentManagerId, UserContents, UserScript};
 use embedder_traits::{
-    EmbedderControlId, EmbedderControlResponse, EmbedderMsg, FocusSequenceNumber,
-    InputEventOutcome, JavaScriptEvaluationError, JavaScriptEvaluationId, MediaSessionActionType,
-    ViewportDetails, WebDriverScriptCommand,
+    EmbedderControlId, EmbedderControlResponse, EmbedderMsg, FocusSequenceNumber, InputEvent,
+    InputEventOutcome, JavaScriptEvaluationError, JavaScriptEvaluationId, MOST_PDF_BYTES,
+    MediaSessionActionType, PaperSize, PdfError, PdfRequestId, TouchEventType, ViewportDetails,
+    WebDriverScriptCommand,
 };
 use encoding_rs::Encoding;
 use euclid::Rect;
 use fonts::{FontContext, SystemFontServiceProxy, WebFontLoadEvent};
 use headers::{HeaderMapExt, LastModified, ReferrerPolicy as ReferrerPolicyHeader};
+use html5ever::local_name;
 use http::Method;
 use http::header::REFRESH;
 use hyper_serde::Serde;
@@ -96,6 +98,7 @@ use script_traits::{
 };
 use servo_arc::Arc as ServoArc;
 use servo_base::cross_process_instant::CrossProcessInstant;
+use servo_base::generic_channel::GenericSharedMemory;
 use servo_base::id::{
     BrowsingContextId, HistoryStateId, PipelineId, PipelineNamespace, ScriptEventLoopId,
     ServiceWorkerId, ServiceWorkerRegistrationId, WebViewId, WorkerId,
@@ -107,8 +110,8 @@ use servo_canvas_traits::webgl::WebGLPipeline;
 use servo_config::opts::{self, DiagnosticsLoggingOption};
 use servo_config::{pref, prefs};
 use servo_constellation_traits::{
-    HistoryEntryKey, LoadData, LoadOrigin, NavigationHistoryBehavior, PaintMetricEvent,
-    RemoteFocusOperation, ScreenshotReadinessResponse, ScriptToConstellationChan,
+    HistoryEntryKey, KeptEntryScroll, LoadData, LoadOrigin, NavigationHistoryBehavior,
+    PaintMetricEvent, RemoteFocusOperation, ScreenshotReadinessResponse, ScriptToConstellationChan,
     ScriptToConstellationMessage, ScrollStateUpdate, ServiceWorkerState, StructuredSerializedData,
     TargetSnapshotParams, WindowSizeType,
 };
@@ -174,6 +177,7 @@ use crate::event_loop::document_collection::DocumentCollection;
 use crate::event_loop::document_loader::DocumentLoader;
 use crate::event_loop::gathering;
 use crate::event_loop::held_responses::{HELD_TASK_LIMIT, HeldResponses};
+use crate::event_loop::idle_period::{Busy, Conditions, end_of_period, idle_deadline};
 use crate::event_loop::last_handler_limit::LastHandlerLimit;
 use crate::event_loop::picture_due::{INPUT_INTERVAL, picture_is_due};
 use crate::event_loop::script_mutation_observers::ScriptMutationObservers;
@@ -496,6 +500,12 @@ pub struct ScriptThread {
     #[no_trace]
     scheduled_update_the_rendering: RefCell<Option<TimerId>>,
 
+    /// The end of the idle period that began last (issue #2760).
+    idle_period_end: Cell<Option<Instant>>,
+
+    /// The last sign of somebody scrolling.
+    last_scroll: Cell<Option<Instant>>,
+
     /// Whether an animation tick or ScriptThread-triggered rendering update is pending. This might
     /// either be because the Servo renderer is managing animations and the [`ScriptThread`] has
     /// received a [`ScriptThreadMessage::TickAllAnimations`] message, because the [`ScriptThread`]
@@ -503,6 +513,21 @@ pub struct ScriptThread {
     /// animation tick, or if there are no animations running and the [`ScriptThread`] has noticed a
     /// change that requires a rendering update.
     needs_rendering_update: Arc<AtomicBool>,
+
+    /// The tab pages discarded since the last collection made for them (issue #2638).
+    pages_to_collect: Cell<usize>,
+
+    /// Set by a timer: it is time to look whether they can be collected.
+    pages_to_collect_due: Arc<AtomicBool>,
+
+    /// When input last reached a page of this thread, or a tab's page was last discarded in it.
+    last_use: Cell<Option<Instant>>,
+
+    /// When input last reached a page of this thread.
+    last_input: Cell<Option<Instant>>,
+
+    /// Since when so many discarded pages wait that a page in use no longer holds them back.
+    many_pages_since: Cell<Option<Instant>>,
 
     #[cfg(feature = "devtools")]
     debugger_global: Option<Dom<DebuggerGlobalScope>>,
@@ -1217,7 +1242,14 @@ impl ScriptThread {
                     gpu_id_hub,
                     layout_factory,
                     scheduled_update_the_rendering: Default::default(),
+                    idle_period_end: Default::default(),
+                    last_scroll: Default::default(),
                     needs_rendering_update: Arc::new(AtomicBool::new(false)),
+                    pages_to_collect: Default::default(),
+                    pages_to_collect_due: Default::default(),
+                    last_use: Default::default(),
+                    last_input: Default::default(),
+                    many_pages_since: Default::default(),
                     #[cfg(feature = "devtools")]
                     debugger_global: debugger_global
                         .map(|debugger_global| debugger_global.as_traced()),
@@ -1321,6 +1353,76 @@ impl ScriptThread {
 
         let _guard = ScriptUserInteractingGuard::new(self.is_user_interacting.clone());
         document.event_handler().handle_pending_input_events(cx);
+    }
+
+    /// Counts a discarded tab page whose garbage is to be collected (issue #2638). Neither engine
+    /// does so by itself soon: much of what a document holds is outside its heap, which alone
+    /// says when it is time. Without this, pages stay that nothing can show again.
+    fn collect_garbage_of_a_page_later(&self) {
+        self.last_use.set(Some(Instant::now()));
+        let waiting = self.pages_to_collect.get();
+        self.pages_to_collect.set(waiting + 1);
+        if waiting == 0 {
+            self.look_at_pages_to_collect_later(Duration::from_secs(1));
+        }
+    }
+
+    fn look_at_pages_to_collect_later(&self, duration: Duration) {
+        let due = self.pages_to_collect_due.clone();
+        self.schedule_timer(TimerEventRequest {
+            callback: Box::new(move || due.store(true, Ordering::Relaxed)),
+            duration,
+        });
+    }
+
+    /// A collection stops every page of this thread, for some hundred milliseconds with large
+    /// pages. A thread that shows nothing (hidden tabs, kept pages) is collected at once: nobody
+    /// waits for it. One with a page on view waits until that has been at rest for a while, and
+    /// then one collection does for all the pages left since. The bound keeps a page in use
+    /// without an end from keeping them all; then the collection still waits for a moment without
+    /// input, so that it does not begin in the middle of a scroll.
+    fn collect_garbage_of_a_page_if_due(&self, cx: &mut JSContext) {
+        const REST: Duration = Duration::from_secs(30);
+        const MOST_PAGES_WAITING: usize = 10;
+        const PAUSE: Duration = Duration::from_secs(1);
+        const LONGEST_WAIT_FOR_A_PAUSE: Duration = Duration::from_secs(10);
+
+        if !self.pages_to_collect_due.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        let on_view =
+            self.documents.borrow().iter().any(|(_, document)| {
+                document.is_fully_active() && !document.window().webview_hidden()
+            });
+        let at_rest = self
+            .last_use
+            .get()
+            .is_none_or(|last_use| last_use.elapsed() >= REST);
+        if on_view && !at_rest {
+            if self.pages_to_collect.get() < MOST_PAGES_WAITING {
+                self.look_at_pages_to_collect_later(PAUSE);
+                return;
+            }
+            let since = self.many_pages_since.get().unwrap_or_else(Instant::now);
+            self.many_pages_since.set(Some(since));
+            let pause_left = self
+                .last_input
+                .get()
+                .and_then(|last_input| PAUSE.checked_sub(last_input.elapsed()));
+            if let Some(pause_left) = pause_left &&
+                since.elapsed() < LONGEST_WAIT_FOR_A_PAUSE
+            {
+                self.look_at_pages_to_collect_later(pause_left);
+                return;
+            }
+        }
+        self.pages_to_collect.set(0);
+        self.many_pages_since.set(None);
+        #[expect(unsafe_code)]
+        unsafe {
+            JS_GC(cx, GCReason::API);
+        }
+        servo_allocator::give_free_memory_back_later();
     }
 
     fn cancel_scheduled_update_the_rendering(&self) {
@@ -1694,6 +1796,108 @@ impl ScriptThread {
         }
     }
 
+    /// The next message. If none is waiting and the loop is idle, one idle callback is run
+    /// instead, and the turn goes on as if a timer had fired.
+    fn next_event(&self, cx: &mut JSContext, fully_active: &FxHashSet<PipelineId>) -> MixedMessage {
+        let mut wake_at = None;
+        let idle_callbacks_wait = self.can_continue_running_inner() &&
+            self.documents.borrow().iter().any(|(_, document)| {
+                document.is_fully_active() && document.idle_callbacks().any_waiting()
+            });
+        if idle_callbacks_wait {
+            if let Some(message) = self.receivers.try_recv(&self.task_queue, fully_active) {
+                return message;
+            }
+            match self.run_an_idle_callback(cx) {
+                Ok(()) => return MixedMessage::TimerFired,
+                Err(busy) => wake_at = busy.look_again,
+            }
+        }
+        self.receivers.recv(
+            &self.task_queue,
+            &self.timer_scheduler.borrow(),
+            fully_active,
+            wake_at,
+        )
+    }
+
+    /// The end of the idle period `end` as it stands now, for a callback that began at `began`.
+    pub(crate) fn idle_period_end_as_of_now(&self, end: Instant, began: Instant) -> Instant {
+        end_of_period(
+            end,
+            began,
+            self.timer_scheduler.borrow().next_deadline(),
+            self.has_running_animations()
+                .then(|| self.last_render_opportunity_time.get().unwrap_or(began)),
+        )
+    }
+
+    /// <https://w3c.github.io/requestidlecallback/#start-an-idle-period-algorithm>
+    fn run_an_idle_callback(&self, cx: &mut JSContext) -> Result<(), Busy> {
+        let now = Instant::now();
+        let rendering_waits = self.needs_rendering_update.load(Ordering::Relaxed) ||
+            self.documents
+                .borrow()
+                .iter()
+                .any(|(_, document)| document.needs_rendering_update(cx.no_gc()));
+        let deadline = idle_deadline(&Conditions {
+            now,
+            rendering_waits,
+            last_scroll: self.last_scroll.get(),
+            next_timer: self.timer_scheduler.borrow().next_deadline(),
+            last_frame_while_animating: self
+                .last_render_opportunity_time
+                .get()
+                .filter(|_| self.has_running_animations()),
+        })?;
+
+        let documents: Vec<_> = self
+            .documents
+            .borrow()
+            .iter()
+            .filter(|(_, document)| document.is_fully_active())
+            .map(|(_, document)| DomRoot::from_ref(&*document))
+            .collect();
+        let mut hidden_until = None;
+        let period_end = match self.idle_period_end.get() {
+            Some(end) if now < end => end,
+            _ => {
+                for document in &documents {
+                    let window = document.window();
+                    let hidden = window.webview_hidden() || window.throttled();
+                    let allowed = document.idle_callbacks().start_period(now, hidden);
+                    hidden_until = hidden_until.into_iter().chain(allowed).min();
+                }
+                self.idle_period_end.set(Some(deadline));
+                deadline
+            },
+        };
+
+        let Some(document) = documents
+            .iter()
+            .find(|document| document.idle_callbacks().any_runnable())
+        else {
+            // Callbacks that were asked for during this period wait for the next one.
+            return Err(Busy {
+                look_again: Some(hidden_until.unwrap_or(period_end)),
+            });
+        };
+        self.profile_event(
+            ScriptThreadEventCategory::TimerEvent,
+            Some(document.window().pipeline_id()),
+            || {
+                let mut realm = enter_auto_realm(cx, &**document);
+                let cx = &mut realm.current_realm();
+                document.idle_callbacks().run_next(
+                    cx,
+                    document.window().upcast(),
+                    period_end.min(deadline),
+                );
+            },
+        );
+        Ok(())
+    }
+
     /// Handle incoming messages from other tasks and the task queue.
     fn handle_messages(&self, cx: &mut JSContext) -> ControlFlow<()> {
         // Notify the background-hang-monitor we are waiting for an event.
@@ -1702,11 +1906,7 @@ impl ScriptThread {
         // Receive at least one message so we don't spinloop.
         debug!("Waiting for event.");
         let fully_active = self.get_fully_active_document_ids();
-        let event = self.receivers.recv(
-            &self.task_queue,
-            &self.timer_scheduler.borrow(),
-            &fully_active,
-        );
+        let event = self.next_event(cx, &fully_active);
 
         // Gather all that is waiting as `sequential`, what the first process has sent in front.
         let mut sequential = gathering::gather(
@@ -1746,6 +1946,8 @@ impl ScriptThread {
         script_bindings::refcounted::sweep_trusted();
         // The same for promises, which neither engine looks for.
         LivePromiseReferences::prune_promises_dropped_elsewhere();
+
+        self.collect_garbage_of_a_page_if_due(cx);
 
         debug!("Processing {} messages", sequential.len());
         let batch_start = Instant::now();
@@ -2406,6 +2608,9 @@ impl ScriptThread {
             ScriptThreadMessage::SetWebViewHidden(pipeline_id, hidden) => {
                 self.handle_set_webview_hidden_msg(cx, pipeline_id, hidden)
             },
+            ScriptThreadMessage::CancelPress(pipeline_id) => {
+                self.handle_cancel_press(cx, pipeline_id)
+            },
             ScriptThreadMessage::PostMessage {
                 target: target_pipeline_id,
                 source_webview,
@@ -2436,6 +2641,9 @@ impl ScriptThread {
                 new_pipeline_id,
                 reason,
             ),
+            ScriptThreadMessage::RestoreEntryScrolls(pipeline_id, entries) => {
+                self.handle_restore_entry_scrolls(cx, pipeline_id, entries)
+            },
             ScriptThreadMessage::UpdateHistoryState(
                 pipeline_id,
                 history_state_id,
@@ -2544,6 +2752,8 @@ impl ScriptThread {
                 self.handle_media_session_action(cx, pipeline_id, action)
             },
             ScriptThreadMessage::SendInputEvent(webview_id, id, event) => {
+                self.last_use.set(Some(Instant::now()));
+                self.last_input.set(Some(Instant::now()));
                 self.handle_input_event(webview_id, id, event)
             },
             #[cfg(feature = "webgpu")]
@@ -2575,6 +2785,9 @@ impl ScriptThread {
             ScriptThreadMessage::LoseWebGLContexts(..) => {},
             ScriptThreadMessage::SetScrollStates(pipeline_id, scroll_states) => {
                 self.handle_set_scroll_states(pipeline_id, scroll_states)
+            },
+            ScriptThreadMessage::SaveAsPdf(webview_id, pipeline_id, request, paper) => {
+                self.handle_save_as_pdf(webview_id, pipeline_id, request, paper);
             },
             ScriptThreadMessage::EvaluateJavaScript(
                 webview_id,
@@ -2683,6 +2896,7 @@ impl ScriptThread {
     }
 
     fn handle_set_scroll_states(&self, pipeline_id: PipelineId, scroll_states: ScrollStateUpdate) {
+        self.last_scroll.set(Some(Instant::now()));
         let Some(window) = self.documents.borrow().find_window(pipeline_id) else {
             warn!("Received scroll states for closed pipeline {pipeline_id}");
             return;
@@ -3591,6 +3805,19 @@ impl ScriptThread {
         }
     }
 
+    /// End the press of a mouse button whose release will not come.
+    fn handle_cancel_press(&self, cx: &mut JSContext, pipeline_id: PipelineId) {
+        let Some(document) = self.documents.borrow().find_document(pipeline_id) else {
+            return;
+        };
+        // The press itself may still wait for the next rendering: it comes first. A page that
+        // another has taken the place of gets nothing.
+        if document.is_fully_active() {
+            self.process_pending_input_events(cx, pipeline_id);
+        }
+        document.event_handler().cancel_press(cx);
+    }
+
     /// Tell the page's window, and its pictures, whether its `WebView` is hidden. Pictures of a
     /// page that stays hidden are given back.
     fn set_window_hidden(&self, window: &Window, hidden: bool) {
@@ -3825,6 +4052,10 @@ impl ScriptThread {
             let window = document.window();
             if window.is_top_level() {
                 let offset = window.scroll_offset(cx);
+                // Before `LeftScrolledAt`: see `handle_keep_entry_scroll`.
+                window
+                    .History(cx)
+                    .tell_of_current_entry((offset.x, offset.y));
                 // Also at the top: that replaces the place of an earlier leaving.
                 let _ = self.senders.pipeline_to_constellation_sender.send((
                     window.webview_id(),
@@ -3933,6 +4164,17 @@ impl ScriptThread {
         window
             .History(cx)
             .activate_state(cx, history_state_id, entry_key, url, sent);
+    }
+
+    fn handle_restore_entry_scrolls(
+        &self,
+        cx: &mut JSContext,
+        pipeline_id: PipelineId,
+        entries: Vec<KeptEntryScroll>,
+    ) {
+        if let Some(window) = self.documents.borrow().find_window(pipeline_id) {
+            window.History(cx).restore_entry_scrolls(entries);
+        }
     }
 
     /// The page that embeds `id`, which runs in another script thread, says what part of it
@@ -4161,6 +4403,9 @@ impl ScriptThread {
             document.script_animations().clear();
 
             if !document.window_detached() {
+                // Asked before the browsing context goes.
+                let was_a_tabs_page = window.is_top_level();
+
                 // We discard the browsing context after requesting layout shut down,
                 // to avoid running layout on detached iframes.
                 if discard_browsing_context == DiscardBrowsingContext::Yes {
@@ -4181,6 +4426,12 @@ impl ScriptThread {
                 window.clear_js_runtime();
                 // What the page held is free now.
                 servo_allocator::give_free_memory_back_later();
+
+                // Not for a frame, which pages make and drop all the time, and not in a
+                // thread with no page left, which ends and frees all.
+                if was_a_tabs_page && self.documents.borrow().iter().next().is_some() {
+                    self.collect_garbage_of_a_page_later();
+                }
             }
         }
 
@@ -4664,13 +4915,18 @@ impl ScriptThread {
 
         // Step 10. Set window's associated Document to document.
         window.init_document(&document);
-        // The state of the history entry is there before the first script runs. A redirect
-        // makes another document of the entry, which the state is not for.
-        if let Some(state) = incomplete.history_state.take() &&
-            final_url.as_url()[..Position::AfterQuery] ==
-                incomplete.load_data.url.as_url()[..Position::AfterQuery]
+        // The state of the history entry and its scroll restoration mode are there before the
+        // first script runs. A redirect makes another document of the entry, which they are
+        // not for.
+        if final_url.as_url()[..Position::AfterQuery] ==
+            incomplete.load_data.url.as_url()[..Position::AfterQuery]
         {
-            window.History(cx).restore_loaded_state(cx, state);
+            if incomplete.manual_scroll_restoration {
+                window.History(cx).restore_manual_scroll_restoration();
+            }
+            if let Some(state) = incomplete.history_state.take() {
+                window.History(cx).restore_loaded_state(cx, state);
+            }
         }
         // A frame below this page may ask for its origin before the list is set, and for good
         // where nothing is parsed (an initial `about:blank`).
@@ -4868,6 +5124,14 @@ impl ScriptThread {
                 ));
             return;
         };
+        let scrolls = match event.event.event {
+            InputEvent::Wheel(_) => true,
+            InputEvent::Touch(ref touch) => matches!(touch.event_type, TouchEventType::Move),
+            _ => false,
+        };
+        if scrolls {
+            self.last_scroll.set(Some(Instant::now()));
+        }
         document.event_handler().note_pending_input_event(event);
     }
 
@@ -5749,6 +6013,42 @@ impl ScriptThread {
             webview_id,
             pipeline_id,
             ScriptToConstellationMessage::FinishJavaScriptEvaluation(evaluation_id, result),
+        ));
+    }
+
+    fn handle_save_as_pdf(
+        &self,
+        webview_id: WebViewId,
+        pipeline_id: PipelineId,
+        request: PdfRequestId,
+        paper: PaperSize,
+    ) {
+        let document = self.documents.borrow().find_document(pipeline_id);
+        let result = match document {
+            Some(document) => {
+                let title = document.Title();
+                let language = document
+                    .GetDocumentElement()
+                    .map(|root| root.get_string_attribute(&local_name!("lang")))
+                    .unwrap_or_default();
+                document
+                    .window()
+                    .layout()
+                    .write_pdf(paper, &title.str(), &language.str())
+            },
+            None => Err(PdfError::NotReady),
+        };
+        // The first process refuses a larger one, and counts it against this process.
+        let result = result.and_then(|pdf| {
+            if pdf.len() > MOST_PDF_BYTES {
+                return Err(PdfError::TooLarge);
+            }
+            Ok(GenericSharedMemory::from_vec(pdf))
+        });
+        let _ = self.senders.pipeline_to_constellation_sender.send((
+            webview_id,
+            pipeline_id,
+            ScriptToConstellationMessage::FinishSaveAsPdf(request, result),
         ));
     }
 

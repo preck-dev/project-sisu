@@ -124,9 +124,9 @@ use embedder_traits::{
     InputEventOutcome, JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId, KeyboardEvent,
     LoadStatus, MediaSessionActionType, MediaSessionEvent, MediaSessionPlaybackState,
     MouseButtonAction, MouseButtonEvent, NO_PRIVATE_SESSION, NewWebViewDetails, PaintHitTestResult,
-    PermissionFeature, Theme, ViewportDetails, WakeLockDelegate, WakeLockType, WebDriverCommandMsg,
-    WebDriverCookieCommand, WebDriverLoadStatusMessage, WebDriverScriptCommand, files_of_send_keys,
-    route_for_processes,
+    PaperSize, PdfError, PdfRequestId, PermissionFeature, Theme, ViewportDetails, WakeLockDelegate,
+    WakeLockType, WebDriverCommandMsg, WebDriverCookieCommand, WebDriverLoadStatusMessage,
+    WebDriverScriptCommand, files_of_send_keys, route_for_processes,
 };
 use euclid::default::Size2D as UntypedSize2D;
 use fonts::SystemFontServiceProxy;
@@ -167,7 +167,8 @@ use script_traits::{
 use servo_background_hang_monitor::HangMonitorRegister;
 use servo_base::generic_channel;
 use servo_base::generic_channel::{
-    GenericCallback, GenericReceiver, GenericSend, GenericSender, RoutedReceiver, SendError,
+    GenericCallback, GenericReceiver, GenericSend, GenericSender, GenericSharedMemory,
+    RoutedReceiver, SendError,
 };
 use servo_base::id::{
     BrowsingContextId, CONSTELLATION_PIPELINE_NAMESPACE_ID, FIRST_CONTENT_PIPELINE_NAMESPACE_ID,
@@ -186,15 +187,16 @@ use servo_config::{opts, pref};
 use servo_constellation_traits::{
     AuxiliaryWebViewCreationRequest, AuxiliaryWebViewCreationResponse, ConstellationInterest,
     EmbedderToConstellationMessage, HistoryEntryKey, HistoryTraversalSource, IFrameLoadInfo,
-    IFrameLoadInfoWithData, IFrameSizeMsg, IFrameVisiblePart, LoadData, LoadOrigin, LogEntry,
-    MessagePortMsg, NavigationHistoryBehavior, NavigationRequestNumber, PaintMetricEvent,
-    PortMessageTask, PortTransferInfo, RemoteFocusOperation, SWManagerSenders,
+    IFrameLoadInfoWithData, IFrameSizeMsg, IFrameVisiblePart, KeptEntryScroll, LoadData,
+    LoadOrigin, LogEntry, MessagePortMsg, NavigationHistoryBehavior, NavigationRequestNumber,
+    PaintMetricEvent, PortMessageTask, PortTransferInfo, RemoteFocusOperation, SWManagerSenders,
     ScreenshotReadinessResponse, ScriptToConstellationMessage, ScriptToConstellationSender,
     ScrollStateUpdate, ServiceWorkerAlgorithm, ServiceWorkerManagerFactory,
     ServiceWorkerManagerMsg, ServiceWorkerMsg, SessionHistoryTraversalRequest,
     SharedWorkerClientMessage, SharedWorkerConnect, SharedWorkerManagerMessage,
     SharedWorkerManagerSenders, StructuredSerializedData, TargetSnapshotParams, TraversalDirection,
     UserContentManagerAction, WindowSizeType, WorkerAnimationFrameTick,
+    service_worker_manager_channel,
 };
 use servo_url::{Host, ImmutableOrigin, OriginSnapshot, ServoUrl};
 use storage_traits::StorageThreads;
@@ -225,10 +227,12 @@ use crate::frame_request::{FrameLoad, load_for_parent, route_frame_load};
 use crate::kept_history_states::origin_to_keep;
 use crate::left_page::left_page_to_discard;
 use crate::load_checks::{is_address_of_a_page, is_initial_about_blank, load_after_crash};
+use crate::manager_sender::ManagerSender;
 #[cfg(feature = "multiprocess")]
 use crate::media_processes::{MediaProcessSetup, MediaProcesses, web_view_of_page};
 #[cfg(feature = "multiprocess")]
 use crate::orphaned_ports::OrphanedPorts;
+use crate::pending_pdfs::PendingPdfs;
 use crate::pipeline::{Pipeline, TabPage};
 use crate::port_backlog::{MOST_SHARED_IN_ONE_MESSAGE, PortBacklog, PortSender, what_goes_after};
 use crate::port_transfer::{Asker, MessagePortInfo, TransferState, may_disentangle};
@@ -403,7 +407,7 @@ struct SharedWorkerChannels {
 
 /// What the constellation keeps of a service worker manager that it sends to.
 struct ServiceWorkerManagerHandle {
-    sender: GenericSender<ServiceWorkerMsg>,
+    sender: ManagerSender<ServiceWorkerMsg>,
     compile_share: ManagerShare,
 }
 
@@ -443,7 +447,7 @@ mod existing_contexts_tests {
 }
 
 /// Whether a browsing context shows the document of this pipeline.
-fn is_shown(
+pub(crate) fn is_shown(
     pipelines: &FxHashMap<PipelineId, Pipeline>,
     browsing_contexts: &FxHashMap<BrowsingContextId, BrowsingContext>,
     pipeline_id: PipelineId,
@@ -456,7 +460,7 @@ fn is_shown(
 }
 
 /// Whether every document above `browsing_context_id` is the one that its frame or tab shows.
-fn is_in_shown_page(
+pub(crate) fn is_in_shown_page(
     pipelines: &FxHashMap<PipelineId, Pipeline>,
     browsing_contexts: &FxHashMap<BrowsingContextId, BrowsingContext>,
     browsing_context_id: BrowsingContextId,
@@ -492,6 +496,10 @@ pub struct Constellation<STF, SWF> {
     /// via a per-process installer.
     namespace_receiver: RoutedReceiver<PipelineNamespaceRequest>,
     pub(crate) namespace_ipc_sender: GenericSender<PipelineNamespaceRequest>,
+
+    /// The page that is being made next, if its history entry has
+    /// `history.scrollRestoration` set to `manual`.
+    new_page_with_manual_scroll: Option<PipelineId>,
 
     /// The navigations of content processes that were redirected to another site, from the
     /// gates of their network channels (#941).
@@ -787,6 +795,9 @@ pub struct Constellation<STF, SWF> {
     /// still waiting in it), so this answers for it (issue #1375).
     pending_javascript_evaluations: FxHashMap<JavaScriptEvaluationId, PipelineId>,
 
+    /// The questions for a page as a PDF that are not answered, and the page that was asked.
+    pending_pdfs: PendingPdfs,
+
     /// Bitmask which indicates which combination of mouse buttons are
     /// currently being pressed.
     pressed_mouse_buttons: MouseButtons,
@@ -978,7 +989,9 @@ where
                 servo_base::threadboost::boost_thread(ThreadPriority::Elevated, BoostAffinity::Boost);
                 let (script_ipc_sender, script_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
-                let script_receiver = route_for_processes(script_ipc_receiver, opts::get().multiprocess);
+                let script_receiver =
+                    route_for_processes(script_ipc_receiver, opts::get().multiprocess)
+                        .expect("a thread to read a channel");
 
                 let (namespace_ipc_sender, namespace_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
@@ -991,7 +1004,9 @@ where
                 let (media_ipc_sender, media_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
                 #[cfg(feature = "multiprocess")]
-                let media_receiver = route_for_processes(media_ipc_receiver, opts::get().multiprocess);
+                let media_receiver =
+                    route_for_processes(media_ipc_receiver, opts::get().multiprocess)
+                        .expect("a thread to read a channel");
 
                 #[cfg(feature = "multiprocess")]
                 let (redirect_sender, redirect_receiver) = unbounded();
@@ -999,15 +1014,15 @@ where
                 let (background_hang_monitor_ipc_sender, background_hang_monitor_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
                 let background_hang_monitor_receiver =
-                    route_for_processes(background_hang_monitor_ipc_receiver, opts::get().multiprocess);
+                    route_for_processes(background_hang_monitor_ipc_receiver, opts::get().multiprocess)
+                        .expect("a thread to read a channel");
 
-                let (sw_manager_sender, sw_manager_ipc_receiver) =
-                    generic_channel::channel().expect("ipc channel failure");
-                let sw_manager_receiver = sw_manager_ipc_receiver.route_preserving_errors();
-                let (private_sw_manager_sender, private_sw_manager_ipc_receiver) =
-                    generic_channel::channel().expect("ipc channel failure");
-                let private_sw_manager_receiver =
-                    private_sw_manager_ipc_receiver.route_preserving_errors();
+                let (sw_manager_sender, sw_manager_receiver) =
+                    service_worker_manager_channel(opts::get().multiprocess)
+                        .expect("a channel for service worker managers");
+                let (private_sw_manager_sender, private_sw_manager_receiver) =
+                    service_worker_manager_channel(opts::get().multiprocess)
+                        .expect("a channel for service worker managers");
                 let (shared_worker_exit_sender, shared_worker_exit_receiver) = unbounded();
 
                 // If we are in multiprocess mode,
@@ -1067,6 +1082,7 @@ where
                     service_workers_pending_update: Default::default(),
                     namespace_receiver,
                     namespace_ipc_sender,
+                    new_page_with_manual_scroll: None,
                     #[cfg(feature = "multiprocess")]
                     redirect_receiver,
                     #[cfg(feature = "multiprocess")]
@@ -1158,6 +1174,7 @@ where
                     pages_left: 0,
                     stopping: Default::default(),
                     pending_javascript_evaluations: Default::default(),
+                    pending_pdfs: Default::default(),
                     pressed_mouse_buttons: MouseButtons::empty(),
                     active_keyboard_modifiers: Modifiers::empty(),
                     hard_fail,
@@ -1666,6 +1683,8 @@ where
             target_snapshot_params,
             frame_name: name,
             history_state,
+            manual_scroll_restoration: self.new_page_with_manual_scroll.take() ==
+                Some(new_pipeline_id),
             redirect: redirect.map(Box::new),
         };
         let is_in_its_tab = self.a_new_page_belongs_to_its_tab(parent_pipeline_id);
@@ -2398,6 +2417,9 @@ where
             EmbedderToConstellationMessage::PaintMetric(pipeline_id, paint_metric_event) => {
                 self.handle_paint_metric(pipeline_id, paint_metric_event);
             },
+            EmbedderToConstellationMessage::SaveAsPdf(webview_id, request, paper) => {
+                self.handle_save_as_pdf(webview_id, request, paper);
+            },
             EmbedderToConstellationMessage::EvaluateJavaScript(
                 webview_id,
                 evaluation_id,
@@ -2626,6 +2648,48 @@ where
         } else {
             self.pending_javascript_evaluations
                 .insert(evaluation_id, pipeline_id);
+        }
+    }
+
+    /// Asks the page of `webview_id` for itself as a PDF.
+    fn handle_save_as_pdf(
+        &mut self,
+        webview_id: WebViewId,
+        request: PdfRequestId,
+        paper: PaperSize,
+    ) {
+        let browsing_context_id = BrowsingContextId::from(webview_id);
+        let Some(pipeline) = self
+            .browsing_contexts
+            .get(&browsing_context_id)
+            .and_then(|browsing_context| self.pipelines.get(&browsing_context.pipeline_id))
+        else {
+            self.finish_save_as_pdf(request, Err(PdfError::NotReady));
+            return;
+        };
+
+        let pipeline_id = pipeline.id;
+        let question = ScriptThreadMessage::SaveAsPdf(webview_id, pipeline_id, request, paper);
+        if pipeline.event_loop.send(question).is_err() {
+            self.finish_save_as_pdf(request, Err(PdfError::Failed));
+        } else {
+            self.pending_pdfs.ask(request, pipeline_id);
+        }
+    }
+
+    fn finish_save_as_pdf(
+        &mut self,
+        request: PdfRequestId,
+        result: Result<GenericSharedMemory, PdfError>,
+    ) {
+        self.constellation_to_embedder_proxy
+            .send(ConstellationToEmbedderMsg::FinishSaveAsPdf(request, result));
+    }
+
+    /// Answers the questions for a PDF that the page `pipeline_id`, which is gone, has not answered.
+    fn fail_pdfs(&mut self, pipeline_id: PipelineId) {
+        for request in self.pending_pdfs.page_gone(pipeline_id) {
+            self.finish_save_as_pdf(request, Err(PdfError::Failed));
         }
     }
 
@@ -2933,6 +2997,9 @@ where
                     url_before,
                     entry_key,
                 );
+            },
+            ScriptToConstellationMessage::KeepEntryScroll(kept) => {
+                self.handle_keep_entry_scroll(source_pipeline_id, kept);
             },
             // Handle a forward or back request
             ScriptToConstellationMessage::TraverseHistory(request) => {
@@ -3270,6 +3337,12 @@ where
                 {
                     self.pending_javascript_evaluations.remove(&evaluation_id);
                     self.handle_finish_javascript_evaluation(evaluation_id, result)
+                }
+            },
+            ScriptToConstellationMessage::FinishSaveAsPdf(request, result) => {
+                // Only the page that was asked answers, and only once.
+                if self.pending_pdfs.answered_by(request, source_pipeline_id) {
+                    self.finish_save_as_pdf(request, result);
                 }
             },
             ScriptToConstellationMessage::ForwardKeyboardScroll(pipeline_id, scroll, repeat) => {
@@ -4785,6 +4858,12 @@ where
                 };
 
                 let compile_share = ManagerShare::new(starter_share);
+                // Before the record goes to what watches the process.
+                let manager_sender = ManagerSender::new(
+                    own_sender,
+                    manager_record.as_ref().filter(|_| opts::get().multiprocess),
+                    "service-worker-manager-port",
+                );
                 #[cfg(feature = "multiprocess")]
                 if opts::get().multiprocess {
                     let Some((sender, receiver)) = generic_channel::channel() else {
@@ -4831,7 +4910,7 @@ where
                 }
 
                 entry.insert(ServiceWorkerManagerHandle {
-                    sender: own_sender,
+                    sender: manager_sender,
                     compile_share,
                 })
             },
@@ -5286,6 +5365,7 @@ where
         );
 
         self.fail_javascript_evaluations(pipeline_id);
+        self.fail_pdfs(pipeline_id);
         self.stop_waiting_for_pending_service_worker_state_update(&pipeline_id);
 
         // The media process of a page ends when its content process holds the page no more.
@@ -5648,13 +5728,30 @@ where
         pipeline_id: PipelineId,
     ) -> Option<NeedsToReload> {
         let load_data = load_from_history(self.refresh_load_data(pipeline_id)?);
+        let on_entry = self.pipelines.get(&pipeline_id)?.history_entry_key;
         let webview = self.webviews.get_mut(&webview_id)?;
-        Some(webview.session_history.split_lost_document(
+        let mut entry_keys = webview.session_history.entry_keys_in_order(pipeline_id);
+        // History has cut all but one of the page's entries, or it never had another: the one
+        // that the page is on, which a reload may have renamed.
+        if entry_keys.is_empty() {
+            entry_keys.push(on_entry);
+        }
+        // The first entry stays with the lost page's id.
+        let mut documents = vec![pipeline_id];
+        let present = webview.session_history.split_lost_document(
             browsing_context_id,
             pipeline_id,
             load_data,
-            PipelineId::new,
-        ))
+            || {
+                let id = PipelineId::new();
+                documents.push(id);
+                id
+            },
+        );
+        webview
+            .kept_entry_scrolls
+            .split_lost_page(pipeline_id, documents.into_iter().zip(entry_keys));
+        Some(present)
     }
 
     /// Shows the crash page in the frame `browsing_context_id`, whose page `pipeline_id` is
@@ -5987,6 +6084,10 @@ where
 
     #[servo_tracing::instrument(skip_all)]
     fn handle_set_has_system_focus(&mut self, webview_id: WebViewId, has_system_focus: bool) {
+        // Another window takes the release of a button that is held.
+        if !has_system_focus {
+            self.cancel_held_press(webview_id);
+        }
         let Some(webview) = self.webviews.get_mut(&webview_id) else {
             return warn!("Tried to focus a nonexistent WebView: {webview_id:?}");
         };
@@ -6031,6 +6132,26 @@ where
                 }
                 self.handled_warnings.push_back((thread_name, reason));
             },
+        }
+    }
+
+    /// Take away the press of a mouse button that stands on a page of this web view, and tell
+    /// the page (issue #2688).
+    fn cancel_held_press(&mut self, webview_id: WebViewId) {
+        let Some(press) = self
+            .webviews
+            .get_mut(&webview_id)
+            .and_then(ConstellationWebView::take_held_press)
+        else {
+            return;
+        };
+        self.pressed_mouse_buttons &= !press.buttons;
+        if let Some(pipeline) = self.pipelines.get(&press.pipeline_id) &&
+            let Err(error) = pipeline
+                .event_loop
+                .send(ScriptThreadMessage::CancelPress(press.pipeline_id))
+        {
+            warn!("Sending CancelPress to script failed ({error}).");
         }
     }
 
@@ -6682,10 +6803,11 @@ where
     /// the channel that its service worker managers answer on. `None` if not all of it can be
     /// made; [`Self::private_session_missing`] then says so.
     fn start_private_session(&mut self) -> Option<(ResourceThreads, StorageThreads)> {
-        let started = generic_channel::channel().and_then(|(sender, receiver)| {
+        let channel = service_worker_manager_channel(opts::get().multiprocess);
+        let started = channel.and_then(|(sender, receiver)| {
             let threads = (self.new_private_session_threads)(self.private_session)?;
             self.private_sw_manager_sender = sender;
-            self.private_sw_manager_receiver = receiver.route_preserving_errors();
+            self.private_sw_manager_receiver = receiver;
             Some(threads)
         });
         self.private_session_missing = started.is_none();
@@ -7018,6 +7140,12 @@ where
         debug_assert_eq!(browsing_context_size, load_info.viewport_details);
 
         // Create the new pipeline, attached to the parent and push to pending changes
+        self.note_scroll_restoration_of_reload(
+            webview_id,
+            browsing_context_id,
+            &load_data,
+            new_pipeline_id,
+        );
         let history_state_id = self.history_state_of_reload(browsing_context_id, &load_data);
         let history_state = history_state_id.and_then(|id| {
             let flags =
@@ -8641,6 +8769,12 @@ where
                 }
 
                 let new_pipeline_id = PipelineId::new();
+                self.note_scroll_restoration_of_reload(
+                    webview_id,
+                    browsing_context_id,
+                    &load_data,
+                    new_pipeline_id,
+                );
                 let history_state_id =
                     self.history_state_of_reload(browsing_context_id, &load_data);
                 let history_state = history_state_id.and_then(|id| {
@@ -9122,6 +9256,10 @@ where
         let Some(webview) = self.webviews.get_mut(&webview_id) else {
             return warn!("Ignoring navigation in non-existent WebView ({webview_id:?}).");
         };
+
+        webview
+            .kept_entry_scrolls
+            .new_entry(pipeline_id, old_key, entry_key);
 
         let diff = SessionHistoryDiff::Hash {
             pipeline_reloader: NeedsToReload::No(pipeline_id),
@@ -9887,6 +10025,7 @@ where
                     target_snapshot_params.sandboxing_flags;
                 let history_state = history_state_id
                     .and_then(|id| self.history_state_to_send(webview_id, flags, is_private, id));
+                self.note_scroll_restoration_for(webview_id, pipeline_id, new_pipeline_id);
                 self.new_pipeline(
                     new_pipeline_id,
                     browsing_context_id,
@@ -10178,6 +10317,74 @@ where
         let _ = response_sender.send(length as u32);
     }
 
+    /// The document of `pipeline_id` says what to keep of one of its entries.
+    fn handle_keep_entry_scroll(&mut self, pipeline_id: PipelineId, mut kept: KeptEntryScroll) {
+        let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
+            return;
+        };
+        let Some(webview) = self.webviews.get_mut(&pipeline.webview_id) else {
+            return;
+        };
+        // No more is kept than the history has entries, whatever the process says.
+        if let Some(entry_key) = kept.entry_key &&
+            pipeline.history_entry_key != kept.entry_key &&
+            !webview
+                .session_history
+                .entry_keys_of(pipeline_id)
+                .contains(&entry_key)
+        {
+            return;
+        }
+        // Left before it was put back where the one before it was: the top that it says it is
+        // at is not where the person left it.
+        if webview.unrestored_scroll.contains(&pipeline_id) && kept.place == Some((0., 0.)) {
+            kept.place = None;
+        }
+        webview.kept_entry_scrolls.keep(pipeline_id, kept);
+    }
+
+    /// The page `new_pipeline_id`, which is not made yet, is for the entry of `replaced` that
+    /// the history is at: note whether that one restores its scroll position itself.
+    fn note_scroll_restoration_for(
+        &mut self,
+        webview_id: WebViewId,
+        replaced: PipelineId,
+        new_pipeline_id: PipelineId,
+    ) {
+        let of_pipeline = self
+            .pipelines
+            .get(&replaced)
+            .map(|pipeline| pipeline.history_entry_key);
+        let manual = self.webviews.get(&webview_id).is_some_and(|webview| {
+            let entry_key = webview
+                .session_history
+                .entry_key_of(replaced)
+                .unwrap_or_else(|| webview.kept_entry_scrolls.left_on(replaced, of_pipeline));
+            webview.kept_entry_scrolls.is_manual(replaced, entry_key)
+        });
+        self.new_page_with_manual_scroll = manual.then_some(new_pipeline_id);
+    }
+
+    /// [`Self::note_scroll_restoration_for`] the page that a reload makes.
+    fn note_scroll_restoration_of_reload(
+        &mut self,
+        webview_id: WebViewId,
+        browsing_context_id: BrowsingContextId,
+        load_data: &LoadData,
+        new_pipeline_id: PipelineId,
+    ) {
+        if !load_data.reload_navigation || load_data.crash.is_some() {
+            return;
+        }
+        if let Some(shown) = self
+            .browsing_contexts
+            .get(&browsing_context_id)
+            .map(|context| context.pipeline_id)
+        {
+            self.note_scroll_restoration_for(webview_id, shown, new_pipeline_id);
+        }
+    }
+
     #[servo_tracing::instrument(skip_all)]
     fn handle_push_history_state_msg(
         &mut self,
@@ -10218,6 +10425,10 @@ where
         let Some(webview) = self.webviews.get_mut(&webview_id) else {
             return warn!("Ignoring history change in non-existent WebView ({webview_id:?}).");
         };
+
+        webview
+            .kept_entry_scrolls
+            .new_entry(pipeline_id, old_key, Some(entry_key));
 
         let diff = SessionHistoryDiff::Pipeline {
             pipeline_reloader: NeedsToReload::No(pipeline_id),
@@ -10470,6 +10681,18 @@ where
             .left_scroll_positions
             .retain(|pipeline_id, _| is_there(pipeline_id));
         webview.unrestored_scroll.retain(is_there);
+        let history = &webview.session_history;
+        webview.kept_entry_scrolls.retain(|page| {
+            is_there(&page).then(|| {
+                let mut keys = history.entry_keys_of(page);
+                keys.extend(
+                    self.pipelines
+                        .get(&page)
+                        .and_then(|pipeline| pipeline.history_entry_key),
+                );
+                keys
+            })
+        });
         let is_private = webview.is_private;
         self.delete_history_states(is_private, gone);
     }
@@ -11297,6 +11520,13 @@ where
         if !webview.set_hidden(hidden) {
             return;
         }
+        // The release of a press that a hidden tab holds goes to the tab that is shown.
+        if hidden {
+            self.cancel_held_press(webview_id);
+        }
+        let Some(webview) = self.webviews.get_mut(&webview_id) else {
+            return;
+        };
         if !hidden {
             let has_focus = webview.has_system_focus();
             self.note_shown_tab(webview_id, has_focus);
@@ -11570,9 +11800,41 @@ where
                         replace_reloader.clone(),
                         NeedsToReload::No(change.new_pipeline_id),
                     );
-                    webview
+                    let names = webview
                         .session_history
                         .name_entries_of_new_document(change.new_pipeline_id);
+
+                    // What is kept of the entries goes to the new document of the same page,
+                    // and to no other.
+                    if same_page {
+                        let (NeedsToReload::No(replaced) | NeedsToReload::Yes(replaced, _)) =
+                            replace_reloader;
+                        let kept = &mut webview.kept_entry_scrolls;
+                        let of_pipeline = self
+                            .pipelines
+                            .get(&replaced)
+                            .map(|pipeline| pipeline.history_entry_key);
+                        let left_on = kept.left_on(replaced, of_pipeline);
+                        kept.move_to_new_document(replaced, change.new_pipeline_id, names, left_on);
+                        if let Some(pipeline) = self.pipelines.get_mut(&change.new_pipeline_id) {
+                            // A page that history loads again may be for another entry than
+                            // the one that the page before was left at. Only the tab's page
+                            // says where it was when it was left; a frame's place may be old.
+                            if matches!(replace_reloader, NeedsToReload::Yes(..)) &&
+                                change.browsing_context_id ==
+                                    BrowsingContextId::from(change.webview_id) &&
+                                let Some(place) = kept.place(change.new_pipeline_id, None)
+                            {
+                                pipeline.scroll_to_restore = Some(place);
+                            }
+                            let others = kept.of_other_entries(change.new_pipeline_id);
+                            if !others.is_empty() {
+                                let _ = pipeline.event_loop.send(
+                                    ScriptThreadMessage::RestoreEntryScrolls(pipeline.id, others),
+                                );
+                            }
+                        }
+                    }
 
                     // A reload: the entries name the states of the documents before this
                     // one, which has stored none of them.
@@ -12478,14 +12740,18 @@ where
     }
 
     /// History may load the page `pipeline_id`, which is let go, again: with the state that
-    /// it has now.
+    /// it has now, and on the entry that it is on now.
     fn keep_state_of_let_go(&mut self, webview_id: WebViewId, pipeline_id: PipelineId) {
-        if let Some(state) = self
-            .pipelines
-            .get(&pipeline_id)
-            .and_then(|pipeline| pipeline.history_state_id) &&
-            let Some(webview) = self.webviews.get_mut(&webview_id)
-        {
+        let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
+            return;
+        };
+        let Some(webview) = self.webviews.get_mut(&webview_id) else {
+            return;
+        };
+        webview
+            .kept_entry_scrolls
+            .let_go(pipeline_id, pipeline.history_entry_key);
+        if let Some(state) = pipeline.history_state_id {
             webview.kept_history_states.let_go(pipeline_id, state);
         }
     }

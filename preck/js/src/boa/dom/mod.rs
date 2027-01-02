@@ -131,6 +131,7 @@ mod conversions;
 mod handle;
 mod inherit;
 pub mod interface;
+mod late_interfaces;
 mod live;
 mod macros;
 mod mutable;
@@ -150,6 +151,7 @@ mod wrap;
 pub use self::cell::{DomRefCell, Ref, RefCell, RefMut};
 pub use self::handle::{Dom, DomRoot, MAX_ALIGN};
 pub use self::inherit::{DomStruct, Inherits};
+pub use self::late_interfaces::{LateInterfaces, defer_interfaces};
 pub use self::live::{live_objects, live_wrappers};
 pub use self::mutable::{DomOnceCell, MutDom, MutNullableDom, UnrootedDom};
 pub use self::named_properties::{WindowNamedGetter, new_named_properties_object};
@@ -194,4 +196,6 @@ pub use self::wrap::{
     wrap_with_proto, wrapper_realm, wrapper_world,
 };
 #[cfg(target_pointer_width = "64")]
-pub(crate) use self::wrap::{PendingGlobal, global_object, is_error_wrapper};
+pub(crate) use self::wrap::{
+    PendingGlobal, error_stack, global_object, is_error_wrapper, set_error_stack,
+};

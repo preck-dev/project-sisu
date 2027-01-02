@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "components/media/examples",
+    "components/media/segments",
     "components/svg",
     "components/vedro/backends/sqlite",
     "components/vedro/sql",
@@ -36,7 +37,7 @@ publish = true
 # Please also note, that the **default** Rust version in rust-toolchain.toml may be
 # bumped freely.
 # Skip 1.90 which causes mis-compilation: https://github.com/rust-lang/rust/issues/147265
-rust-version = "1.89.0"
+rust-version = "1.92.0"
 
 [workspace.dependencies]
 accesskit = { version = "0.25", features = ["serde"] }
@@ -61,8 +62,8 @@ base64 = "0.23.0"
 base64ct = { version = "1.8", features = ["alloc"] }
 bitflags = "2.11"
 blurmock = "0.1.2"
-boa_engine = { git = "https://github.com/Preckster/boa", rev = "4045f18ae1ae1f73930d51bf3ee06152f2ad6211", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
-boa_gc = { git = "https://github.com/Preckster/boa", rev = "4045f18ae1ae1f73930d51bf3ee06152f2ad6211", features = ["crossbeam-channel"] }
+boa_engine = { git = "https://github.com/Preckster/boa", rev = "7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
+boa_gc = { git = "https://github.com/Preckster/boa", rev = "7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2", features = ["crossbeam-channel"] }
 bpaf = "0.9.26"
 brotli = "9.1.1"
 btleplug = "0.13"
@@ -129,6 +130,7 @@ gstreamer-sdp = "0.25"
 gstreamer-sys = "0.25"
 gstreamer-video = "0.25"
 gstreamer-webrtc = { version = "0.25", features = ["v1_18"] }
+h2 = "0.4"
 half = "2"
 hashlink = "0.12"
 harfrust = "0.15"
@@ -154,7 +156,7 @@ imsz = "0.4"
 indexmap = { version = "2.14.0", features = ["std"] }
 inventory = "0.3.24"
 # Our fork of ipc-channel 0.23.1. See docs/decisions/0004-windows-transport.md.
-ipc-channel = { git = "https://github.com/Preckster/ipc-channel", rev = "5f9667489d03c143ee5134c29e2d4bbdddb0de45" }
+ipc-channel = { git = "https://github.com/Preckster/ipc-channel", rev = "b422f93433f58c544829976c49ada1a120c7b061" }
 ipnet = "2"
 itertools = "0.16"
 jiff = "1.0.0"
@@ -164,6 +166,9 @@ k12 = "0.5"
 keccak = "0.2"
 keyboard-types = { version = "0.8.3", features = ["serde", "webdriver"] }
 kurbo = { version = "0.13.1", features = ["euclid"] }
+# Writes the PDF of a page (docs/design/printing.md). Without `simple-text`, which shapes text:
+# layout has done that already.
+krilla = { version = "0.8.2", default-features = false }
 libc = "0.2"
 # zlib in Rust, under zlib's C names, for the C and C++ code that calls zlib (issue #1251).
 libz-rs-sys = { version = "0.6.10", features = ["export-symbols"] }
@@ -255,6 +260,7 @@ realfft = "3.5.0"
 regex = "1.12"
 resvg = "0.51.0"
 rfd = "0.18.0"
+rubato = "5.2"
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 rustc-demangle = "0.1"
@@ -297,6 +303,8 @@ stylo_traits = { git = "https://github.com/Preckster/stylo", rev = "649b9871c64a
 surfman = "0.14.0"
 svgtypes = "0.16"
 swapper = "0.1"
+symphonia = { version = "0.6.1", default-features = false, features = ["adpcm", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+symphonia-opus = "0.1.3"
 syn = { version = "2", default-features = false, features = ["clone-impls", "derive", "parsing"] }
 synstructure = "0.13"
 sys-locale = "0.3"
@@ -419,6 +427,7 @@ servo-media-gstreamer-render-android = { version = "=0.9.0", path = "components/
 servo-media-gstreamer-render-unix = { version = "=0.9.0", path = "components/media/backends/gstreamer/render-unix" }
 servo-media-ohos = { version = "=0.9.0", path = "components/media/backends/ohos" }
 servo-media-player = { version = "=0.9.0", path = "components/media/player" }
+servo-media-rust = { version = "=0.9.0", path = "components/media/backends/rust" }
 servo-media-streams = { version = "=0.9.0", path = "components/media/streams" }
 servo-media-traits = { version = "=0.9.0", path = "components/media/traits" }
 servo-media-webrtc = { version = "=0.9.0", path = "components/media/webrtc" }

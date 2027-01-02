@@ -94,10 +94,12 @@ impl MixedMessage {
                 ScriptThreadMessage::SetDocumentActivity(id, ..) => Some(*id),
                 ScriptThreadMessage::SetThrottled(id, ..) => Some(*id),
                 ScriptThreadMessage::SetWebViewHidden(id, ..) => Some(*id),
+                ScriptThreadMessage::CancelPress(id) => Some(*id),
                 ScriptThreadMessage::NavigateIframe(id, ..) => Some(*id),
                 ScriptThreadMessage::PostMessage { target: id, .. } => Some(*id),
                 ScriptThreadMessage::UpdatePipelineId(_, _, _, id, _) => Some(*id),
                 ScriptThreadMessage::UpdateHistoryState(id, ..) => Some(*id),
+                ScriptThreadMessage::RestoreEntryScrolls(id, ..) => Some(*id),
 
                 ScriptThreadMessage::FocusDocumentAsPartOfFocusingSteps(id, ..) => Some(*id),
                 ScriptThreadMessage::UnfocusDocumentAsPartOfFocusingSteps(id, ..) => Some(*id),
@@ -118,6 +120,7 @@ impl MixedMessage {
                 ScriptThreadMessage::SetWebGPUPort(..) => None,
                 ScriptThreadMessage::SetScrollStates(id, ..) => Some(*id),
                 ScriptThreadMessage::EvaluateJavaScript(_, id, _, _) => Some(*id),
+                ScriptThreadMessage::SaveAsPdf(_, id, _, _) => Some(*id),
                 ScriptThreadMessage::SendImageKeysBatch(..) => None,
                 ScriptThreadMessage::SetConnectionIsDirect(..) => None,
                 ScriptThreadMessage::PreferencesUpdated(..) => None,
@@ -468,6 +471,7 @@ impl ScriptThreadReceivers {
         task_queue: &TaskQueue<MainThreadScriptMsg>,
         timer_scheduler: &TimerScheduler,
         fully_active: &FxHashSet<PipelineId>,
+        wake_at: Option<Instant>,
     ) -> MixedMessage {
         let mut select = Select::new();
 
@@ -524,7 +528,12 @@ impl ScriptThreadReceivers {
             }
         };
 
-        if let Some(deadline) = timer_scheduler.next_deadline() {
+        let deadline = timer_scheduler
+            .next_deadline()
+            .into_iter()
+            .chain(wake_at)
+            .min();
+        if let Some(deadline) = deadline {
             select
                 .select_deadline(deadline)
                 .map(message_from_operation)

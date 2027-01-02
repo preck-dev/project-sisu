@@ -322,9 +322,9 @@ impl App {
 
     /// Something an assistive tool asked of an item of the history page.
     pub(super) fn history_node_action(&mut self, request: &ActionRequest) -> Task<Message> {
-        let Some(stop) = access::history_item_of(request.target_node)
+        let Some((stop, expanded)) = access::history_item_of(request.target_node)
             .and_then(|index| self.history_items.get(index))
-            .and_then(|item| item.stop.clone())
+            .and_then(|item| Some((item.stop.clone()?, item.expanded)))
         else {
             return Task::none();
         };
@@ -332,6 +332,14 @@ impl App {
         note!("{}", node_action_line(request.action, &stop));
         match request.action {
             AccessAction::Click => self.history_act(stop),
+            // The dots of a row: pressed only where that gives what was asked for.
+            AccessAction::Expand | AccessAction::Collapse => {
+                if expanded == Some(request.action == AccessAction::Collapse) {
+                    self.history_act(stop)
+                } else {
+                    Task::none()
+                }
+            },
             _ => {
                 if self.history.stops().contains(&stop) {
                     self.history.focus = stop;

@@ -27,15 +27,18 @@ mod embedder;
 mod event_loop;
 mod frame_load;
 mod frame_request;
+mod kept_entry_scrolls;
 mod kept_history_states;
 mod keyboard_focus;
 mod left_page;
 mod load_checks;
 mod logging;
+mod manager_sender;
 #[cfg(feature = "multiprocess")]
 mod media_processes;
 #[cfg(feature = "multiprocess")]
 mod orphaned_ports;
+mod pending_pdfs;
 mod pipeline;
 mod port_backlog;
 mod port_transfer;

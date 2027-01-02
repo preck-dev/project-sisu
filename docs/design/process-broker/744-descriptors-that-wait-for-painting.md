@@ -43,7 +43,8 @@ The count of a region goes with the region (`GenericSharedMemory::hold`), so it 
 back while the descriptor is open. **No copy is made before the message waits** any more; #713
 copied every picture and font on the router thread, which all processes share, and what waited
 became memory of the first process without a bound (#719). What waits is now at most the share of
-descriptors in number; its size in bytes is still not bounded (#719).
+descriptors in number; its size in bytes is bounded by
+[#719](719-waiting-messages.md).
 
 **What an honest page can lose.** A process that is alone has at least half of the budget (3,072 of
 6,144 at a limit of 8,192) for what waits and what it asks for together. A page that sends more

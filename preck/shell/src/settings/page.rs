@@ -1668,6 +1668,17 @@ impl Page {
         }
     }
 
+    /// The list that is open is closed and nothing in it is chosen, as an assistive tool's
+    /// Collapse does: the keyboard stays, and is on the value in force again.
+    pub fn close_list(&mut self) {
+        if self.open &&
+            let Stop::Thing(id) = self.focus
+        {
+            self.open = false;
+            self.on = Some(self.value(id));
+        }
+    }
+
     /// A click on a category.
     pub fn show_category(&mut self, cat: Cat) {
         if self.question.is_some() {

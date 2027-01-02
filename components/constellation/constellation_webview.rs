@@ -18,7 +18,7 @@ use keyboard_types::{Key, KeyState, NamedKey};
 use log::{debug, warn};
 use paint_api::{PaintMessage, PaintProxy};
 use rustc_hash::{FxHashMap, FxHashSet};
-use script_traits::{ConstellationInputEvent, ScriptThreadMessage, WebViewState};
+use script_traits::{ConstellationInputEvent, MouseButtons, ScriptThreadMessage, WebViewState};
 use servo_base::Epoch;
 use servo_base::id::{BrowsingContextId, HistoryStateId, PipelineId, WebViewId};
 use servo_constellation_traits::{
@@ -29,8 +29,9 @@ use servo_url::{ImmutableOrigin, ServoUrl};
 use crate::browsingcontext::{
     BrowsingContext, FullyActiveBrowsingContextsIterator, NewBrowsingContextInfo,
 };
-use crate::constellation::BrowsingContextGroup;
+use crate::constellation::{BrowsingContextGroup, is_in_shown_page, is_shown};
 use crate::event_loop::EventLoop;
+use crate::kept_entry_scrolls::KeptEntryScrolls;
 use crate::kept_history_states::KeptHistoryStates;
 use crate::pipeline::Pipeline;
 use crate::screenshot_readiness_request::{ScreenshotReadinessRequest, ScreenshotRequestState};
@@ -63,6 +64,65 @@ fn is_activating(event: &InputEvent) -> bool {
                 )
         },
         _ => false,
+    }
+}
+
+/// A press of a mouse button that stands, and the page that it was made on (issue #2688).
+#[derive(Clone, Copy)]
+pub(crate) struct HeldPress {
+    pub(crate) pipeline_id: PipelineId,
+    pub(crate) buttons: MouseButtons,
+}
+
+/// Whether `event` may be sent to `target`. While a button is held, moves and buttons are for
+/// the page of the press, as long as that page is shown. Which page that is, the first process
+/// records from the press itself; no content process can say it.
+fn allowed_by_held_press(
+    held: &mut Option<HeldPress>,
+    event: &InputEvent,
+    target: PipelineId,
+    is_shown: impl FnOnce(PipelineId) -> bool,
+) -> bool {
+    let button = match event {
+        InputEvent::MouseMove(event) if !event.is_compatibility_event_for_touch => None,
+        InputEvent::MouseButton(event) => {
+            Some((MouseButtons::try_from(event.button).ok(), event.action))
+        },
+        _ => return true,
+    };
+    if held.is_some_and(|press| !is_shown(press.pipeline_id)) {
+        *held = None;
+    }
+    let allowed = held.is_none_or(|press| press.pipeline_id == target);
+    let Some((Some(button), action)) = button else {
+        return allowed;
+    };
+    match action {
+        MouseButtonAction::Down => match held {
+            // A button cannot be pressed twice: its release was lost, and the press with it.
+            Some(press) if !press.buttons.contains(button) => {
+                if allowed {
+                    press.buttons |= button;
+                }
+                allowed
+            },
+            _ => {
+                *held = Some(HeldPress {
+                    pipeline_id: target,
+                    buttons: button,
+                });
+                true
+            },
+        },
+        MouseButtonAction::Up => {
+            if let Some(press) = held {
+                press.buttons &= !button;
+                if press.buttons.is_empty() {
+                    *held = None;
+                }
+            }
+            allowed
+        },
     }
 }
 
@@ -119,6 +179,9 @@ pub(crate) struct ConstellationWebView {
     /// knowing which frame is currently receiving cursor events.
     pub hovered_browsing_context_id: Option<BrowsingContextId>,
 
+    /// The mouse buttons that are held, and the page that the press was made on.
+    held_press: Option<HeldPress>,
+
     /// The page that the user's last activating input was sent to: a press of a button, the end
     /// of a touch or a key press. Kept here, so that which pages a click reaches is not for a
     /// page's process to say.
@@ -153,6 +216,9 @@ pub(crate) struct ConstellationWebView {
     pub left_scroll_positions: FxHashMap<PipelineId, (f32, f32)>,
     /// The pages that were left before they were put back where the one before them was.
     pub unrestored_scroll: FxHashSet<PipelineId>,
+
+    /// The scroll places and modes of the entries within the pages of this web view.
+    pub(crate) kept_entry_scrolls: KeptEntryScrolls,
 
     /// Documents that added an entry while the history was waiting before them. The history
     /// holds them at the state they had before; they are told when it comes to them again.
@@ -319,6 +385,7 @@ impl ConstellationWebView {
             browsing_context_group,
             focused_browsing_context_id,
             hovered_browsing_context_id: None,
+            held_press: None,
             last_activation: None,
             session_history: JointSessionHistory::new(),
             session_history_traversal_request_queue: Default::default(),
@@ -329,6 +396,7 @@ impl ConstellationWebView {
             title_in_doubt: false,
             left_scroll_positions: Default::default(),
             unrestored_scroll: Default::default(),
+            kept_entry_scrolls: Default::default(),
             not_put_back: Default::default(),
             kept_history_states: Default::default(),
             pending_viewport_details: Default::default(),
@@ -397,6 +465,11 @@ impl ConstellationWebView {
         old_hidden != self.hidden
     }
 
+    /// End the record of the press that stands, if one does: its release will not come.
+    pub(crate) fn take_held_press(&mut self) -> Option<HeldPress> {
+        self.held_press.take()
+    }
+
     /// Whether or not this [`ConstellationWebView`] has system focus.
     pub(crate) fn has_system_focus(&self) -> bool {
         self.has_system_focus
@@ -450,6 +523,22 @@ impl ConstellationWebView {
         // Whatever page painting names, the input stays in the web view that it happened in.
         if pipeline.webview_id != self.webview_id {
             warn!("Input event for {pipeline_id:?}, a page of another web view. Ignoring.");
+            return false;
+        }
+        // A frame goes on showing its document when a page around it has gone: look at all.
+        let is_on_screen = |pipeline_id| {
+            is_shown(pipelines, browsing_contexts, pipeline_id) &&
+                pipelines.get(&pipeline_id).is_some_and(|pipeline| {
+                    is_in_shown_page(pipelines, browsing_contexts, pipeline.browsing_context_id)
+                })
+        };
+        if !allowed_by_held_press(
+            &mut self.held_press,
+            &event.event.event,
+            pipeline_id,
+            is_on_screen,
+        ) {
+            warn!("Input event for {pipeline_id:?} while another page has the press. Ignoring.");
             return false;
         }
 
@@ -991,7 +1080,8 @@ mod tests {
 
     use content_security_policy::sandboxing_directive::SandboxingFlagSet;
     use embedder_traits::{
-        EventLoopWaker, MouseMoveEvent, PaintHitTestResult, TouchAction, WebViewPoint,
+        EventLoopWaker, MouseButton, MouseButtonEvent, MouseMoveEvent, PaintHitTestResult,
+        TouchAction, WebViewPoint,
     };
     use euclid::Point2D;
     use paint_api::CrossProcessPaintApi;
@@ -1133,5 +1223,45 @@ mod tests {
             ),
             "{message:?}"
         );
+    }
+
+    /// Moves and buttons go to no other page while a press stands (issue #2688).
+    #[test]
+    fn test_a_held_press_is_for_its_own_page_only() {
+        let page = |index| PipelineId {
+            namespace_id: PipelineNamespaceId(1),
+            index: Index::new(index).expect("an index"),
+        };
+        let (own, other) = (page(1), page(2));
+        let point = WebViewPoint::Page(Point2D::new(1.0, 1.0));
+        let button =
+            |action, button| InputEvent::MouseButton(MouseButtonEvent::new(action, button, point));
+        let down = |b| button(MouseButtonAction::Down, b);
+        let up = |b| button(MouseButtonAction::Up, b);
+        let moved = InputEvent::MouseMove(MouseMoveEvent::new(point));
+        let mut held = None;
+        let mut allowed = |event: &InputEvent, target, shown: bool| {
+            allowed_by_held_press(&mut held, event, target, |_| shown)
+        };
+
+        // Without a press the pointer goes where it is.
+        assert!(allowed(&moved, other, true));
+        assert!(allowed(&down(MouseButton::Primary), own, true));
+        assert!(allowed(&moved, own, true));
+        assert!(!allowed(&moved, other, true));
+        // A second button is part of the same press.
+        assert!(!allowed(&down(MouseButton::Secondary), other, true));
+        assert!(allowed(&down(MouseButton::Secondary), own, true));
+        assert!(!allowed(&up(MouseButton::Secondary), other, true));
+        assert!(!allowed(&moved, other, true));
+        assert!(allowed(&up(MouseButton::Primary), own, true));
+        assert!(allowed(&moved, other, true));
+        // A press whose release was lost gives way to the next press of that button.
+        assert!(allowed(&down(MouseButton::Primary), own, true));
+        assert!(allowed(&down(MouseButton::Primary), other, true));
+        assert!(!allowed(&moved, own, true));
+        // The press goes with its page.
+        assert!(allowed(&moved, own, false));
+        assert!(allowed(&moved, other, true));
     }
 }

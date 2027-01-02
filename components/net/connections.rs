@@ -37,8 +37,9 @@ use futures::task::AtomicWaker;
 use hyper::Response;
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper_util::client::legacy::connect::{CaptureConnection, Connected, Connection};
-use net_traits::pub_domains::reg_suffix;
+use net_traits::pub_domains::{Site as PageSite, reg_suffix};
 use net_traits::request::{Origin, Request};
+use net_traits::third_party::NetworkPartition;
 use parking_lot::Mutex;
 use servo_base::id::{PipelineId, WebViewId};
 use servo_url::ImmutableOrigin;
@@ -72,9 +73,39 @@ pub(crate) enum Share {
     Site(Arc<str>),
 }
 
+/// What the connections of one destination count under: its site, and the site in the address field
+/// of the tab that asks, so that a page neither fills nor watches what the page of another site
+/// has at the same destination (`docs/design/kept-apart.md`).
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct Target {
+    site: Arc<str>,
+    top: Option<PageSite>,
+}
+
+impl Target {
+    pub(crate) fn of(host: &str, asker: &Asker) -> Self {
+        Self {
+            site: site_of(host),
+            top: asker.top.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<&str> for Target {
+    fn from(site: &str) -> Self {
+        Self {
+            site: site.into(),
+            top: None,
+        }
+    }
+}
+
 /// Who a connection, or a request on one, is for.
 #[derive(Clone, Default)]
 pub(crate) struct Asker {
+    /// The site in the address field. All those of `None`, where it is not known, are together.
+    top: Option<PageSite>,
     /// All those of `None` together are held to one share.
     share: Option<Share>,
     pipeline: Option<PipelineId>,
@@ -92,7 +123,11 @@ tokio::task_local! {
 }
 
 impl Asker {
-    pub(crate) fn of(request: &Request, cancel: Arc<CancellationListener>) -> Self {
+    pub(crate) fn of(
+        request: &Request,
+        partition: &NetworkPartition,
+        cancel: Arc<CancellationListener>,
+    ) -> Self {
         let share = match (request.target_webview_id, &request.origin) {
             (Some(tab), _) => Some(Share::Tab(tab)),
             (None, Origin::Origin(ImmutableOrigin::Tuple(_, host, _))) => {
@@ -101,6 +136,7 @@ impl Asker {
             _ => None,
         };
         Self {
+            top: (!partition.is_of_nobody()).then(|| partition.top().clone()),
             share,
             pipeline: request.pipeline_id,
             // The destination alone does not say it: a frame that goes on by a link or its own
@@ -184,7 +220,7 @@ struct State {
     next_id: u64,
     open: HashMap<u64, Open>,
     /// The sites that have a connection open or waiting.
-    sites: HashMap<Arc<str>, Site>,
+    sites: HashMap<Target, Site>,
     /// The shares that have a connection open, or one that waits and whose site is not full.
     shares: HashMap<Option<Share>, Held>,
     /// The shares that wait and have not used up their places, by the id of the one that has
@@ -213,19 +249,19 @@ struct Held {
     open: usize,
     /// The sites that are not full and that this share waits for, by the id of the one of this
     /// share that has waited longest for that site.
-    ready: BTreeMap<u64, Arc<str>>,
+    ready: BTreeMap<u64, Target>,
 }
 
 /// The page of a tab that waits for a place.
 struct Waiting {
-    site: Arc<str>,
+    site: Target,
     share: Option<Share>,
     since: Instant,
     admitted: oneshot::Sender<()>,
 }
 
 struct Open {
-    site: Arc<str>,
+    site: Target,
     share: Option<Share>,
     closer: Arc<Closer>,
     /// Since when no request is on it. `None` while it is being set up, and for good for a
@@ -314,7 +350,7 @@ struct Plan {
     /// The connections that are closing or will, counted against `total`.
     live: usize,
     /// The connections of a site or a share that stay or come.
-    sites: HashMap<Arc<str>, usize>,
+    sites: HashMap<Target, usize>,
     shares: HashMap<Option<Share>, usize>,
     /// For each share, the connections of others that have a request of it on them. They count
     /// only towards whether a share is over, not towards whether it may get another place.
@@ -332,7 +368,7 @@ impl State {
     /// Change one site and one share, and keep the `ready` maps in step with them.
     fn change(
         &mut self,
-        name: &Arc<str>,
+        name: &Target,
         share: &Option<Share>,
         per_site: usize,
         per_share: usize,
@@ -474,7 +510,7 @@ impl ConnectionLimits {
         &self,
         state: &mut State,
         id: u64,
-        site: &Arc<str>,
+        site: &Target,
         asker: &Asker,
         admitted: oneshot::Sender<()>,
     ) {
@@ -504,7 +540,7 @@ impl ConnectionLimits {
         &self,
         state: &mut State,
         id: u64,
-        name: Arc<str>,
+        name: Target,
         share: Option<Share>,
         for_page: bool,
         admitted: Option<oneshot::Sender<()>>,
@@ -670,7 +706,7 @@ impl ConnectionLimits {
         &self,
         state: &State,
         plan: &mut Plan,
-        name: &Arc<str>,
+        name: &Target,
         share: &Option<Share>,
     ) -> bool {
         plan.steps += 1;
@@ -811,7 +847,7 @@ impl ConnectionLimits {
     }
 
     #[cfg(test)]
-    async fn place(self: Arc<Self>, site: Arc<str>) -> Place {
+    async fn place(self: Arc<Self>, site: Target) -> Place {
         self.place_for(site, Asker::default()).await
     }
 
@@ -826,7 +862,7 @@ impl ConnectionLimits {
     }
 
     /// Wait for a place for a connection to `site`. Dropping the future gives up the wait.
-    pub(crate) async fn place_for(self: Arc<Self>, site: Arc<str>, asker: Asker) -> Place {
+    pub(crate) async fn place_for(self: Arc<Self>, site: Target, asker: Asker) -> Place {
         let (admitted, mut wait) = oneshot::channel();
         let id = {
             let mut state = self.state.lock();
@@ -859,7 +895,7 @@ impl ConnectionLimits {
     }
 
     /// Take a connection out, whether it has a place or still waits for one.
-    fn give_back(&self, id: u64, waits_for: Option<(&Arc<str>, &Option<Share>)>) {
+    fn give_back(&self, id: u64, waits_for: Option<(&Target, &Option<Share>)>) {
         let mut state = self.state.lock();
         if let Some(open) = state.open.remove(&id) {
             state.change(
@@ -889,7 +925,7 @@ impl ConnectionLimits {
 struct Queued {
     limits: Arc<ConnectionLimits>,
     id: u64,
-    site: Arc<str>,
+    site: Target,
     share: Option<Share>,
     taken: bool,
 }
@@ -1264,7 +1300,7 @@ mod tests {
             limits.enqueue(
                 &mut state,
                 id,
-                &site(index).into(),
+                &site(index).as_str().into(),
                 &Asker::default(),
                 admitted,
             );
@@ -1582,6 +1618,32 @@ mod tests {
         });
     }
 
+    /// With the share of a destination filled below one site, a page of another connects there.
+    #[test]
+    fn a_destination_is_counted_for_each_site_at_the_top() {
+        run(async {
+            let below = |top: &str| Asker {
+                top: Some(PageSite::from_origin(
+                    &servo_url::ServoUrl::parse(top).unwrap().origin(),
+                )),
+                ..of(top)
+            };
+            let limits = ConnectionLimits::with_shares(8, 2, 8, 0);
+            let place = async |asker: Asker| {
+                let wait = limits
+                    .clone()
+                    .place_for(Target::of("www.c.test", &asker), asker);
+                tokio::time::timeout(Duration::from_millis(600), wait)
+                    .await
+                    .ok()
+            };
+            let _first = place(below("https://a.test/")).await.unwrap();
+            let _second = place(below("https://a.test/")).await.unwrap();
+            assert!(place(below("https://a.test/")).await.is_none());
+            let _other = place(below("https://b.test/")).await.unwrap();
+        });
+    }
+
     #[test]
     fn a_page_is_not_closed_for_being_over_a_share() {
         run(async {
@@ -1858,7 +1920,11 @@ mod tests {
             .policy_container(Default::default())
             .client(client)
             .build();
-            Asker::of(&request, Default::default())
+            Asker::of(
+                &request,
+                &NetworkPartition::of_the_browser(),
+                Default::default(),
+            )
         };
         let asker = |tab, destination, mode| asker_in(tab, destination, mode, false);
         let tab = Some(TEST_WEBVIEW_ID);
