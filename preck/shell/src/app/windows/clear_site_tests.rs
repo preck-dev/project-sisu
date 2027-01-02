@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::panel::Control;
+use crate::strings;
 
 const TEST: &str = "app::windows::clear_site_tests::the_windows_of_one_kind_follow_a_clearing";
 const RUN: &str = "PRECK_WINDOW_CLEAR_SITE_RUN";
@@ -167,6 +168,7 @@ fn one_run(folder: &Path) {
     // Cleared in an ordinary window.
     let before: Vec<u64> = (0..3).map(|at| loads(&windows, at)).collect();
     clear_in(&mut windows, 0);
+    assert_eq!(said(&windows, 0), strings::site_cleared("127.0.0.1"));
     follow(&mut windows, &before, &[0, 1], &[2]);
 
     // And in the private window, with something kept in the ordinary ones again.
@@ -176,6 +178,30 @@ fn one_run(folder: &Path) {
     let before: Vec<u64> = (0..3).map(|at| loads(&windows, at)).collect();
     clear_in(&mut windows, 2);
     follow(&mut windows, &before, &[2], &[0, 1]);
+
+    // The cookie file cannot be written: the window does not say that it is done (issue
+    // #2931). A folder where the file is written beside the old one stands for a full disk.
+    let file = find(folder, "cookie_jar.json").expect("the cookie file");
+    std::fs::create_dir(file.with_extension("json.new")).expect("a folder in the way");
+    clear_in(&mut windows, 0);
+    assert_eq!(said(&windows, 0), strings::history::COOKIES_NOT_SAVED);
+}
+
+/// The line that the tab in front of the window in this place shows.
+fn said(windows: &Windows, at: usize) -> String {
+    let app = &windows.open[at].1;
+    app.tabs.active().notice.clone().unwrap_or_default()
+}
+
+fn find(folder: &Path, name: &str) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(folder).ok()?.flatten().find_map(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            find(&path, name)
+        } else {
+            (entry.file_name() == name).then_some(path)
+        }
+    })
 }
 
 #[test]

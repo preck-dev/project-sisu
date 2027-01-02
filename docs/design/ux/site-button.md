@@ -774,6 +774,7 @@ The names of "Show" and "Remove" begin with the word that is drawn, so that a pe
 | Turning the switch on | Blocking is on for example.org. Reloading the page. |
 | Turning the switch where SW4 applies | Blocking is off for example.org. The page was not reloaded. |
 | Clearing | Cookies and data cleared for example.org. |
+| Clearing, if the cookie file could not be written or the disk has not answered | Cookies may not be cleared on the disk yet: free some disk space or close other programs that are using the browser's files, then clear again. |
 | Removing a permission | Removed for example.org: Use your location. |
 | Copying the list | List copied. |
 | The panel closing because the page changed (SP3) | Site information closed. The page changed. |

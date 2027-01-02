@@ -54,7 +54,10 @@ impl Engine {
     ///
     /// A page that is open keeps what it has read until it is loaded again
     /// ([`Engine::reload_site`]).
-    pub fn clear_site(&self, site: &str, window: WindowKind) {
+    ///
+    /// Returns false if the disk does not hold the clearing of the cookies: the window must not
+    /// say that it is done then.
+    pub fn clear_site(&self, site: &str, window: WindowKind) -> bool {
         // The engine's stores name a host with a final dot apart from one without, and its
         // cookies an IPv6 address without brackets.
         let dotted = format!("{site}.");
@@ -69,7 +72,7 @@ impl Engine {
         };
         self.servo
             .site_data_manager()
-            .clear_site_data(kind, &names, StorageType::all());
+            .clear_site_data(kind, &names, StorageType::all())
     }
 
     /// The sites that have cookies or storage now, by name: what is left to clear.
