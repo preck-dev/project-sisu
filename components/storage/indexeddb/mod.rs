@@ -2523,10 +2523,13 @@ impl IndexedDBManager {
                 proxy_map: _,
             } = open_request
             {
-                pending_close.remove(&id);
+                let was_waited_for = pending_close.remove(&id);
                 (
+                    // Only a request that waited for this connection moves on: one without a
+                    // version yet has asked no connection to close.
                     // Note: need to exclude requests that have already started upgrading.
-                    pending_close.is_empty() &&
+                    was_waited_for &&
+                        pending_close.is_empty() &&
                         pending_versionchange.is_empty() &&
                         !pending_upgrade.is_some(),
                     *version,

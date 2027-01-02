@@ -1118,6 +1118,61 @@ fn test_indexeddb_goes_on_after_client_storage_refuses_a_request() {
     shutdown_storage_group(&public_threads);
 }
 
+/// #2955: a connection that closes after a request failed before it had a version moves nothing on,
+/// and the next request for the same name is answered.
+#[test]
+fn test_a_close_after_an_opening_without_a_version_does_not_stop_the_database() {
+    let (_directory, threads, public_threads) = private_threads();
+    let map = bottle(&threads, StorageIdentifier::IndexedDB);
+    let no_bottle = StorageProxyMap {
+        bottle_id: -1,
+        handle: map.handle.clone(),
+    };
+
+    let open = |id: Uuid, map: &StorageProxyMap| {
+        let (callback, answers) = idb_callback();
+        GenericSend::send(
+            &threads,
+            IndexedDBThreadMsg::Sync(SyncOperation::OpenDatabase(
+                callback,
+                storage_key(),
+                "db".to_string(),
+                // No version asked for: the request has none until the database is made.
+                None,
+                id,
+                map.clone(),
+            )),
+        )
+        .unwrap();
+        answers.recv_timeout(ANSWER).expect("an answer to open")
+    };
+
+    let failed = Uuid::new_v4();
+    let answer = open(failed, &no_bottle);
+    assert!(
+        matches!(answer, ConnectionMsg::DatabaseError { .. }),
+        "{answer:?}"
+    );
+    GenericSend::send(
+        &threads,
+        IndexedDBThreadMsg::Sync(SyncOperation::CloseDatabase(
+            origin(),
+            failed,
+            "db".to_string(),
+        )),
+    )
+    .unwrap();
+
+    let answer = open(Uuid::new_v4(), &map);
+    assert!(
+        matches!(answer, ConnectionMsg::Upgrade { .. }),
+        "{answer:?}"
+    );
+
+    shutdown_storage_group(&threads);
+    shutdown_storage_group(&public_threads);
+}
+
 /// #2964: with one process, what the storage threads ask of client storage after it has left, as
 /// it does when the browser closes, gets no answer. The request is answered with an error and the
 /// thread goes on.
