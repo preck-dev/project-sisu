@@ -97,6 +97,11 @@ struct FlexItem<'a> {
     /// <https://drafts.csswg.org/css-flexbox/#max-main-size-property>
     content_max_main_size: Option<Au>,
 
+    /// The min main size that takes the place of [`Self::content_min_main_size`] in the
+    /// min-content size of the container, if a percentage of a replaced item is resolved
+    /// against zero there. The max-content size and layout do not use it.
+    compressed_min_main_size: Option<Au>,
+
     /// This is `align-self`, defaulting to `align-items` if `auto`
     align_self: AlignItems,
 
@@ -421,6 +426,8 @@ struct DesiredFlexFractionAndGrowOrShrinkFactor {
 struct FlexItemBoxInlineContentSizesInfo {
     outer_flex_base_size: Au,
     outer_min_main_size: Au,
+    /// The floor of the item in the min-content size, see `FlexItem::compressed_min_main_size`.
+    outer_min_content_min_main_size: Au,
     outer_max_main_size: Option<Au>,
     min_flex_factors: DesiredFlexFractionAndGrowOrShrinkFactor,
     max_flex_factors: DesiredFlexFractionAndGrowOrShrinkFactor,
@@ -574,6 +581,7 @@ impl FlexContainer {
         for FlexItemBoxInlineContentSizesInfo {
             outer_flex_base_size,
             outer_min_main_size,
+            outer_min_content_min_main_size,
             outer_max_main_size,
             min_flex_factors,
             max_flex_factors,
@@ -614,7 +622,7 @@ impl FlexContainer {
                     Au::from_f32_px(
                         min_flex_factors.flex_grow_or_shrink_factor * chosen_min_flex_fraction,
                     ))
-                .clamp_between_extremums(*outer_min_main_size, *outer_max_main_size);
+                .clamp_between_extremums(*outer_min_content_min_main_size, *outer_max_main_size);
             } else {
                 container_min_content_size += *min_content_main_size;
             }
@@ -2510,30 +2518,30 @@ impl FlexItemBox {
             }
         });
 
-        let flex_base_size = self
-            .flex_basis(
-                containing_block_size.main,
-                content_main_sizes.preferred,
-                padding_border.main,
-            )
-            .resolve_for_preferred(
-                // In a row `-webkit-box`, a size that comes from the content is clamped to the
-                // box, as in other browsers: such items do not shrink, but their text wraps.
-                if config.is_webkit_box && flex_axis == FlexAxis::Row {
-                    Size::FitContent
-                } else {
-                    Size::MaxContent
-                },
-                stretch_size.main,
-                &main_content_sizes,
-            );
+        let used_flex_basis = self.flex_basis(
+            containing_block_size.main,
+            content_main_sizes.preferred,
+            padding_border.main,
+        );
+        let flex_basis_is_a_length = matches!(used_flex_basis, Size::Numeric(_));
+        let flex_base_size = used_flex_basis.resolve_for_preferred(
+            // In a row `-webkit-box`, a size that comes from the content is clamped to the
+            // box, as in other browsers: such items do not shrink, but their text wraps.
+            if config.is_webkit_box && flex_axis == FlexAxis::Row {
+                Size::FitContent
+            } else {
+                Size::MaxContent
+            },
+            stretch_size.main,
+            &main_content_sizes,
+        );
         let flex_base_size_is_definite = flex_base_size_is_definite.take();
 
         let content_max_main_size = content_main_sizes
             .max
             .resolve_for_max(stretch_size.main, &main_content_sizes);
 
-        let get_automatic_minimum_size = || {
+        let get_automatic_minimum_size = |is_compressed: bool| {
             // This is an implementation of <https://drafts.csswg.org/css-flexbox/#min-size-auto>.
             if config.is_webkit_box ||
                 style.establishes_scroll_container(self.base_fragment_info().flags)
@@ -2558,6 +2566,9 @@ impl FlexItemBox {
             // ratio gives. Content that is larger than that must not overflow, so the
             // suggestion is the larger of the two.
             let min_content_size = || {
+                if is_compressed {
+                    return Au::zero();
+                }
                 if preferred_aspect_ratio.is_none() ||
                     !self
                         .independent_formatting_context
@@ -2612,13 +2623,39 @@ impl FlexItemBox {
             .clamp_below_max(content_max_main_size)
         };
         let content_min_main_size = content_main_sizes.min.resolve_for_min(
-            get_automatic_minimum_size,
+            || get_automatic_minimum_size(false),
             stretch_size.main,
             &main_content_sizes,
             is_table,
         );
 
         let (flex_grow, flex_shrink) = config.flex_factors(style);
+
+        // <https://drafts.csswg.org/css-sizing-3/#replaced-percentage-min-contribution>
+        // > If the box is replaced, a cyclic percentage in the value of any max size property
+        // > or preferred size property (width/max-width/height/max-height), is resolved against
+        // > zero when calculating the min-content contribution in the corresponding axis.
+        //
+        // Only the intrinsic sizes of a row's container use this, and there the automatic
+        // minimum must not undo it. An item that cannot shrink from a flex basis of a length
+        // keeps its minimum, as in other browsers.
+        let is_compressed = flex_axis == FlexAxis::Row &&
+            !(flex_shrink == 0.0 && flex_basis_is_a_length) &&
+            self.independent_formatting_context.is_replaced() &&
+            {
+                let writing_mode = containing_block.style.writing_mode;
+                let has_percentage = |size: Size<LengthPercentage>| matches!(size, Size::Numeric(numeric) if numeric.has_percentage());
+                has_percentage(style.box_size(writing_mode).inline) ||
+                    has_percentage(style.max_box_size(writing_mode).inline)
+            };
+        let compressed_min_main_size = is_compressed.then(|| {
+            content_main_sizes.min.resolve_for_min(
+                || get_automatic_minimum_size(true),
+                stretch_size.main,
+                &main_content_sizes,
+                is_table,
+            )
+        });
 
         FlexItem {
             flex_grow,
@@ -2635,6 +2672,7 @@ impl FlexItemBox {
                 .clamp_between_extremums(content_min_main_size, content_max_main_size),
             content_min_main_size,
             content_max_main_size,
+            compressed_min_main_size,
             align_self,
             depends_on_block_constraints: *depends_on_block_constraints,
             preferred_aspect_ratio,
@@ -2663,6 +2701,7 @@ impl FlexItemBox {
             flex_base_size_is_definite,
             content_min_main_size,
             content_max_main_size,
+            compressed_min_main_size,
             pbm_auto_is_zero,
             preferred_aspect_ratio,
             automatic_cross_size_for_intrinsic_sizing,
@@ -2682,18 +2721,27 @@ impl FlexItemBox {
                     inline: content_min_main_size,
                     block: Au::zero(),
                 };
+                let contribution = |auto_minimum: &LogicalVec2<Au>| {
+                    self.independent_formatting_context
+                        .outer_inline_content_sizes(
+                            layout_context,
+                            containing_block,
+                            auto_minimum,
+                            automatic_cross_size_for_intrinsic_sizing == Size::Stretch,
+                            false, /* skippable_for_block_percentage_quirk */
+                        )
+                };
                 let InlineContentSizesResult {
-                    sizes,
+                    mut sizes,
                     depends_on_block_constraints,
-                } = self
-                    .independent_formatting_context
-                    .outer_inline_content_sizes(
-                        layout_context,
-                        containing_block,
-                        &auto_minimum,
-                        automatic_cross_size_for_intrinsic_sizing == Size::Stretch,
-                        false, /* skippable_for_block_percentage_quirk */
-                    );
+                } = contribution(&auto_minimum);
+                if let Some(compressed_min_main_size) = compressed_min_main_size {
+                    let auto_minimum = LogicalVec2 {
+                        inline: compressed_min_main_size,
+                        block: Au::zero(),
+                    };
+                    sizes.min_content = contribution(&auto_minimum).sizes.min_content;
+                }
                 (sizes, depends_on_block_constraints)
             },
             FlexAxis::Column => {
@@ -2711,6 +2759,8 @@ impl FlexItemBox {
 
         let outer_flex_base_size = flex_base_size + pbm_auto_is_zero.main;
         let outer_min_main_size = content_min_main_size + pbm_auto_is_zero.main;
+        let outer_min_content_min_main_size =
+            compressed_min_main_size.unwrap_or(content_min_main_size) + pbm_auto_is_zero.main;
         let outer_max_main_size = content_max_main_size.map(|v| v + pbm_auto_is_zero.main);
         let max_flex_factors = self.desired_flex_factors_for_preferred_width(
             content_contribution_sizes.max_content,
@@ -2742,15 +2792,21 @@ impl FlexItemBox {
         }
         // A content size of a `-webkit-box` item is clamped to the box (see `to_flex_item`),
         // so it is no floor for the min-content size of the box.
-        if flex_shrink == 0.0 && (!config.is_webkit_box || flex_base_size_is_definite) {
+        // A compressed item that cannot shrink has no floor either: its flex base size comes
+        // from its content or from its cross size.
+        if flex_shrink == 0.0 &&
+            compressed_min_main_size.is_none() &&
+            (!config.is_webkit_box || flex_base_size_is_definite)
+        {
             min_content_main_size.max_assign(outer_flex_base_size);
         }
-        min_content_main_size =
-            min_content_main_size.clamp_between_extremums(outer_min_main_size, outer_max_main_size);
+        min_content_main_size = min_content_main_size
+            .clamp_between_extremums(outer_min_content_min_main_size, outer_max_main_size);
 
         FlexItemBoxInlineContentSizesInfo {
             outer_flex_base_size,
             outer_min_main_size,
+            outer_min_content_min_main_size,
             outer_max_main_size,
             min_flex_factors,
             max_flex_factors,
