@@ -99,10 +99,10 @@ We have no decoder for AVIF, so such a picture arrives and stays empty. Of the 2
 
 - **The format is AVIF** (the first four broken pictures of each site).
 - **The page did not ask for it:** no broken picture seen was in a `<picture>` element or named AVIF in its address. (`<source type="image/avif">` is already passed over.)
-- **`Accept` does not change the answer.** Both servers sent AVIF for all of: our value, Firefox's, `*/*`, and values without `image/*` that name PNG and SVG, with and without WebP.
-- **A shared cache evidently decides.** One server says `Vary: Accept`, and still answered `Accept: image/png` with AVIF, from a cached copy more than seven days old. The other's address lets the server choose the format; from a second machine the same address gave PNG, whatever `Accept` or user agent was sent, also from a cache.
+- **The servers choose by `Accept`, and our value already gets PNG** from both, for an address that no cache holds yet. Firefox's value gets AVIF.
+- **A shared cache in front of them does not look at `Accept`:** it gives everybody the format that the first visitor got. So the pictures of these pages came as AVIF for all six values tried, `*/*` and values without `image/*` among them. One server even says `Vary: Accept`.
 
-So `Accept` stays as it is: another value would not bring these pictures back, and a rare one tells people apart. **They stay empty until we decode AVIF.**
+So `Accept` stays as it is: another value would not bring these pictures back, and a rare one tells people apart. **They stay empty wherever a cache holds the AVIF copy, until we decode AVIF.**
 
 A proposal for that, after [#2698](https://github.com/preck-dev/project-sisu/issues/2698) has chosen the AV1 decoder and the walled-off place it runs in:
 
