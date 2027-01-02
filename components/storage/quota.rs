@@ -9,13 +9,15 @@
 //!
 //! Only the limit of its own site makes a write fail: else its answer would tell a site what the
 //! others keep. When a write would take all sites together past their limit, whole sites are
-//! deleted to make room, the least recently used first. A site that is persistent or has a
-//! database open or a document in a tab stays, as does the writer's; if deleting the others is
-//! not enough, the write fails, as in Firefox.
+//! deleted to make room, the least recently used first. A site that is persistent, has a
+//! database open, requests that still run or a document in a tab stays, as does the writer's;
+//! if deleting the others is not enough, the write fails, as in Firefox.
 //!
-//! A write that needs room waits until the chosen sites are deleted, and counts all that is
-//! left again before it stands: a site that is to stay by then makes another one go, or the
-//! write fails.
+//! A write that needs room is taken back, waits until the chosen sites are deleted and is then
+//! done again: it holds no lock of its database while it waits. It stands only if all that is
+//! left counts within the limit: a site that is to stay by then makes another one go, or the
+//! write fails. A write that fails so may still have cost a site that was deleted before
+//! another chosen one was kept.
 //!
 //! A site that is deleted loses its IndexedDB databases and its `localStorage`. Its caches
 //! stay: they are held in memory only, are gone when the browser ends and count toward no
@@ -38,6 +40,7 @@
 //! `navigator.storage.estimate()`, and the IndexedDB threads, which write.
 
 use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
@@ -184,7 +187,8 @@ impl Entry {
 #[derive(Default)]
 struct Ledger {
     entries: HashMap<PathBuf, Entry>,
-    /// The sites that a page has open, waits to open, or has a transaction of.
+    /// The sites that a page has open, waits to open, has a transaction of, or has requests
+    /// running for.
     in_use: HashSet<String>,
     /// The sites that have a document in a tab.
     in_tabs: HashSet<String>,
@@ -248,7 +252,7 @@ impl Quota {
         }
     }
 
-    /// Takes `room_maker` as what [`Quota::grow`] has sites deleted with.
+    /// Takes `room_maker` as what [`Quota::make_room`] has sites deleted with.
     pub fn set_room_maker(&self, room_maker: impl Fn() -> bool + Send + Sync + 'static) {
         let _ = self.room_maker.set(Box::new(room_maker));
     }
@@ -298,6 +302,15 @@ impl Quota {
     /// Takes the sites of `origins` as the ones in use.
     pub fn set_in_use(&self, origins: impl Iterator<Item = String>) {
         self.ledger().in_use = origins.map(|origin| site_of(&origin)).collect();
+    }
+
+    /// The `sites` are in use after all: those that were to be deleted stay.
+    pub fn keep_in_use(&self, sites: &[String]) {
+        let mut ledger = self.ledger();
+        for site in sites {
+            ledger.doomed.remove(site);
+            ledger.in_use.insert(site.clone());
+        }
     }
 
     /// Takes the sites of `origins` as the ones that have a document in a tab. One of them that
@@ -457,20 +470,35 @@ impl Quota {
         (used, self.site_limit())
     }
 
+    /// Has the sites of [`Quota::doomed`] deleted by the room maker, and waits for it.
+    pub fn make_room(&self) -> bool {
+        self.room_maker.get().is_some_and(|make_room| make_room())
+    }
+
     /// Whether the database in `path` may have `size` bytes, and takes note if it may. One that
     /// does not grow always may. Sites that have to go for it are deleted before this returns.
+    #[cfg(test)]
     pub fn grow(&self, path: &Path, size: u64) -> bool {
-        self.admit(path, size, || {
-            self.room_maker.get().is_some_and(|make_room| make_room())
-        })
+        self.admit(path, size, || self.make_room())
     }
 
     /// As [`Quota::grow`], with `make_room` to delete the sites of [`Quota::doomed`].
-    pub fn admit(&self, path: &Path, size: u64, mut make_room: impl FnMut() -> bool) -> bool {
+    pub fn admit(&self, path: &Path, size: u64, make_room: impl FnMut() -> bool) -> bool {
+        let attempt = || Ok::<_, Infallible>(self.try_grow(path, size));
+        self.with_room(attempt, make_room) == Ok(true)
+    }
+
+    /// Runs `attempt`, which asks [`Quota::try_grow`], until it has its room or cannot get it.
+    /// `make_room` runs between two attempts, when `attempt` has let go of all that it holds.
+    pub fn with_room<E>(
+        &self,
+        mut attempt: impl FnMut() -> Result<Room, E>,
+        mut make_room: impl FnMut() -> bool,
+    ) -> Result<bool, E> {
         for _ in 0..ROUNDS_TO_MAKE_ROOM {
-            match self.try_grow(path, size) {
-                Room::Made => return true,
-                Room::Refused => return false,
+            match attempt()? {
+                Room::Made => return Ok(true),
+                Room::Refused => return Ok(false),
                 Room::Wanted => {
                     if !make_room() {
                         break;
@@ -478,9 +506,9 @@ impl Quota {
                 },
             }
         }
-        // Nothing goes for a write that is refused.
+        // What is still chosen stays: its write is refused.
         self.ledger().doomed.clear();
-        false
+        Ok(false)
     }
 
     /// Takes note of `size` bytes in the database in `path` if they fit now, and chooses the

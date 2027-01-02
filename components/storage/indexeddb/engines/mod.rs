@@ -42,6 +42,10 @@ pub trait KvsEngine: MallocSizeOf {
 
     fn rename_store(&self, store_name: &str, new_name: &str) -> Result<(), Self::Error>;
 
+    /// Whether a batch of requests is queued or runs, also one of a transaction that has
+    /// finished.
+    fn is_busy(&self) -> bool;
+
     /// Returns when no batch of requests is running.
     fn wait_until_idle(&self);
 
