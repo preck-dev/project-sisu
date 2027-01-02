@@ -386,7 +386,7 @@ As of 11 December 2026; step 6 as of 25 December 2026.
 
 | Step | What is missing | Waits for |
 | --- | --- | --- |
-| 6 | No approved terms and no approved privacy notice, and no archive. The first-run screen ([first-run.md](design/first-run.md)) is built and switched off until the texts are there | #172 and #178 |
+| 6 | No approved terms and no approved privacy notice, and no archive. The first-run screen ([first-run.md](design/first-run.md)) is built; its steps with these texts are switched off until the texts are there | #172 and #178 |
 | 7 | The files that came with Servo and travel in the package have not been gone through one by one | A person's reading |
 | 10 to 13 | The browser window has the blocker, and there is no list that may be shipped, no lists file, no job that builds one, no release check, no store and no component list | The follow-ups of the lists' specification, and the component list that the roadmap asks for |
 
