@@ -19,7 +19,8 @@
   @font-face { font-family: AtOnce; src: url(/fonts/Ahem.ttf); }
   body { margin: 0 }
   svg { display: block; width: 200px; height: 30px; fill: green }
-  .sheet { font-family: AtOnce; font-size: 20px }
+  .sheet { font-family: AtOnce; font-size: 20px; letter-spacing: 0px }
+  .important { font: 20px AtOnce !important }
 </style>
 
 <!-- The shorthand in a style sheet, and text in a `<tspan>` with a size of its own. -->
@@ -33,8 +34,8 @@
 <svg><text x="10" y="20" class="sheet" font-family="monospace" font-size="8" letter-spacing="7">XX</text></svg>
 <!-- Without a style sheet they count, and are inherited. -->
 <svg><g font-family="AtOnce" font-size="20" letter-spacing="10"><text x="10" y="20">XX</text></g></svg>
-<!-- The `font` shorthand in a `style` attribute. -->
-<svg><text x="10" y="20" font-size="8" style="font: 20px AtOnce">XX</text></svg>
+<!-- A `font` shorthand in a `style` attribute that a style sheet overrides. -->
+<svg><text x="10" y="20" class="important" style="font: 8px monospace">XX</text></svg>
 <!-- Inherited from outside of the `<svg>`, and a copy that `<use>` shows. -->
 <div style="font: 20px AtOnce">
   <svg><text x="10" y="20">XX</text></svg>
