@@ -910,7 +910,11 @@ impl ResourceChannelManager {
                     None => datagrams::open(
                         datagrams::Datagrams::shared(),
                         page,
-                        is_private,
+                        if is_private {
+                            datagrams::Session::Private
+                        } else {
+                            datagrams::Session::Ordinary
+                        },
                         ipv6,
                         events,
                         actions,

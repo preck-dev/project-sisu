@@ -279,7 +279,7 @@ So the roadmap's "Windows' built-in echo cancellation" is not enough by itself. 
 | Public address of a second way out (a VPN beside the normal line) | Possible when all interfaces are used | Never: only the way that web pages take |
 | The relay's address (TURN) | The other side sees only this | The same |
 
-This is mode 3 of [RFC 8828](https://www.rfc-editor.org/rfc/rfc8828), stricter than the mode 2 it suggests. The price: two computers in one home often have to go through their router or a relay, and some such calls fail. Random names (mDNS) would mend that, but the draft for them has expired, and they announce the browser in the local network. They can be added later if calls fail often.
+This is mode 3 of [RFC 8828](https://www.rfc-editor.org/rfc/rfc8828), stricter than the mode 2 it suggests. The price: two computers behind one public IPv4 address (one home, or an address that a provider shares among customers) need a relay, and without one their calls over IPv4 fail. Random names (mDNS) would mend that, but the draft for them has expired, and they announce the browser in the local network. They can be added later if calls fail often.
 
 - **Strict setting:** relays only, so that the other person does not learn the public address. Calls fail on sites without a relay. Off by default, as the roadmap says.
 - **Allowed for one site:** the roadmap's "per-site override" gives mode 2 to that site.
@@ -313,7 +313,7 @@ All behind `dom_webrtc_enabled`, which stays off until step 8. The sizes are rou
 | 5. Camera | The camera's process, on both systems; the picture of oneself | 2,500 |
 | 6. Calls with video | First the fuzz target for `vp8-decoder`. VP8 both ways, bandwidth, key pictures on request, several sizes at once for group calls | 3,500 |
 | 7. H.264 on Windows | First the measurement that is missing here: Windows' encoder on a graphics card. Then Windows' encoder and decoder, in software and on the card | 1,500 |
-| 8. Real services | Jitsi, Meet, Discord, Zoom; the faults found there; then the decision to switch it on | Open |
+| 8. Real services | Jitsi, Meet, Discord, Zoom; the faults found there; then the decision to switch it on. **Before it is switched on,** the browser has to learn its public address itself, from a server that no page chose: a page that asks no server is [not refused the router's public address](process-broker/2822-datagram-sockets.md#what-this-does-not-do) | Open |
 
 Screen sharing comes after that and needs a study of its own. The web platform tests in `webrtc` and `mediacapture-streams` are counted before step 2 and after each step.
 

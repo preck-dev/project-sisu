@@ -19,7 +19,6 @@ use net::datagrams::{self, *};
 use net::door::Gate;
 use net::protocols::ProtocolRegistry;
 use net::resource_thread::new_resource_threads;
-use net_traits::request::{UnreadableListener, UnreadableReport};
 use net_traits::{CoreResourceMsg, DatagramAction, DatagramEvent, DatagramRefusal};
 use profile_traits::mem::ProfilerChan as MemProfilerChan;
 use profile_traits::time::ProfilerChan;
@@ -174,7 +173,7 @@ fn mapped(kind: u16, ip: [u8; 4]) -> Vec<u8> {
 
 fn socket(rules: &Datagrams, page: PipelineId, now: Instant) -> u64 {
     rules
-        .add(page, Owner::default(), false, now)
+        .add(page, Session::Ordinary, false, now)
         .expect("a place")
         .0
 }
@@ -410,7 +409,7 @@ fn test_datagrams_public_addresses_that_are_near() {
     });
     let (now, [page]) = (Instant::now(), pages());
     let four = socket(&rules, page, now);
-    let (six, _) = rules.add(page, Owner::default(), true, now).unwrap();
+    let (six, _) = rules.add(page, Session::Ordinary, true, now).unwrap();
     for (id, to) in [
         (six, "[2001:db8:1:2::10]:5353"),
         (six, "[2001:db8:1:2::1]:53"),
@@ -467,9 +466,9 @@ fn told(rules: &Datagrams, id: u64, server: SocketAddr, ip: &str, number: u16) {
 #[test]
 fn test_datagrams_nothing_goes_to_a_public_address_of_this_computer() {
     let (rules, now) = (public_rules(), Instant::now());
-    let [page, other] = pages();
+    let [page] = pages();
     let four = socket(&rules, page, now);
-    let (six, _) = rules.add(other, Owner::default(), true, now).unwrap();
+    let (six, _) = rules.add(page, Session::Ordinary, true, now).unwrap();
     let own = address("203.0.113.7:53");
 
     // Before it is known, it is an address like any other, and may even have answered.
@@ -488,7 +487,7 @@ fn test_datagrams_nothing_goes_to_a_public_address_of_this_computer() {
         rules.may_send(four, address("203.0.113.8:3478"), &check(5), now),
         Ok(())
     );
-    // In each form, and for each page.
+    // In each form.
     for to in [
         "[64:ff9b::203.0.113.7]:53",
         "[2002:cb00:7107::1]:53",
@@ -507,7 +506,7 @@ fn test_datagrams_nothing_goes_to_a_public_address_of_this_computer() {
 fn test_datagrams_a_public_ipv6_address_of_this_computer_and_its_64() {
     let (rules, now) = (public_rules(), Instant::now());
     let (six, _) = rules
-        .add(pages::<1>()[0], Owner::default(), true, now)
+        .add(pages::<1>()[0], Session::Ordinary, true, now)
         .unwrap();
     told(
         &rules,
@@ -533,7 +532,7 @@ fn test_datagrams_a_public_address_seen_through_teredo() {
     let (rules, now) = (public_rules(), Instant::now());
     let [page] = pages();
     let four = socket(&rules, page, now);
-    let (six, _) = rules.add(page, Owner::default(), true, now).unwrap();
+    let (six, _) = rules.add(page, Session::Ordinary, true, now).unwrap();
     told(
         &rules,
         six,
@@ -556,166 +555,69 @@ fn test_datagrams_a_public_address_seen_through_teredo() {
     );
 }
 
-/// Content processes, as the first process numbers them. The listeners keep the numbers.
-fn processes(count: usize) -> (Vec<UnreadableListener>, Vec<Owner>) {
-    let listeners: Vec<_> = (0..count)
-        .map(|_| UnreadableListener::new(|_| {}, || {}))
-        .collect();
-    let owners = listeners
-        .iter()
-        .map(|listener| Owner {
-            private: false,
-            process: listener.report(),
-        })
-        .collect();
-    (listeners, owners)
-}
-
-fn socket_of(rules: &Datagrams, owner: Owner) -> u64 {
-    let now = Instant::now();
-    rules
-        .add(pages::<1>()[0], owner, false, now)
-        .expect("a place")
-        .0
-}
-
 /// Whether the socket `id` is refused `to` as this computer's address. Nothing is counted.
 fn is_own(rules: &Datagrams, id: u64, to: &str) -> bool {
     rules.may_send(id, address(to), b"data", Instant::now()) == Err(LocalAddress)
 }
 
-/// A process makes room from what it has learned itself, and when all is full the one that has
-/// most does: what others have learned stays.
+/// A page chooses its servers, so what they say holds for that page alone, as long as it is there.
 #[test]
-fn test_datagrams_one_process_cannot_push_out_what_others_learned() {
-    let rules = public_rules();
-    // The quiet one, as many as fill the rest, and one that comes when all is full.
-    let filling = OWN_ADDRESSES / OWN_ADDRESSES_OF_A_PROCESS;
-    let (_listeners, owners) = processes(filling + 2);
-    let ids: Vec<_> = owners
-        .iter()
-        .map(|owner| socket_of(&rules, *owner))
-        .collect();
-    let (quiet, late) = (ids[0], ids[filling + 1]);
-    told(&rules, quiet, server(1), "203.0.113.1", 1);
-    told(&rules, quiet, server(1), "203.0.113.2", 2);
-
-    let own = |process: usize, number: usize| format!("192.88.{process}.{number}");
-    let refused = |process: usize, number: usize| {
-        is_own(&rules, ids[process], &format!("{}:9", own(process, number)))
-    };
-    let tell = |process: usize, number: usize| {
-        told(
-            &rules,
-            ids[process],
-            server(1),
-            &own(process, number),
-            100 + number as u16,
-        );
-    };
-    for number in 0..=OWN_ADDRESSES_OF_A_PROCESS {
-        tell(1, number);
-    }
-    assert!(!refused(1, 0), "the oldest of its own made room");
-    assert!(refused(1, 1) && refused(1, OWN_ADDRESSES_OF_A_PROCESS));
-
-    // All is full: 2 of the quiet one, and the last of these has 2 fewer than the others.
-    for process in 2..=filling {
-        let many = OWN_ADDRESSES_OF_A_PROCESS - if process == filling { 2 } else { 0 };
-        for number in 0..many {
-            tell(process, number);
-        }
-    }
-    assert!(refused(1, 1) && refused(filling - 1, 0));
-    told(&rules, late, server(1), "203.0.113.3", 3);
-    assert!(is_own(&rules, late, "203.0.113.3:9"));
-    assert!(is_own(&rules, quiet, "203.0.113.1:9") && is_own(&rules, quiet, "203.0.113.2:9"));
-    // Of those with most, the newest gave up its oldest.
-    assert!(!refused(filling - 1, 0) && refused(filling - 1, 1));
-    assert!(refused(1, 1) && refused(filling, 0));
-}
-
-/// What one server says holds for the process that asked it. For the others it takes two
-/// servers that do not belong together.
-#[test]
-fn test_datagrams_two_servers_for_what_holds_for_all_processes() {
-    let rules = public_rules();
-    let (_listeners, owners) = processes(3);
-    let [first, second, third] = [0, 1, 2].map(|i| socket_of(&rules, owners[i]));
+fn test_datagrams_what_a_server_says_holds_for_its_page() {
+    let (rules, now) = (public_rules(), Instant::now());
+    let [page, other] = pages();
+    let first = socket(&rules, page, now);
+    let second = socket(&rules, other, now);
     told(&rules, first, server(1), "203.0.113.7", 1);
     assert!(is_own(&rules, first, "203.0.113.7:9"));
-    assert!(!is_own(&rules, third, "203.0.113.7:9"));
-    // Of the same IPv4 /16: they may belong together.
-    told(&rules, second, server(2), "203.0.113.7", 2);
-    assert!(!is_own(&rules, third, "203.0.113.7:9"));
-    told(
-        &rules,
-        second,
-        address("151.101.1.1:3478"),
-        "203.0.113.7",
-        3,
+    assert_eq!(
+        rules.may_send(second, address("203.0.113.7:9"), b"data", now),
+        Err(NotAnswered),
+        "another page"
     );
-    assert!(is_own(&rules, third, "203.0.113.7:9"));
-    assert!(!is_own(&rules, third, "203.0.113.8:9"));
+    // Also a socket that the page opens later, when the one that asked is closed.
+    rules.remove(first);
+    let later = socket(&rules, page, now);
+    assert!(is_own(&rules, later, "203.0.113.7:9"));
 
-    // The same over IPv6, where it is the /32.
-    let six = |owner| {
-        let now = Instant::now();
-        rules.add(pages::<1>()[0], owner, true, now).unwrap().0
-    };
-    let [first, second, third] = [0, 1, 2].map(|i| six(owners[i]));
-    let there = "[2001:db8:7:7::2]:9";
-    told(
-        &rules,
-        first,
-        address("[2606:4700::1]:3478"),
-        "2001:db8:7:7::1",
-        4,
-    );
-    told(
-        &rules,
-        second,
-        address("[2606:4700:1::1]:3478"),
-        "2001:db8:7:7::1",
-        5,
-    );
-    assert!(!is_own(&rules, third, there));
-    told(
-        &rules,
-        second,
-        address("[2a00:1450::1]:3478"),
-        "2001:db8:7:7::1",
-        6,
-    );
-    assert!(is_own(&rules, third, there));
+    rules.page_gone(page);
+    let anew = socket(&rules, page, now);
+    assert!(!is_own(&rules, anew, "203.0.113.7:9"), "nothing is left");
 }
 
-/// Ordinary and private pages learn apart, and what the private ones learned goes with their
-/// session.
 #[test]
-fn test_datagrams_private_pages_learn_apart() {
+fn test_datagrams_so_many_own_addresses_of_a_page() {
     let (rules, now) = (public_rules(), Instant::now());
-    let private = Owner {
-        private: true,
-        ..Owner::default()
-    };
-    let ordinary = socket_of(&rules, Owner::default());
-    let hidden = socket_of(&rules, private);
-    told(&rules, ordinary, server(1), "203.0.113.1", 1);
-    told(&rules, hidden, server(1), "203.0.113.2", 2);
-    assert!(is_own(&rules, ordinary, "203.0.113.1:9"));
-    assert!(!is_own(&rules, ordinary, "203.0.113.2:9"));
-    assert!(is_own(&rules, hidden, "203.0.113.2:9"));
-    assert!(!is_own(&rules, hidden, "203.0.113.1:9"));
+    let id = socket(&rules, pages::<1>()[0], now);
+    let own = |number: usize| format!("192.88.1.{number}");
+    for number in 0..=OWN_ADDRESSES_OF_A_PAGE {
+        told(&rules, id, server(1), &own(number), number as u16 + 1);
+    }
+    let refused = |number| is_own(&rules, id, &format!("{}:9", own(number)));
+    assert!(!refused(0), "the oldest made room");
+    assert!(refused(1) && refused(OWN_ADDRESSES_OF_A_PAGE));
+}
 
-    rules.end_private_session();
-    assert_eq!(
-        rules.may_send(hidden, server(1), &check(3), now),
-        Err(PageGone)
+/// Behind a NAT64 translator a server sees the translated form: the IPv4 address in it is this
+/// computer's, and the /64, which all such addresses have, is not.
+#[test]
+fn test_datagrams_a_public_address_seen_through_nat64() {
+    let (rules, now) = (public_rules(), Instant::now());
+    let [page] = pages();
+    let four = socket(&rules, page, now);
+    let (six, _) = rules.add(page, Session::Ordinary, true, now).unwrap();
+    told(
+        &rules,
+        six,
+        address("[2606:4700::1]:3478"),
+        "64:ff9b::203.0.113.7",
+        1,
     );
-    assert!(is_own(&rules, ordinary, "203.0.113.1:9"));
-    let later = socket_of(&rules, private);
-    assert!(!is_own(&rules, later, "203.0.113.2:9"));
+    assert!(is_own(&rules, four, "203.0.113.7:9"));
+    assert!(is_own(&rules, six, "[64:ff9b::203.0.113.7]:9"));
+    assert_eq!(
+        rules.may_send(six, address("[64:ff9b::93.184.216.34]:9"), &check(2), now),
+        Ok(())
+    );
 }
 
 /// What is against a datagram without asking the system is found without asking it.
@@ -782,7 +684,7 @@ fn test_datagrams_no_such_address() {
             "{to}"
         );
     }
-    let (six, _) = rules.add(page, Owner::default(), true, now).unwrap();
+    let (six, _) = rules.add(page, Session::Ordinary, true, now).unwrap();
     for to in [
         "93.184.216.1:80",
         "[::]:80",
@@ -853,20 +755,20 @@ fn test_datagrams_sockets_are_limited() {
     let pages: [PipelineId; SOCKETS / SOCKETS_OF_A_PAGE + 1] = pages();
     for page in &pages[..SOCKETS / SOCKETS_OF_A_PAGE] {
         for _ in 0..SOCKETS_OF_A_PAGE {
-            rules.add(*page, Owner::default(), false, now).unwrap();
+            rules.add(*page, Session::Ordinary, false, now).unwrap();
         }
         assert_eq!(
-            rules.add(*page, Owner::default(), false, now).err(),
+            rules.add(*page, Session::Ordinary, false, now).err(),
             Some(TooManySockets)
         );
     }
     let last = pages[pages.len() - 1];
     assert_eq!(
-        rules.add(last, Owner::default(), false, now).err(),
+        rules.add(last, Session::Ordinary, false, now).err(),
         Some(TooManySockets)
     );
     rules.page_gone(pages[0]);
-    assert!(rules.add(last, Owner::default(), false, now).is_ok());
+    assert!(rules.add(last, Session::Ordinary, false, now).is_ok());
 }
 
 #[test]
@@ -1036,8 +938,8 @@ fn test_datagrams_empty_ones_are_counted() {
 fn test_datagrams_a_page_that_is_gone() {
     let (rules, now) = (rules(), Instant::now());
     let [page, other] = pages();
-    let (id, gone) = rules.add(page, Owner::default(), false, now).unwrap();
-    let (_, kept) = rules.add(other, Owner::default(), false, now).unwrap();
+    let (id, gone) = rules.add(page, Session::Ordinary, false, now).unwrap();
+    let (_, kept) = rules.add(other, Session::Ordinary, false, now).unwrap();
     rules.page_gone(page);
     assert!(gone.is_cancelled() && !kept.is_cancelled());
     assert_eq!(rules.sockets(), 1);
@@ -1076,7 +978,7 @@ fn open_on(datagrams: &Arc<Datagrams>, page: PipelineId, gate: &Gate) -> Open {
     datagrams::open(
         datagrams,
         page,
-        false,
+        Session::Ordinary,
         false,
         callback,
         setter,
@@ -1086,27 +988,28 @@ fn open_on(datagrams: &Arc<Datagrams>, page: PipelineId, gate: &Gate) -> Open {
     Open { events, actions }
 }
 
-/// [`open_on`] for a page of the given process and kind.
-fn open_as(datagrams: &Arc<Datagrams>, private: bool, process: UnreadableReport) -> Open {
+/// [`open_on`] for a page of the given kind.
+fn open_as(datagrams: &Arc<Datagrams>, page: PipelineId, session: Session) -> Open {
     let (callback, events) = channels();
     let (actions, setter) = lazy_callback::<DatagramAction>();
     datagrams::open(
         datagrams,
-        pages::<1>()[0],
-        private,
+        page,
+        session,
         false,
         callback,
         setter,
         Gate::default(),
-        process,
+        Default::default(),
     );
     let open = Open { events, actions };
     assert_eq!(open.next(), DatagramEvent::Opened);
     open
 }
 
-/// The rules are told whose socket it is. Nothing here leaves this computer: what would is
-/// refused, as this computer's address or as not answered.
+/// The rules are told whose socket it is: of which page, and whether of the private session.
+/// Nothing here leaves this computer: what would is refused, as this computer's address or as not
+/// answered.
 #[test]
 fn test_datagrams_a_socket_says_whose_it_is() {
     network();
@@ -1118,10 +1021,11 @@ fn test_datagrams_a_socket_says_whose_it_is() {
     let stun_server = UdpSocket::bind("127.0.0.1:0").unwrap();
     stun_server.set_read_timeout(Some(WAIT)).unwrap();
     let at = stun_server.local_addr().unwrap();
-    let (_listeners, owners) = processes(2);
-    let asking = open_as(&rules, false, owners[0].process);
-    let other = open_as(&rules, false, owners[1].process);
-    let hidden = open_as(&rules, true, owners[0].process);
+    let [page, other_page, private_page] = pages();
+    let asking = open_as(&rules, page, Session::Ordinary);
+    let beside = open_as(&rules, page, Session::Ordinary);
+    let other = open_as(&rules, other_page, Session::Ordinary);
+    let hidden = open_as(&rules, private_page, Session::Private);
 
     asking.send(at, check(1));
     let mut buffer = [0; 2048];
@@ -1135,12 +1039,17 @@ fn test_datagrams_a_socket_says_whose_it_is() {
     let own = address("203.0.113.7:9");
     for (open, why) in [
         (&asking, LocalAddress),
+        (&beside, LocalAddress),
         (&other, NotAnswered),
         (&hidden, NotAnswered),
     ] {
         open.send(own, b"data".to_vec());
         assert_eq!(open.next(), DatagramEvent::NotSent(own, why));
     }
+
+    rules.end_private_session();
+    assert_eq!(hidden.next(), DatagramEvent::Closed(PageGone));
+    assert_eq!(rules.sockets(), 3);
 }
 
 /// A socket of the network on this computer, and the other side of it. The rules take this
@@ -1300,7 +1209,7 @@ fn test_datagrams_a_closed_socket_is_held_until_its_sender_goes() {
     datagrams::open(
         &rules,
         pages::<1>()[0],
-        false,
+        Session::Ordinary,
         false,
         callback,
         setter,
@@ -1338,12 +1247,8 @@ fn test_datagrams_no_socket_behind_a_closed_gate() {
 fn test_datagrams_none_after_the_end_of_the_private_session() {
     let (_public, private) = networks();
     let rules = Datagrams::shared();
-    let owner = Owner {
-        private: true,
-        ..Owner::default()
-    };
     let (open, _) = rules
-        .add(pages::<1>()[0], owner, false, Instant::now())
+        .add(pages::<1>()[0], Session::Private, false, Instant::now())
         .unwrap();
     private.send(CoreResourceMsg::EndPrivateSession).unwrap();
     assert_eq!(

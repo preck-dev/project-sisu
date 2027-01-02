@@ -15,8 +15,8 @@
 //!   the socket sent to it;
 //! * nothing goes to an address of the local network (this computer and its IPv6 /64 among
 //!   them) unless a check has come from it;
-//! * nothing at all goes to a public address at which this computer has been seen: by servers of
-//!   the asking process, or by two that do not belong together;
+//! * nothing at all goes to a public address at which a server that the page asked has seen this
+//!   computer;
 //! * sockets, addresses and bytes have limits, for one page and for all;
 //! * no address of the local network is told to a page as one that this computer was seen at;
 //! * nothing at all with a proxy, and everything ends with its page.
@@ -67,10 +67,15 @@ const CHECKS_HEARD: usize = 8;
 const WAITING: usize = 64;
 /// How many reads may fail in a row before a socket is given up.
 const FAILED_READS: usize = 100;
-/// The public addresses of this computer that are remembered, of ordinary and of private pages
-/// each: for all processes, and for one.
-pub const OWN_ADDRESSES: usize = 256;
-pub const OWN_ADDRESSES_OF_A_PROCESS: usize = 8;
+/// The public addresses of this computer that are remembered for one page.
+pub const OWN_ADDRESSES_OF_A_PAGE: usize = 8;
+
+/// The session that a socket's page belongs to.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Session {
+    Ordinary,
+    Private,
+}
 
 /// What the rules have to know about addresses. A test gives its own.
 #[derive(Clone, Copy)]
@@ -164,9 +169,11 @@ impl Own {
     fn of(address: IpAddr) -> Self {
         match address.to_canonical() {
             IpAddr::V4(address) => Self::V4(address),
-            // 6to4 and Teredo carry the IPv4 address of this side: that is what is its own.
+            // NAT64, 6to4 and Teredo carry the IPv4 address of this side: that is what is its
+            // own. The /64 of a NAT64 address is everybody's.
             IpAddr::V6(address) => match (address.segments(), ipv4_within(address)) {
-                ([0x2002, ..], [Some(v4), _]) | ([0x2001, 0, ..], [_, Some(v4)]) => Self::V4(v4),
+                ([0x64, 0xff9b, 0, 0, 0, 0, ..] | [0x2002, ..], [Some(v4), _]) |
+                ([0x2001, 0, ..], [_, Some(v4)]) => Self::V4(v4),
                 ([a, b, c, d, ..], _) => Self::V6([a, b, c, d]),
             },
         }
@@ -181,40 +188,6 @@ impl Own {
             (Self::V6(_), IpAddr::V4(_)) => false,
         }
     }
-}
-
-/// Who said an address: a server's IPv4 /16 or IPv6 /32. Servers in one of these may belong
-/// together.
-fn server_of(address: IpAddr) -> IpAddr {
-    match address {
-        IpAddr::V4(address) => {
-            let [a, b, ..] = address.octets();
-            Ipv4Addr::new(a, b, 0, 0).into()
-        },
-        IpAddr::V6(address) => {
-            let [a, b, ..] = address.segments();
-            Ipv6Addr::new(a, b, 0, 0, 0, 0, 0, 0).into()
-        },
-    }
-}
-
-/// Whose socket it is.
-#[derive(Clone, Copy, Default, PartialEq)]
-pub struct Owner {
-    /// A page of the private session.
-    pub private: bool,
-    /// The content process, as the first process numbers it. With one process all are the same.
-    pub process: UnreadableReport,
-}
-
-/// A server's word on where it saw this computer.
-#[derive(Clone, Copy, PartialEq)]
-struct Said {
-    own: Own,
-    /// See [`server_of`].
-    server: IpAddr,
-    /// The process whose check it answered.
-    process: UnreadableReport,
 }
 
 /// Addresses that stand for no one computer. Nothing is ever sent to them.
@@ -330,7 +303,7 @@ impl Peer {
 
 struct Socket {
     page: PipelineId,
-    owner: Owner,
+    session: Session,
     ipv6: bool,
     peers: HashMap<SocketAddr, Peer>,
 }
@@ -382,6 +355,28 @@ struct Page {
     traffic: Traffic,
     /// Cancelled when the page is gone.
     gone: CancellationToken,
+    /// The public addresses at which servers that this page asked have seen this computer, the
+    /// oldest first. A page chooses its servers, so what they say holds for it alone: another
+    /// page can neither write it nor read it.
+    own: VecDeque<Own>,
+}
+
+impl Page {
+    fn seen_at(&mut self, address: IpAddr) {
+        let own = Own::of(address);
+        if self.own.contains(&own) {
+            return;
+        }
+        if self.own.len() >= OWN_ADDRESSES_OF_A_PAGE {
+            self.own.pop_front();
+        }
+        self.own.push_back(own);
+    }
+
+    /// Whether `to` is a public address of this computer, as far as this page was told.
+    fn is_own(&self, to: IpAddr) -> bool {
+        self.own.iter().any(|own| own.is_reached_by(to))
+    }
 }
 
 /// What the rules count and remember, for all sockets.
@@ -390,9 +385,6 @@ struct Ledger {
     pages: HashMap<PipelineId, Page>,
     /// The checks without an answer, the oldest first: when, to whom, of which socket.
     unanswered: VecDeque<(Instant, SocketAddr, u64)>,
-    /// The public addresses at which this computer has been seen, the oldest first: as ordinary
-    /// pages have learned them, and as those of the private session have.
-    own: [VecDeque<Said>; 2],
     traffic: Traffic,
     next: u64,
 }
@@ -411,50 +403,6 @@ impl From<DatagramRefusal> for Held {
 }
 
 impl Ledger {
-    /// Remember that `server` saw this computer at `address`, as it told a socket of `owner`.
-    /// A process makes room for a new word from its own. When all is full, the one that has
-    /// most does, the newest of equals: so what others have learned stays.
-    fn seen_at(&mut self, owner: Owner, address: IpAddr, server: IpAddr) {
-        let own = &mut self.own[usize::from(owner.private)];
-        let said = Said {
-            own: Own::of(address),
-            server: server_of(server),
-            process: owner.process,
-        };
-        if own.contains(&said) {
-            return;
-        }
-        let of = |process| own.iter().filter(|said| said.process == process).count();
-        let full = if of(owner.process) >= OWN_ADDRESSES_OF_A_PROCESS {
-            Some(owner.process)
-        } else if own.len() >= OWN_ADDRESSES {
-            own.iter()
-                .map(|said| said.process)
-                .max_by_key(|process| of(*process))
-        } else {
-            None
-        };
-        if let Some(full) = full &&
-            let Some(oldest) = own.iter().position(|said| said.process == full)
-        {
-            own.remove(oldest);
-        }
-        own.push_back(said);
-    }
-
-    /// Whether `to` is a public address of this computer for a socket of `owner`: a server said
-    /// so to its process, or two servers that do not belong together said so to any. One server
-    /// alone, which a page chooses, takes nothing from other processes.
-    fn is_own(&self, owner: Owner, to: IpAddr) -> bool {
-        let mut first = None;
-        self.own[usize::from(owner.private)]
-            .iter()
-            .filter(|said| said.own.is_reached_by(to))
-            .any(|said| {
-                said.process == owner.process || *first.get_or_insert(said.server) != said.server
-            })
-    }
-
     /// What has to be forgotten so that a socket of `page` may know one more address: nothing
     /// while there is room, else the address that was only heard longest ago. `Err` if there is
     /// none to forget.
@@ -517,7 +465,6 @@ impl Datagrams {
                 sockets: HashMap::new(),
                 pages: HashMap::new(),
                 unanswered: VecDeque::new(),
-                own: Default::default(),
                 traffic: Traffic::new(BYTES, Instant::now()),
                 next: 0,
             }),
@@ -556,7 +503,7 @@ impl Datagrams {
     pub fn add(
         &self,
         page: PipelineId,
-        owner: Owner,
+        session: Session,
         ipv6: bool,
         now: Instant,
     ) -> Result<(u64, CancellationToken), DatagramRefusal> {
@@ -571,7 +518,7 @@ impl Datagrams {
             id,
             Socket {
                 page,
-                owner,
+                session,
                 ipv6,
                 peers: HashMap::new(),
             },
@@ -582,6 +529,7 @@ impl Datagrams {
             .or_insert_with(|| Page {
                 traffic: Traffic::new(BYTES_OF_A_PAGE, now),
                 gone: CancellationToken::new(),
+                own: VecDeque::new(),
             })
             .gone
             .clone();
@@ -603,13 +551,15 @@ impl Datagrams {
         ledger.sockets.retain(|_, socket| socket.page != page);
     }
 
-    /// The private session is over: its sockets close, and what it learned of this computer is
-    /// forgotten.
+    /// The private session is over: its sockets close, and with their pages goes what these
+    /// learned of this computer.
     pub fn end_private_session(&self) {
         let pages: Vec<_> = {
-            let mut ledger = self.ledger.lock();
-            ledger.own[1].clear();
-            let private = ledger.sockets.values().filter(|s| s.owner.private);
+            let ledger = self.ledger.lock();
+            let private = ledger
+                .sockets
+                .values()
+                .filter(|s| s.session == Session::Private);
             private.map(|s| s.page).collect()
         };
         for page in pages {
@@ -666,7 +616,11 @@ impl Datagrams {
             Err(NoSuchAddress)?;
         }
         // Also an address that was known before it was learned to be this computer's.
-        if ledger.is_own(socket.owner, to.ip()) {
+        if ledger
+            .pages
+            .get(&page)
+            .is_some_and(|page| page.is_own(to.ip()))
+        {
             Err(LocalAddress)?;
         }
         let peer = socket.peers.get(&to);
@@ -772,7 +726,7 @@ impl Datagrams {
         let Some(socket) = ledger.sockets.get(&id) else {
             return false;
         };
-        let (page, owner) = (socket.page, socket.owner);
+        let page = socket.page;
         if from.is_ipv6() != socket.ipv6 {
             return false;
         }
@@ -805,12 +759,13 @@ impl Datagrams {
         of_page.take(bytes);
         ledger.traffic.received.take(bytes);
 
-        // Where a server says that it saw this computer, whoever asked it.
+        // Where a server says that it saw this computer, for the page that asked it.
         if (answered || answer.is_some()) &&
-            let Some(stun) = stun.as_ref().filter(|s| s.class == Class::Response)
+            let Some(stun) = stun.as_ref().filter(|s| s.class == Class::Response) &&
+            let Some(page) = ledger.pages.get_mut(&page)
         {
             for address in stun.mapped() {
-                ledger.seen_at(owner, address, from.ip());
+                page.seen_at(address);
             }
         }
 
@@ -857,18 +812,14 @@ fn is_of_one_datagram(error: &io::Error) -> bool {
 pub fn open(
     datagrams: &Arc<Datagrams>,
     page: PipelineId,
-    private: bool,
+    session: Session,
     ipv6: bool,
     events: GenericCallback<DatagramEvent>,
     actions: CallbackSetter<DatagramAction>,
     gate: Gate,
     unreadable_report: UnreadableReport,
 ) {
-    let owner = Owner {
-        private,
-        process: unreadable_report,
-    };
-    let (id, gone) = match datagrams.add(page, owner, ipv6, Instant::now()) {
+    let (id, gone) = match datagrams.add(page, session, ipv6, Instant::now()) {
         Ok(place) => place,
         Err(why) => {
             let _ = events.send(DatagramEvent::Closed(why));
