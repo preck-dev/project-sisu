@@ -58,11 +58,12 @@ const PER_SECOND: u64 = 1024 * 1024;
 pub(crate) const DRAIN: Duration = Duration::from_secs(1);
 
 /// How long a child that says that it is ending has to do so, before it is ended.
+#[cfg(target_os = "linux")]
 const END_LIMIT: Duration = Duration::from_millis(1500);
 
 /// Sees each line of a child's error output, before it is passed on, and `None` once the output
-/// has ended. It answers `true` for a child that says that it is ending: one that has not done so
-/// after [`END_LIMIT`] is ended (Linux; issue #2797). What a child writes is not to be trusted.
+/// has ended. It answers `true` for a child that says that it is ending: on Linux, one that has
+/// not done so 1.5 s later is ended (issue #2797). What a child writes is not to be trusted.
 pub type ErrorWatch = Box<dyn FnMut(Option<&[u8]>) -> bool + Send>;
 
 static WATCH: OnceLock<fn(ChildKind) -> ErrorWatch> = OnceLock::new();
