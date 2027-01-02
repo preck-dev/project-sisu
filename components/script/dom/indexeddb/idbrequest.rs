@@ -48,6 +48,20 @@ fn unreadable_record() -> Error {
     Error::NotReadable(Some("The stored record cannot be read".into()))
 }
 
+/// What every stored value starts with: a mark, the version of this wrapper and the engine, whose
+/// own form the value inside has. Raise the version when [`StructuredSerializedData`] changes.
+const RECORD_HEADER: [u8; 4] = [
+    b'P',
+    b'V',
+    1,
+    if cfg!(feature = "boa") { b'b' } else { b's' },
+];
+
+/// The bytes under which a value is stored.
+pub(crate) fn record_bytes(data: &StructuredSerializedData) -> Option<Vec<u8>> {
+    postcard::to_extend(data, RECORD_HEADER.to_vec()).ok()
+}
+
 /// Sets `value` to what a stored record holds. A record that cannot be read gives a
 /// "NotReadableError" `DOMException`.
 /// <https://w3c.github.io/IndexedDB/#object-store-retrieval-operation>
@@ -57,7 +71,11 @@ pub(crate) fn read_record_value(
     stored: &[u8],
     value: MutableHandleValue,
 ) -> Fallible<()> {
-    let data = StructuredSerializedData::from_stored_bytes(stored).ok_or_else(unreadable_record)?;
+    // A record of another version or engine is refused, never read as something else.
+    let data = stored
+        .strip_prefix(&RECORD_HEADER[..])
+        .and_then(StructuredSerializedData::from_stored_bytes)
+        .ok_or_else(unreadable_record)?;
     // A value is stored without a transfer list, so a record that carries transferred objects is
     // not one that was stored here.
     if data.ports.is_some() ||
@@ -75,7 +93,7 @@ pub(crate) fn read_record_value(
 }
 
 #[derive(Clone)]
-struct RequestListener {
+pub(crate) struct RequestListener {
     request: Trusted<IDBRequest>,
     iteration_param: Option<IterationParam>,
     request_id: u64,
@@ -156,7 +174,11 @@ impl From<u64> for IdbResult {
 }
 
 impl RequestListener {
-    fn send_request_handled(cx: &mut JSContext, transaction: &IDBTransaction, request_id: u64) {
+    pub(crate) fn send_request_handled(
+        cx: &mut JSContext,
+        transaction: &IDBTransaction,
+        request_id: u64,
+    ) {
         let global = transaction.global();
         // https://w3c.github.io/IndexedDB/#transaction-lifecycle
         // A transaction is inactive after control returns to the event loop and
@@ -566,7 +588,11 @@ impl IDBRequest {
 
         if matches!(
             operation,
-            AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate { .. })
+            AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate { .. }) |
+                AsyncOperation::ReadOnlyIndex {
+                    operation: AsyncReadOnlyOperation::Iterate { .. },
+                    ..
+                }
         ) {
             assert!(
                 iteration_param.is_some(),
@@ -582,17 +608,18 @@ impl IDBRequest {
         // Start is a backend database task (spec). Script does not model it with a
         // separate queued task, backend scheduling decides when requests begin.
         transaction
-            .global()
-            .storage_threads()
-            .send(IndexedDBThreadMsg::Async(
-                global.origin().immutable().clone(),
-                String::from(transaction.get_db_name()),
-                String::from(source.get_name()),
-                transaction.get_serial_number(),
-                request_id,
-                transaction_mode,
-                operation,
-            ))
+            .send_in_order(
+                IndexedDBThreadMsg::Async(
+                    global.origin().immutable().clone(),
+                    String::from(transaction.get_db_name()),
+                    String::from(source.get_name()),
+                    transaction.get_serial_number(),
+                    request_id,
+                    transaction_mode,
+                    operation,
+                ),
+                false,
+            )
             .map_err(|_| Error::Operation(Some("The storage thread has left.".to_owned())))?;
 
         // Step 6

@@ -292,6 +292,15 @@ The program is `target/debug/servoshell`, as in step 7; the build downloads Spid
 ./mach build -p preck-shell --no-default-features --features window,spidermonkey
 ```
 
+**The engine tests.** These are the tests of the crate `servo`. From an unchanged tree, on each engine:
+
+```sh
+./mach test-unit -p servo                           # Boa
+./mach test-unit -p servo --features spidermonkey   # SpiderMonkey
+```
+
+With `-p servo` alone the build has no media back end, so the tests that need one are not built. Without `-p servo` the same two commands run all the unit tests that `test-unit` knows, those among them. With `--features spidermonkey`, `mach` leaves the default features of the tested packages out and names each of them again, with `spidermonkey` and `js_jit` in place of `boa`. On Windows write `.\mach`, and see [the Windows check](checks/build/windows.md#windows-build-and-test) for what its tests need (GStreamer and a test certificate).
+
 **What the checks do with it.** On Linux and Windows the part "build, smoke tests" builds `servoshell` with SpiderMonkey and `crown`, runs its smoke tests, and runs the unit and page tests of the window. Everything else runs on Boa. SpiderMonkey's build is compiled with warnings as errors and is not linted by Clippy.
 
 **What Boa's build does not do** (the SpiderMonkey build does):

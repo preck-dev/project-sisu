@@ -292,13 +292,13 @@ where
                     });
                 }
             },
+            // The release of a button that is held may never come to a window that has lost the
+            // focus.
+            Event::Window(window::Event::Unfocused) => state.held.clear(),
             Event::Mouse(mouse::Event::CursorMoved { .. }) => match landed
                 .position()
-                // A held thumb of the page's scroll bar follows the pointer wherever it goes.
                 .filter(|position| {
-                    self.sign.is_some() ||
-                        state.held.contains(&mouse::Button::Left) ||
-                        bounds.contains(*position)
+                    self.sign.is_some() || !state.held.is_empty() || bounds.contains(*position)
                 })
                 .map(|position| Point::new(position.x - bounds.x, position.y - bounds.y))
             {

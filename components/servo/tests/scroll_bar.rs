@@ -299,6 +299,22 @@ fn the_bar_follows_the_wheel_and_a_drag_while_script_is_busy() {
 }
 
 #[test]
+fn a_drag_ends_when_the_web_view_loses_the_focus() {
+    let page = Page::open("");
+    page.wait_for_pixel(495, 60, GREY);
+    page.press(495., 60.);
+    page.move_to(495., 160.);
+    page.settle();
+    let dragged_to = page.number("scrollY");
+    assert!(dragged_to > 0.);
+    // The release never comes.
+    page.webview.set_focused(false);
+    page.move_to(495., 360.);
+    page.settle();
+    assert_eq!(page.number("scrollY"), dragged_to);
+}
+
+#[test]
 fn a_page_that_is_too_wide_has_a_bar_at_its_lower_edge() {
     let page = Page::open("<div style='width: 1000px; height: 1px'></div>");
     page.wait_for_pixel(60, 495, GREY);

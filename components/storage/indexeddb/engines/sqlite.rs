@@ -13,8 +13,8 @@ use sea_query_rusqlite::RusqliteBinder;
 use servo_base::threadpool::ThreadPool;
 use storage_traits::indexeddb::{
     AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, AsyncSchemaOperation,
-    BackendError, CreateObjectResult, IndexedDBIndex, IndexedDBKeyRange, IndexedDBKeyType,
-    IndexedDBRecord, IndexedDBTxnMode, IterationLimit, KeyPath, PutItemResult,
+    BackendError, CreateObjectResult, IndexKeys, IndexedDBIndex, IndexedDBKeyRange,
+    IndexedDBKeyType, IndexedDBRecord, IndexedDBTxnMode, IterationLimit, KeyPath, PutItemResult,
 };
 use vedro::{DATABASE_FILE, database_in, keep_in_memory};
 
@@ -25,6 +25,7 @@ use crate::shared::{DB_INIT_PRAGMAS, DB_PRAGMAS};
 mod create;
 mod database_model;
 mod encoding;
+mod index;
 mod object_data_model;
 mod object_store_index_model;
 mod object_store_model;
@@ -147,6 +148,7 @@ impl SqliteEngine {
         keep_in_memory(&connection, path)?;
         if connection.table_exists(None, "database")? {
             // Database already exists, no need to initialize
+            create::check_format(&connection)?;
             return Ok(connection);
         }
         info!("Initializing indexeddb database at {:?}", path);
@@ -156,17 +158,21 @@ impl SqliteEngine {
         }
         // Again: the statements above choose a journal for a file.
         keep_in_memory(&connection, path)?;
+        // All or nothing: half made tables would be taken for an old database.
+        let creation = connection.unchecked_transaction()?;
         create::create_tables(&connection)?;
         // From https://w3c.github.io/IndexedDB/#database-version:
         // "When a database is first created, its version is 0 (zero)."
         connection.execute(
-            "INSERT INTO database (name, origin, version) VALUES (?, ?, ?)",
+            "INSERT INTO database (name, origin, version, engine) VALUES (?, ?, ?, ?)",
             params![
                 db_info.name.to_owned(),
                 db_info.origin.ascii_serialization().into_owned(),
-                i64::from_ne_bytes(0_u64.to_ne_bytes())
+                i64::from_ne_bytes(0_u64.to_ne_bytes()),
+                create::ENGINE
             ],
         )?;
+        creation.commit()?;
         Ok(connection)
     }
 
@@ -313,6 +319,7 @@ impl SqliteEngine {
         value: Vec<u8>,
         should_overwrite: bool,
         key_generator_current_number: Option<i64>,
+        index_keys: Vec<IndexKeys>,
     ) -> Result<PutItemResult, Error> {
         let no_overwrite = !should_overwrite;
         let serialized_key: Vec<u8> = encoding::serialize(&key);
@@ -324,10 +331,18 @@ impl SqliteEngine {
                 })
                 .optional()
             })?;
+        if existing_item.is_some() && no_overwrite {
+            return Ok(PutItemResult::CannotOverwrite);
+        }
+        // Every unique index is asked before anything is written.
+        let Some(entries) = index::entries(connection, store.id, &serialized_key, &index_keys)?
+        else {
+            return Ok(PutItemResult::CannotOverwrite);
+        };
+        // The record and its index entries are written together or not at all. A savepoint,
+        // so that it also works inside a transaction.
+        let savepoint = index::Savepoint::new(connection)?;
         if existing_item.is_some() {
-            if no_overwrite {
-                return Ok(PutItemResult::CannotOverwrite);
-            }
             // Preserve `put()` semantics by replacing the stored value when the primary
             // key already exists.
             connection.execute(
@@ -346,6 +361,9 @@ impl SqliteEngine {
                 params![next_key_generator_current_number, store.id],
             )?;
         }
+        index::remove_record(connection, store.id, &serialized_key)?;
+        index::add(connection, store.id, &serialized_key, &entries)?;
+        savepoint.release()?;
         Ok(PutItemResult::Key(key))
     }
 
@@ -354,21 +372,31 @@ impl SqliteEngine {
         store: object_store_model::Model,
         key_range: IndexedDBKeyRange,
     ) -> Result<(), Error> {
+        let removed = Self::get_all(connection, store.clone(), key_range.clone(), None)?;
+        let savepoint = index::Savepoint::new(connection)?;
+        for record in removed {
+            index::remove_record(connection, store.id, &record.key)?;
+        }
         let query = range_to_query(key_range);
         let (sql, values) = sea_query::Query::delete()
             .from_table(object_data_model::Column::Table)
             .and_where(query.and(Expr::col(object_data_model::Column::ObjectStoreId).is(store.id)))
             .build_rusqlite(SqliteQueryBuilder);
         connection.prepare(&sql)?.execute(&*values.as_params())?;
-        Ok(())
+        savepoint.release()
     }
 
     fn clear(connection: &Connection, store: object_store_model::Model) -> Result<(), Error> {
+        let savepoint = index::Savepoint::new(connection)?;
+        connection.execute(
+            "DELETE FROM index_data WHERE object_store_id = ?",
+            params![store.id],
+        )?;
         connection.execute(
             "DELETE FROM object_data WHERE object_store_id = ?",
             params![store.id],
         )?;
-        Ok(())
+        savepoint.release()
     }
 
     fn count(
@@ -417,10 +445,6 @@ impl SqliteEngine {
 
         connection.execute(
             "DELETE FROM index_data WHERE object_store_id = ?",
-            params![object_store.id],
-        )?;
-        connection.execute(
-            "DELETE FROM unique_index_data WHERE object_store_id = ?",
             params![object_store.id],
         )?;
         connection.execute(
@@ -528,7 +552,12 @@ impl SqliteEngine {
             |row| object_store_model::Model::try_from(row),
         )?;
 
-        // Delete the index if it exists
+        // Delete the index if it exists, its entries first: they refer to it.
+        connection.execute(
+            "DELETE FROM index_data WHERE index_id IN \
+             (SELECT id FROM object_store_index WHERE name = ? AND object_store_id = ?)",
+            params![index_name, object_store.id],
+        )?;
         let _ = connection.execute(
             "DELETE FROM object_store_index WHERE name = ? AND object_store_id = ?",
             params![index_name, object_store.id],
@@ -658,6 +687,7 @@ impl KvsEngine for SqliteEngine {
                         value,
                         should_overwrite,
                         key_generator_current_number,
+                        index_keys,
                     }) => {
                         // A script gets no key path for a store with a damaged index, and so
                         // does not refuse what the key path would.
@@ -703,10 +733,27 @@ impl KvsEngine for SqliteEngine {
                                 value,
                                 should_overwrite,
                                 key_generator_current_number,
+                                index_keys,
                             )
                             .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
                     },
+                    AsyncOperation::ReadWrite(AsyncReadWriteOperation::FillIndex {
+                        callback,
+                        index_name,
+                        records,
+                    }) => {
+                        let _ = callback.send(index::fill(
+                            &connection,
+                            object_store.id,
+                            index_name,
+                            records,
+                        ));
+                    },
+                    AsyncOperation::ReadOnlyIndex {
+                        index_name,
+                        operation,
+                    } => index::read(&connection, object_store.id, &index_name, operation),
                     AsyncOperation::ReadOnly(AsyncReadOnlyOperation::GetItem {
                         callback,
                         key_range,
@@ -1262,6 +1309,7 @@ mod tests {
             vec![1, 2, 3],
             true,
             None,
+            Vec::new(),
         )
         .expect("Failed to insert item");
 
@@ -1348,6 +1396,7 @@ mod tests {
                             value: vec![1, 2, 3],
                             should_overwrite: false,
                             key_generator_current_number: None,
+                            index_keys: vec![],
                         }),
                     },
                     KvsOperation {
@@ -1358,6 +1407,7 @@ mod tests {
                             value: vec![4, 5, 6],
                             should_overwrite: false,
                             key_generator_current_number: None,
+                            index_keys: vec![],
                         }),
                     },
                     KvsOperation {
@@ -1371,6 +1421,7 @@ mod tests {
                             value: vec![7, 8, 9],
                             should_overwrite: false,
                             key_generator_current_number: None,
+                            index_keys: vec![],
                         }),
                     },
                     // Try to put a duplicate key without overwrite
@@ -1382,6 +1433,7 @@ mod tests {
                             value: vec![10, 11, 12],
                             should_overwrite: false,
                             key_generator_current_number: None,
+                            index_keys: vec![],
                         }),
                     },
                     KvsOperation {
@@ -1392,6 +1444,7 @@ mod tests {
                             value: vec![13, 14, 15],
                             should_overwrite: true,
                             key_generator_current_number: None,
+                            index_keys: vec![],
                         }),
                     },
                     KvsOperation {
@@ -1509,6 +1562,7 @@ mod tests {
                     vec![key as u8],
                     false,
                     None,
+                    Vec::new(),
                 )
                 .expect("Failed to seed object store");
             }
@@ -1622,6 +1676,7 @@ mod tests {
                 vec![key as u8],
                 false,
                 None,
+                Vec::new(),
             )
             .expect("Failed to seed object store");
         }

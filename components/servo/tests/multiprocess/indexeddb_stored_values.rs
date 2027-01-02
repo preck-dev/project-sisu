@@ -326,6 +326,9 @@ fn databases(directory: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
+/// The length of what a stored record starts with.
+const HEADER: usize = 4;
+
 fn damage_records(storage: &Path) {
     let mut found = Vec::new();
     databases(storage, &mut found);
@@ -343,6 +346,13 @@ fn damage_records(storage: &Path) {
             (!records.is_empty()).then_some((connection, records))
         })
         .expect("the database with the records");
+    // What is written back starts as every record does: the mark, the version, the engine.
+    let header = records[0].1[..HEADER].to_vec();
+    assert_eq!(header[..3], *b"PV\x01");
+    let records: Vec<(Vec<u8>, Vec<u8>)> = records
+        .iter()
+        .map(|(key, data)| (key.clone(), data[HEADER..].to_vec()))
+        .collect();
     let [
         _,
         cut_short,
@@ -359,6 +369,7 @@ fn damage_records(storage: &Path) {
         panic!("{} records", records.len());
     };
     let write = |key: &[u8], data: &[u8]| {
+        let data = [header.as_slice(), data].concat();
         let changed = connection
             .execute(
                 "UPDATE object_data SET data = ?1 WHERE key = ?2",

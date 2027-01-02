@@ -15,7 +15,7 @@ use crate::sites::edit::{Control, Edit, Panel, Said};
 impl App {
     /// Whether the new tab page with its tiles is shown. A private window's has none.
     fn shows_tiles(&self) -> bool {
-        !self.kind.is_private() && self.tabs.active().content == Content::Start(StartPage::NewTab)
+        self.shows_new_tab() && self.new_tab_shows().sites
     }
 
     /// The controls of the row of tiles and of what is open under it.

@@ -18,7 +18,7 @@ Step g of the plan: the 8 interfaces with `[Global]` and the 6 namespaces of the
 | the generated `Wrap` | `create_global_object` makes a `JSClass` global with reserved slots, then enters its realm | `create_global_object` (`boa/interface.rs`) makes a realm, whose global object **is the wrapper** of the DOM object, and enters it |
 | the global object | the instance of the class `JSCLASS_DOM_GLOBAL` | an ordinary object that carries the `WrapperData` of any wrapper, made by the host hook `create_global_object` (`jobs.rs`): `MaybeUnreflectedDom::reflect_as_global` puts the DOM object in `Hooks.pending_global` for the one call that `Context::create_realm` makes, because that call takes no argument |
 | what makes the realm a world | `JS_SetReservedSlot` and the class's `global` bits | `install_world(cx, number)` and `set_world_exposure(cx, exposure)`; the number is `PAGE_WORLD` for every page global and worker global (decision D6 of milestone 4: same-origin windows share one wrapper for a DOM object), and the next on the thread for an isolated world (`reflect_as_isolated_global`; a number is never given twice) |
-| the interface objects | the lazy hooks `resolve_global`, `may_resolve_global` and `enumerate_global`, filled on first use | none: `define_all_exposed_interfaces::<D>` defines every interface the global exposes when `Wrap` runs (D7 in [`interface-objects.md`](interface-objects.md)) |
+| the interface objects | the lazy hooks `resolve_global`, `may_resolve_global` and `enumerate_global`, filled on first use | `defer_all_exposed_interfaces::<D>`, which `Wrap` runs, gives the global object internal methods that make an interface when a script first names it ([`late-interfaces.md`](late-interfaces.md)) |
 | the prototype | `JS_SetPrototype`, then `JS_SetImmutablePrototype` | `set_global_prototype`; the global object itself stays ordinary, because script reaches a window only through its `WindowProxy`, which refuses a new prototype (issue #1011) |
 | the separate `this` | `WindowProxy`: `this` of the global's code is the proxy, not the global object | **a window's global only** (issue 6 of milestone 4): `create_global_object` asks `MaybeUnreflectedDom::reflect_as_window_global` for the global of a `Window` (`Globals::WINDOW`), which has the host hook `create_global_this` (`jobs.rs`) make a plain object for the realm's `this`, pointed at the global object (`js::dom::window_proxy_object`, `window_proxy_target`, `set_window_proxy_target`; `preck/js/src/boa/dom/window_proxy.rs`). `script`'s `WindowProxy::new` makes that object the wrapper of the browsing context. Any other global (a worker's, a worklet's) is its own `this`, as Boa's default has it. The object has no traps: what a proxy does, and a `this` that is one proxy for every `Window` of a browsing context, is 6e's (`host-objects`) |
 | the global's members | defined on the global object, not on the prototype object (WebIDL: members of a global interface) | `define_global_properties(cx, global, MEMBERS, CONSTANTS, UNFORGEABLE_MEMBERS)`: the members, then the constants, then the `[LegacyUnforgeable]` members (not configurable), as properties of the global object. No holder is made for a global |
@@ -29,9 +29,9 @@ Step g of the plan: the 8 interfaces with `[Global]` and the 6 namespaces of the
 
 | Hook | Replaced by |
 |---|---|
-| `resolve_global` | `define_all_exposed_interfaces` (eager), run by `Wrap` |
-| `enumerate_global` | the same: the interface objects are own properties, so `Object.getOwnPropertyNames` finds them |
-| `may_resolve_global` | nothing is needed: no property is resolved lazily |
+| `resolve_global` | `make` of the late names of the global (`js::dom::defer_interfaces`) |
+| `enumerate_global` | `waiting` of the same: the names are listed and no interface is made |
+| `may_resolve_global` | nothing is needed: the engine keeps no absence for such an object |
 | `trace_global` | the engine's tracing of the global object |
 
 ### What was a stub (D11, marked `6e`)

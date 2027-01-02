@@ -464,6 +464,14 @@ impl BarPointer {
         Taken::No
     }
 
+    /// The release of a press will not come: a drag ends where it is.
+    pub(crate) fn cancel(&mut self) {
+        if self.drag.is_some_and(|drag| !drag.released) {
+            self.let_go();
+        }
+        self.set_hover(None);
+    }
+
     /// Forget all: the `WebView` is hidden.
     pub(crate) fn reset(&mut self) {
         *self = Self::default();

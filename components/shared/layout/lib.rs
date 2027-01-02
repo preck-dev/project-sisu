@@ -35,7 +35,8 @@ use background_hang_monitor_api::BackgroundHangMonitorRegister;
 use bitflags::bitflags;
 pub use container_timing_record::ContainerTimingRecord;
 use embedder_traits::{
-    NamedCursor, ScriptBlocks, ScriptToEmbedderChan, Theme, UntrustedNodeAddress, ViewportDetails,
+    NamedCursor, PaperSize, PdfError, ScriptBlocks, ScriptToEmbedderChan, Theme,
+    UntrustedNodeAddress, ViewportDetails,
 };
 use euclid::{Point2D, Rect};
 use fonts::{FontContext, WebFontDocumentContext, WebFontSetDifference};
@@ -521,6 +522,10 @@ pub trait Layout {
 
     /// Returns true if this layout needs to produce a new display list for rendering updates.
     fn needs_new_display_list(&self) -> bool;
+
+    /// The page as a PDF, on sheets of `paper`, with its title and language.
+    fn write_pdf(&self, paper: PaperSize, title: &str, language: &str)
+    -> Result<Vec<u8>, PdfError>;
 
     /// Marks that this layout needs to produce a new display list for rendering updates.
     fn set_needs_new_display_list(&self);
