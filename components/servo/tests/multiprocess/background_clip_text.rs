@@ -36,9 +36,10 @@ tests![
 /// `<body>` is the canvas background, which `background-clip` must leave whole.
 ///
 /// The column on the right has descendants with a transform, and clips of their own or
-/// around them. Its last box, `deep`, has a hundred boxes in it, each with a background of
-/// lime clipped to the same 6,000 glyphs, the innermost one of blue. That is more than one
-/// display list may list in masks, so the blue is left out.
+/// around them. Its last box, `deep`, has a box in it with a background of blue. Both are
+/// clipped to an `X` and to 500,000 glyphs after it, which is more than one display list may
+/// list in masks: `deep` gets the `X`, and the blue is left out. The glyphs are transparent
+/// and one run, so that no mask lists any of them.
 const PAGE: &str = "<!DOCTYPE html><title>loading</title><style>\
     @font-face { font-family: ahem; src: url(/ahem.ttf) } \
     body { margin: 0; background: yellow; background-clip: text } \
@@ -70,9 +71,9 @@ const PAGE: &str = "<!DOCTYPE html><title>loading</title><style>\
     <span class=turned style='transform: translate(75px, 0)'>X</span></span></div>\
     <div id=deep style='left: 250px; top: 250px'></div>\
     <script>let box = document.getElementById('deep'); \
-    for (let i = 0; i < 100; i++) box = box.appendChild(document.createElement('p')); \
+    box = box.appendChild(document.createElement('p')); \
     box.style.backgroundImage = 'linear-gradient(blue, blue)'; \
-    box.innerHTML = 'X<span style=\'font-size: 1px\'>' + 'X'.repeat(6000) + '</span>'; \
+    box.innerHTML = 'X<span style=\'font-size: 1px\'>' + 'X'.repeat(500000) + '</span>'; \
     document.fonts.ready.then(() => { \
     document.getElementById('scroller').scrollTop = 50; \
     requestAnimationFrame(() => requestAnimationFrame(() => document.title = 'done')); });\
@@ -125,7 +126,7 @@ const POINTS: &[(u32, u32, [u8; 3], &str)] = &[
         275,
         275,
         LIME,
-        "the innermost of the boxes, whose mask is over the bound",
+        "the inner box, whose mask is over the bound",
     ),
 ];
 
@@ -187,9 +188,12 @@ fn a_background_is_cut_to_the_text(multiprocess: bool) {
         .url(url.url().into_url())
         .build();
     webview.show();
-    spin_for_at_most(&servo_test, BUSY_MACHINE_LIMIT, || {
-        webview.page_title().as_deref() != Some("done")
-    });
+    // Half a million glyphs take a while to shape in a debug build.
+    spin_for_at_most(
+        &servo_test,
+        BUSY_MACHINE_LIMIT.max(Duration::from_secs(45)),
+        || webview.page_title().as_deref() != Some("done"),
+    );
     assert_eq!(webview.page_title().as_deref(), Some("done"));
 
     let mut wrong = Vec::new();
