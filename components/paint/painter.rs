@@ -13,8 +13,8 @@ use crossbeam_channel::Sender;
 use dpi::PhysicalSize;
 use embedder_traits::{
     EventLoopWaker, InputEvent, InputEventAndId, InputEventId, InputEventResult,
-    PaintHitTestResult, ScreenshotCaptureError, ScriptBlocks, Scroll, TouchAction, ViewportDetails,
-    WebViewPoint, WebViewRect,
+    PaintHitTestResult, ScreenshotCaptureError, ScriptBlocks, Scroll, ScrollBarStyle, TouchAction,
+    ViewportDetails, WebViewPoint, WebViewRect,
 };
 use euclid::{Point2D, Rect, Scale, Size2D};
 use gleam::gl::RENDERER;
@@ -315,6 +315,9 @@ pub(crate) struct Painter {
     /// A counter used to generate new property binding keys for [`WebView`]s.
     property_binding_key_counter: Cell<u64>,
 
+    /// What the system wishes of the scroll bars; [`crate::Paint`] sets it.
+    scroll_bar_style: Rc<Cell<ScrollBarStyle>>,
+
     /// Which page embeds which, in the display lists that WebRender holds.
     embedded_pages: EmbeddedPages,
 
@@ -464,6 +467,7 @@ impl Painter {
                 (*timer_refresh_driver).clone(),
             ),
             property_binding_key_counter: Default::default(),
+            scroll_bar_style: paint.scroll_bar_style.clone(),
             embedded_pages: Default::default(),
         };
         painter.assert_gl_framebuffer_complete();
@@ -501,6 +505,17 @@ impl Painter {
             !webview_renderer.hidden() &&
                 webview_renderer.page_bars() != webview_renderer.drawn_bars.get()
         })
+    }
+
+    /// Only colours of the bars change with the style, so no scene is built.
+    pub(crate) fn scroll_bar_style_changed(&mut self) {
+        if !self.has_scroll_bars() {
+            return;
+        }
+        let mut transaction = Transaction::new();
+        self.add_dynamic_properties_to_transaction(&mut transaction);
+        self.generate_frame(&mut transaction, RenderReasons::ANIMATED_PROPERTY);
+        self.send_transaction(transaction);
     }
 
     pub(crate) fn set_fullscreen(&mut self, webview_id: WebViewId, fullscreen: bool) {
@@ -1259,6 +1274,7 @@ impl Painter {
                     &bars,
                     webview_renderer.bar_keys,
                     &webview_renderer.bar_pointer,
+                    self.scroll_bar_style.get(),
                     &details.scroll_tree,
                     scroll_bar::root_node(pipeline_id),
                     webview_renderer.zoomed_view(),
@@ -1388,6 +1404,7 @@ impl Painter {
                     &bars,
                     webview_renderer.bar_keys,
                     &webview_renderer.bar_pointer,
+                    self.scroll_bar_style.get(),
                     &details.scroll_tree,
                     scroll_bar::root_node(pipeline_id),
                     webview_renderer.zoomed_view(),
