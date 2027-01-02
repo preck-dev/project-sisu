@@ -8382,7 +8382,10 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
     fn HasStorageAccess(&self, cx: &mut CurrentRealm) -> RootedPromise {
         let promise = Promise::new_in_realm(cx);
         if !self.is_fully_active() {
-            promise.reject_error(cx, Error::InvalidState(None));
+            promise.reject_error(
+                cx,
+                Error::InvalidState(Some("Document is not fully active".into())),
+            );
             return promise;
         }
         promise.resolve_native(cx, &self.has_storage_access());
@@ -8396,11 +8399,17 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
     fn RequestStorageAccess(&self, cx: &mut CurrentRealm) -> RootedPromise {
         let promise = Promise::new_in_realm(cx);
         if !self.is_fully_active() {
-            promise.reject_error(cx, Error::InvalidState(None));
+            promise.reject_error(
+                cx,
+                Error::InvalidState(Some("Document is not fully active".into())),
+            );
         } else if self.has_storage_access() {
             promise.resolve_native(cx, &());
         } else {
-            promise.reject_error(cx, Error::NotAllowed(None));
+            promise.reject_error(
+                cx,
+                Error::NotAllowed(Some("Access to storage is not granted".into())),
+            );
         }
         promise
     }
