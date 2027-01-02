@@ -24,6 +24,7 @@ use headers::{
 use http::HeaderMap;
 use http::header::{self, HeaderName, HeaderValue};
 use log::{debug, trace, warn};
+use net_traits::pub_domains::is_address_of_sites;
 use net_traits::request::{RequestBuilder, RequestMode, UnreadableReport};
 use net_traits::third_party::NetworkPartition;
 use net_traits::{CookieSource, MessageData, WebSocketDomAction, WebSocketNetworkEvent};
@@ -40,6 +41,7 @@ use tungstenite::protocol::CloseFrame;
 use tungstenite::{ClientRequestBuilder, Message};
 
 use crate::async_runtime::spawn_task;
+use crate::clearings::{Kept, Moment};
 use crate::connections::{ASKER, Asker, Counted};
 use crate::connector::{Road, TlsConfig, within_setup_limit};
 use crate::cookie::ServoCookie;
@@ -136,6 +138,7 @@ fn process_ws_response(
     protocols: &[String],
     takes_cookies: bool,
     partition: &NetworkPartition,
+    began: Moment,
 ) -> Result<Option<String>, Error> {
     trace!("processing websocket http response for {}", resource_url);
     let mut protocol_in_use = None;
@@ -149,7 +152,9 @@ fn process_ws_response(
         protocol_in_use = Some(protocol_name.to_string());
     }
 
-    if takes_cookies {
+    // As for every other answer: nothing that was cleared since the handshake began.
+    let is_of_sites = |names: &[String]| is_address_of_sites(resource_url, names);
+    let store_cookies = || {
         let mut jar = http_state.cookie_jar.write();
         // TODO(eijebong): Replace thise once typed headers settled on a cookie impl
         for cookie in response.headers().get_all(header::SET_COOKIE) {
@@ -164,13 +169,19 @@ fn process_ws_response(
                 jar.push(cookie, resource_url, CookieSource::HTTP);
             }
         }
+    };
+    let clearings = http_state.clearings();
+    if takes_cookies {
+        clearings.unless_cleared(began, Kept::Cookies, is_of_sites, store_cookies);
     }
 
-    http_state.hsts_list.write().update_hsts_list_from_response(
-        resource_url,
-        response.headers(),
-        partition,
-    );
+    clearings.unless_cleared(began, Kept::Hsts, is_of_sites, || {
+        http_state.hsts_list.write().update_hsts_list_from_response(
+            resource_url,
+            response.headers(),
+            partition,
+        )
+    });
 
     Ok(protocol_in_use)
 }
@@ -384,6 +395,7 @@ pub(crate) async fn start_websocket(
     tls_config: TlsConfig,
     dom_action_receiver: CallbackSetter<WebSocketDomAction>,
     cancellation_listener: Arc<CancellationListener>,
+    began: Moment,
 ) -> Result<Response, Error> {
     trace!("starting WS connection to {}", client.url());
 
@@ -459,6 +471,7 @@ pub(crate) async fn start_websocket(
         protocols,
         may_use_cookies(client, &url, http_state.is_private),
         partition,
+        began,
     )?;
 
     if !initiated_close.load(Ordering::SeqCst) {
