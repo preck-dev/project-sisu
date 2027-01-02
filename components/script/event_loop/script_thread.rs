@@ -837,11 +837,6 @@ impl ScriptThread {
         self.needs_rendering_update.store(true, Ordering::Relaxed);
     }
 
-    /// A key is about to scroll: no idle time for a while (issue #2760).
-    pub(crate) fn note_scroll() {
-        with_script_thread(|script_thread| script_thread.last_scroll.set(Some(Instant::now())))
-    }
-
     /// <https://html.spec.whatwg.org/multipage/#navigate-to-a-javascript:-url>
     pub(crate) fn can_navigate_to_javascript_url(
         cx: &mut JSContext,

@@ -35,7 +35,10 @@ struct Page {
 
 impl Page {
     fn open(url: &str) -> Self {
-        let servo_test = ServoTest::new();
+        Self::open_in(ServoTest::new(), url)
+    }
+
+    fn open_in(servo_test: ServoTest, url: &str) -> Self {
         let delegate = Rc::new(WebViewDelegateImpl::default());
         let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
             .delegate(delegate.clone())
@@ -157,7 +160,7 @@ fn no_callback_starts_just_after_a_scroll_of_the_compositor() {
 
 #[test]
 fn no_callback_starts_just_after_a_key_scrolls_a_box() {
-    // The script scrolls the box itself: the compositor reports nothing.
+    // A box, not the page: the compositor scrolls and reports this one too.
     assert_no_idle_time_after(
         "<div id=box tabindex=0 style=\"height: 200px; overflow: auto\">\
          <div style=\"height: 2000px\"></div></div>",
@@ -193,6 +196,8 @@ fn a_hidden_page_has_one_idle_period_in_ten_seconds() {
 
 #[test]
 fn a_page_that_is_left_has_no_callbacks_until_it_is_shown_again() {
+    // The engine first: it starts the runtime that the server then uses, and starts it only once.
+    let servo_test = ServoTest::new();
     let (_server, url) = make_server(
         |_: HyperRequest<Incoming>, response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
             response
@@ -202,7 +207,7 @@ fn a_page_that_is_left_has_no_callbacks_until_it_is_shown_again() {
         },
     );
     let url = url.url().into_url();
-    let page = Page::open(url.join("page").unwrap().as_str());
+    let page = Page::open_in(servo_test, url.join("page").unwrap().as_str());
     // One callback waits at all times, with a timeout that would end while the page is left.
     page.run(
         "window.ran = []; \
