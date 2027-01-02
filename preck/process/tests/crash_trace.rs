@@ -136,8 +136,11 @@ fn only_the_pipe_for_the_trace_reaches_the_watch() {
         kept.kill();
 
         // The lockdowns of these drop every descriptor that they do not know, after the pipe
-        // has been taken and its name is gone.
+        // has been taken and its name is gone. They are not started without one.
         for kind in [ChildKind::Media, ChildKind::Compiler] {
+            if confinement == Confinement::Open {
+                continue;
+            }
             SEEN.lock().unwrap().clear();
             let mut said = start(kind, confinement, "trace");
             if cfg!(target_os = "linux") {
