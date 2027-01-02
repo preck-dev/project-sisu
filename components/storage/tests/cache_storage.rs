@@ -5,11 +5,16 @@
 use servo_base::generic_channel;
 use storage::CacheStorageThreadFactory;
 use storage_traits::cache_storage::{CacheStorageThreadHandle, CacheStorageThreadMessage};
+use storage_traits::client_storage::ClientStorageThreadHandle;
 
 #[test]
 fn test_exit() {
-    let handle: CacheStorageThreadHandle =
-        CacheStorageThreadFactory::new(servo_base::generic_channel::channel().expect("a channel"));
+    // Nothing here asks client storage.
+    let (client_storage, _unread) = generic_channel::channel().expect("a channel");
+    let handle: CacheStorageThreadHandle = CacheStorageThreadFactory::new(
+        generic_channel::channel().expect("a channel"),
+        ClientStorageThreadHandle::new(client_storage),
+    );
     let (sender, receiver) = generic_channel::channel().unwrap();
     handle
         .send(CacheStorageThreadMessage::Exit(sender.into()))

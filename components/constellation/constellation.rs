@@ -952,13 +952,23 @@ fn exit_channel(what: &str) -> Option<(GenericSender<()>, GenericReceiver<()>)> 
     channel
 }
 
-/// Wait for the thread `what`, if it was told to leave.
-fn wait_for_exit(what: &str, channel: Option<(GenericSender<()>, GenericReceiver<()>)>) {
+/// How long a quit waits for the storage threads, all of them together. One that has not answered
+/// by then is left behind.
+const STORAGE_EXIT_WAIT: Duration = Duration::from_secs(5);
+
+/// Wait for the thread `what` until `deadline`, if it was told to leave.
+fn wait_for_exit(
+    what: &str,
+    channel: Option<(GenericSender<()>, GenericReceiver<()>)>,
+    deadline: Instant,
+) {
     if let Some((sender, receiver)) = channel {
         // So that a thread that has gone without an answer is not waited for.
         drop(sender);
-        if let Err(e) = receiver.recv() {
-            warn!("Exit {what} thread failed ({e:?})");
+        // Past the deadline an answer that is already there is still taken.
+        let left = deadline.saturating_duration_since(Instant::now());
+        if receiver.try_recv_timeout(left).is_err() {
+            warn!("Exit {what} thread failed");
         }
     }
 }
@@ -5313,14 +5323,16 @@ where
         {
             warn!("Exit resource thread failed ({:?})", e);
         }
-        wait_for_exit("public client storage", public_client_storage_exit);
-        wait_for_exit("private client storage", private_client_storage_exit);
-        wait_for_exit("private cache storage", private_cache_storage_exit);
-        wait_for_exit("public cache storage", public_cache_storage_exit);
-        wait_for_exit("public indexeddb", public_indexeddb_exit);
-        wait_for_exit("private indexeddb", private_indexeddb_exit);
-        wait_for_exit("public web storage", public_web_storage_exit);
-        wait_for_exit("private web storage", private_web_storage_exit);
+        let storage_deadline = Instant::now() + STORAGE_EXIT_WAIT;
+        let wait = |what, channel| wait_for_exit(what, channel, storage_deadline);
+        wait("public client storage", public_client_storage_exit);
+        wait("private client storage", private_client_storage_exit);
+        wait("private cache storage", private_cache_storage_exit);
+        wait("public cache storage", public_cache_storage_exit);
+        wait("public indexeddb", public_indexeddb_exit);
+        wait("private indexeddb", private_indexeddb_exit);
+        wait("public web storage", public_web_storage_exit);
+        wait("private web storage", private_web_storage_exit);
 
         debug!("Shutting-down IPC router thread in constellation.");
         ROUTER.shutdown();
@@ -13564,5 +13576,43 @@ where
                 error!("Could not send network online state to service worker: {error}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use servo_base::generic_channel;
+
+    use super::wait_for_exit;
+
+    /// #2903: a storage thread that never answers does not hold up the quit.
+    #[test]
+    fn a_thread_that_does_not_answer_is_waited_for_until_the_deadline() {
+        // Before the first channel, as every test of this crate that makes one.
+        crate::event_loop::tests::ipc();
+        let limit = Duration::from_millis(200);
+        // The sender in the message is still held, as by a thread that stands still.
+        let stuck = generic_channel::channel::<()>().unwrap();
+        let _held = stuck.0.clone();
+        // One that has answered, asked after the deadline.
+        let answered = generic_channel::channel::<()>().unwrap();
+        answered.0.send(()).unwrap();
+
+        let (done, waited) = crossbeam_channel::bounded(1);
+        thread::spawn(move || {
+            let start = Instant::now();
+            let deadline = start + limit;
+            wait_for_exit("stuck", Some(stuck), deadline);
+            wait_for_exit("answered", Some(answered), deadline);
+            let _ = done.send(start.elapsed());
+        });
+        let elapsed = waited
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the quit waits without an end");
+        // A channel between processes waits in whole milliseconds, rounded down.
+        assert!(elapsed >= limit - Duration::from_millis(10));
     }
 }
