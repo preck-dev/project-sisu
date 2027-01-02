@@ -94,6 +94,9 @@ pub struct Options {
     pub held_limit: usize,
     #[cfg(test)]
     pub panic_in_decoder: bool,
+    /// Called when a seek has opened the resource again, before it seeks in it.
+    #[cfg(test)]
+    pub opened_again: Option<Box<dyn FnMut() + Send>>,
 }
 
 pub(crate) struct Chunk {
@@ -318,7 +321,7 @@ fn open(shared: &Arc<Shared>) -> symphonia::core::errors::Result<Reader> {
 }
 
 #[cfg_attr(not(test), allow(unused_variables))]
-fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
+fn decode(shared: &Arc<Shared>, options: &mut Options) -> Result<(), String> {
     let mut reader = open(shared).map_err(|error| error.to_string())?;
     let (id, length) = reader
         .tracks()
@@ -390,7 +393,12 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
                 // Opened again, the reader is at the start, and knows the resource as it is
                 // now: an Ogg reader that was opened before all of it was there cannot seek.
                 Err(Error::DecodeError(_) | Error::SeekError(SeekErrorKind::ForwardOnly)) => {
-                    open(shared).and_then(|opened| {
+                    let mut again = || {
+                        let opened = open(shared)?;
+                        #[cfg(test)]
+                        if let Some(called) = &mut options.opened_again {
+                            called();
+                        }
                         reader = opened;
                         // See `Reader::is_webm`: the packets before the place are passed over
                         // as they are read.
@@ -399,7 +407,14 @@ fn decode(shared: &Arc<Shared>, options: &Options) -> Result<(), String> {
                         } else {
                             reader.seek(id, to)
                         }
-                    })
+                    };
+                    let knew = shared.bytes.can_seek();
+                    match again() {
+                        // The last bytes came between the opening and the seek: the reader
+                        // was opened without the end, and the source says now that it can seek.
+                        Err(Error::DecodeError(_)) if !knew && shared.bytes.can_seek() => again(),
+                        sought => sought,
+                    }
                 },
                 sought => sought,
             };
@@ -615,13 +630,14 @@ impl RustPlayer {
             shared.send(PlayerEvent::NeedData);
         }
         let decoding = shared.clone();
+        let mut options = options;
         let decoder = thread::Builder::new()
             .name("MediaDecode".to_owned())
             .spawn(move || {
                 // The decoders are written by others: a panic of one ends its player only.
                 let run = || match stream_type {
                     StreamType::Frames => decode_frames(&decoding),
-                    _ => decode(&decoding, &options),
+                    _ => decode(&decoding, &mut options),
                 };
                 match pixels::catch_decoder_panic(run) {
                     Some(Ok(())) => {},

@@ -96,7 +96,9 @@ impl Websites {
     }
 
     /// The files go at once, so that a window that is killed does not leave what was cleared.
-    /// The engine writes what it has then when the window closes.
+    /// The engine writes what it has left while the window is open, within seconds of a change,
+    /// and again when it closes. After all cookies are cleared, the list of HSTS hosts is
+    /// written only at the close.
     pub(super) fn clear(&self) {
         self.cleared.set(true);
         for file in [

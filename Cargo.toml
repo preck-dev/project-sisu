@@ -63,8 +63,8 @@ base64 = "0.23.0"
 base64ct = { version = "1.8", features = ["alloc"] }
 bitflags = "2.11"
 blurmock = "0.1.2"
-boa_engine = { git = "https://github.com/Preckster/boa", rev = "7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
-boa_gc = { git = "https://github.com/Preckster/boa", rev = "7d8bdecd057dcd3372bcdc8ad01f7ce55de73df2", features = ["crossbeam-channel"] }
+boa_engine = { git = "https://github.com/Preckster/boa", rev = "fc008940148c89cb67714939d6d6f98026a6750d", default-features = false, features = ["annex-b", "float16", "intl_bundled", "xsum"] }
+boa_gc = { git = "https://github.com/Preckster/boa", rev = "fc008940148c89cb67714939d6d6f98026a6750d", features = ["crossbeam-channel"] }
 bpaf = "0.9.26"
 brotli = "9.1.1"
 btleplug = "0.13"
@@ -80,6 +80,7 @@ chacha20poly1305 = { version = "0.11", features = ["rand_core", "zeroize"] }
 chardetng = "1.0"
 content-security-policy = { version = "0.9", features = ["serde"] }
 cookie = { package = "cookie", version = "0.18" }
+cpal = "0.18"
 criterion = "0.8"
 crossbeam-channel = "0.5"
 crypto-bigint = "0.7"

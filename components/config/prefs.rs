@@ -596,6 +596,10 @@ pub struct Preferences {
     /// `session_history_max_length` steps in the past will be discarded. Navigating forward
     /// or backward to that entry will cause the entire page to be reloaded.
     pub session_history_max_length: i64,
+    /// The number of entries that the session history of a `WebView` holds, the current one
+    /// counted. Beyond it the oldest entry is forgotten, with the document that only it named
+    /// (issue #2638). 50 is the bound of other browsers.
+    pub session_history_max_entries: i64,
     /// The number of left pages that the histories of all `WebView`s together keep alive. Beyond
     /// it, the one that was left longest ago is discarded, and loaded again if it is gone back to.
     /// A kept page holds its document and the script engine of its thread, with those of its
@@ -801,7 +805,7 @@ impl Preferences {
             largest_contentful_paint_enabled: false,
             layout_animations_test_enabled: false,
             layout_css_anchor_positioning_enabled: false,
-            layout_css_aspect_ratio_enabled: false,
+            layout_css_aspect_ratio_enabled: true,
             layout_css_backdrop_filter_enabled: false,
             layout_css_columns_enabled: false,
             layout_css_container_queries_enabled: true,
@@ -849,6 +853,7 @@ impl Preferences {
             network_max_content_length: 5 * 1024 * 1024,
             perf_thread_boost_enabled: true,
             session_history_max_length: 20,
+            session_history_max_entries: 50,
             session_history_max_kept_pages: 3,
             shell_background_color_rgba: [1.0, 1.0, 1.0, 1.0],
             storage_enabled: true,
