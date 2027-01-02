@@ -142,6 +142,13 @@ fn test_a_page_reads_the_same_after_it_was_laid_out_for_paper() {
     let silent = TcpListener::bind("127.0.0.1:0").expect("a port");
     let never = format!("http://{}/never.png", silent.local_addr().expect("a port"));
 
+    // Before the server: both start the network's runtime, and only the server looks first.
+    let servo_test = ServoTest::new_with_builder(|builder| {
+        let mut preferences = Preferences::default();
+        preferences.network_proxy_mode = "none".into();
+        builder.preferences(preferences)
+    });
+
     let asked = Asked::default();
     let kept = asked.clone();
     let (server, url) = make_server(
@@ -158,11 +165,6 @@ fn test_a_page_reads_the_same_after_it_was_laid_out_for_paper() {
             }
         },
     );
-    let servo_test = ServoTest::new_with_builder(|builder| {
-        let mut preferences = Preferences::default();
-        preferences.network_proxy_mode = "none".into();
-        builder.preferences(preferences)
-    });
     let delegate = Rc::new(WebViewDelegateImpl::default());
     let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
         .delegate(delegate.clone())
