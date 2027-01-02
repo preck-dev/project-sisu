@@ -38,6 +38,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use servo_base::Epoch;
 use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_base::generic_channel::{GenericReceiver, GenericSharedMemory};
+use servo_base::gpu_name::is_software;
 use servo_base::id::{PainterId, PipelineId, WebViewId};
 use servo_base::threadboost::{BoostAffinity, ThreadPriority};
 use servo_config::{opts, pref};
@@ -212,7 +213,7 @@ fn create_webrender(
             enable_dithering: true,
             // With the processor each pass over a blurred backdrop at full size costs
             // milliseconds. With a card the ordinary picture is kept.
-            reduced_backdrop_blur: draws_on_processor(&webrender_gl.get_string(RENDERER)),
+            reduced_backdrop_blur: is_software(&webrender_gl.get_string(RENDERER)),
             clear_color,
             upload_method,
             workers,
@@ -238,21 +239,6 @@ fn create_webrender(
         api: webrender_api,
         document: webrender_document,
     })
-}
-
-/// Whether OpenGL's name of what draws is one of a renderer that runs on the processor.
-fn draws_on_processor(renderer: &str) -> bool {
-    let renderer = renderer.to_ascii_lowercase();
-    [
-        "llvmpipe",
-        "softpipe",
-        "swiftshader",
-        "swrast",
-        "software rasterizer",
-        "basic render",
-    ]
-    .iter()
-    .any(|name| renderer.contains(name))
 }
 
 /// A [`Painter`] is responsible for all of the painting to a particular [`RenderingContext`].
@@ -3002,18 +2988,6 @@ mod tests {
         }
 
         fn wake(&self) {}
-    }
-
-    #[test]
-    fn the_processor_is_known_by_the_name_of_its_renderer() {
-        assert!(draws_on_processor("llvmpipe (LLVM 19.1.7, 256 bits)"));
-        assert!(draws_on_processor(
-            "ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0)"
-        ));
-        assert!(!draws_on_processor(
-            "ANGLE (NVIDIA, NVIDIA GeForce GTX 1070 Direct3D11 vs_5_0 ps_5_0)"
-        ));
-        assert!(!draws_on_processor("Mesa Intel(R) UHD Graphics 620"));
     }
 
     #[test]
