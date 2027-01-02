@@ -21,8 +21,8 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -613,6 +613,54 @@ pub const MOST_BYTES_WAITING_FOR_PAINTING: usize = 1 << 30;
 /// The same in messages. An honest page was seen with 128.
 pub const MOST_MESSAGES_WAITING_FOR_PAINTING: usize = 65_536;
 
+/// The most bytes of all content processes' messages that may wait for painting, counted as for
+/// one process (#719). One process cannot fill it alone.
+pub const MOST_BYTES_WAITING_FOR_PAINTING_OF_ALL: usize = 2 << 30;
+
+/// What one process may have waiting for painting whatever the others have: twice the most that
+/// an honest page was seen to leave there. One message that is larger is taken if nothing of
+/// the process waits.
+pub const LEAST_BYTES_WAITING_FOR_PAINTING_OF_A_PROCESS: usize = 64 << 20;
+
+/// What waits for painting of all processes' messages together.
+#[derive(Debug)]
+pub struct PaintingTotal {
+    bytes: AtomicUsize,
+    most: usize,
+    least_of_a_process: usize,
+}
+
+impl PaintingTotal {
+    /// At most `most` bytes for all, of which each process may always use
+    /// `least_of_a_process`.
+    pub fn of(most: usize, least_of_a_process: usize) -> Arc<PaintingTotal> {
+        Arc::new(PaintingTotal {
+            bytes: AtomicUsize::new(0),
+            most,
+            least_of_a_process,
+        })
+    }
+
+    /// A total with the engine's bounds.
+    pub(crate) fn with_the_engines_bounds() -> Arc<PaintingTotal> {
+        PaintingTotal::of(
+            MOST_BYTES_WAITING_FOR_PAINTING_OF_ALL,
+            LEAST_BYTES_WAITING_FOR_PAINTING_OF_A_PROCESS,
+        )
+    }
+
+    /// The one that the content processes of this process, the first, share.
+    pub(crate) fn of_this_process() -> Arc<PaintingTotal> {
+        static TOTAL: OnceLock<Arc<PaintingTotal>> = OnceLock::new();
+        Arc::clone(TOTAL.get_or_init(PaintingTotal::with_the_engines_bounds))
+    }
+
+    /// The bytes that are counted as waiting.
+    pub fn waiting_for_testing(&self) -> usize {
+        self.bytes.load(Ordering::Relaxed)
+    }
+}
+
 /// The messages that may wait over a full bound because something waits for their answer, or
 /// because painting would keep something for ever without them ([`is_awaited`]). Each is small.
 /// They are bounded in number: when the bound is full by its bytes, as many may wait as
@@ -632,11 +680,23 @@ pub(crate) struct Waiting {
     most_bytes: AtomicUsize,
     most_messages: AtomicUsize,
     most_beyond: AtomicUsize,
+    all: Arc<PaintingTotal>,
 }
 
-impl Default for Waiting {
-    fn default() -> Waiting {
+impl Drop for Waiting {
+    /// What still waits of a process that has gone, painting having gone before it.
+    fn drop(&mut self) {
+        self.all
+            .bytes
+            .fetch_sub(*self.bytes.get_mut(), Ordering::Relaxed);
+    }
+}
+
+impl Waiting {
+    /// Nothing waits yet; what will is counted into `all` too.
+    pub(crate) fn of(all: Arc<PaintingTotal>) -> Waiting {
         Waiting {
+            all,
             bytes: AtomicUsize::new(0),
             messages: AtomicUsize::new(0),
             most_bytes: AtomicUsize::new(MOST_BYTES_WAITING_FOR_PAINTING),
@@ -644,14 +704,15 @@ impl Default for Waiting {
             most_beyond: AtomicUsize::new(MOST_AWAITED_BEYOND_THE_BOUND),
         }
     }
-}
 
-impl Waiting {
     /// Whether a message of `size` bytes is one too many.
     fn is_full(&self, size: usize) -> bool {
         let bytes = self.bytes.load(Ordering::Relaxed);
         self.messages.load(Ordering::Relaxed) >= self.most_messages.load(Ordering::Relaxed) ||
-            (bytes != 0 && bytes.saturating_add(size) > self.most_bytes.load(Ordering::Relaxed))
+            (bytes != 0 && bytes.saturating_add(size) > self.most_bytes.load(Ordering::Relaxed)) ||
+            (bytes != 0 &&
+                bytes.saturating_add(size) > self.all.least_of_a_process &&
+                self.all.bytes.load(Ordering::Relaxed).saturating_add(size) > self.all.most)
     }
 
     /// Whether one more of what is awaited may wait over a full bound.
@@ -664,11 +725,13 @@ impl Waiting {
 
     fn add(&self, size: usize) {
         self.bytes.fetch_add(size, Ordering::Relaxed);
+        self.all.bytes.fetch_add(size, Ordering::Relaxed);
         self.messages.fetch_add(1, Ordering::Relaxed);
     }
 
     fn take(&self, size: usize) {
         self.bytes.fetch_sub(size, Ordering::Relaxed);
+        self.all.bytes.fetch_sub(size, Ordering::Relaxed);
         self.messages.fetch_sub(1, Ordering::Relaxed);
     }
 }
