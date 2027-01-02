@@ -437,7 +437,6 @@ pub fn check_client_storage(
         ClientStorageThreadMessage::NewConnection { .. } => first_process_only("NewConnection"),
         // What the person clears and sees: every site's.
         ClientStorageThreadMessage::DatabaseOrigins { .. } => first_process_only("DatabaseOrigins"),
-        ClientStorageThreadMessage::SitesToEvict { .. } => first_process_only("SitesToEvict"),
         ClientStorageThreadMessage::DeleteDatabasesOfSites { .. } => {
             first_process_only("DeleteDatabasesOfSites")
         },

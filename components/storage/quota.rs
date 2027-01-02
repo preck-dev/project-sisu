@@ -8,8 +8,10 @@
 //! (issue #2765).
 //!
 //! Only the limit of its own site makes a write fail: else its answer would tell a site what the
-//! others keep. When all sites together pass their limit, whole sites are deleted, the least
-//! recently used first. A site that is persistent or has a database open stays.
+//! others keep. When a write would take all sites together past their limit, whole sites are
+//! deleted to make room, the least recently used first. A site that is persistent or has a
+//! database open stays, as does the writer's; if deleting the others is not enough, the write
+//! fails, as in Firefox.
 //!
 //! The limits are Firefox's for storage that a person has not made persistent: a site has a
 //! tenth of the disk and at most 10 GiB, all sites together half of the disk
@@ -25,7 +27,7 @@
 //! One ledger is shared by the client storage thread, which knows the databases and answers
 //! `navigator.storage.estimate()`, and the IndexedDB threads, which write.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -145,7 +147,19 @@ impl Entry {
 }
 
 /// The databases of one group of storage threads, by their directory.
-type Ledger = HashMap<PathBuf, Entry>;
+#[derive(Default)]
+struct Ledger {
+    entries: HashMap<PathBuf, Entry>,
+    /// The sites that a page has open, waits to open, or has a transaction of.
+    in_use: HashSet<String>,
+    /// The sites that the person allowed to keep their data.
+    persistent: HashSet<String>,
+    /// Whether the persistent sites could not be listed. Nothing is deleted then.
+    persistent_unknown: bool,
+    /// The sites that a write has made room with, and that are to be deleted. What they keep
+    /// no longer counts.
+    doomed: HashSet<String>,
+}
 
 pub(crate) struct Quota {
     limits: Limits,
@@ -183,22 +197,47 @@ impl Quota {
     /// Takes `databases` as the ones that there are. What is known about one is kept.
     pub fn sync(&self, databases: &[StoredDatabase]) {
         let mut ledger = self.ledger();
-        let mut known = std::mem::take(&mut *ledger);
+        let mut known = std::mem::take(&mut ledger.entries);
         for database in databases {
             let entry = known.remove(&database.path).unwrap_or_else(|| Entry {
                 site: site_of(&database.origin),
                 size: None,
                 used: None,
             });
-            ledger.insert(database.path.clone(), entry);
+            ledger.entries.insert(database.path.clone(), entry);
         }
+        let Ledger {
+            entries, doomed, ..
+        } = &mut *ledger;
+        doomed.retain(|site| entries.values().any(|entry| &entry.site == site));
+    }
+
+    /// Takes the sites of `origins` as the ones in use.
+    pub fn set_in_use(&self, origins: impl Iterator<Item = String>) {
+        self.ledger().in_use = origins.map(|origin| site_of(&origin)).collect();
+    }
+
+    /// Takes `origins` as the persistent ones. `None` if they cannot be listed.
+    pub fn set_persistent(&self, origins: Option<Vec<String>>) {
+        let mut ledger = self.ledger();
+        ledger.persistent_unknown = origins.is_none();
+        if let Some(origins) = origins {
+            ledger.persistent = origins.iter().map(|origin| site_of(origin)).collect();
+        }
+    }
+
+    /// The sites that are to be deleted.
+    pub fn doomed(&self) -> Vec<String> {
+        let mut doomed: Vec<_> = self.ledger().doomed.iter().cloned().collect();
+        doomed.sort();
+        doomed
     }
 
     /// Takes note that the database in `path` was opened. The time of its file keeps it for the
     /// next start; a database in memory has no file.
     pub fn opened(&self, path: &Path) {
         let now = SystemTime::now();
-        if let Some(entry) = self.ledger().get_mut(path) {
+        if let Some(entry) = self.ledger().entries.get_mut(path) {
             entry.used = Some(now);
         }
         let file = std::fs::File::options()
@@ -214,49 +253,74 @@ impl Quota {
     /// The bytes that `site` keeps, without the database in `except`.
     fn used(ledger: &mut Ledger, site: &str, except: Option<&Path>) -> u64 {
         ledger
+            .entries
             .iter_mut()
             .filter(|(path, entry)| entry.site == site && except != Some(path.as_path()))
             .fold(0, |sum, (path, entry)| sum.saturating_add(entry.size(path)))
     }
 
-    /// Whether all sites together keep more than they may.
-    pub fn is_over_total(&self) -> bool {
-        let total = self.ledger().iter_mut().fold(0_u64, |sum, (path, entry)| {
-            sum.saturating_add(entry.size(path))
-        });
-        total > self.total_limit()
-    }
-
-    /// The sites to delete so that all together keep no more than they may: the least recently
-    /// used ones that `keep` does not name. All of those if that is not enough.
-    pub fn sites_to_evict(&self, keep: impl Fn(&str) -> bool) -> Vec<String> {
-        // For each site: what it keeps, and when it was last used.
-        let mut sites: HashMap<String, (u64, SystemTime)> = HashMap::new();
-        let mut total = 0_u64;
-        for (path, entry) in self.ledger().iter_mut() {
-            let size = entry.size(path);
-            total = total.saturating_add(size);
-            let site = sites
-                .entry(entry.site.clone())
+    /// The sites to delete so that all together keep no more than they may, with `size` bytes
+    /// in the database in `path`: the least recently used ones that may go. `None` if deleting
+    /// all of those is not enough.
+    fn sites_to_evict(
+        &self,
+        ledger: &mut Ledger,
+        path: &Path,
+        writer: &str,
+        size: u64,
+    ) -> Option<Vec<String>> {
+        let Ledger {
+            entries,
+            in_use,
+            persistent,
+            persistent_unknown,
+            doomed,
+        } = ledger;
+        let limit = self.total_limit();
+        let mut total = entries
+            .iter_mut()
+            .filter(|(other, entry)| other.as_path() != path && !doomed.contains(&entry.site))
+            .fold(size, |sum, (other, entry)| {
+                sum.saturating_add(entry.size(other))
+            });
+        if total <= limit {
+            return Some(Vec::new());
+        }
+        if *persistent_unknown {
+            return None;
+        }
+        // For each site that may go: what it keeps, and when it was last used.
+        let mut sites: HashMap<&str, (u64, SystemTime)> = HashMap::new();
+        for (other, entry) in entries.iter_mut() {
+            let site = entry.site.as_str();
+            if site == writer ||
+                in_use.contains(site) ||
+                persistent.contains(site) ||
+                doomed.contains(site)
+            {
+                continue;
+            }
+            let (size, used) = (entry.size(other), entry.last_used(other));
+            let kept = sites
+                .entry(entry.site.as_str())
                 .or_insert((0, SystemTime::UNIX_EPOCH));
-            site.0 = site.0.saturating_add(size);
-            site.1 = site.1.max(entry.last_used(path));
+            kept.0 = kept.0.saturating_add(size);
+            kept.1 = kept.1.max(used);
         }
         let mut sites: Vec<_> = sites
             .into_iter()
-            .filter(|(site, (size, _))| *size > 0 && !keep(site))
+            .filter(|(_, (size, _))| *size > 0)
             .collect();
         sites.sort_by(|(a, (_, used_a)), (b, (_, used_b))| (used_a, a).cmp(&(used_b, b)));
-        let limit = self.total_limit();
         let mut evicted = Vec::new();
         for (site, (size, _)) in sites {
             if total <= limit {
                 break;
             }
             total = total.saturating_sub(size);
-            evicted.push(site);
+            evicted.push(site.to_owned());
         }
-        evicted
+        (total <= limit).then_some(evicted)
     }
 
     /// `navigator.storage.estimate()`: what the site of `origin` keeps, and its limit.
@@ -269,7 +333,7 @@ impl Quota {
     /// does not grow always may.
     pub fn grow(&self, path: &Path, size: u64) -> bool {
         let mut ledger = self.ledger();
-        let Some(entry) = ledger.get_mut(path) else {
+        let Some(entry) = ledger.entries.get_mut(path) else {
             // Deleted while it was written to.
             return true;
         };
@@ -286,14 +350,18 @@ impl Quota {
     }
 
     fn admit_in(&self, ledger: &mut Ledger, path: &Path, size: u64) -> bool {
-        let Some(site) = ledger.get(path).map(|entry| entry.site.clone()) else {
+        let Some(site) = ledger.entries.get(path).map(|entry| entry.site.clone()) else {
             return true;
         };
         let of_site = Self::used(ledger, &site, Some(path));
         if of_site.saturating_add(size) > self.site_limit() {
             return false;
         }
-        if let Some(entry) = ledger.get_mut(path) {
+        let Some(evicted) = self.sites_to_evict(ledger, path, &site, size) else {
+            return false;
+        };
+        ledger.doomed.extend(evicted);
+        if let Some(entry) = ledger.entries.get_mut(path) {
             entry.size = Some(size);
         }
         true
@@ -301,7 +369,7 @@ impl Quota {
 
     /// Takes note of what a database has after it was written to, whatever the limits.
     pub fn record(&self, path: &Path, size: u64) {
-        if let Some(entry) = self.ledger().get_mut(path) {
+        if let Some(entry) = self.ledger().entries.get_mut(path) {
             entry.size = Some(size);
         }
     }
@@ -416,38 +484,69 @@ mod tests {
         assert_eq!(quota.estimate("https://example.com"), (90, 100));
     }
 
+    /// In both kinds of window: they differ in their limits only.
     #[test]
-    fn what_others_keep_refuses_no_write_and_the_oldest_site_goes() {
+    fn room_is_made_by_the_oldest_site_or_the_write_fails() {
         let [a, b, e] = ["/none/a", "/none/b", "/none/e"].map(Path::new);
-        for of_b in [0, 100] {
-            let quota = Quota::new(Limits {
-                site: 100,
-                total: 250,
-            });
-            quota.sync(&[
-                database("https://a.test", "/none/a"),
-                database("https://b.test", "/none/b"),
-                database("https://e.test", "/none/e"),
-            ]);
+        let databases = [
+            database("https://a.test", "/none/a"),
+            database("https://b.test", "/none/b"),
+            database("https://e.test", "/none/e"),
+        ];
+        let limits = Limits {
+            site: 100,
+            total: 250,
+        };
+        let full = |of_b| {
+            let quota = Quota::new(limits);
+            quota.sync(&databases);
             quota.opened(b);
             // Apart, also where the clock is coarse.
             std::thread::sleep(Duration::from_millis(20));
             quota.opened(a);
             assert!(quota.grow(a, 100));
             assert!(quota.grow(b, of_b));
-            assert!(quota.grow(e, 100));
-            assert_eq!(quota.is_over_total(), of_b == 100);
-            let evicted = quota.sites_to_evict(|site| site == "e.test");
-            if of_b == 0 {
-                assert!(evicted.is_empty(), "{evicted:?}");
-            } else {
-                assert_eq!(evicted, ["b.test"]);
-                // One that is open or persistent stays, and the next oldest goes.
-                let keep_b = |site: &str| site == "e.test" || site == "b.test";
-                assert_eq!(quota.sites_to_evict(keep_b), ["a.test"]);
-                assert!(quota.sites_to_evict(|_| true).is_empty());
-            }
-        }
+            quota
+        };
+        let names = |sites: &[&str]| {
+            sites
+                .iter()
+                .map(|&site| site.to_owned())
+                .collect::<Vec<_>>()
+        };
+
+        // What the others keep does not change the answer, while one of them can go.
+        let quota = full(0);
+        assert!(quota.grow(e, 100));
+        assert!(quota.doomed().is_empty());
+        let quota = full(100);
+        assert!(quota.grow(e, 100));
+        assert_eq!(quota.doomed(), ["b.test"]);
+        // What is to be deleted no longer counts, and is forgotten once it is gone.
+        assert!(quota.grow(e, 100));
+        quota.sync(&[databases[0].clone(), databases[2].clone()]);
+        assert!(quota.doomed().is_empty());
+
+        // Open ones stay. Nothing is left to delete, so the write fails and nothing goes.
+        let quota = full(100);
+        quota.set_in_use(names(&["https://a.test", "https://b.test"]).into_iter());
+        assert!(!quota.grow(e, 100));
+        assert!(quota.doomed().is_empty());
+        assert_eq!(quota.estimate("https://e.test").0, 0);
+        assert!(quota.grow(e, 50));
+        // One is closed: it goes, though it was used last.
+        quota.set_in_use(names(&["https://b.test"]).into_iter());
+        assert!(quota.grow(e, 100));
+        assert_eq!(quota.doomed(), ["a.test"]);
+
+        // Persistent ones stay too.
+        let quota = full(100);
+        quota.set_persistent(Some(names(&["https://b.test"])));
+        assert!(quota.grow(e, 100));
+        assert_eq!(quota.doomed(), ["a.test"]);
+        let quota = full(100);
+        quota.set_persistent(None);
+        assert!(!quota.grow(e, 100));
     }
 
     #[test]
@@ -478,7 +577,14 @@ mod tests {
         let quota = Quota::new(limits);
         quota.sync(&databases);
         quota.record(&old, 80);
-        quota.record(&new, 80);
-        assert_eq!(quota.sites_to_evict(|_| false), ["old.test"]);
+        let third = directory.path().join("third");
+        quota.sync(&[
+            databases[0].clone(),
+            databases[1].clone(),
+            database("https://third.test", third.to_str().unwrap()),
+        ]);
+        quota.record(&new, 10);
+        assert!(quota.grow(&third, 20));
+        assert_eq!(quota.doomed(), ["old.test"]);
     }
 }

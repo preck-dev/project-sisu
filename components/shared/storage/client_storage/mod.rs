@@ -256,11 +256,6 @@ pub enum ClientStorageThreadMessage {
     },
     /// Delete the databases of every origin of these sites. Sent by the IndexedDB thread once
     /// it has closed them.
-    SitesToEvict {
-        /// Sites that are in use.
-        keep: Vec<String>,
-        sender: GenericSender<Vec<String>>,
-    },
     DeleteDatabasesOfSites {
         sites: Vec<String>,
         sender: GenericSender<()>,

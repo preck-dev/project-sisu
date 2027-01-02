@@ -236,18 +236,13 @@ where
         }
     }
 
-    /// The sites whose databases have to go, as all sites together keep too much. None of
-    /// `keep` is among them, and no persistent one.
-    fn sites_to_evict(&mut self, mut keep: Vec<String>) -> Vec<String> {
-        match self.engine.persistent_origins() {
-            Ok(origins) => keep.extend(origins.iter().map(|origin| site_of(origin))),
-            Err(error) => {
-                warn!("Nothing is evicted, as the persistent sites cannot be listed: {error}");
-                return Vec::new();
-            },
+    /// Tells the quota which sites are persistent.
+    fn sync_persistent(&mut self) {
+        let origins = self.engine.persistent_origins();
+        if let Err(error) = &origins {
+            warn!("Nothing is evicted, as the persistent sites cannot be listed: {error}");
         }
-        self.quota
-            .sites_to_evict(|site| keep.iter().any(|kept| kept == site))
+        self.quota.set_persistent(origins.ok());
     }
 
     /// Deletes the databases of every origin of the `sites`.
@@ -276,6 +271,7 @@ where
         {
             warn!("Persistence of cleared sites was not taken back: {error}");
         }
+        self.sync_persistent();
         self.sync_quota();
     }
 
@@ -287,6 +283,7 @@ where
         if let Err(error) = self.engine.remove_deleted_directories() {
             warn!("Deleted databases were not all removed: {error}");
         }
+        self.sync_persistent();
         self.sync_quota();
         loop {
             let message = match self.next_event() {
@@ -368,6 +365,7 @@ where
                 } => {
                     let result = local_storage_origin(&origin)
                         .and_then(|origin| self.engine.persist(&origin, permission_granted));
+                    self.sync_persistent();
                     let _ = sender.send(result);
                 },
                 ClientStorageThreadMessage::Estimate { origin, sender } => {
@@ -383,9 +381,6 @@ where
                     let databases = self.engine.databases().unwrap_or_default();
                     let origins = databases.into_iter().map(|database| database.origin);
                     let _ = sender.send(origins.collect());
-                },
-                ClientStorageThreadMessage::SitesToEvict { keep, sender } => {
-                    let _ = sender.send(self.sites_to_evict(keep));
                 },
                 ClientStorageThreadMessage::DeleteDatabasesOfSites { sites, sender } => {
                     self.delete_databases_of_sites(&sites);
@@ -574,54 +569,26 @@ mod tests {
         assert!(thread.events.try_recv().is_err());
     }
 
-    /// A private window keeps its databases in memory, and evicts them the same way.
+    /// The limit of all sites, in an ordinary window and in a private one, which keeps its
+    /// databases in memory.
     #[test]
-    fn test_a_private_site_is_evicted() {
-        let (sender, receiver) = generic_channel::channel().unwrap();
-        let engine = SqliteEngine::without_files().unwrap();
-        let quota = Arc::new(Quota::new(Limits {
-            site: 100,
-            total: 100,
-        }));
-        let mut thread = ClientStorageThread::new(sender, receiver, engine, quota);
-
-        let paths = ["https://a.test", "https://b.test"].map(|origin| {
-            let bottle = thread
-                .engine
-                .obtain_a_storage_bottle_map(Shed::Local, StorageIdentifier::IndexedDB, origin)
-                .unwrap();
-            thread
-                .engine
-                .create_database(bottle, "db".to_owned())
-                .unwrap()
-                .0
-        });
-        thread.sync_quota();
-        thread.quota.record(&paths[0], 80);
-        thread.quota.record(&paths[1], 80);
-        thread.quota.opened(&paths[0]);
-
-        let sites = thread.sites_to_evict(Vec::new());
-        assert_eq!(sites, ["b.test"]);
-        thread.delete_databases_of_sites(&sites);
-        let left = thread.engine.databases().unwrap();
-        assert_eq!(left.len(), 1);
-        assert_eq!(left[0].origin, "https://a.test");
-        assert!(!thread.quota.is_over_total());
+    fn test_past_the_total_a_closed_site_goes_and_else_the_write_fails() {
+        let storage_directory = DataDirectory::temporary_with_fallback(None);
+        let ordinary = SqliteEngine::memory(storage_directory.path().to_owned()).unwrap();
+        past_the_total(ordinary);
+        past_the_total(SqliteEngine::without_files().unwrap());
     }
 
-    #[test]
-    fn test_a_persistent_site_is_not_evicted() {
-        let storage_directory = DataDirectory::temporary_with_fallback(None);
+    fn past_the_total<E: RegistryEngine>(engine: E) {
         let (sender, receiver) = generic_channel::channel().unwrap();
-        let engine = SqliteEngine::memory(storage_directory.path().to_owned()).unwrap();
         let quota = Arc::new(Quota::new(Limits {
             site: 100,
-            total: 100,
+            total: 250,
         }));
         let mut thread = ClientStorageThread::new(sender, receiver, engine, quota);
 
-        let paths = ["https://a.test", "https://b.test"].map(|origin| {
+        let origins = ["https://a.test", "https://b.test", "https://e.test"];
+        let [a, b, e] = origins.map(|origin| {
             let bottle = thread
                 .engine
                 .obtain_a_storage_bottle_map(Shed::Local, StorageIdentifier::IndexedDB, origin)
@@ -633,13 +600,33 @@ mod tests {
                 .0
         });
         thread.sync_quota();
-        for path in &paths {
-            thread.quota.record(path, 80);
-        }
-        assert!(thread.engine.persist("https://a.test", true).unwrap());
+        assert!(thread.quota.grow(&a, 100));
+        assert!(thread.quota.grow(&b, 100));
 
-        assert_eq!(thread.sites_to_evict(Vec::new()), ["b.test"]);
-        assert!(thread.sites_to_evict(vec!["b.test".to_owned()]).is_empty());
+        // One is open and one persistent: nothing can go.
+        thread
+            .quota
+            .set_in_use(["https://a.test".to_owned()].into_iter());
+        assert!(thread.engine.persist("https://b.test", true).unwrap());
+        thread.sync_persistent();
+        assert!(!thread.quota.grow(&e, 100));
+        assert!(thread.quota.doomed().is_empty());
+
+        // The open one is closed.
+        thread.quota.set_in_use(std::iter::empty());
+        assert!(thread.quota.grow(&e, 100));
+        assert_eq!(thread.quota.doomed(), ["a.test"]);
+        thread.delete_databases_of_sites(&thread.quota.doomed());
+        let mut left: Vec<_> = thread
+            .engine
+            .databases()
+            .unwrap()
+            .into_iter()
+            .map(|database| database.origin)
+            .collect();
+        left.sort();
+        assert_eq!(left, ["https://b.test", "https://e.test"]);
+        assert!(thread.quota.doomed().is_empty());
     }
 
     /// <https://github.com/servo/servo/issues/49656>

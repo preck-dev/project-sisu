@@ -1276,7 +1276,7 @@ impl IndexedDBManager {
                 } => {
                     // Before the transaction can commit, so that a page that hears of that
                     // finds the limit of all sites kept.
-                    self.evict_past_the_total(&origin, &db_name, txn);
+                    self.evict_doomed();
                     let should_notify = self
                         .get_database_mut(origin.clone(), db_name.clone())
                         .is_some_and(|db| {
@@ -1341,6 +1341,8 @@ impl IndexedDBManager {
                     }
                 },
             }
+            self.note_sites_in_use();
+            self.evict_doomed();
         }
     }
 
@@ -1970,6 +1972,10 @@ impl IndexedDBManager {
     /// <https://w3c.github.io/IndexedDB/#open-a-database-connection>
     /// The part where the open request is ready for processing.
     fn open_database(&mut self, key: IndexedDBDescription) {
+        // In this order: from here on no write chooses this site to be deleted, and if one has,
+        // it is deleted before it is opened.
+        self.note_sites_in_use();
+        self.evict_doomed();
         let Some(queue) = self.connection_queues.get_mut(&key) else {
             return debug_assert!(false, "A connection queue should exist.");
         };
@@ -2728,22 +2734,9 @@ impl IndexedDBManager {
         database.abort(&origin, &database_name, transaction);
     }
 
-    /// After a batch of `txn` that wrote: if all sites together keep too much, deletes the
-    /// least recently used ones. The writer stays, as does a site with a connection, a waiting
-    /// request or a transaction, and a persistent one.
-    fn evict_past_the_total(&mut self, origin: &ImmutableOrigin, db_name: &str, txn: u64) {
-        let writer = IndexedDBDescription {
-            origin: origin.clone(),
-            name: db_name.to_owned(),
-        };
-        let wrote = self
-            .databases
-            .get(&writer)
-            .and_then(|database| database.transactions.get(&txn))
-            .is_some_and(|transaction| transaction.mode != IndexedDBTxnMode::Readonly);
-        if !wrote || !self.quota.is_over_total() {
-            return;
-        }
+    /// Tells the quota which sites stay: those with a connection, a waiting request or a
+    /// transaction.
+    fn note_sites_in_use(&self) {
         let waiting = self
             .connection_queues
             .iter()
@@ -2754,27 +2747,18 @@ impl IndexedDBManager {
             .iter()
             .filter(|(_, database)| !database.transactions.is_empty())
             .map(|(key, _)| key);
-        let keep = self
-            .connections
-            .keys()
-            .chain(waiting)
-            .chain(busy)
-            .chain(std::iter::once(&writer))
-            .map(|key| site_of(&key.origin.ascii_serialization()))
-            .collect();
-        let Some((sender, receiver)) = servo_base::generic_channel::channel() else {
-            return warn!("Nothing is evicted: no channel could be made");
-        };
-        if self
-            .client_storage
-            .send(ClientStorageThreadMessage::SitesToEvict { keep, sender })
-            .is_err()
-        {
-            return;
-        }
-        let Ok(sites) = receiver.recv() else {
-            return;
-        };
+        self.quota.set_in_use(
+            self.connections
+                .keys()
+                .chain(waiting)
+                .chain(busy)
+                .map(|key| key.origin.ascii_serialization().into_owned()),
+        );
+    }
+
+    /// Deletes the sites that a write has made room with. None of them was in use then.
+    fn evict_doomed(&mut self) {
+        let sites = self.quota.doomed();
         if sites.is_empty() {
             return;
         }

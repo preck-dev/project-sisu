@@ -209,6 +209,14 @@ async function keepAndClose() {
     window.held.close();
 }
 
+// Writes until a write fails, which it does while nothing can be deleted to make room.
+async function refusedPastTheTotal() {
+    const db = await open();
+    const written = await fill(db, 0);
+    check(written < 4, `${written} records past the limit of all sites`);
+    db.close();
+}
+
 async function stillHeld() {
     check(await done(values(window.held).count()) === 4, 'the records of an open site');
 }
@@ -379,9 +387,8 @@ fn run_step(multiprocess: bool, step: &str) {
             run_function(&servo_test, &held, "() => keep(0, 4)");
             expect_done(&servo_test, &held, "keep");
             assert_eq!(sites_with_indexeddb(&servo_test), ["localhost"]);
-            // One with an open database stays, also past the limit.
-            run(&other_url, "keepAndClose");
-            assert_eq!(sites_with_indexeddb(&servo_test), both);
+            // One with an open database stays: there is no room to make, so the write fails.
+            run(&other_url, "refusedPastTheTotal");
             run_function(&servo_test, &held, "stillHeld");
             expect_done(&servo_test, &held, "stillHeld");
         },
