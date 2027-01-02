@@ -404,11 +404,12 @@ fn test_the_timestamp_offset_stays_while_a_segment_has_not_ended() {
 }
 
 /// A second of sound goes from `appendBuffer` to the player, which plays to its end. Only the
-/// backend that is written in Rust takes frames.
+/// backend that is written in Rust takes frames. The file holds sound only: a buffer of sound
+/// takes no pictures.
 #[cfg(feature = "media-rust")]
 #[test]
 fn test_appended_sound_plays_to_its_end() {
-    let bytes = include_bytes!("../../media/backends/rust/testdata/opus.webm");
+    let bytes = include_bytes!("../../../tests/wpt/tests/media-source/webm/test-a-1s.webm");
     let bytes: Vec<String> = bytes.iter().map(u8::to_string).collect();
     let log = log_of(&format!(
         "const source = new MediaSource();\
@@ -436,7 +437,7 @@ fn test_appended_sound_plays_to_its_end() {
 #[cfg(feature = "media-rust")]
 #[test]
 fn test_a_huge_duration_stays_and_harms_nothing() {
-    let bytes = include_bytes!("../../media/backends/rust/testdata/opus.webm");
+    let bytes = include_bytes!("../../../tests/wpt/tests/media-source/webm/test-a-1s.webm");
     let bytes: Vec<String> = bytes.iter().map(u8::to_string).collect();
     let log = log_of(&format!(
         "const bytes = new Uint8Array([{}]);\
