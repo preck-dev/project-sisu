@@ -935,8 +935,12 @@ fn repeatable_body(content: &'static [u8], source: BodySource) -> RequestBody {
                         BodyChunkResponse::Chunk(GenericSharedMemory::from_bytes(content))
                     };
                     sent = true;
-                    let _ = chunks.as_ref().unwrap().send(chunk);
+                    // None if the end of the request overtook this request for a piece.
+                    if let Some(chunks) = &chunks {
+                        let _ = chunks.send(chunk);
+                    }
                 },
+                BodyChunkRequest::End => chunks = None,
             }
         }
     });
