@@ -11,7 +11,7 @@
 
 components/background_hang_monitor/background_hang_monitor.rs | route_preserving_errors | 1 | the monitor's control channel, which only the constellation writes into
 components/constellation/constellation.rs | GenericCallback::new | 1 | the developer tools' channel of the script threads of this process; a content process gets one of its own (process_to_devtools_callback)
-components/constellation/constellation.rs | route_preserving_errors | 4 | the constellation's own channels: written by this process's threads and by each process's gates; a content process is given none of these senders
+components/constellation/constellation.rs | route_preserving_errors | 1 | the constellation's own channel of namespace requests: written by this process's threads; a process is given a gate of its own instead (admit_namespace_requests)
 components/constellation/sharedworker.rs | GenericCallback::new | 1 | the lifeline of a worker manager that is a thread of this process
 components/net/resource_thread.rs | ReceiverSet::new | 1 | the network's channels, written by this process and by each process's gates (also those for blob tokens)
 components/profile/mem.rs | GenericCallback::new | 1 | the system memory reporter, which the memory profiler of the same process asks
