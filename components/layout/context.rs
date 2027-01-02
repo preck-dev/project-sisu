@@ -77,6 +77,8 @@ pub(crate) struct LayoutContext<'a> {
     /// Set by styling when it met an element whose boxes have to be made again, which may
     /// change the values of the counters after it.
     pub met_box_damage: AtomicBool,
+    /// Set by styling when it met a change that may change the values of counters.
+    pub met_counter_change: AtomicBool,
 
     /// How many elements the style traversal gave a new style.
     pub styled_element_count: AtomicU32,

@@ -347,6 +347,7 @@ impl HTMLSlotElement {
         // marking them as dirty, as they need a full restyle and layout.
         let document = self.owner_document();
         let had_assigned_nodes = !self.assigned_nodes().is_empty();
+        document.note_element_left_tree();
         for slottable in self.assigned_nodes().iter() {
             document.remove_style_and_layout_data_from_subtree(cx.no_gc(), slottable.node());
             slottable.node().dirty(cx.no_gc(), NodeDamage::Other);

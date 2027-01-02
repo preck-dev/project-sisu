@@ -594,6 +594,9 @@ pub(crate) struct Document {
     /// be restyled.
     #[no_trace]
     needs_restyle: Cell<RestyleReason>,
+    /// Whether elements have left the flat tree, or moved in it, since the last restyle.
+    /// Layout sees no new style for these, but counters after them may change.
+    elements_left_tree: Cell<bool>,
     /// The document's origin.
     #[no_trace]
     origin: DomRefCell<MutableOrigin>,
@@ -1460,6 +1463,14 @@ impl Document {
             // Step 2.
             Some(base) => base.frozen_base_url(),
         }
+    }
+
+    pub(crate) fn note_element_left_tree(&self) {
+        self.elements_left_tree.set(true);
+    }
+
+    pub(crate) fn take_elements_left_tree(&self) -> bool {
+        self.elements_left_tree.take()
     }
 
     pub(crate) fn add_restyle_reason(&self, reason: RestyleReason) {
@@ -5122,6 +5133,7 @@ impl Document {
             appropriate_template_contents_owner_document: Default::default(),
             pending_restyles: DomRefCell::new(FxHashMap::default()),
             needs_restyle: Cell::new(RestyleReason::DOMChanged),
+            elements_left_tree: Cell::new(false),
             origin: DomRefCell::new(origin),
             inherited_cookie_url,
             referrer,

@@ -773,6 +773,9 @@ impl Node {
         assert!(child.parent_node.get().as_deref() == Some(self));
         child.invalidate_relative_selectors(cx.no_gc(), RelativeSelectorMutation::Removal);
         self.dirty(cx.no_gc(), NodeDamage::ContentOrHeritage);
+        if child.is::<Element>() {
+            self.owner_document().note_element_left_tree();
+        }
         if let Some(element) = self.downcast::<Element>() {
             element.note_dirty_descendants(cx.no_gc());
         }
@@ -3537,6 +3540,10 @@ impl Node {
             node.GetParentNode()
                 .is_some_and(|node_parent| &*node_parent == parent)
         );
+
+        if node.is::<Element>() {
+            document.note_element_left_tree();
+        }
 
         // Step 3. Run the live range pre-remove steps.
         let mut cached_index = None;

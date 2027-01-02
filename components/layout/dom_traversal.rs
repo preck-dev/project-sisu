@@ -18,10 +18,10 @@ use style::values::generics::counters::{Content, ContentItem};
 use style::values::specified::Quotes;
 
 use crate::context::LayoutContext;
+use crate::counter_styles::generate_counter_representation;
 use crate::counters::no_counter_values;
 use crate::dom::{BoxSlot, LayoutBox, NodeExt};
 use crate::flow::inline::SharedInlineStyles;
-use crate::lists::generate_counter_representation;
 use crate::quotes::quotes_for_lang;
 use crate::replaced::ReplacedContents;
 use crate::style_ext::{
@@ -516,13 +516,23 @@ pub(crate) fn generate_pseudo_element_content(
                         ContentItem::Counter(_, style) => {
                             let value = next_counter().last().copied().unwrap_or_default();
                             Some(PseudoElementContentItem::Text(
-                                generate_counter_representation(style, value),
+                                generate_counter_representation(
+                                    &&context.style_context,
+                                    style,
+                                    value,
+                                ),
                             ))
                         },
                         ContentItem::Counters(_, separator, style) => {
                             let text = next_counter()
                                 .into_iter()
-                                .map(|value| generate_counter_representation(style, value))
+                                .map(|value| {
+                                    generate_counter_representation(
+                                        &&context.style_context,
+                                        style,
+                                        value,
+                                    )
+                                })
                                 .collect::<Vec<_>>()
                                 .join(separator);
                             Some(PseudoElementContentItem::Text(text))

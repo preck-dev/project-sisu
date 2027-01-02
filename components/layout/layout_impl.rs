@@ -82,8 +82,10 @@ use style::queries::values::{
 };
 use style::selector_parser::{PseudoElement, RestyleDamage, SnapshotMap};
 use style::servo::media_features::PointerCapabilities;
-use style::shared_lock::{SharedRwLock, StylesheetGuards};
-use style::stylesheets::{DocumentStyleSheet, Origin, Stylesheet};
+use style::shared_lock::{SharedRwLock, StylesheetGuards, ToCssWithGuard};
+use style::stylesheets::{
+    CssRule, CustomMediaMap, DocumentStyleSheet, Origin, Stylesheet, StylesheetInDocument,
+};
 use style::stylist::Stylist;
 use style::traversal::DomTraversal;
 use style::traversal_flags::TraversalFlags;
@@ -221,6 +223,12 @@ pub struct LayoutThread {
     has_size_containers: Cell<bool>,
     /// Whether the document has ever had an element that may show a counter.
     has_counter_uses: Cell<bool>,
+    /// Whether the values of the counters may have changed since they were last found.
+    counters_stale: Cell<bool>,
+    /// The `@counter-style` rules that the boxes were made with.
+    counter_style_rules: RefCell<Vec<String>>,
+    /// The style sheets of the document, in the order of the cascade.
+    document_stylesheets: Vec<DocumentStyleSheet>,
 
     /// Whether the last reflow stopped at its limit of passes for query containers.
     container_queries_pending: Cell<bool>,
@@ -422,6 +430,16 @@ impl Layout for LayoutThread {
         let guard = stylesheet.shared_lock.read();
         let stylesheet = DocumentStyleSheet(stylesheet.clone());
 
+        let index = before_stylesheet
+            .as_ref()
+            .and_then(|before| {
+                self.document_stylesheets
+                    .iter()
+                    .position(|sheet| ServoArc::ptr_eq(&sheet.0, before))
+            })
+            .unwrap_or(self.document_stylesheets.len());
+        self.document_stylesheets.insert(index, stylesheet.clone());
+
         match before_stylesheet {
             Some(insertion_point) => self.stylist.insert_stylesheet_before(
                 stylesheet,
@@ -436,6 +454,8 @@ impl Layout for LayoutThread {
     fn remove_stylesheet(&mut self, stylesheet: ServoArc<Stylesheet>) {
         let guard = stylesheet.shared_lock.read();
         let stylesheet = DocumentStyleSheet(stylesheet.clone());
+        self.document_stylesheets
+            .retain(|sheet| *sheet != stylesheet);
         self.stylist.remove_stylesheet(stylesheet, &guard);
     }
 
@@ -1098,6 +1118,30 @@ impl Layout for LayoutThread {
     }
 }
 
+/// The `@counter-style` rules that apply, as text and in the order of the sheets.
+fn counter_style_rules<'a>(
+    stylesheets: impl Iterator<Item = &'a DocumentStyleSheet>,
+    device: &Device,
+) -> Vec<String> {
+    let custom_media = CustomMediaMap::default();
+    let mut rules = Vec::new();
+    for sheet in stylesheets {
+        let guard = sheet.0.shared_lock.read();
+        if !sheet.enabled() || !sheet.is_effective_for_device(device, &custom_media, &guard) {
+            continue;
+        }
+        for rule in sheet
+            .contents(&guard)
+            .effective_rules(device, &custom_media, &guard)
+        {
+            if let CssRule::CounterStyle(rule) = rule {
+                rules.push(rule.read_with(&guard).to_css_string(&guard).to_string());
+            }
+        }
+    }
+    rules
+}
+
 impl LayoutThread {
     fn new(config: LayoutConfig) -> LayoutThread {
         // Let webrender know about this pipeline by sending an empty display list.
@@ -1167,6 +1211,9 @@ impl LayoutThread {
             kept_blocks: Default::default(),
             has_size_containers: Cell::new(false),
             has_counter_uses: Cell::new(false),
+            counters_stale: Cell::new(false),
+            counter_style_rules: Default::default(),
+            document_stylesheets: Vec::new(),
             container_queries_pending: Cell::new(false),
             reflow_number: Cell::new(0),
             last_display_list_hash: Default::default(),
@@ -1798,6 +1845,7 @@ impl LayoutThread {
             met_size_container: AtomicBool::new(false),
             met_counter_use: AtomicBool::new(false),
             met_box_damage: AtomicBool::new(false),
+            met_counter_change: AtomicBool::new(false),
             styled_element_count: AtomicU32::new(0),
             reflow_number: self.reflow_number.get(),
         };
@@ -1806,7 +1854,14 @@ impl LayoutThread {
             .restyle
             .as_ref()
             .expect("Should not get here if there is not restyle.");
+        let stylesheets_changed = restyle.stylesheets_changed;
+        let elements_left_tree = restyle.elements_left_tree;
+        // Kept also where this reflow ends early.
+        if elements_left_tree {
+            self.counters_stale.set(true);
+        }
 
+        let mut first_counter_use = false;
         let recalc_style_traversal;
         let dirty_root;
         {
@@ -1855,8 +1910,10 @@ impl LayoutThread {
             if layout_context.met_size_container.load(Ordering::Relaxed) {
                 self.has_size_containers.set(true);
             }
-            if layout_context.met_counter_use.load(Ordering::Relaxed) {
-                self.has_counter_uses.set(true);
+            if layout_context.met_counter_use.load(Ordering::Relaxed) &&
+                !self.has_counter_uses.replace(true)
+            {
+                first_counter_use = true;
             }
         }
 
@@ -1872,11 +1929,42 @@ impl LayoutThread {
         let mut dirty_root = dirty_root.layout_node();
 
         // A counter can change far from what was changed in the document, so the walk and the
-        // damage that it adds start at the root.
+        // damage that it adds start at the root. Most changes leave all counters as they are:
+        // the walk is only for those that may not.
+        let mut counter_styles_changed = false;
         if self.has_counter_uses.get() &&
-            (box_tree.is_none() || layout_context.met_box_damage.load(Ordering::Relaxed))
+            (first_counter_use || stylesheets_changed || device_has_changed)
         {
-            let changed = resolve_counters(&layout_context, root_node);
+            let rules = counter_style_rules(
+                self.document_stylesheets
+                    .iter()
+                    .chain(self.user_stylesheets.iter()),
+                layout_context.style_context.stylist.device(),
+            );
+            if rules != *self.counter_style_rules.borrow() {
+                *self.counter_style_rules.borrow_mut() = rules;
+                counter_styles_changed = !first_counter_use;
+            }
+        }
+        if layout_context.met_counter_change.load(Ordering::Relaxed) ||
+            elements_left_tree ||
+            stylesheets_changed ||
+            device_has_changed ||
+            first_counter_use ||
+            // A query may give a `::marker` another content.
+            self.has_size_containers.get()
+        {
+            self.counters_stale.set(true);
+        }
+
+        if self.has_counter_uses.get() &&
+            (box_tree.is_none() ||
+                counter_styles_changed ||
+                (self.counters_stale.get() &&
+                    layout_context.met_box_damage.load(Ordering::Relaxed)))
+        {
+            self.counters_stale.set(false);
+            let changed = resolve_counters(&layout_context, root_node, counter_styles_changed);
             // The pass now has to start at the root, so the way down to what styling changed
             // must be marked first: marking upwards stops at the first marked ancestor.
             if !changed.is_empty() &&

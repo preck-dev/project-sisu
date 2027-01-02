@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>Counter styles: the predefined ones, @counter-style and symbols()</title>
+<link rel="help" href="https://drafts.csswg.org/css-counter-styles-3/">
+<link rel="match" href="counter_styles_ref.html">
+<style>
+body { font: 16px/20px sans-serif; columns: 3; }
+p, ol { margin: 0; }
+@counter-style dice { system: additive; additive-symbols: 6 "⚅", 5 "⚄", 4 "⚃", 3 "⚂", 2 "⚁", 1 "⚀"; }
+@counter-style box { system: fixed; symbols: "◰" "◳"; fallback: upper-roman; }
+@counter-style padded { system: numeric; symbols: "0" "1" "2" "3" "4" "5" "6" "7" "8" "9";
+  pad: 5 "0"; negative: "(" ")"; prefix: "<"; suffix: "> "; }
+@counter-style stars { system: symbolic; symbols: "*" "†"; range: 1 10; }
+@counter-style paren { system: extends lower-alpha; suffix: ") "; }
+@counter-style loop-a { system: extends loop-b; }
+@counter-style loop-b { system: extends loop-a; }
+#c0::after { content: counter(n, armenian); }
+#c1::after { content: counter(n, lower-armenian); }
+#c2::after { content: counter(n, georgian); }
+#c3::after { content: counter(n, hebrew); }
+#c4::after { content: counter(n, simp-chinese-informal); }
+#c5::after { content: counter(n, simp-chinese-formal); }
+#c6::after { content: counter(n, trad-chinese-formal); }
+#c7::after { content: counter(n, japanese-formal); }
+#c8::after { content: counter(n, korean-hangul-formal); }
+#c9::after { content: counter(n, korean-hanja-informal); }
+#c10::after { content: counter(n, cjk-heavenly-stem); }
+#c11::after { content: counter(n, ethiopic-numeric); }
+#c12::after { content: counter(n, decimal-leading-zero); }
+#c13::after { content: counter(n, decimal-leading-zero); }
+#c14::after { content: counter(n, dice); }
+#c15::after { content: counter(n, dice); }
+#c16::after { content: counter(n, box); }
+#c17::after { content: counter(n, box); }
+#c18::after { content: counter(n, padded); }
+#c19::after { content: counter(n, padded); }
+#c20::after { content: counter(n, stars); }
+#c21::after { content: counter(n, paren); }
+#c22::after { content: counter(n, loop-a); }
+#c23::after { content: counter(n, symbols(cyclic "x" "y")); }
+#c24::after { content: counter(n, symbols("*" "+")); }
+#marked { list-style-type: padded; }
+#zero { list-style-type: decimal-leading-zero; }
+#nested { counter-reset: n 3; }
+#nested::after { content: counters(n, ".", paren); }
+#generated::before, #generated::after { display: list-item; content: "made"; }
+</style>
+<body>
+<p id="c0" style="counter-reset: n 1999">armenian 1999: </p>
+<p id="c1" style="counter-reset: n 12">lower-armenian 12: </p>
+<p id="c2" style="counter-reset: n 19999">georgian 19999: </p>
+<p id="c3" style="counter-reset: n 15">hebrew 15: </p>
+<p id="c4" style="counter-reset: n 1010">simp-chinese-informal 1010: </p>
+<p id="c5" style="counter-reset: n 11">simp-chinese-formal 11: </p>
+<p id="c6" style="counter-reset: n -6001">trad-chinese-formal -6001: </p>
+<p id="c7" style="counter-reset: n 6001">japanese-formal 6001: </p>
+<p id="c8" style="counter-reset: n -11">korean-hangul-formal -11: </p>
+<p id="c9" style="counter-reset: n 101">korean-hanja-informal 101: </p>
+<p id="c10" style="counter-reset: n 3">cjk-heavenly-stem 3: </p>
+<p id="c11" style="counter-reset: n 100">ethiopic-numeric 100: </p>
+<p id="c12" style="counter-reset: n 5">decimal-leading-zero 5: </p>
+<p id="c13" style="counter-reset: n -5">decimal-leading-zero -5: </p>
+<p id="c14" style="counter-reset: n 13">dice 13: </p>
+<p id="c15" style="counter-reset: n 0">dice 0: </p>
+<p id="c16" style="counter-reset: n 2">box 2: </p>
+<p id="c17" style="counter-reset: n 5">box 5: </p>
+<p id="c18" style="counter-reset: n -5">padded -5: </p>
+<p id="c19" style="counter-reset: n 11">padded 11: </p>
+<p id="c20" style="counter-reset: n 5">stars 5: </p>
+<p id="c21" style="counter-reset: n 3">paren 3: </p>
+<p id="c22" style="counter-reset: n 4">loop-a 4: </p>
+<p id="c23" style="counter-reset: n 4">symbols 4: </p>
+<p id="c24" style="counter-reset: n 3">symbols 3: </p>
+<ol id="marked" start="7"><li>a</ol>
+<ol id="zero" start="-5"><li>b<li value="7">c</ol>
+<p id="nested">counters: </p>
+<ol id="generated" reversed><li>d</ol>
+</body>

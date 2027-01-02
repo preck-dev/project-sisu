@@ -766,6 +766,9 @@ impl Element {
             }
         }
 
+        // The children of a new shadow host leave the flat tree.
+        self.upcast::<Node>().owner_doc().note_element_left_tree();
+
         // Step 3. If element’s local name is a valid custom element name,
         // or element’s is value is non-null
         if is_valid_custom_element_name(self.local_name()) || self.get_is().is_some() {

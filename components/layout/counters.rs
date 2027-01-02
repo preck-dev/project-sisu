@@ -14,6 +14,7 @@
 use layout_api::{LayoutElement, LayoutNode, PseudoElementChain};
 use rustc_hash::FxHashMap;
 use script::layout_dom::ServoLayoutNode;
+use servo_arc::Arc as ServoArc;
 use smallvec::{SmallVec, smallvec};
 use style::Atom;
 use style::data::ElementStyles;
@@ -67,6 +68,31 @@ pub(crate) fn may_show_counters(styles: &ElementStyles) -> bool {
             .any(|style| shows(style))
 }
 
+/// Whether a new style of an element may change the values of counters.
+pub(crate) fn counters_may_differ(old: &ElementStyles, new: &ElementStyles) -> bool {
+    let differ = |old: Option<&ServoArc<ComputedValues>>,
+                  new: Option<&ServoArc<ComputedValues>>| {
+        let (old, new) = match (old, new) {
+            (None, None) => return false,
+            (Some(old), Some(new)) => (old, new),
+            _ => return true,
+        };
+        if ServoArc::ptr_eq(old, new) {
+            return false;
+        }
+        let (old_counters, new_counters) = (old.get_counters(), new.get_counters());
+        old.get_box().display != new.get_box().display ||
+            old_counters.content != new_counters.content ||
+            old_counters.counter_reset != new_counters.counter_reset ||
+            old_counters.counter_increment != new_counters.counter_increment ||
+            old_counters.counter_set != new_counters.counter_set
+    };
+    differ(old.primary.as_ref(), new.primary.as_ref()) ||
+        [PseudoElement::Before, PseudoElement::After]
+            .iter()
+            .any(|pseudo| differ(old.pseudos.get(pseudo), new.pseudos.get(pseudo)))
+}
+
 struct Instance {
     /// How deep in the tree the element is that made this counter.
     depth: usize,
@@ -74,6 +100,8 @@ struct Instance {
     reversed: bool,
     /// Whether the element that made this counter is not left yet.
     open: bool,
+    /// Whether no `counter-reset` made this counter, but its first use.
+    implicit: bool,
 }
 
 struct CounterWalk<'a, 'b, 'dom> {
@@ -83,12 +111,18 @@ struct CounterWalk<'a, 'b, 'dom> {
     /// The names of the counters in `counters`, in the order in which they were made.
     made: Vec<(usize, Atom)>,
     changed: Vec<ServoLayoutNode<'dom>>,
+    /// How many `ol`, `ul` and `menu` elements the walk is inside of.
+    open_lists: usize,
+    /// Also report the elements whose values are the same: their styles of counting changed.
+    all: bool,
 }
 
-/// Find the values of all counters below `root`. Returns the elements whose values changed.
+/// Find the values of all counters below `root`. Returns the elements whose values changed,
+/// or with `all` every element that shows one.
 pub(crate) fn resolve_counters<'dom>(
     context: &LayoutContext,
     root: ServoLayoutNode<'dom>,
+    all: bool,
 ) -> Vec<ServoLayoutNode<'dom>> {
     let mut walk = CounterWalk {
         context,
@@ -96,6 +130,8 @@ pub(crate) fn resolve_counters<'dom>(
         counters: Default::default(),
         made: Vec::new(),
         changed: Vec::new(),
+        open_lists: 0,
+        all,
     };
     walk.element(root, 0);
     walk.changed
@@ -115,6 +151,9 @@ impl<'dom> CounterWalk<'_, '_, 'dom> {
             // <https://drafts.csswg.org/css-lists/#counters-without-boxes>
             Display::Contents => depth,
             Display::GeneratingBox(_) => {
+                if self.open_lists == 0 && is_list_item(display) && is_html(node, &["li"]) {
+                    self.start_list_of_parent(depth);
+                }
                 self.apply(&info, is_list_item(display), depth);
                 if is_list_item(display) {
                     self.marker(&info, depth + 1, &mut shown);
@@ -122,6 +161,8 @@ impl<'dom> CounterWalk<'_, '_, 'dom> {
                 depth + 1
             },
         };
+        let is_list = is_html(node, &["ol", "ul", "menu"]);
+        self.open_lists += usize::from(is_list);
 
         self.pseudo_element(&info, PseudoElement::Before, child_depth, &mut shown);
         for child in node.flat_tree_children() {
@@ -130,12 +171,14 @@ impl<'dom> CounterWalk<'_, '_, 'dom> {
             }
         }
         self.pseudo_element(&info, PseudoElement::After, child_depth, &mut shown);
+        self.open_lists -= usize::from(is_list);
         if child_depth > depth {
             self.leave(child_depth);
             self.close_list_item(depth);
         }
 
-        if node.set_shown_counters(shown) {
+        let shows = !shown.is_empty();
+        if node.set_shown_counters(shown) || (self.all && shows) {
             self.changed.push(node);
         }
     }
@@ -264,6 +307,22 @@ impl<'dom> CounterWalk<'_, '_, 'dom> {
         }
     }
 
+    /// An `li` outside of any list belongs to its parent: one in another parent than the
+    /// item before starts anew, as in Chromium.
+    /// <https://html.spec.whatwg.org/multipage/#list-owner>
+    fn start_list_of_parent(&mut self, depth: usize) {
+        let outer = self
+            .counters
+            .get(&self.list_item)
+            .and_then(|instances| instances.last())
+            .is_some_and(|instance| instance.implicit && instance.depth < depth);
+        if outer {
+            let name = self.list_item.clone();
+            self.make(&name, depth, 0, false);
+            self.instance(&name, depth).implicit = true;
+        }
+    }
+
     fn make(&mut self, name: &Atom, depth: usize, value: i32, reversed: bool) {
         let instances = self.counters.entry(name.clone()).or_default();
         let instance = Instance {
@@ -271,6 +330,7 @@ impl<'dom> CounterWalk<'_, '_, 'dom> {
             value,
             reversed,
             open: true,
+            implicit: false,
         };
         match instances.last_mut() {
             // A sibling made this counter: this one takes its place.
@@ -286,6 +346,9 @@ impl<'dom> CounterWalk<'_, '_, 'dom> {
     fn instance(&mut self, name: &Atom, depth: usize) -> &mut Instance {
         if self.counters.get(name).is_none_or(|list| list.is_empty()) {
             self.make(name, depth, 0, false);
+            if let Some(instance) = self.counters.get_mut(name).and_then(|list| list.last_mut()) {
+                instance.implicit = true;
+            }
         }
         self.counters
             .get_mut(name)
@@ -346,12 +409,82 @@ impl<'dom> CounterWalk<'_, '_, 'dom> {
     fn initial_value_of_reversed(&self, node: ServoLayoutNode<'dom>, name: &Atom) -> i32 {
         /// `sum` holds the increments so far and the last one that was not zero. Returns the
         /// value of the first `counter-set`, which ends the walk.
-        fn add(
+        fn count(
             walk: &CounterWalk,
-            node: ServoLayoutNode,
+            style: &ComputedValues,
             name: &Atom,
             sum: &mut (i32, i32),
         ) -> Option<i32> {
+            let counters = style.get_counters();
+            let mut increments = counters
+                .counter_increment
+                .iter()
+                .filter(|pair| pair.name.0 == *name)
+                .map(|pair| pair.value)
+                .peekable();
+            let increment = if increments.peek().is_some() {
+                increments.fold(0, i32::saturating_add)
+            } else if *name == walk.list_item &&
+                is_list_item(Display::from(style.get_box().display))
+            {
+                -1
+            } else {
+                0
+            };
+            if increment != 0 {
+                sum.1 = increment;
+            }
+            if let Some(pair) = counters
+                .counter_set
+                .iter()
+                .find(|pair| pair.name.0 == *name)
+            {
+                return Some(pair.value);
+            }
+            sum.0 = sum.0.saturating_add(increment);
+            None
+        }
+
+        /// Whether an element with this style has a counter of this name of its own.
+        fn resets(style: &ComputedValues, name: &Atom) -> bool {
+            style
+                .get_counters()
+                .counter_reset
+                .iter()
+                .any(|pair| pair.name.0 == *name)
+        }
+
+        fn pseudo<'dom>(
+            walk: &CounterWalk<'_, '_, 'dom>,
+            info: &NodeAndStyleInfo<'dom>,
+            pseudo_element: PseudoElement,
+            name: &Atom,
+            sum: &mut (i32, i32),
+        ) -> Option<i32> {
+            let info = info.with_pseudo_element(walk.context, pseudo_element)?;
+            if info.style.ineffective_content_property() ||
+                matches!(
+                    Display::from(info.style.get_box().display),
+                    Display::None | Display::Contents
+                ) ||
+                resets(&info.style, name)
+            {
+                return None;
+            }
+            count(walk, &info.style, name, sum)
+        }
+
+        /// What `node` has inside: its `::before`, its children and its `::after`.
+        fn add<'dom>(
+            walk: &CounterWalk<'_, '_, 'dom>,
+            node: ServoLayoutNode<'dom>,
+            name: &Atom,
+            sum: &mut (i32, i32),
+        ) -> Option<i32> {
+            let info = NodeAndStyleInfo::new(node, node.style(&walk.context.style_context));
+            if let Some(value) = pseudo(walk, &info, PseudoElement::Before, name, sum) {
+                return Some(value);
+            }
             for child in node.flat_tree_children() {
                 if !child.is_element() {
                     continue;
@@ -362,50 +495,30 @@ impl<'dom> CounterWalk<'_, '_, 'dom> {
                     continue;
                 }
                 if display != Display::Contents {
-                    let counters = style.get_counters();
                     // A list inside counts by itself.
-                    if counters
-                        .counter_reset
-                        .iter()
-                        .any(|pair| pair.name.0 == *name)
-                    {
+                    if resets(&style, name) {
                         continue;
                     }
-                    let mut increments = counters
-                        .counter_increment
-                        .iter()
-                        .filter(|pair| pair.name.0 == *name)
-                        .map(|pair| pair.value)
-                        .peekable();
-                    let increment = if increments.peek().is_some() {
-                        Some(increments.fold(0, i32::saturating_add))
-                    } else {
-                        (*name == walk.list_item && is_list_item(display)).then_some(-1)
-                    };
-                    let increment = increment.unwrap_or(0);
-                    if increment != 0 {
-                        sum.1 = increment;
+                    if let Some(value) = count(walk, &style, name, sum) {
+                        return Some(value);
                     }
-                    if let Some(pair) = counters
-                        .counter_set
-                        .iter()
-                        .find(|pair| pair.name.0 == *name)
-                    {
-                        return Some(pair.value);
-                    }
-                    sum.0 = sum.0.saturating_add(increment);
                 }
                 if let Some(value) = add(walk, child, name, sum) {
                     return Some(value);
                 }
             }
-            None
+            pseudo(walk, &info, PseudoElement::After, name, sum)
         }
 
         let mut sum = (0, 0);
         let set = add(self, node, name, &mut sum).unwrap_or(0);
         set.saturating_sub(sum.0.saturating_add(sum.1))
     }
+}
+
+fn is_html(node: ServoLayoutNode, names: &[&str]) -> bool {
+    node.as_html_element()
+        .is_some_and(|element| names.contains(&&**element.local_name()))
 }
 
 /// The values for an element that was not walked.

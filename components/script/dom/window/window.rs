@@ -3371,6 +3371,7 @@ impl Window {
                 reason: restyle_reason,
                 dirty_root,
                 stylesheets_changed,
+                elements_left_tree: document.take_elements_left_tree(),
                 pending_restyles,
             })
         } else {

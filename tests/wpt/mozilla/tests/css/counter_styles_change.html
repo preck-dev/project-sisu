@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<!-- Copyright (c) Preck.Dev
+
+     This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>Counters and counter styles follow changes that give no element a new style</title>
+<link rel="help" href="https://drafts.csswg.org/css-lists/#auto-numbering">
+<link rel="match" href="counter_styles_change_ref.html">
+<style>
+body { font: 16px/20px sans-serif; }
+p, ol { margin: 0; }
+.box { overflow: hidden; counter-reset: n; }
+.count { counter-increment: n; }
+.show::after { content: " " counter(n); }
+ol { list-style-type: mark; }
+@counter-style mark { system: extends decimal; suffix: ") "; }
+</style>
+<body>
+<div class="box"><div id="removed" class="count">r</div><p class="show">removed</p></div>
+<div class="box"><div id="host"><div class="count">h</div></div><p class="show">hidden by a shadow root</p></div>
+<div class="box"><div id="moved" class="count"></div><p class="show">moved</p><div id="target"></div></div>
+<div class="box"><ol><li>x<li id="gone">y<li>z</ol></div>
+<div class="box" id="text">text</div>
+<ol><li>restyled by a new rule</ol>
+<script>
+const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+(async () => {
+  // One change for each frame, so that none hides another.
+  for (const change of [
+    () => removed.remove(),
+    () => host.attachShadow({mode: "open"}),
+    () => target.moveBefore ? target.moveBefore(moved, null) : target.append(moved),
+    () => gone.remove(),
+    () => text.firstChild.data = "new text",
+    () => {
+      const style = document.createElement("style");
+      style.textContent = "@counter-style mark { system: extends upper-roman; suffix: '] '; }";
+      document.head.append(style);
+    },
+  ]) {
+    await frame();
+    change();
+  }
+  await frame();
+  document.documentElement.classList.remove("reftest-wait");
+})();
+</script>
+</body>
+</html>

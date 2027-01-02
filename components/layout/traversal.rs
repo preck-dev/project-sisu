@@ -18,7 +18,7 @@ use style::values::computed::ContainerType;
 
 use crate::BoxTree;
 use crate::context::LayoutContext;
-use crate::counters::may_show_counters;
+use crate::counters::{counters_may_differ, may_show_counters};
 use crate::dom::{DOMLayoutData, NodeExt, forget_marker_style};
 use crate::layout_root::LayoutRoot;
 
@@ -74,6 +74,9 @@ where
                 .store(self.context.reflow_number, Ordering::Relaxed);
         }
 
+        let had_snapshot = dangerous_style_element.has_snapshot();
+        let styles_before = element_data.styles.clone();
+
         // The old style lives until the new one is made, so the addresses differ.
         let style_address = |data: &ElementData| {
             data.styles
@@ -91,6 +94,16 @@ where
         if LayoutDamage::from(element_data.damage).intersects(LayoutDamage::DescendantHasBoxDamage)
         {
             self.context.met_box_damage.store(true, Ordering::Relaxed);
+        }
+        // An element without its former data is new here. An attribute or state that
+        // changed may change what only `::marker` shows.
+        if !had_style_data ||
+            had_snapshot ||
+            counters_may_differ(&styles_before, &element_data.styles)
+        {
+            self.context
+                .met_counter_change
+                .store(true, Ordering::Relaxed);
         }
         if may_show_counters(&element_data.styles) {
             self.context.met_counter_use.store(true, Ordering::Relaxed);

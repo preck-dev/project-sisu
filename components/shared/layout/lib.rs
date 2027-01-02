@@ -1011,6 +1011,8 @@ pub struct ReflowRequestRestyle {
     pub dirty_root: Option<TrustedNodeAddress>,
     /// Whether the document's stylesheets have changed since the last script reflow.
     pub stylesheets_changed: bool,
+    /// Whether elements have left the flat tree, or moved in it, without a change of style.
+    pub elements_left_tree: bool,
     /// Restyle snapshot map.
     pub pending_restyles: Vec<(TrustedNodeAddress, PendingRestyle)>,
 }
