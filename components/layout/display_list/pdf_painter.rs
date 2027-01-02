@@ -29,6 +29,7 @@ use paint_api::display_list::{ScrollTree, SpatialTreeNodeInfo};
 use rustc_hash::FxHashMap;
 use servo_base::id::ScrollTreeNodeId;
 use servo_geometry::FastLayoutTransform;
+use style::Zero;
 use style::computed_values::text_decoration_style::T as TextDecorationStyle;
 use style::computed_values::visibility::T as Visibility;
 use style::values::computed::TextDecorationLine;
@@ -38,6 +39,7 @@ use super::{DecorationLine, StackingContext, StackingContextTree, rgba};
 use crate::flow::inline::TypesetOrientation;
 use crate::fragment_tree::{BoxFragmentWithStyle, TextFragment};
 use crate::geom::{PhysicalPoint, PhysicalRect};
+use crate::style_ext::ComputedValuesExt;
 
 /// What the fonts slant by when they have no italic of their own, as an angle.
 const DEFAULT_OBLIQUE_DEGREES: f32 = 14.0;
