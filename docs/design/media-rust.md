@@ -286,7 +286,7 @@ Only with the feature `media-video-in-page-process` (`servoshell` and the window
 
 - **Time.** Pictures follow the sound's clock. A file without sound, and one whose sound is not decoded (AAC), is played with silence in its place.
 - **Threads.** A third thread for each player decodes and converts. `rav1d` gets at most 4 threads and works on at most 2 pictures; 3 decoded ones wait ahead of the clock. A picture whose successor is due is dropped.
-- **Coded pictures** are held from the last key frame before the clock, at most 64 MiB. A hidden tab decodes nothing; shown again, it starts at that key frame.
+- **Coded pictures** are held from the last key frame before the clock, at most 64 MiB. A hidden tab decodes nothing; shown again, it has no more than the pictures from that key frame to catch up with.
 - **To the screen.** A picture is converted from the decoder's memory into BGRA once, on the processor, and those bytes are what paint is given: no other copy in the player. With a graphics card the same bytes are uploaded by WebRender; there are no YUV textures yet. The matrix and range are those of the sequence header; HDR is not mapped.
 - **A known limit:** a seek in a file with pictures reads it from the start, as for WebM above, also for MP4.
 - **Not shown yet:** H.264, VP9 and VP8 ([#2828](https://github.com/preck-dev/project-sisu/issues/2828)).

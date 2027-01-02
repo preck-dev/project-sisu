@@ -91,7 +91,12 @@ mod tests {
             ("video/mp4; codecs=\"av01.0.04M.08\"", Probably),
             ("video/webm; codecs=\"av01.0.04M.08, opus\"", Probably),
         ] {
-            let answer = if super::VIDEO { maybe } else { No };
+            // Not `VIDEO`: the test is to fail if that says something else than the feature.
+            let answer = if cfg!(feature = "media-video-in-page-process") {
+                maybe
+            } else {
+                No
+            };
             assert_eq!(can_play_type(media_type), answer, "{media_type}");
         }
         for media_type in [

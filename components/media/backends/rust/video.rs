@@ -7,8 +7,8 @@
 //! The pictures of one player: a queue of coded pictures that the reader of the file fills, and
 //! a thread that decodes them and hands each to the element when the sound's clock reaches it.
 //!
-//! The queue keeps what it has from the last key frame before the clock, also what was decoded.
-//! So a tab that is hidden decodes nothing, and one that is shown again starts at that key frame.
+//! A tab that is hidden decodes nothing. The queue drops what is before the last key frame whose
+//! time has come, so one that is shown again has no more than that to catch up with.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -129,14 +129,6 @@ impl VideoQueue {
         self.next = self.next.saturating_sub(count);
     }
 
-    /// The decoder is to start again at the first packet.
-    fn rewind(&mut self) {
-        if self.next > 0 {
-            self.next = 0;
-            self.generation += 1;
-        }
-    }
-
     pub fn clear(&mut self) {
         self.packets.clear();
         self.bytes = 0;
@@ -158,8 +150,8 @@ impl VideoQueue {
         Some(packet)
     }
 
-    fn has_next(&self) -> bool {
-        self.next < self.packets.len()
+    fn next_time(&self) -> Option<f64> {
+        self.packets.get(self.next).map(|packet| packet.time)
     }
 }
 
@@ -278,6 +270,9 @@ fn run(shared: &Shared, renderer: &Mutex<dyn VideoFrameRenderer>) -> Result<(), 
     let mut decoder = Decoder::new().map_err(|error| error.to_string())?;
     let mut decoded = Vec::new();
     let mut ready: VecDeque<Picture> = VecDeque::new();
+    // The times of the packets that the decoder has and has given no picture of. It gives a
+    // picture some packets later.
+    let mut in_work: VecDeque<f64> = VecDeque::new();
     let mut generation = 0;
     // The decoder has given its last pictures.
     let mut drained = false;
@@ -287,7 +282,7 @@ fn run(shared: &Shared, renderer: &Mutex<dyn VideoFrameRenderer>) -> Result<(), 
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .is_hidden();
-        let (packet, now, has_next, at_end, seeking, playing, off) = {
+        let (packet, now, coming, at_end, seeking, playing, off) = {
             let mut state = shared.lock();
             if state.closed {
                 return Ok(());
@@ -295,13 +290,11 @@ fn run(shared: &Shared, renderer: &Mutex<dyn VideoFrameRenderer>) -> Result<(), 
             let now = shared.clock.now();
             state.video.prune(now);
             let off = hidden || state.video.off;
-            if off {
-                state.video.rewind();
-            }
             if state.video.generation != generation {
                 generation = state.video.generation;
                 decoder.reset();
                 ready.clear();
+                in_work.clear();
                 drained = false;
             }
             let packet = if off || ready.len() >= AHEAD {
@@ -312,7 +305,7 @@ fn run(shared: &Shared, renderer: &Mutex<dyn VideoFrameRenderer>) -> Result<(), 
             (
                 packet,
                 now,
-                state.video.has_next(),
+                state.video.next_time(),
                 state.end.is_some(),
                 state.seeking,
                 state.playing,
@@ -322,6 +315,7 @@ fn run(shared: &Shared, renderer: &Mutex<dyn VideoFrameRenderer>) -> Result<(), 
 
         let mut busy = packet.is_some();
         if let Some(packet) = packet {
+            in_work.push_back(packet.time);
             let timestamp = (packet.time * MICROSECONDS).round() as i64;
             match decoder.decode(&packet.data, timestamp, &mut decoded) {
                 Ok(()) => broken = 0,
@@ -333,13 +327,23 @@ fn run(shared: &Shared, renderer: &Mutex<dyn VideoFrameRenderer>) -> Result<(), 
                 },
             }
             drained = false;
-        } else if at_end && !off && !drained && !has_next && ready.len() < AHEAD {
+        } else if at_end && !off && !drained && coming.is_none() && ready.len() < AHEAD {
             decoder
                 .finish(&mut decoded)
                 .map_err(|error| error.to_string())?;
             drained = true;
+            in_work.clear();
         }
-        ready.extend(decoded.drain(..));
+        for picture in decoded.drain(..) {
+            // Half a microsecond: the decoder is told the time in whole ones.
+            while in_work
+                .front()
+                .is_some_and(|time| *time <= time_of(&picture) + 0.5 / MICROSECONDS)
+            {
+                in_work.pop_front();
+            }
+            ready.push_back(picture);
+        }
 
         // A picture whose successor is due too is late, and is not shown.
         while ready.len() >= 2 && time_of(&ready[1]) <= now {
@@ -350,12 +354,20 @@ fn run(shared: &Shared, renderer: &Mutex<dyn VideoFrameRenderer>) -> Result<(), 
         let due = ready
             .front()
             .is_some_and(|picture| time_of(picture) <= now.max(0.05));
-        // With one picture and more to decode, a later one may be due as well.
-        if due && !off && !seeking && (ready.len() >= 2 || !has_next) {
-            if let Some(picture) = ready.pop_front() {
-                show(shared, renderer, &picture)?;
-                busy = true;
-            }
+        // The one after it may be due too, and still be in the decoder or before it.
+        let successor = ready
+            .get(1)
+            .map(time_of)
+            .or_else(|| in_work.front().copied())
+            .or(coming);
+        if due &&
+            !off &&
+            !seeking &&
+            successor.is_none_or(|time| time > now.max(0.05)) &&
+            let Some(picture) = ready.pop_front()
+        {
+            show(shared, renderer, &picture)?;
+            busy = true;
         }
 
         if !busy {

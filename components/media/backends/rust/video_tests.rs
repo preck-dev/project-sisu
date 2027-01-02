@@ -6,7 +6,7 @@
 
 //! Players with pictures. The files hold one second of FFmpeg's test picture, 64 by 64, 12
 //! pictures a second, a key frame at every fourth; `av1-sound.mp4` has two seconds of sound
-//! beside it. Sound is taken at the pace of a device, which the pictures follow.
+//! beside it, `av1-short-sound.mp4` a third of a second. Sound is taken at the pace of a device, which the pictures follow.
 
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,11 +26,12 @@ use crate::video::to_bgra;
 const WEBM: &[u8] = include_bytes!("testdata/av1.webm");
 const MP4: &[u8] = include_bytes!("testdata/av1.mp4");
 const WITH_SOUND: &[u8] = include_bytes!("testdata/av1-sound.mp4");
+const SHORT_SOUND: &[u8] = include_bytes!("testdata/av1-short-sound.mp4");
 
 /// What the element was shown.
 #[derive(Clone, Default, MallocSizeOf)]
 struct Screen {
-    #[conditional_malloc_size_of]
+    #[ignore_malloc_size_of = "A test"]
     shown: Arc<Mutex<Vec<Arc<Vec<u8>>>>>,
     #[conditional_malloc_size_of]
     hidden: Arc<AtomicBool>,
@@ -170,12 +171,30 @@ fn a_hidden_player_shows_nothing_until_it_is_seen() {
 fn av1_in_mp4_plays_without_ranges() {
     let pictures = pictures();
     let screen = Screen::default();
-    let mut element = element(MP4, &screen);
+    // Its `moov` box is before the data.
+    let mut element = element(WITH_SOUND, &screen);
     element.player.set_seekable(false).unwrap();
+    // A resource that is all there can be sought in: its end is not said yet.
+    element.finished = false;
     assert_eq!(metadata(&mut element).1, 1);
+    element.player.end_of_stream().unwrap();
     element.player.play().unwrap();
     element.play_to_the_end();
     screen.shows(&pictures[11]);
+}
+
+#[test]
+fn pictures_that_are_longer_than_the_sound() {
+    let pictures = pictures();
+    let screen = Screen::default();
+    let mut element = element(SHORT_SOUND, &screen);
+    let (length, video, audio) = metadata(&mut element);
+    assert!((length - 1.).abs() < 0.1, "{length}");
+    assert_eq!((video, audio), (1, 1));
+    element.player.play().unwrap();
+    element.play_to_the_end();
+    screen.shows(&pictures[11]);
+    assert!((element.player.clock().now() - 1.).abs() < 0.1);
 }
 
 #[test]
